@@ -37,6 +37,11 @@ from PySide6.QtWidgets import (
 
 from . import __version__
 from .overlay import TelemetryOverlay
+from .environment_bridge import (
+    DEFAULT_ENVIRONMENT_BRIDGE_HOST,
+    DEFAULT_ENVIRONMENT_BRIDGE_PORT,
+    EnvironmentEventBridge,
+)
 from .system_probe import (
     SystemProbe,
     read_rawaccel_settings,
@@ -86,6 +91,11 @@ class MainWindow(QMainWindow):
         self.settings_store = QSettings("larnzs", "AccelCalibrator")
         self.probe = SystemProbe()
         self.recorder = SessionRecorder(SESSIONS_ROOT)
+        self.environment_bridge = EnvironmentEventBridge(
+            self.recorder.add_environment_event,
+            host=DEFAULT_ENVIRONMENT_BRIDGE_HOST,
+            port=DEFAULT_ENVIRONMENT_BRIDGE_PORT,
+        )
         self.overlay = TelemetryOverlay()
         self.overlay.apply_preferences(
             mode=str(self.settings_store.value("overlay/mode", "normal")),
@@ -161,8 +171,14 @@ class MainWindow(QMainWindow):
         self.driver_badge.setObjectName("badge")
         self.capture_badge = QLabel("RAW INPUT: READY")
         self.capture_badge.setObjectName("badge")
+        self.environment_badge = QLabel("ENV LINK: IDLE")
+        self.environment_badge.setObjectName("badge")
+        self.environment_badge.setToolTip(
+            f"Loopback UDP event bridge: {DEFAULT_ENVIRONMENT_BRIDGE_HOST}:{DEFAULT_ENVIRONMENT_BRIDGE_PORT}"
+        )
         header.addWidget(self.driver_badge)
         header.addWidget(self.capture_badge)
+        header.addWidget(self.environment_badge)
         main_layout.addLayout(header)
 
         info_grid = QGridLayout()
@@ -1224,24 +1240,40 @@ class MainWindow(QMainWindow):
                 f"{output_input_ratio:.4f}"
                 if output_input_ratio is not None else "—"
             )
+            hand_axes = hand.get("axis_metrics") or {}
+            output_axes = output.get("axis_metrics") or {}
+            axis_text = (
+                f"Hand X/Y reversals: {((hand_axes.get('x') or {}).get('direction_reversal_count', 0))}/"
+                f"{((hand_axes.get('y') or {}).get('direction_reversal_count', 0))}  ·  "
+                f"Output X/Y reversals: {((output_axes.get('x') or {}).get('direction_reversal_count', 0))}/"
+                f"{((output_axes.get('y') or {}).get('direction_reversal_count', 0))}"
+            )
             self.motion_analysis_label.setText(
                 f"Physical input coverage: {coverage:.1f}%  ·  "
                 f"{integrity_text}\n"
                 f"Hand path: {float(hand.get('path_distance_cm') or 0.0):.2f} cm  ·  "
                 f"Output path: {float(output.get('path_distance_counts') or 0.0):.1f} counts\n"
-                f"Observed output/input path ratio: {ratio_text}  ·  "
-                f"{focus_text}\n"
+                f"{axis_text}  ·  {focus_text}\n"
+                f"Observed output/input path ratio: {ratio_text}\n"
                 f"Hand variation proxy: {hand.get('high_frequency_velocity_residual_percent', '—')}%  ·  "
                 f"Output variation proxy: {output.get('high_frequency_velocity_residual_percent', '—')}%\n"
                 "Target-relative aim metrics are not measured yet; they require timestamped target and hit events."
             )
         else:
+            output_axes = output.get("axis_metrics") or {}
+            x_axis = output_axes.get("x") or {}
+            y_axis = output_axes.get("y") or {}
             self.motion_analysis_label.setText(
-                "Output-only recording. Enable Raw Accel setExtraInfo for the matching mouse, Apply it, "
-                "then confirm the option above to measure physical hand input.\n"
+                "Output-only recording: physical hand input is not verified.\n"
+                f"Output X: path {x_axis.get('absolute_delta_counts', 0):,} counts  ·  "
+                f"reversals {x_axis.get('direction_reversal_count', 0)}  ·  "
+                f"p95 speed {x_axis.get('p95_abs_speed_counts_ms', '—')} counts/ms\n"
+                f"Output Y: path {y_axis.get('absolute_delta_counts', 0):,} counts  ·  "
+                f"reversals {y_axis.get('direction_reversal_count', 0)}  ·  "
+                f"p95 speed {y_axis.get('p95_abs_speed_counts_ms', '—')} counts/ms\n"
                 f"{integrity_text}\n"
                 f"{focus_text}\n"
-                "Target-relative aim metrics remain unavailable until the game environment supplies target, crosshair and hit events."
+                "Target-relative metrics need timestamped environment events; the loopback UDP bridge is available while recording."
             )
         self.open_motion_analysis_button.setEnabled(True)
 
@@ -1334,6 +1366,11 @@ class MainWindow(QMainWindow):
         self._recording_extra_info_confirmed = self.rawaccel_extra_info_checkbox.isChecked()
         self.rawaccel_extra_info_checkbox.setEnabled(False)
         self.settings_profile_combo.setEnabled(False)
+        bridge_ok, bridge_message = self.environment_bridge.start()
+        self.environment_badge.setText(
+            "ENV LINK: LISTENING" if bridge_ok else "ENV LINK: OFFLINE"
+        )
+        self.environment_badge.setToolTip(bridge_message)
         self.browse_settings_button.setEnabled(False)
         self.settings_store.setValue("session/last_directory", str(session_dir))
         self.open_session_button.setEnabled(True)
@@ -1355,6 +1392,12 @@ class MainWindow(QMainWindow):
 
     def _stop_recording(self) -> None:
         self.focus_timer.stop()
+        self.environment_bridge.stop()
+        self.environment_badge.setText("ENV LINK: IDLE")
+        self.environment_badge.setToolTip(
+            f"Loopback UDP event bridge stopped · {self.environment_bridge.accepted_count} accepted · "
+            f"{self.environment_bridge.invalid_count} rejected"
+        )
         self.raw_filter.set_capture_enabled(False)
         self.raw_filter.unregister()
         session_dir = self.recorder.stop()
@@ -1473,6 +1516,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API name
         self.focus_timer.stop()
+        self.environment_bridge.stop()
         self.raw_filter.set_capture_enabled(False)
         self.raw_filter.unregister()
         if self.recorder.recording:
