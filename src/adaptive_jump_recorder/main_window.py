@@ -46,8 +46,8 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(f"Adaptive Jump Recorder v{__version__}")
-        self.resize(1360, 900)
-        self.setMinimumSize(1000, 700)
+        self.resize(1480, 1080)
+        self.setMinimumSize(1180, 820)
 
         self.probe = SystemProbe()
         self.recorder = SessionRecorder(SESSIONS_ROOT)
@@ -158,18 +158,27 @@ class MainWindow(QMainWindow):
             ("Jump output", "horizontal.jump_output"),
             ("H cap mode", "horizontal.cap_mode"),
             ("H smooth", "horizontal.smooth"),
+            ("H input offset", "horizontal.input_offset"),
+            ("H output offset", "horizontal.output_offset"),
             ("V mode", "vertical.mode"),
             ("V gain", "vertical.gain_enabled"),
             ("V jump input", "vertical.jump_input"),
             ("V jump output", "vertical.jump_output"),
             ("V smooth", "vertical.smooth"),
+            ("V input offset", "vertical.input_offset"),
+            ("V output offset", "vertical.output_offset"),
             ("Output DPI", "output_dpi"),
             ("Y/X ratio", "yx_output_dpi_ratio"),
+            ("L/R ratio", "lr_output_dpi_ratio"),
+            ("U/D ratio", "ud_output_dpi_ratio"),
             ("Rotation", "rotation_degrees"),
             ("Angle snap", "angle_snapping_degrees"),
             ("Input speed cap", "input_speed_cap"),
             ("Speed calculation", "input_speed.combined"),
             ("LpNorm", "input_speed.lp_norm"),
+            ("Input half-life", "input_speed.input_half_life_ms"),
+            ("Scale half-life", "input_speed.scale_half_life_ms"),
+            ("Output half-life", "input_speed.output_half_life_ms"),
             ("Device disabled", "default_device_config.disable"),
             ("Device DPI config", "default_device_config.dpi"),
             ("Device polling", "default_device_config.polling_rate_hz"),
