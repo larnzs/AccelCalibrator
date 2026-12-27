@@ -1,5 +1,9 @@
 # Data Dictionary — v0.5
 
+## Session folder location
+
+On Windows, session data is written to %LOCALAPPDATA%\\larnzs\\AccelCalibrator\\sessions. This is intentionally outside the PyInstaller distribution folder so replacing/updating the application does not replace previous recordings. On non-Windows development environments, the fallback is data/sessions under the application root.
+
 ## session.json
 
 One immutable metadata snapshot for the recording.

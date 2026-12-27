@@ -17,6 +17,7 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - Session duration, sample and dropped-sample counters, and one-click access to the current or last session folder.
 - Four live charts: velocity, acceleration, raw X/Y deltas, and velocity distribution; charts can be hidden when not needed.
 - Session metadata, losslessly compressed dual-channel telemetry, 50 ms foreground-process tagging during recording, compact motion aggregates, a movement-analysis report, and summary export.
+- Session folders are stored under the user's Local AppData directory, outside the replaceable PyInstaller application bundle, so recordings persist across app updates.
 - Jump-only calibration plan for measuring short / medium / long desktop pointer-control tasks and repeatability.
 - Background telemetry writer so file I/O does not run in the Raw Input callback; the live UI uses a bounded 10,000-sample ring buffer and a bounded 16,384-item writer queue.
 - Session-scoped Raw Input registration: the app unregisters while idle and only processes WM_INPUT during an active recording.

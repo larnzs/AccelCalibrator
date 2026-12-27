@@ -50,7 +50,30 @@ from .windows_capture import IS_WINDOWS, RawMouseInputFilter
 
 
 APP_ROOT = Path(__file__).resolve().parents[2]
-SESSIONS_ROOT = APP_ROOT / "data" / "sessions"
+
+
+def resolve_sessions_root(
+    app_root: Path,
+    environ: dict[str, str] | None = None,
+    platform_name: str | None = None,
+) -> Path:
+    """Keep long-lived session data outside the replaceable PyInstaller bundle."""
+    env = os.environ if environ is None else environ
+    platform = os.name if platform_name is None else platform_name
+    if platform == "nt":
+        local_app_data = env.get("LOCALAPPDATA")
+        if not local_app_data:
+            local_app_data = str(Path.home() / "AppData" / "Local")
+        return (
+            Path(local_app_data)
+            / "larnzs"
+            / "AccelCalibrator"
+            / "sessions"
+        )
+    return Path(app_root) / "data" / "sessions"
+
+
+SESSIONS_ROOT = resolve_sessions_root(APP_ROOT)
 
 
 class MainWindow(QMainWindow):

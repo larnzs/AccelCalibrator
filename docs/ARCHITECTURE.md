@@ -107,4 +107,5 @@ Those events can later feed a separate AimPerformanceAnalyzer and an explainable
 - motion_analysis.py: bounded-memory movement-only analysis.
 - mousepad_analysis.py: physical hand path heatmap and X/Y movement ranges.
 - session_export.py: compact, privacy-conscious analysis bundle.
+- Session files live in %LOCALAPPDATA%\\larnzs\\AccelCalibrator\\sessions on Windows, outside the replaceable app bundle.
 - Future: GameTelemetryAdapter, AimPerformanceAnalyzer, and ProfileOptimizer, implemented only when a supported environment event contract exists.
