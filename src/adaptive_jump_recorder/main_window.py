@@ -10,8 +10,13 @@ from pathlib import Path
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QSettings, QTimer, Qt, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QSlider,
     QComboBox,
     QFileDialog,
     QGridLayout,
@@ -49,9 +54,21 @@ class MainWindow(QMainWindow):
         self.resize(1120, 790)
         self.setMinimumSize(920, 660)
 
+        self.settings_store = QSettings("larnzs", "AccelCalibrator")
         self.probe = SystemProbe()
         self.recorder = SessionRecorder(SESSIONS_ROOT)
         self.overlay = TelemetryOverlay()
+        self.overlay.apply_preferences(
+            mode=str(self.settings_store.value("overlay/mode", "normal")),
+            opacity=self.settings_store.value("overlay/opacity", 92, type=int),
+            position=str(self.settings_store.value("overlay/position", "top_right")),
+        )
+        saved_session_dir = str(self.settings_store.value("session/last_directory", ""))
+        self.last_session_dir = Path(saved_session_dir) if saved_session_dir else None
+        if self.last_session_dir is not None and not self.last_session_dir.is_dir():
+            self.last_session_dir = None
+        self._recording_started_monotonic: float | None = None
+        self._last_duration_s = 0.0
         self.raw_filter = RawMouseInputFilter(self._on_raw_mouse_motion)
         self.settings_path: str | None = None
         self.settings_path_manual = False
@@ -148,9 +165,6 @@ class MainWindow(QMainWindow):
         settings_header.addWidget(self.settings_profile_combo)
         current_settings_layout.addLayout(settings_header)
 
-        settings_grid = QGridLayout()
-        settings_grid.setHorizontalSpacing(5)
-        settings_grid.setVerticalSpacing(3)
         self.current_setting_labels: dict[str, QLabel] = {}
         self.current_setting_fields = [
             ("Profile", "profile_name"),
@@ -187,23 +201,52 @@ class MainWindow(QMainWindow):
             ("Raw Accel polling", "default_device_config.polling_rate_hz"),
             ("Fixed polling interval", "default_device_config.constant_time_interval"),
             ("Device mappings", "devices_count"),
+        basic_keys = {
+            "profile_name",
+            "horizontal.mode",
+            "horizontal.gain_enabled",
+            "horizontal.jump_input",
+            "horizontal.jump_output",
+            "horizontal.cap_mode",
+            "horizontal.smooth",
+            "vertical.mode",
+            "vertical.gain_enabled",
+            "vertical.jump_input",
+            "vertical.jump_output",
+            "vertical.smooth",
+            "output_dpi",
+            "yx_output_dpi_ratio",
+        }
+        self.basic_setting_fields = [
+            field for field in self.current_setting_fields if field[1] in basic_keys
         ]
-        for position, (caption, key) in enumerate(self.current_setting_fields):
-            cell = QWidget()
-            cell_layout = QVBoxLayout(cell)
-            cell_layout.setContentsMargins(5, 3, 5, 3)
-            cell_layout.setSpacing(0)
-            caption_label = QLabel(caption.upper())
-            caption_label.setObjectName("settingCaption")
-            value_label = QLabel("—")
-            value_label.setObjectName("settingValue")
-            value_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            cell_layout.addWidget(caption_label)
-            cell_layout.addWidget(value_label)
-            cell.setStyleSheet("background: #161b22; border: 1px solid #30363d; border-radius: 7px;")
-            settings_grid.addWidget(cell, position // 6, position % 6)
-            self.current_setting_labels[key] = value_label
-        current_settings_layout.addLayout(settings_grid)
+        self.advanced_setting_fields = [
+            field for field in self.current_setting_fields if field[1] not in basic_keys
+        ]
+
+        basic_grid = QGridLayout()
+        basic_grid.setContentsMargins(0, 0, 0, 0)
+        basic_grid.setHorizontalSpacing(5)
+        basic_grid.setVerticalSpacing(3)
+        self._add_setting_cells(basic_grid, self.basic_setting_fields, columns=4)
+        current_settings_layout.addLayout(basic_grid)
+
+        advanced_header = QHBoxLayout()
+        advanced_header.addWidget(QLabel("ADVANCED PARAMETERS"))
+        advanced_header.addStretch(1)
+        self.advanced_settings_button = QPushButton("Show Advanced")
+        self.advanced_settings_button.clicked.connect(self._toggle_advanced_settings)
+        advanced_header.addWidget(self.advanced_settings_button)
+        current_settings_layout.addLayout(advanced_header)
+
+        self.advanced_settings_container = QWidget()
+        advanced_grid = QGridLayout(self.advanced_settings_container)
+        advanced_grid.setContentsMargins(0, 0, 0, 0)
+        advanced_grid.setHorizontalSpacing(5)
+        advanced_grid.setVerticalSpacing(3)
+        self._add_setting_cells(advanced_grid, self.advanced_setting_fields, columns=6)
+        self.advanced_settings_container.setVisible(False)
+        current_settings_layout.addWidget(self.advanced_settings_container)
         main_layout.addWidget(self.current_settings_group)
 
         controls = QHBoxLayout()
@@ -216,17 +259,35 @@ class MainWindow(QMainWindow):
         self.stop_button.clicked.connect(self._stop_recording)
         self.overlay_button = QPushButton("Show Overlay")
         self.overlay_button.clicked.connect(self._toggle_overlay)
+        self.overlay_settings_button = QPushButton("Overlay Settings")
+        self.overlay_settings_button.clicked.connect(self._open_overlay_settings)
         self.session_label = QLabel("No active session")
         self.session_label.setObjectName("muted")
         controls.addWidget(self.record_button)
         controls.addWidget(self.stop_button)
         controls.addWidget(self.overlay_button)
+        controls.addWidget(self.overlay_settings_button)
         self.graph_button = QPushButton("Show Graph")
         self.graph_button.clicked.connect(self._toggle_graphs)
         controls.addWidget(self.graph_button)
         controls.addStretch(1)
         controls.addWidget(self.session_label)
         main_layout.addLayout(controls)
+
+        session_controls = QHBoxLayout()
+        session_caption = QLabel("SESSION")
+        session_caption.setObjectName("muted")
+        self.session_stats_label = QLabel("00:00:00 elapsed  ·  0 samples  ·  0 dropped")
+        self.session_stats_label.setObjectName("sessionStats")
+        self.open_session_button = QPushButton("Open Session Folder")
+        self.open_session_button.setEnabled(
+            self.last_session_dir is not None and self.last_session_dir.is_dir()
+        )
+        self.open_session_button.clicked.connect(self._open_session_folder)
+        session_controls.addWidget(session_caption)
+        session_controls.addWidget(self.session_stats_label, 1)
+        session_controls.addWidget(self.open_session_button)
+        main_layout.addLayout(session_controls)
 
         stats = QGridLayout()
         self.speed_value = self._stat_card(stats, 0, "VELOCITY", "0.00", "counts/ms")
@@ -273,6 +334,7 @@ class MainWindow(QMainWindow):
             QLabel#muted { color: #8b949e; font-size: 8pt; }
             QLabel#settingCaption { color: #8b949e; font-size: 6.5pt; font-weight: 700; border: none; background: transparent; }
             QLabel#settingValue { color: #f0f6fc; font-size: 8pt; font-weight: 650; border: none; background: transparent; }
+            QLabel#sessionStats { color: #c9d1d9; font-size: 8pt; font-weight: 600; }
             QPushButton { background: #21262d; border: 1px solid #30363d; border-radius: 6px; padding: 6px 9px; font-weight: 650; }
             QPushButton:hover { background: #30363d; }
             QPushButton:disabled { color: #6e7681; background: #161b22; }
@@ -281,6 +343,30 @@ class MainWindow(QMainWindow):
             QPushButton#stop { background: #263341; color: #e6edf3; min-width: 82px; }
             QSpinBox, QComboBox, QLineEdit { background: #161b22; border: 1px solid #30363d; border-radius: 5px; padding: 4px 6px; }
         """)
+
+    def _add_setting_cells(
+        self,
+        grid: QGridLayout,
+        fields: list[tuple[str, str]],
+        columns: int,
+    ) -> None:
+        for position, (caption, key) in enumerate(fields):
+            cell = QWidget()
+            cell_layout = QVBoxLayout(cell)
+            cell_layout.setContentsMargins(5, 3, 5, 3)
+            cell_layout.setSpacing(0)
+            caption_label = QLabel(caption.upper())
+            caption_label.setObjectName("settingCaption")
+            value_label = QLabel("—")
+            value_label.setObjectName("settingValue")
+            value_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            cell_layout.addWidget(caption_label)
+            cell_layout.addWidget(value_label)
+            cell.setStyleSheet(
+                "background: #161b22; border: 1px solid #30363d; border-radius: 7px;"
+            )
+            grid.addWidget(cell, position // columns, position % columns)
+            self.current_setting_labels[key] = value_label
 
     def _stat_card(self, grid: QGridLayout, column: int, title: str, value: str, unit: str) -> QLabel:
         card = QWidget()
@@ -399,6 +485,13 @@ class MainWindow(QMainWindow):
             value = self._nested_setting_value(values, key)
             self.current_setting_labels[key].setText(self._format_setting_value(key, value))
 
+    def _toggle_advanced_settings(self) -> None:
+        visible = not self.advanced_settings_container.isVisible()
+        self.advanced_settings_container.setVisible(visible)
+        self.advanced_settings_button.setText(
+            "Hide Advanced" if visible else "Show Advanced"
+        )
+
     def _on_settings_profile_changed(self, index: int) -> None:
         if not self.settings_document or index < 0:
             self.current_rawaccel_snapshot = None
@@ -477,6 +570,117 @@ class MainWindow(QMainWindow):
             self.current_rawaccel_snapshot = self.settings_document
             self._show_current_settings(None)
 
+    def _open_overlay_settings(self) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Overlay Settings")
+        dialog.setModal(True)
+        dialog.setMinimumWidth(360)
+
+        form = QFormLayout(dialog)
+        mode_combo = QComboBox()
+        mode_combo.addItem("Compact", "compact")
+        mode_combo.addItem("Normal", "normal")
+        mode_combo.addItem("Detailed", "detailed")
+        current_mode = str(self.settings_store.value("overlay/mode", "normal"))
+        mode_index = mode_combo.findData(current_mode)
+        mode_combo.setCurrentIndex(max(0, mode_index))
+
+        position_combo = QComboBox()
+        positions = [
+            ("Top right", "top_right"),
+            ("Top left", "top_left"),
+            ("Bottom right", "bottom_right"),
+            ("Bottom left", "bottom_left"),
+        ]
+        for label, value in positions:
+            position_combo.addItem(label, value)
+        current_position = str(
+            self.settings_store.value("overlay/position", "top_right")
+        )
+        position_index = position_combo.findData(current_position)
+        position_combo.setCurrentIndex(max(0, position_index))
+
+        opacity_row = QWidget()
+        opacity_layout = QHBoxLayout(opacity_row)
+        opacity_layout.setContentsMargins(0, 0, 0, 0)
+        opacity_slider = QSlider(Qt.Orientation.Horizontal)
+        opacity_slider.setRange(55, 100)
+        opacity_slider.setSingleStep(5)
+        opacity_slider.setValue(
+            self.settings_store.value("overlay/opacity", 92, type=int)
+        )
+        opacity_value = QLabel(f"{opacity_slider.value()}%")
+        opacity_value.setMinimumWidth(42)
+        opacity_slider.valueChanged.connect(
+            lambda value: opacity_value.setText(f"{value}%")
+        )
+        opacity_layout.addWidget(opacity_slider, 1)
+        opacity_layout.addWidget(opacity_value)
+
+        form.addRow("HUD layout", mode_combo)
+        form.addRow("Opacity", opacity_row)
+        form.addRow("Screen position", position_combo)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        dialog.setStyleSheet(
+            """
+            QDialog { background: #0d1117; color: #e6edf3; }
+            QLabel { color: #c9d1d9; }
+            QComboBox { background: #161b22; border: 1px solid #30363d; border-radius: 5px; padding: 5px; }
+            QSlider::groove:horizontal { height: 5px; background: #30363d; border-radius: 2px; }
+            QSlider::handle:horizontal { background: #f97316; width: 13px; margin: -5px 0; border-radius: 6px; }
+            QPushButton { background: #21262d; border: 1px solid #30363d; border-radius: 6px; padding: 6px 12px; }
+            """
+        )
+
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        mode = str(mode_combo.currentData())
+        position = str(position_combo.currentData())
+        opacity = opacity_slider.value()
+        self.overlay.apply_preferences(mode=mode, opacity=opacity, position=position)
+        self.settings_store.setValue("overlay/mode", mode)
+        self.settings_store.setValue("overlay/opacity", opacity)
+        self.settings_store.setValue("overlay/position", position)
+
+    @staticmethod
+    def _format_elapsed(seconds: float) -> str:
+        total = max(0, int(seconds))
+        hours, remainder = divmod(total, 3600)
+        minutes, seconds_part = divmod(remainder, 60)
+        return f"{hours:02d}:{minutes:02d}:{seconds_part:02d}"
+
+    def _refresh_session_controls(self) -> None:
+        elapsed = self._last_duration_s
+        if self.recorder.recording and self._recording_started_monotonic is not None:
+            elapsed = time.monotonic() - self._recording_started_monotonic
+        self.session_stats_label.setText(
+            f"{self._format_elapsed(elapsed)} elapsed  ·  "
+            f"{self.recorder.total_sample_count:,} samples  ·  "
+            f"{self.recorder.dropped_samples:,} dropped"
+        )
+
+    def _open_session_folder(self) -> None:
+        folder = self.last_session_dir
+        if folder is None or not folder.is_dir():
+            self.open_session_button.setEnabled(False)
+            QMessageBox.information(
+                self, "Session folder unavailable", "No saved session folder is available yet."
+            )
+            return
+        opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder.resolve())))
+        if not opened:
+            QMessageBox.warning(
+                self, "Could not open folder", "Windows did not open the selected session folder."
+            )
+
     def _selected_poll_rate(self) -> int | None:
         text = self.poll_combo.currentText()
         if text.startswith("Unknown"):
@@ -510,17 +714,33 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "Could not start recording", str(exc))
             return
+        self.last_session_dir = session_dir
+        self.settings_store.setValue("session/last_directory", str(session_dir))
+        self.open_session_button.setEnabled(True)
+        self._recording_started_monotonic = time.monotonic()
+        self._last_duration_s = 0.0
         self.record_button.setEnabled(False)
         self.stop_button.setEnabled(True)
         self.session_label.setText(f"Recording: {session_dir.name}")
+        self._refresh_session_controls()
         self.overlay.update_metrics(True, app.name, 0.0, 0.0, None, 0.0)
         self._toggle_overlay(force_show=True)
 
     def _stop_recording(self) -> None:
         session_dir = self.recorder.stop()
+        if self._recording_started_monotonic is not None:
+            self._last_duration_s = time.monotonic() - self._recording_started_monotonic
+        self._recording_started_monotonic = None
+        if session_dir is not None:
+            self.last_session_dir = session_dir
+            self.settings_store.setValue("session/last_directory", str(session_dir))
+            self.open_session_button.setEnabled(session_dir.is_dir())
         self.record_button.setEnabled(True)
         self.stop_button.setEnabled(False)
-        self.session_label.setText(f"Saved: {session_dir}" if session_dir else "No active session")
+        self.session_label.setText(
+            f"Saved: {session_dir.name}" if session_dir else "No active session"
+        )
+        self._refresh_session_controls()
         self.overlay.update_metrics(False, self.foreground.name, 0, 0, None, 0)
 
     def _toggle_overlay(self, force_show: bool = False) -> None:
@@ -540,6 +760,7 @@ class MainWindow(QMainWindow):
             self._refresh_graphs()
 
     def _refresh_metrics(self) -> None:
+        self._refresh_session_controls()
         samples = self.recorder.snapshot()
         if samples:
             sample = samples[-1]
