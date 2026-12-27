@@ -93,6 +93,26 @@ def normalize_environment_event(
             f"unsupported environment event schema_version: {schema_version!r}"
         )
 
+    allowed_fields = {
+        "schema_version",
+        "event_type",
+        "timestamp_ns",
+        "trial_id",
+        "target_id",
+        "coordinate_space",
+        "target_position",
+        "target_velocity",
+        "crosshair_position",
+        "target_radius",
+        "viewport",
+        "metadata",
+    }
+    unknown_fields = set(payload) - allowed_fields
+    if unknown_fields:
+        raise EnvironmentEventValidationError(
+            f"unknown event fields: {', '.join(sorted(str(field) for field in unknown_fields))}"
+        )
+
     event_type = payload.get("event_type")
     if not isinstance(event_type, str) or event_type not in ALLOWED_EVENT_TYPES:
         raise EnvironmentEventValidationError("event_type is missing or unsupported")
@@ -103,20 +123,37 @@ def normalize_environment_event(
             raise EnvironmentEventValidationError("timestamp_ns must be a positive integer monotonic timestamp")
     received = int(received_timestamp_ns or time.perf_counter_ns())
 
-    trial_id = _identifier(payload.get("trial_id"), "trial_id")
+    trial_required = event_type in {
+        "trial_start", "trial_end", "target_spawn", "target_update",
+        "target_despawn", "crosshair_position", "shot", "hit", "miss",
+    }
+    trial_id = _identifier(payload.get("trial_id"), "trial_id", required=trial_required)
     target_id = _identifier(
         payload.get("target_id"),
         "target_id",
-        required=event_type in {"target_spawn", "target_update", "target_despawn"},
+        required=event_type in {"target_spawn", "target_update", "target_despawn", "hit", "miss"},
     )
     coordinate_space = payload.get("coordinate_space")
-    if coordinate_space is not None and coordinate_space not in ALLOWED_COORDINATE_SPACES:
+    if coordinate_space is not None and (
+        not isinstance(coordinate_space, str)
+        or coordinate_space not in ALLOWED_COORDINATE_SPACES
+    ):
         raise EnvironmentEventValidationError("coordinate_space is unsupported")
 
     target_position = _point(payload.get("target_position"), "target_position")
     target_velocity = _point(payload.get("target_velocity"), "target_velocity")
     crosshair_position = _point(payload.get("crosshair_position"), "crosshair_position")
     viewport = _viewport(payload.get("viewport"))
+
+    if coordinate_space == "normalized_screen":
+        for field, point in (
+            ("target_position", target_position),
+            ("crosshair_position", crosshair_position),
+        ):
+            if point is not None and any(not 0.0 <= point[axis] <= 1.0 for axis in ("x", "y")):
+                raise EnvironmentEventValidationError(
+                    f"{field} must stay within 0..1 for normalized_screen coordinates"
+                )
 
     if event_type in {"target_spawn", "target_update"}:
         if target_position is None:
