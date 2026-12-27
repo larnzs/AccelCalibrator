@@ -122,7 +122,7 @@ class MainWindow(QMainWindow):
         info_grid.addWidget(QLabel("Polling rate"), 1, 2)
         info_grid.addWidget(self.poll_combo, 1, 3)
         self.config_path_edit = QLineEdit()
-        self.config_path_edit.setPlaceholderText("Optional: select Raw Accel settings.json snapshot")
+        self.config_path_edit.setPlaceholderText("Auto-detected Raw Accel settings.json path · use Browse to override")
         self.config_path_edit.setReadOnly(True)
         browse_button = QPushButton("Browse settings.json")
         browse_button.clicked.connect(self._browse_settings)
@@ -180,8 +180,8 @@ class MainWindow(QMainWindow):
             ("Scale half-life", "input_speed.scale_half_life_ms"),
             ("Output half-life", "input_speed.output_half_life_ms"),
             ("Device disabled", "default_device_config.disable"),
-            ("Device DPI config", "default_device_config.dpi"),
-            ("Device polling", "default_device_config.polling_rate_hz"),
+            ("Raw Accel DPI", "default_device_config.dpi"),
+            ("Raw Accel polling", "default_device_config.polling_rate_hz"),
             ("Fixed polling interval", "default_device_config.constant_time_interval"),
             ("Device mappings", "devices_count"),
         ]
@@ -398,7 +398,7 @@ class MainWindow(QMainWindow):
         current_exists = bool(self.settings_path and Path(self.settings_path).is_file())
 
         # Retry automatic discovery every few seconds if no file was found.
-        if not self.settings_path_manual and (not current_exists) and now - self._last_settings_scan >= 5.0:
+        if not self.settings_path_manual and (not current_exists) and (force or now - self._last_settings_scan >= 5.0):
             self._last_settings_scan = now
             discovered = self.probe.find_rawaccel_settings()
             discovered_text = str(discovered) if discovered else None
@@ -473,6 +473,8 @@ class MainWindow(QMainWindow):
         if not IS_WINDOWS:
             QMessageBox.warning(self, "Unsupported platform", "Raw mouse capture currently requires Windows 10/11.")
             return
+        # Refresh/discover the Raw Accel file immediately before freezing session metadata.
+        self._refresh_rawaccel_settings(force=True)
         raw_status = self.probe.rawaccel_status()
         config_snapshot = dict(self.current_rawaccel_snapshot) if self.current_rawaccel_snapshot else None
         app = self.foreground
