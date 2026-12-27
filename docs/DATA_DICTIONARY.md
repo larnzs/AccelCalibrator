@@ -13,8 +13,8 @@
 | \`polling_rate_hz\` | User-selected polling rate (not auto-verified) |
 | \`rawaccel_driver_detected\` | Whether the Raw Accel control device responded |
 | \`rawaccel_driver_version\` | Version returned by the Raw Accel driver |
-| \`rawaccel_config_path\` | Optional user-selected \`settings.json\` path |
-| \`rawaccel_config_snapshot\` | Parsed snapshot of the first profile in that file; not proof of active profile |
+| \`rawaccel_config_path\` | Automatically discovered or manually selected Raw Accel \`settings.json\` path |
+| \`rawaccel_config_snapshot\` | Compact snapshot of the selected profile, horizontal and vertical acceleration parameters, input-speed calculation, output DPI/ratios, rotation, angle snapping, and default device settings. This is a file snapshot, not proof of active profile/device assignment. |
 | \`capture_method\` | Input capture method |
 | \`notes\` | Scope and capture limitations |
 
