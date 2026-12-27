@@ -78,6 +78,102 @@ class SystemProbe:
             self._last_external_app = result
             return result
 
+    def find_rawaccel_settings(self) -> Path | None:
+        """Locate Raw Accel's settings.json without recursively scanning whole drives.
+
+        Discovery order: explicit environment override, running Raw Accel UI folder,
+        registered installation folder, then common install/application-data folders.
+        """
+        candidates: list[Path] = []
+
+        override = os.environ.get("RAWACCEL_SETTINGS_PATH")
+        if override:
+            candidates.append(Path(override).expanduser())
+
+        if os.name == "nt":
+            # If the Raw Accel control UI is running, its executable directory is
+            # the most reliable place to look for the accompanying settings file.
+            try:
+                for proc in psutil.process_iter(["name", "exe"]):
+                    try:
+                        name = (proc.info.get("name") or "").lower().replace(" ", "")
+                        exe = proc.info.get("exe")
+                        if exe and ("rawaccel" in name or "rawaccel" in Path(exe).name.lower().replace(" ", "")):
+                            candidates.append(Path(exe).parent / "settings.json")
+                    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
+                        continue
+            except (psutil.Error, OSError):
+                pass
+
+            # Read the install location from standard Windows uninstall entries.
+            try:
+                import winreg
+
+                uninstall_roots = (
+                    r"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+                    r"SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+                )
+                for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                    for root_name in uninstall_roots:
+                        try:
+                            root = winreg.OpenKey(hive, root_name)
+                        except OSError:
+                            continue
+                        with root:
+                            index = 0
+                            while True:
+                                try:
+                                    sub_name = winreg.EnumKey(root, index)
+                                except OSError:
+                                    break
+                                index += 1
+                                try:
+                                    with winreg.OpenKey(root, sub_name) as app_key:
+                                        display_name = str(winreg.QueryValueEx(app_key, "DisplayName")[0]).lower()
+                                        if "raw accel" not in display_name and "rawaccel" not in display_name.replace(" ", ""):
+                                            continue
+                                        try:
+                                            install_location = winreg.QueryValueEx(app_key, "InstallLocation")[0]
+                                            if install_location:
+                                                candidates.append(Path(str(install_location)) / "settings.json")
+                                        except OSError:
+                                            pass
+                                        try:
+                                            display_icon = str(winreg.QueryValueEx(app_key, "DisplayIcon")[0]).strip('"')
+                                            if display_icon:
+                                                candidates.append(Path(display_icon).parent / "settings.json")
+                                        except OSError:
+                                            pass
+                                except OSError:
+                                    continue
+            except (ImportError, OSError):
+                pass
+
+        folder_names = ("Raw Accel", "RawAccel", "Raw Accel Driver", "RawAccelDriver")
+        root_names = ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA", "APPDATA")
+        for variable in root_names:
+            base = os.environ.get(variable)
+            if not base:
+                continue
+            base_path = Path(base)
+            for folder_name in folder_names:
+                candidates.append(base_path / folder_name / "settings.json")
+            candidates.append(base_path / "RawAccel" / "settings.json")
+
+        seen: set[str] = set()
+        for candidate in candidates:
+            try:
+                normalized = candidate.expanduser()
+                key = str(normalized.resolve()).casefold()
+                if key in seen:
+                    continue
+                seen.add(key)
+                if normalized.is_file() and normalized.name.lower() == "settings.json":
+                    return normalized.resolve()
+            except (OSError, RuntimeError):
+                continue
+        return None
+
     def rawaccel_status(self) -> RawAccelStatus:
         """Probe the Raw Accel control device and query its driver version.
 
@@ -127,35 +223,127 @@ class SystemProbe:
             kernel32.CloseHandle(handle)
 
 
-def summarize_rawaccel_settings(settings_path: str | Path | None) -> dict[str, Any] | None:
-    """Read a user-selected settings.json as a snapshot, not as active-state proof."""
+def _summarize_accel_axis(section: Any) -> dict[str, Any]:
+    if not isinstance(section, dict):
+        section = {}
+    jump = section.get("Cap / Jump")
+    if not isinstance(jump, dict):
+        jump = {}
+    return {
+        "mode": section.get("mode"),
+        "gain_enabled": section.get("Gain / Velocity"),
+        "input_offset": section.get("inputOffset"),
+        "output_offset": section.get("outputOffset"),
+        "jump_input": jump.get("x"),
+        "jump_output": jump.get("y"),
+        "cap_mode": section.get("Cap mode"),
+        "smooth": section.get("smooth"),
+    }
+
+
+def _summarize_profile(profile: Any) -> dict[str, Any]:
+    if not isinstance(profile, dict):
+        profile = {}
+    horizontal = _summarize_accel_axis(profile.get("Whole or horizontal accel parameters"))
+    vertical = _summarize_accel_axis(profile.get("Vertical accel parameters"))
+    speed = profile.get("Input speed calculation parameters")
+    if not isinstance(speed, dict):
+        speed = {}
+    return {
+        "profile_name": profile.get("name") or "(unnamed profile)",
+        "horizontal": horizontal,
+        "vertical": vertical,
+        "output_dpi": profile.get("Output DPI"),
+        "yx_output_dpi_ratio": profile.get("Y/X output DPI ratio (vertical sens multiplier)"),
+        "lr_output_dpi_ratio": profile.get("L/R output DPI ratio (left sens multiplier)"),
+        "ud_output_dpi_ratio": profile.get("U/D output DPI ratio (up sens multiplier)"),
+        "rotation_degrees": profile.get("Degrees of rotation"),
+        "angle_snapping_degrees": profile.get("Degrees of angle snapping"),
+        "input_speed_cap": profile.get("Input Speed Cap"),
+        "input_speed": {
+            "combined": speed.get("Whole/combined accel (set false for 'by component' mode)"),
+            "lp_norm": speed.get("lpNorm"),
+            "input_half_life_ms": speed.get("Time in ms after which an input is weighted at half its original value."),
+            "scale_half_life_ms": speed.get("Time in ms after which scale is weighted at half its original value."),
+            "output_half_life_ms": speed.get("Time in ms after which an output is weighted at half its original value."),
+        },
+    }
+
+
+def read_rawaccel_settings(settings_path: str | Path | None) -> dict[str, Any] | None:
+    """Read and normalize Raw Accel's settings file. This is a file snapshot."""
     if not settings_path:
         return None
     path = Path(settings_path).expanduser()
     if not path.is_file():
-        return None
+        return {
+            "file": str(path),
+            "parse_status": "not_found",
+            "profiles": [],
+        }
 
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
-        profiles = data.get("profiles") or []
-        if not profiles:
-            return {"file": str(path), "parse_status": "valid_json_no_profiles"}
-        profile = profiles[0]
-        accel = profile.get("Whole or horizontal accel parameters", {})
-        cap = accel.get("Cap / Jump", {})
+        if not isinstance(data, dict):
+            raise ValueError("The settings root must be a JSON object.")
+
+        device_config = data.get("defaultDeviceConfig")
+        if not isinstance(device_config, dict):
+            device_config = {}
+        profiles = data.get("profiles")
+        if not isinstance(profiles, list):
+            profiles = []
+
+        return {
+            "file": str(path.resolve()),
+            "parse_status": "valid" if profiles else "valid_json_no_profiles",
+            "file_version": data.get("version"),
+            "default_device_config": {
+                "disable": device_config.get("disable"),
+                "constant_time_interval": device_config.get("Use constant time interval based on polling rate"),
+                "dpi": device_config.get("DPI (normalizes input speed unit: counts/ms -> in/s)"),
+                "polling_rate_hz": device_config.get("Polling rate Hz (keep at 0 for automatic adjustment)"),
+            },
+            "devices_count": len(data.get("devices") or []) if isinstance(data.get("devices") or [], list) else None,
+            "profiles": [_summarize_profile(profile) for profile in profiles],
+            "note": (
+                "Read-only settings.json snapshot. It does not prove which profile or device "
+                "configuration the driver currently has assigned."
+            ),
+        }
+    except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as exc:
         return {
             "file": str(path),
-            "parse_status": "valid",
-            "profile_name": profile.get("name"),
-            "mode": accel.get("mode"),
-            "gain_enabled": accel.get("Gain / Velocity"),
-            "jump_input": cap.get("x"),
-            "jump_output": cap.get("y"),
-            "cap_mode": accel.get("Cap mode"),
-            "smooth": accel.get("smooth"),
-            "output_dpi": profile.get("Output DPI"),
-            "yx_output_dpi_ratio": profile.get("Y/X output DPI ratio (vertical sens multiplier)"),
-            "note": "Settings-file snapshot only; not verified as active driver configuration.",
+            "parse_status": "error",
+            "error": str(exc),
+            "profiles": [],
         }
-    except (OSError, json.JSONDecodeError, TypeError, AttributeError) as exc:
-        return {"file": str(path), "parse_status": "error", "error": str(exc)}
+
+
+def select_rawaccel_profile(document: dict[str, Any] | None, profile_index: int = 0) -> dict[str, Any] | None:
+    """Return one compact session snapshot from a previously parsed settings document."""
+    if not document:
+        return None
+    profiles = document.get("profiles") or []
+    if not profiles:
+        return dict(document)
+    index = min(max(int(profile_index), 0), len(profiles) - 1)
+    return {
+        "file": document.get("file"),
+        "parse_status": document.get("parse_status"),
+        "file_version": document.get("file_version"),
+        "default_device_config": document.get("default_device_config"),
+        "devices_count": document.get("devices_count"),
+        "profile_count": len(profiles),
+        "profile_index": index,
+        "active_profile_verified": False,
+        **profiles[index],
+        "note": document.get("note"),
+    }
+
+
+def summarize_rawaccel_settings(
+    settings_path: str | Path | None, profile_index: int = 0
+) -> dict[str, Any] | None:
+    """Read settings.json and return a compact snapshot for the selected file profile."""
+    return select_rawaccel_profile(read_rawaccel_settings(settings_path), profile_index)
