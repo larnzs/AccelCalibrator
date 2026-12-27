@@ -19,6 +19,9 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - Session metadata, JSONL telemetry, and summary export.
 - Jump-only calibration plan for measuring short / medium / long desktop pointer-control tasks and repeatability.
 - Background telemetry writer so file I/O does not run in the Raw Input callback.
+- Physical mouse travel estimates in centimeters and millimeters, with total path length separated from net displacement.
+- Movement-burst histogram showing which physical movement-length range occurs most often.
+- Compact Analysis Bundle export containing session metadata and movement aggregates while excluding the large raw telemetry JSONL file.
 
 ## Important limitations
 
@@ -27,6 +30,9 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - The Current Settings panel reads the discovered or selected settings.json file. It is a read-only file snapshot; it does not prove which profile or per-device configuration is currently active in the driver.
 - Windows Raw Input captures relative movement before Raw Accel's output transformation. This MVP does not capture post-driver output.
 - Hardware DPI and polling rate are user-entered labels, not automatically verified measurements.
+- Physical mouse-distance estimates are derived from Raw Input counts and the entered DPI; actual accuracy depends on the accuracy of that DPI value.
+- Total path length is the sum of movement segments; net displacement is the straight-line distance from the start to the end of the session. They are intentionally reported separately.
+- Movement-length ranges are calculated from bursts separated by an idle gap of more than 120 ms. These are descriptive statistics, not a model of hand anatomy or comfort.
 - The overlay is a standard topmost window. Some exclusive-fullscreen games may cover it; borderless mode is recommended for initial validation.
 - Velocity, acceleration, and jerk are estimates derived from packet arrival times.
 
@@ -70,7 +76,8 @@ Double-click run_windows.bat, or run manually in PowerShell:
 6. Press RECORD, then return to the game.
 7. Press STOP to finalize the session.
 
-Sessions are written to data/sessions/<timestamp>_<session-id>/ and include session.json, telemetry.jsonl, and summary.json.
+Sessions are written to data/sessions/<timestamp>_<session-id>/ and include session.json, telemetry.jsonl, and summary.json. The summary contains total physical path length, net displacement, and a histogram of movement-burst lengths.
+Use **Export Analysis Bundle** to create a compact ZIP with session.json and summary.json. The high-volume telemetry.jsonl is excluded by design, so the bundle is easier to share for offline review.
 
 ## Development and tests
 
