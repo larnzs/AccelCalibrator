@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 import uuid
 from collections import deque
 from datetime import datetime, timezone
@@ -384,7 +385,7 @@ class MainWindow(QMainWindow):
         self._show_current_settings(self.current_rawaccel_snapshot)
 
     def _refresh_rawaccel_settings(self, force: bool = False) -> None:
-        now = __import__("time").monotonic()
+        now = time.monotonic()
         current_exists = bool(self.settings_path and Path(self.settings_path).is_file())
 
         # Retry automatic discovery every few seconds if no file was found.
