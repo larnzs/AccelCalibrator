@@ -98,6 +98,10 @@ class MainWindow(QMainWindow):
         self.metric_timer.timeout.connect(self._refresh_metrics)
         self.metric_timer.start(100)
 
+        self.aggregate_timer = QTimer(self)
+        self.aggregate_timer.timeout.connect(self._flush_motion_aggregates)
+        self.aggregate_timer.start(50)
+
         self._refresh_system_status()
         self._refresh_rawaccel_settings(force=True)
 
@@ -271,7 +275,7 @@ class MainWindow(QMainWindow):
         movement_grid.addWidget(self.mouse_path_distance_label, 0, 1)
         movement_grid.addWidget(QLabel("Net displacement"), 0, 2)
         movement_grid.addWidget(self.mouse_net_displacement_label, 0, 3)
-        movement_grid.addWidget(QLabel("Most frequent movement range"), 0, 4)
+        movement_grid.addWidget(QLabel("Most common 50ms travel band"), 0, 4)
         movement_grid.addWidget(self.mouse_dominant_range_label, 0, 5)
         movement_note = QLabel(
             "Estimated from Raw Input counts and the manually entered mouse DPI; displayed to 2 decimal places."
@@ -721,6 +725,10 @@ class MainWindow(QMainWindow):
             f"Saved compact bundle to:\n{destination}\n\nRaw telemetry.jsonl is excluded; compact physical-movement metrics are included.",
         )
 
+    def _flush_motion_aggregates(self) -> None:
+        if self.recorder.recording:
+            self.recorder.flush_aggregates()
+
     def _refresh_mouse_distance_metrics(self) -> None:
         path_cm = self.recorder.total_path_distance_cm
         net_cm = self.recorder.net_displacement_cm
@@ -731,7 +739,7 @@ class MainWindow(QMainWindow):
             f"{net_cm:.2f} cm  ·  {net_cm * 10.0:.2f} mm"
         )
         self.mouse_dominant_range_label.setText(
-            self.recorder.dominant_movement_range or "—"
+            self.recorder.dominant_50ms_band or "Collecting…"
         )
 
     def _refresh_session_controls(self) -> None:
