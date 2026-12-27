@@ -1,5 +1,5 @@
+import gzip
 import json
-import math
 import zipfile
 
 from adaptive_jump_recorder.calibration_math import (
@@ -33,7 +33,7 @@ def test_mouse_counts_convert_to_physical_distance():
     assert rounded_physical_units(2.54) == {"cm": 2.54, "mm": 25.4}
 
 
-def test_movement_range_classification():
+def test_legacy_distance_band_helper():
     assert hand_movement_range(0.5) == "0–1 cm"
     assert hand_movement_range(1.5) == "1–2 cm"
     assert hand_movement_range(3.0) == "2–5 cm"
@@ -41,7 +41,7 @@ def test_movement_range_classification():
     assert hand_movement_range(55.0) == "40+ cm"
 
 
-def test_session_summary_distinguishes_path_from_net_displacement(tmp_path):
+def test_session_writes_losslessly_compressed_raw_and_time_aggregates(tmp_path):
     recorder = SessionRecorder(tmp_path)
     session_dir = recorder.start(_metadata())
     start_ns = recorder._started_ns
@@ -53,22 +53,50 @@ def test_session_summary_distinguishes_path_from_net_displacement(tmp_path):
     assert second is not None
     assert first.step_distance_cm == 2.54
     assert first.step_distance_mm == 25.4
+
+    recorder.flush_aggregates(start_ns + 51_000_000)
     recorder.stop()
+
+    raw_file = session_dir / "telemetry.jsonl.gz"
+    assert raw_file.is_file()
+    with gzip.open(raw_file, "rt", encoding="utf-8") as handle:
+        raw_rows = [json.loads(line) for line in handle if line.strip()]
+    assert len(raw_rows) == 2
+    assert raw_rows[0]["dx"] == 400
+    assert raw_rows[1]["dy"] == 400
+
+    aggregate_file = session_dir / "motion_aggregates.jsonl"
+    assert aggregate_file.is_file()
+    aggregate_rows = [
+        json.loads(line)
+        for line in aggregate_file.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert aggregate_rows
+    for window in ("50ms", "100ms", "250ms", "500ms"):
+        assert window in aggregate_rows[0]["windows"]
+
+    assert aggregate_rows[0]["windows"]["50ms"]["path_distance_cm"] == 5.08
+    assert aggregate_rows[0]["windows"]["100ms"]["net_displacement_cm"] == 3.59
 
     summary = json.loads((session_dir / "summary.json").read_text(encoding="utf-8"))
     movement = summary["mouse_physical_movement"]
+    assert summary["sample_count"] == 2
+    assert summary["telemetry_file"] == "telemetry.jsonl.gz"
+    assert summary["motion_aggregates_file"] == "motion_aggregates.jsonl"
     assert movement["total_path_distance_cm"] == 5.08
     assert movement["net_displacement_cm"] == 3.59
-    assert movement["movement_burst_histogram"]["5–10 cm"] == 1
-    assert movement["dominant_movement_range_cm"] == "5–10 cm"
+    assert movement["most_common_50ms_distance_band_cm"] == "5–10 cm"
 
 
-def test_analysis_bundle_excludes_raw_packet_telemetry(tmp_path):
+def test_analysis_bundle_includes_aggregates_but_excludes_raw_packets(tmp_path):
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     (session_dir / "session.json").write_text("{}", encoding="utf-8")
     (session_dir / "summary.json").write_text("{}", encoding="utf-8")
-    (session_dir / "telemetry.jsonl").write_text('{"dx":1}\\n', encoding="utf-8")
+    (session_dir / "motion_aggregates.jsonl").write_text('{"windows":{}}\\n', encoding="utf-8")
+    with gzip.open(session_dir / "telemetry.jsonl.gz", "wt", encoding="utf-8") as handle:
+        handle.write('{"dx":1}\\n')
     destination = tmp_path / "analysis.zip"
 
     export_analysis_bundle(session_dir, destination)
@@ -77,5 +105,6 @@ def test_analysis_bundle_excludes_raw_packet_telemetry(tmp_path):
         names = set(archive.namelist())
     assert "session.json" in names
     assert "summary.json" in names
+    assert "motion_aggregates.jsonl" in names
     assert "analysis_manifest.json" in names
-    assert "telemetry.jsonl" not in names
+    assert "telemetry.jsonl.gz" not in names
