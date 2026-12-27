@@ -275,9 +275,17 @@ class EnvironmentEventBridge:
                 raw, address = udp_socket.recvfrom(MAX_DATAGRAM_BYTES + 1)
             except socket.timeout:
                 continue
-            except OSError:
+            except OSError as exc:
+                # Windows UDP recvfrom raises WSAEMSGSIZE (10040) when the
+                # datagram exceeds the supplied buffer instead of returning a
+                # truncated payload. Treat that as one rejected event and keep
+                # the listener alive; other socket errors remain fatal.
+                if getattr(exc, "winerror", None) == 10040 or getattr(exc, "errno", None) == 10040:
+                    self.invalid_count += 1
+                    self.last_error = "Rejected environment event larger than 8192 bytes."
+                    continue
                 if not self._stop_event.is_set():
-                    self.last_error = "Environment bridge socket stopped unexpectedly."
+                    self.last_error = f"Environment bridge socket stopped unexpectedly: {exc}"
                 break
 
             if len(raw) > MAX_DATAGRAM_BYTES:
