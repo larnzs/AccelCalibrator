@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QGridLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -27,7 +28,11 @@ from PySide6.QtWidgets import (
 
 from . import __version__
 from .overlay import TelemetryOverlay
-from .system_probe import SystemProbe, summarize_rawaccel_settings
+from .system_probe import (
+    SystemProbe,
+    read_rawaccel_settings,
+    select_rawaccel_profile,
+)
 from .telemetry import SessionMetadata, SessionRecorder
 from .windows_capture import IS_WINDOWS, RawMouseInputFilter
 
@@ -48,6 +53,11 @@ class MainWindow(QMainWindow):
         self.overlay = TelemetryOverlay()
         self.raw_filter = RawMouseInputFilter(self._on_raw_mouse_motion)
         self.settings_path: str | None = None
+        self.settings_path_manual = False
+        self.settings_document: dict | None = None
+        self.current_rawaccel_snapshot: dict | None = None
+        self._settings_file_signature: tuple[int, int] | None = None
+        self._last_settings_scan = 0.0
         self.foreground = self.probe.foreground_application()
         self.latest_sample = None
         self.latest_sample_time = 0.0
@@ -69,6 +79,7 @@ class MainWindow(QMainWindow):
         self.metric_timer.start(100)
 
         self._refresh_system_status()
+        self._refresh_rawaccel_settings(force=True)
 
     def _build_ui(self) -> None:
         pg.setConfigOptions(antialias=True, background="#0d1117", foreground="#d7dee8")
@@ -117,6 +128,70 @@ class MainWindow(QMainWindow):
         info_grid.addWidget(self.config_path_edit, 2, 0, 1, 3)
         info_grid.addWidget(browse_button, 2, 3)
         main_layout.addLayout(info_grid)
+
+        # A compact, read-only view of the values that matter for interpreting
+        # the Raw Accel profile. It is explicitly a settings-file snapshot.
+        self.current_settings_group = QGroupBox("CURRENT SETTINGS  ·  RAW ACCEL")
+        current_settings_layout = QVBoxLayout(self.current_settings_group)
+        settings_header = QHBoxLayout()
+        self.settings_status_label = QLabel("Searching for settings.json…")
+        self.settings_status_label.setObjectName("muted")
+        self.settings_profile_combo = QComboBox()
+        self.settings_profile_combo.setMinimumWidth(180)
+        self.settings_profile_combo.currentIndexChanged.connect(self._on_settings_profile_changed)
+        settings_header.addWidget(self.settings_status_label, 1)
+        settings_header.addWidget(QLabel("File profile:"))
+        settings_header.addWidget(self.settings_profile_combo)
+        current_settings_layout.addLayout(settings_header)
+
+        settings_grid = QGridLayout()
+        settings_grid.setHorizontalSpacing(8)
+        settings_grid.setVerticalSpacing(6)
+        self.current_setting_labels: dict[str, QLabel] = {}
+        self.current_setting_fields = [
+            ("Profile", "profile_name"),
+            ("File version", "file_version"),
+            ("H mode", "horizontal.mode"),
+            ("H gain", "horizontal.gain_enabled"),
+            ("Jump input", "horizontal.jump_input"),
+            ("Jump output", "horizontal.jump_output"),
+            ("H cap mode", "horizontal.cap_mode"),
+            ("H smooth", "horizontal.smooth"),
+            ("V mode", "vertical.mode"),
+            ("V gain", "vertical.gain_enabled"),
+            ("V jump input", "vertical.jump_input"),
+            ("V jump output", "vertical.jump_output"),
+            ("V smooth", "vertical.smooth"),
+            ("Output DPI", "output_dpi"),
+            ("Y/X ratio", "yx_output_dpi_ratio"),
+            ("Rotation", "rotation_degrees"),
+            ("Angle snap", "angle_snapping_degrees"),
+            ("Input speed cap", "input_speed_cap"),
+            ("Speed calculation", "input_speed.combined"),
+            ("LpNorm", "input_speed.lp_norm"),
+            ("Device disabled", "default_device_config.disable"),
+            ("Device DPI config", "default_device_config.dpi"),
+            ("Device polling", "default_device_config.polling_rate_hz"),
+            ("Fixed polling interval", "default_device_config.constant_time_interval"),
+            ("Device mappings", "devices_count"),
+        ]
+        for position, (caption, key) in enumerate(self.current_setting_fields):
+            cell = QWidget()
+            cell_layout = QVBoxLayout(cell)
+            cell_layout.setContentsMargins(8, 5, 8, 5)
+            cell_layout.setSpacing(1)
+            caption_label = QLabel(caption.upper())
+            caption_label.setObjectName("settingCaption")
+            value_label = QLabel("—")
+            value_label.setObjectName("settingValue")
+            value_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            cell_layout.addWidget(caption_label)
+            cell_layout.addWidget(value_label)
+            cell.setStyleSheet("background: #161b22; border: 1px solid #30363d; border-radius: 7px;")
+            settings_grid.addWidget(cell, position // 5, position % 5)
+            self.current_setting_labels[key] = value_label
+        current_settings_layout.addLayout(settings_grid)
+        main_layout.addWidget(self.current_settings_group)
 
         controls = QHBoxLayout()
         self.record_button = QPushButton("●  RECORD")
@@ -175,6 +250,8 @@ class MainWindow(QMainWindow):
             QLabel#badge { border: 1px solid #30363d; border-radius: 8px; padding: 6px 9px; color: #9da7b3; }
             QLabel#info { font-size: 12pt; font-weight: 650; color: #e6edf3; }
             QLabel#muted { color: #8b949e; }
+            QLabel#settingCaption { color: #8b949e; font-size: 7pt; font-weight: 700; border: none; background: transparent; }
+            QLabel#settingValue { color: #f0f6fc; font-size: 9pt; font-weight: 650; border: none; background: transparent; }
             QPushButton { background: #21262d; border: 1px solid #30363d; border-radius: 8px; padding: 9px 13px; font-weight: 650; }
             QPushButton:hover { background: #30363d; }
             QPushButton:disabled { color: #6e7681; background: #161b22; }
@@ -256,6 +333,7 @@ class MainWindow(QMainWindow):
             self.driver_badge.setText("RAW ACCEL: NOT DETECTED")
             self.driver_badge.setStyleSheet("color: #f6ad55; border: 1px solid #8a5a25; border-radius: 8px; padding: 6px 9px;")
         self.driver_detail.setText(raw.detail + "  A responding driver does not prove a specific profile is assigned to this mouse.")
+        self._refresh_rawaccel_settings()
 
     def _browse_settings(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -263,7 +341,117 @@ class MainWindow(QMainWindow):
         )
         if path:
             self.settings_path = path
+            self.settings_path_manual = True
             self.config_path_edit.setText(path)
+            self._settings_file_signature = None
+            self._refresh_rawaccel_settings(force=True)
+
+    @staticmethod
+    def _nested_setting_value(snapshot: dict, key: str):
+        value = snapshot
+        for part in key.split("."):
+            if not isinstance(value, dict):
+                return None
+            value = value.get(part)
+        return value
+
+    @staticmethod
+    def _format_setting_value(key: str, value) -> str:
+        if value is None:
+            return "—"
+        if isinstance(value, bool):
+            if key == "input_speed.combined":
+                return "Whole / combined" if value else "By component"
+            return "ON" if value else "OFF"
+        if key in {"default_device_config.dpi", "default_device_config.polling_rate_hz"} and value == 0:
+            return "Auto (0)"
+        if isinstance(value, float):
+            return f"{value:g}"
+        return str(value)
+
+    def _show_current_settings(self, snapshot: dict | None) -> None:
+        values = snapshot or {}
+        for caption, key in self.current_setting_fields:
+            value = self._nested_setting_value(values, key)
+            self.current_setting_labels[key].setText(self._format_setting_value(key, value))
+
+    def _on_settings_profile_changed(self, index: int) -> None:
+        if not self.settings_document or index < 0:
+            self.current_rawaccel_snapshot = None
+            self._show_current_settings(None)
+            return
+        self.current_rawaccel_snapshot = select_rawaccel_profile(self.settings_document, index)
+        self._show_current_settings(self.current_rawaccel_snapshot)
+
+    def _refresh_rawaccel_settings(self, force: bool = False) -> None:
+        now = __import__("time").monotonic()
+        current_exists = bool(self.settings_path and Path(self.settings_path).is_file())
+
+        # Retry automatic discovery every few seconds if no file was found.
+        if not self.settings_path_manual and (not current_exists) and now - self._last_settings_scan >= 5.0:
+            self._last_settings_scan = now
+            discovered = self.probe.find_rawaccel_settings()
+            discovered_text = str(discovered) if discovered else None
+            if discovered_text != self.settings_path:
+                self.settings_path = discovered_text
+                self._settings_file_signature = None
+                force = True
+
+        if not self.settings_path or not Path(self.settings_path).is_file():
+            self.settings_document = None
+            self.current_rawaccel_snapshot = None
+            self.config_path_edit.setText("")
+            self.settings_status_label.setText(
+                "settings.json not found · use Browse or set RAWACCEL_SETTINGS_PATH"
+            )
+            combo = self.settings_profile_combo
+            combo.blockSignals(True)
+            combo.clear()
+            combo.setEnabled(False)
+            combo.blockSignals(False)
+            self._show_current_settings(None)
+            return
+
+        path = Path(self.settings_path)
+        try:
+            stat = path.stat()
+            signature = (stat.st_mtime_ns, stat.st_size)
+        except OSError as exc:
+            self.settings_status_label.setText(f"Cannot read settings.json: {exc}")
+            return
+
+        self.config_path_edit.setText(str(path))
+        if not force and signature == self._settings_file_signature:
+            return
+        self._settings_file_signature = signature
+        self.settings_document = read_rawaccel_settings(path)
+
+        combo = self.settings_profile_combo
+        combo.blockSignals(True)
+        combo.clear()
+        profiles = self.settings_document.get("profiles") or []
+        for profile in profiles:
+            combo.addItem(str(profile.get("profile_name") or "(unnamed profile)"))
+        combo.setEnabled(len(profiles) > 1)
+        combo.setCurrentIndex(0 if profiles else -1)
+        combo.blockSignals(False)
+
+        parse_status = self.settings_document.get("parse_status")
+        if parse_status == "valid" and profiles:
+            version = self.settings_document.get("file_version") or "unknown"
+            self.settings_status_label.setText(
+                f"Found · Raw Accel settings v{version} · file snapshot only; active device/profile not verified"
+            )
+            self._on_settings_profile_changed(combo.currentIndex())
+        elif parse_status == "valid_json_no_profiles":
+            self.settings_status_label.setText("settings.json read, but no profiles were found")
+            self.current_rawaccel_snapshot = self.settings_document
+            self._show_current_settings(self.current_rawaccel_snapshot)
+        else:
+            error = self.settings_document.get("error") or parse_status or "unknown error"
+            self.settings_status_label.setText(f"Could not parse settings.json: {error}")
+            self.current_rawaccel_snapshot = self.settings_document
+            self._show_current_settings(None)
 
     def _selected_poll_rate(self) -> int | None:
         text = self.poll_combo.currentText()
@@ -276,7 +464,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Unsupported platform", "Raw mouse capture currently requires Windows 10/11.")
             return
         raw_status = self.probe.rawaccel_status()
-        config_snapshot = summarize_rawaccel_settings(self.settings_path)
+        config_snapshot = dict(self.current_rawaccel_snapshot) if self.current_rawaccel_snapshot else None
         app = self.foreground
         metadata = SessionMetadata(
             session_id=str(uuid.uuid4()),
