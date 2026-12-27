@@ -73,3 +73,27 @@ def test_usage_ranges_and_dense_area_report_motion_coverage():
 def test_invalid_mousepad_dimensions_are_rejected():
     with pytest.raises(ValueError):
         create_heatmap_grid(float("nan"), 40.0)
+
+
+
+@pytest.mark.parametrize(
+    ("start_y", "end_y", "expected_inside_distance"),
+    [(-5.0, 5.0, 5.0), (5.0, 15.0, 5.0)],
+)
+def test_heatmap_clips_both_top_and_bottom_pad_edges(
+    start_y, end_y, expected_inside_distance
+):
+    grid = create_heatmap_grid(20.0, 10.0)
+    mapped = accumulate_segment(
+        grid,
+        10.0,
+        start_y,
+        10.0,
+        end_y,
+        20.0,
+        10.0,
+        abs(end_y - start_y),
+    )
+
+    assert mapped == pytest.approx(expected_inside_distance)
+    assert sum(sum(row) for row in grid) == pytest.approx(expected_inside_distance)

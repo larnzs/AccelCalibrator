@@ -76,6 +76,7 @@ class MainWindow(QMainWindow):
         self._recording_started_monotonic: float | None = None
         self._last_duration_s = 0.0
         self.raw_filter = RawMouseInputFilter(self._on_raw_mouse_motion)
+        self._raw_input_hwnd: int | None = None
         self.settings_path: str | None = None
         self.settings_path_manual = False
         self.settings_document: dict | None = None
@@ -87,6 +88,7 @@ class MainWindow(QMainWindow):
         self._settings_file_signature: tuple[int, int] | None = None
         self._last_settings_scan = 0.0
         self.foreground = self.probe.foreground_application()
+        self._foreground_process_id = self.probe.foreground_process_id()
         self.latest_sample = None
         self.latest_sample_time = 0.0
         self.graph_window_s = 12.0
@@ -98,6 +100,9 @@ class MainWindow(QMainWindow):
         self.probe_timer = QTimer(self)
         self.probe_timer.timeout.connect(self._refresh_system_status)
         self.probe_timer.start(1000)
+
+        self.focus_timer = QTimer(self)
+        self.focus_timer.timeout.connect(self._refresh_foreground_process_id)
 
         self.graph_timer = QTimer(self)
         self.graph_timer.timeout.connect(self._refresh_graphs)
@@ -612,8 +617,15 @@ class MainWindow(QMainWindow):
         self.app.installNativeEventFilter(self.raw_filter)
         # Force creation of the native window handle before registering Raw Input.
         hwnd = int(self.winId())
+        self._raw_input_hwnd = hwnd
+        # Validate that registration works, then unregister immediately. The
+        # app should not receive 1–8 kHz WM_INPUT messages while idle.
         status = self.raw_filter.register(hwnd)
-        self.capture_badge.setText("RAW INPUT: READY" if status.available else "RAW INPUT: ERROR")
+        if status.available:
+            self.raw_filter.unregister()
+        self.capture_badge.setText(
+            "RAW INPUT: READY (ON RECORD)" if status.available else "RAW INPUT: ERROR"
+        )
         if not status.available:
             self.record_button.setEnabled(False)
             QMessageBox.warning(self, "Raw Input registration failed", status.message)
@@ -657,12 +669,6 @@ class MainWindow(QMainWindow):
             and status.get("matched")
         ):
             physical_input_trusted = True
-            if self.rawaccel_extra_info_status_label.text() != "Dual channel active for the selected mouse.":
-                self.rawaccel_extra_info_status_label.setText(
-                    "Dual channel active for the selected mouse. Original input and post-driver output are being stored separately."
-                )
-        elif self._recording_extra_info_confirmed and status:
-            self.rawaccel_extra_info_status_label.setText(status.get("message", "Physical input configuration is not verified."))
 
         sample = self.recorder.add_raw_motion(
             dx,
@@ -671,10 +677,28 @@ class MainWindow(QMainWindow):
             device_handle,
             extra_information=extra_information,
             device_path=device_path,
+            foreground_process_id=self._foreground_process_id,
             physical_input_trusted=physical_input_trusted,
         )
         if sample is not None:
             self.latest_sample = sample
+            if sample.physical_dx is not None and sample.physical_dy is not None:
+                active_text = (
+                    "Dual channel active for the selected mouse. "
+                    "Original input and post-driver output are being stored separately."
+                )
+                if self.rawaccel_extra_info_status_label.text() != active_text:
+                    self.rawaccel_extra_info_status_label.setText(active_text)
+            elif self._recording_extra_info_confirmed and status:
+                message = status.get(
+                    "message",
+                    "Physical input configuration is not verified.",
+                )
+                if self.rawaccel_extra_info_status_label.text() != message:
+                    self.rawaccel_extra_info_status_label.setText(message)
+
+    def _refresh_foreground_process_id(self) -> None:
+        self._foreground_process_id = self.probe.foreground_process_id()
 
     def _refresh_system_status(self) -> None:
         self.foreground = self.probe.foreground_application()
@@ -1095,6 +1119,16 @@ class MainWindow(QMainWindow):
         output = result.get("post_accel_output") or {}
         response = result.get("observed_acceleration_response") or {}
         coverage = 100.0 * float(quality.get("physical_input_coverage_fraction") or 0.0)
+        focus = result.get("foreground_context") or {}
+        integrity = result.get("recorder_integrity") or {}
+        integrity_text = (
+            f"Data status: {quality.get('status', 'unknown')}  ·  "
+            f"dropped raw packets: {integrity.get('dropped_samples', 0)}"
+        )
+        focus_text = (
+            f"Foreground PIDs seen: {focus.get('unique_process_count', 0)}  ·  "
+            f"focus switches: {focus.get('observed_focus_switch_count', 0)}"
+        )
         if result.get("physical_hand_input"):
             output_input_ratio = response.get("overall_output_to_input_path_ratio")
             ratio_text = (
@@ -1103,9 +1137,11 @@ class MainWindow(QMainWindow):
             )
             self.motion_analysis_label.setText(
                 f"Physical input coverage: {coverage:.1f}%  ·  "
+                f"{integrity_text}\n"
                 f"Hand path: {float(hand.get('path_distance_cm') or 0.0):.2f} cm  ·  "
                 f"Output path: {float(output.get('path_distance_counts') or 0.0):.1f} counts\n"
                 f"Observed output/input path ratio: {ratio_text}  ·  "
+                f"{focus_text}\n"
                 f"Hand variation proxy: {hand.get('high_frequency_velocity_residual_percent', '—')}%  ·  "
                 f"Output variation proxy: {output.get('high_frequency_velocity_residual_percent', '—')}%\n"
                 "Target-relative aim metrics are not measured yet; they require timestamped target and hit events."
@@ -1114,6 +1150,8 @@ class MainWindow(QMainWindow):
             self.motion_analysis_label.setText(
                 "Output-only recording. Enable Raw Accel setExtraInfo for the matching mouse, Apply it, "
                 "then confirm the option above to measure physical hand input.\n"
+                f"{integrity_text}\n"
+                f"{focus_text}\n"
                 "Target-relative aim metrics remain unavailable until the game environment supplies target, crosshair and hit events."
             )
         self.open_motion_analysis_button.setEnabled(True)
@@ -1165,8 +1203,16 @@ class MainWindow(QMainWindow):
         # Refresh/discover the Raw Accel file immediately before freezing session metadata.
         self._refresh_rawaccel_settings(force=True)
         raw_status = self.probe.rawaccel_status()
+        self.rawaccel_driver_available = raw_status.detected
         config_snapshot = dict(self.current_rawaccel_snapshot) if self.current_rawaccel_snapshot else None
         app = self.foreground
+        if self._raw_input_hwnd is None:
+            QMessageBox.warning(self, "Raw Input unavailable", "The application window handle is not ready.")
+            return
+        raw_capture_status = self.raw_filter.register(self._raw_input_hwnd)
+        if not raw_capture_status.available:
+            QMessageBox.warning(self, "Raw Input registration failed", raw_capture_status.message)
+            return
         metadata = SessionMetadata(
             session_id=str(uuid.uuid4()),
             started_at_utc=datetime.now(timezone.utc).isoformat(),
@@ -1188,9 +1234,13 @@ class MainWindow(QMainWindow):
         try:
             session_dir = self.recorder.start(metadata)
         except Exception as exc:
+            self.raw_filter.unregister()
             QMessageBox.critical(self, "Could not start recording", str(exc))
             return
         self.last_session_dir = session_dir
+        self._refresh_foreground_process_id()
+        self.focus_timer.start(50)
+        self.raw_filter.set_capture_enabled(True)
         self._recording_rawaccel_snapshot = config_snapshot
         self._recording_extra_info_confirmed = self.rawaccel_extra_info_checkbox.isChecked()
         self.rawaccel_extra_info_checkbox.setEnabled(False)
@@ -1215,6 +1265,9 @@ class MainWindow(QMainWindow):
         self._toggle_overlay(force_show=True)
 
     def _stop_recording(self) -> None:
+        self.focus_timer.stop()
+        self.raw_filter.set_capture_enabled(False)
+        self.raw_filter.unregister()
         session_dir = self.recorder.stop()
         if self._recording_started_monotonic is not None:
             self._last_duration_s = time.monotonic() - self._recording_started_monotonic
@@ -1267,13 +1320,19 @@ class MainWindow(QMainWindow):
         samples = self.recorder.snapshot()
         if samples:
             sample = samples[-1]
-            self.speed_value.setText(f"{sample.speed_counts_ms:.2f}")
-            self.accel_value.setText(f"{sample.acceleration_counts_ms2:.2f}")
-            self.jerk_value.setText(f"{sample.jerk_counts_ms3:.2f}")
-            self.input_speed_value.setText(
-                f"{sample.input_speed_counts_ms:.2f}"
-                if sample.input_speed_counts_ms is not None else "—"
-            )
+            if sample.timing_valid:
+                self.speed_value.setText(f"{sample.speed_counts_ms:.2f}")
+                self.accel_value.setText(f"{sample.acceleration_counts_ms2:.2f}")
+                self.jerk_value.setText(f"{sample.jerk_counts_ms3:.2f}")
+                self.input_speed_value.setText(
+                    f"{sample.input_speed_counts_ms:.2f}"
+                    if sample.input_speed_counts_ms is not None else "—"
+                )
+            else:
+                self.speed_value.setText("—")
+                self.accel_value.setText("—")
+                self.jerk_value.setText("—")
+                self.input_speed_value.setText("—")
         self.samples_value.setText(str(self.recorder.total_sample_count))
 
         if self.recorder.recording:
@@ -1286,8 +1345,8 @@ class MainWindow(QMainWindow):
             self.overlay.update_metrics(
                 True,
                 self.foreground.name,
-                current.speed_counts_ms if current else 0.0,
-                current.acceleration_counts_ms2 if current else 0.0,
+                current.speed_counts_ms if current and current.timing_valid else 0.0,
+                current.acceleration_counts_ms2 if current and current.timing_valid else 0.0,
                 current.direction_change_deg if current else None,
                 elapsed,
             )
@@ -1300,24 +1359,35 @@ class MainWindow(QMainWindow):
             return
         recent = samples[-3000:]
         t = np.asarray([s.elapsed_s for s in recent], dtype=float)
-        speed = np.asarray([s.speed_counts_ms for s in recent], dtype=float)
-        acceleration = np.asarray([s.acceleration_counts_ms2 for s in recent], dtype=float)
+        speed = np.asarray(
+            [s.speed_counts_ms if s.timing_valid else np.nan for s in recent],
+            dtype=float,
+        )
+        acceleration = np.asarray(
+            [s.acceleration_counts_ms2 if s.timing_valid else np.nan for s in recent],
+            dtype=float,
+        )
         dx = np.asarray([s.dx for s in recent], dtype=float)
         dy = np.asarray([s.dy for s in recent], dtype=float)
         self.speed_curve.setData(t, speed)
         self.accel_curve.setData(t, acceleration)
         self.dx_curve.setData(t, dx)
         self.dy_curve.setData(t, dy)
-        if len(speed) > 1:
-            max_speed = max(float(np.max(speed)), 0.1)
-            counts, edges = np.histogram(speed, bins=32, range=(0, max_speed))
+        finite_speed = speed[np.isfinite(speed)]
+        if len(finite_speed) > 1:
+            max_speed = max(float(np.max(finite_speed)), 0.1)
+            counts, edges = np.histogram(finite_speed, bins=32, range=(0, max_speed))
             bin_centers = (edges[:-1] + edges[1:]) / 2.0
             self.hist_curve.setData(bin_centers, counts)
+        else:
+            self.hist_curve.setData([], [])
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API name
+        self.focus_timer.stop()
+        self.raw_filter.set_capture_enabled(False)
+        self.raw_filter.unregister()
         if self.recorder.recording:
             self.recorder.stop()
-        self.raw_filter.unregister()
         self.overlay.close()
         super().closeEvent(event)
 

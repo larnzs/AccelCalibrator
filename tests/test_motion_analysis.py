@@ -127,4 +127,57 @@ def test_multiple_physical_devices_are_reported_as_mixed_input():
 
     assert result["data_quality"]["physical_input_device_count"] == 2
     assert result["data_quality"]["multiple_physical_input_devices"] is True
+    assert result["data_quality"]["status"] == "mixed_device_input"
     assert "Multiple physical input devices" in result["data_quality"]["warning"]
+
+
+
+def test_foreground_process_changes_are_preserved_for_game_session_filtering():
+    rows = [
+        {**_row(1_000_000, 10, 0, 20, 0), "foreground_process_id": 100},
+        {**_row(2_000_000, 10, 0, 20, 0), "foreground_process_id": 100},
+        {**_row(3_000_000, 10, 0, 20, 0), "foreground_process_id": 200},
+    ]
+    result = analyze_telemetry_rows(
+        rows, dpi=400, physical_input_user_confirmed=True
+    )
+
+    assert result["foreground_context"]["process_sample_counts"] == {"100": 2, "200": 1}
+    assert result["foreground_context"]["unique_process_count"] == 2
+    assert result["foreground_context"]["observed_focus_switch_count"] == 1
+
+
+
+def test_invalid_timing_keeps_path_distance_but_excludes_velocity_statistics():
+    rows = [
+        {**_row(1_000_000, 1000, 0, 2000, 0), "timing_valid": False},
+        {**_row(2_000_000, 10, 0, 20, 0), "timing_valid": True},
+        {**_row(3_000_000, 10, 0, 20, 0), "timing_valid": True},
+    ]
+    result = analyze_telemetry_rows(
+        rows, dpi=400, physical_input_user_confirmed=True
+    )
+
+    hand = result["physical_hand_input"]
+    output = result["post_accel_output"]
+    assert hand["sample_count"] == 3
+    assert hand["timed_sample_count"] == 2
+    assert hand["path_distance_counts"] == pytest.approx(1020.0)
+    assert hand["p95_speed_counts_ms"] == pytest.approx(10.25)
+    assert output["timed_sample_count"] == 2
+    assert output["path_distance_counts"] == pytest.approx(2040.0)
+
+
+def test_speed_histogram_does_not_saturate_at_200_counts_per_ms():
+    rows = [
+        _row(1_000_000 + index * 1_000_000, 300, 0, 300, 0)
+        for index in range(20)
+    ]
+    result = analyze_telemetry_rows(
+        rows, dpi=8000, physical_input_user_confirmed=True
+    )
+
+    hand = result["physical_hand_input"]
+    assert hand["p95_speed_counts_ms"] == pytest.approx(300.25)
+    assert hand["p95_speed_histogram_saturated"] is False
+    assert hand["speed_histogram_overflow_samples"] == 0

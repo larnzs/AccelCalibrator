@@ -254,10 +254,10 @@ def summarize_mousepad_usage(
             ],
         },
         "notes": [
-            "The path is reconstructed by integrating relative Raw Input counts from the user-selected start position.",
+            "The path is reconstructed by integrating Raw Accel's original pre-acceleration X/Y deltas decoded from ExtraInformation, anchored to the user-selected start position.",
             "Heatmap intensity is physical path distance travelled through each cell; it is not stationary dwell time.",
             "Only movement inside the configured mousepad rectangle is included in the heatmap.",
-            "The capture is before Raw Accel output transformation and is not a measurement of on-screen pointer travel.",
+            "Physical deltas are sourced from Raw Accel setExtraInfo, not post-driver X/Y output; they describe hand movement and are not a measurement of on-screen pointer travel.",
             "The X and Y ranges are the shortest independent axis intervals containing the configured share of mapped path distance.",
             "The dense area is the sum of the highest-density cells needed to contain the configured share of mapped path distance; it may consist of separate patches.",
         ],

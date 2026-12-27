@@ -22,6 +22,7 @@ class _ChannelAccumulator:
         self.dpi = dpi
         self.jitter_tau_ms = max(1.0, float(jitter_tau_ms))
         self.samples = 0
+        self.timed_samples = 0
         self.sum_dx = 0
         self.sum_dy = 0
         self.sum_abs_x = 0
@@ -32,9 +33,11 @@ class _ChannelAccumulator:
         self.active_time_ms = 0.0
         self.speed_time_sum = 0.0
         self.speed_max = 0.0
-        # Fixed-size histogram keeps one-hour sessions bounded in memory.
-        self._speed_histogram = [0] * 801
-        self._speed_histogram_step = 0.25
+        # Fixed-size histogram spans 0–4096 counts/ms at 0.5-count/ms resolution.
+        # The final bin is an explicit overflow bucket rather than silently
+        # clipping common high-DPI/high-speed movement at 200 counts/ms.
+        self._speed_histogram = [0] * 8193
+        self._speed_histogram_step = 0.5
         self.acceleration_sq_sum = 0.0
         self.acceleration_count = 0
         self.acceleration_abs_max = 0.0
@@ -53,13 +56,19 @@ class _ChannelAccumulator:
         self._jitter_time_ms = 0.0
         self._mean_abs_velocity_time_sum = 0.0
         self._mean_abs_velocity_time_ms = 0.0
+        self.speed_histogram_overflow_samples = 0
 
-    def add(self, dx: int, dy: int, dt_ms: float) -> tuple[float, float]:
-        safe_dt = max(0.001, float(dt_ms))
+    def add(
+        self,
+        dx: int,
+        dy: int,
+        dt_ms: float,
+        *,
+        timing_valid: bool = True,
+    ) -> tuple[float | None, float]:
         x = int(dx)
         y = int(dy)
         magnitude = math.hypot(x, y)
-        speed = magnitude / safe_dt
 
         self.samples += 1
         self.sum_dx += x
@@ -69,35 +78,61 @@ class _ChannelAccumulator:
         self.sum_abs_x += abs(x)
         self.sum_abs_y += abs(y)
         self.path_counts += magnitude
-        self.active_time_ms += safe_dt
-        self.speed_time_sum += speed * safe_dt
-        self.speed_max = max(self.speed_max, speed)
-        speed_bin = min(
-            len(self._speed_histogram) - 1,
-            int(speed / self._speed_histogram_step),
-        )
-        self._speed_histogram[speed_bin] += 1
 
-        acceleration = 0.0
-        jerk = 0.0
-        if self._previous_speed is not None and safe_dt <= 100.0:
-            acceleration = (speed - self._previous_speed) / safe_dt
-            self.acceleration_sq_sum += acceleration * acceleration
-            self.acceleration_count += 1
-            self.acceleration_abs_max = max(self.acceleration_abs_max, abs(acceleration))
-            if self._previous_acceleration is not None:
-                jerk = (acceleration - self._previous_acceleration) / safe_dt
-                self.jerk_sq_sum += jerk * jerk
-                self.jerk_count += 1
-                self.jerk_abs_max = max(self.jerk_abs_max, abs(jerk))
-        if safe_dt > 100.0:
-            self._previous_speed = None
-            self._previous_acceleration = None
-            self._smoothed_vx = None
-            self._smoothed_vy = None
-        else:
+        speed: float | None = None
+        if timing_valid:
+            safe_dt = max(0.001, float(dt_ms))
+            speed = magnitude / safe_dt
+            self.timed_samples += 1
+            self.active_time_ms += safe_dt
+            self.speed_time_sum += speed * safe_dt
+            self.speed_max = max(self.speed_max, speed)
+            speed_bin = min(
+                len(self._speed_histogram) - 1,
+                int(speed / self._speed_histogram_step),
+            )
+            self._speed_histogram[speed_bin] += 1
+            if speed_bin == len(self._speed_histogram) - 1:
+                self.speed_histogram_overflow_samples += 1
+
+            acceleration = 0.0
+            if self._previous_speed is not None:
+                acceleration = (speed - self._previous_speed) / safe_dt
+                self.acceleration_sq_sum += acceleration * acceleration
+                self.acceleration_count += 1
+                self.acceleration_abs_max = max(
+                    self.acceleration_abs_max, abs(acceleration)
+                )
+                if self._previous_acceleration is not None:
+                    jerk = (acceleration - self._previous_acceleration) / safe_dt
+                    self.jerk_sq_sum += jerk * jerk
+                    self.jerk_count += 1
+                    self.jerk_abs_max = max(self.jerk_abs_max, abs(jerk))
             self._previous_speed = speed
             self._previous_acceleration = acceleration
+
+            vx = x / safe_dt
+            vy = y / safe_dt
+            if self._smoothed_vx is None or self._smoothed_vy is None:
+                self._smoothed_vx, self._smoothed_vy = vx, vy
+            else:
+                alpha = 1.0 - math.exp(-safe_dt / self.jitter_tau_ms)
+                self._smoothed_vx += alpha * (vx - self._smoothed_vx)
+                self._smoothed_vy += alpha * (vy - self._smoothed_vy)
+            residual = math.hypot(vx - self._smoothed_vx, vy - self._smoothed_vy)
+            self._jitter_sq_time_sum += residual * residual * safe_dt
+            self._jitter_time_ms += safe_dt
+            self._mean_abs_velocity_time_sum += speed * safe_dt
+            self._mean_abs_velocity_time_ms += safe_dt
+        else:
+            # The delta still contributes to distance and direction, but an
+            # inter-event gap cannot be treated as the movement packet duration.
+            # Reset time derivatives so speed/acceleration do not bridge idle gaps.
+            self._previous_speed = None
+            self._previous_acceleration = None
+            self._previous_vector = None
+            self._smoothed_vx = None
+            self._smoothed_vy = None
 
         if magnitude > 0:
             vector = (float(x), float(y))
@@ -114,28 +149,24 @@ class _ChannelAccumulator:
                         self.direction_reversals += 1
             self._previous_vector = vector
 
-        # Time-aware low-pass trend. The residual is a movement-variation proxy,
-        # not target-relative aim jitter.
-        vx = x / safe_dt
-        vy = y / safe_dt
-        if self._smoothed_vx is None or self._smoothed_vy is None or safe_dt > 100.0:
-            self._smoothed_vx, self._smoothed_vy = vx, vy
-        else:
-            alpha = 1.0 - math.exp(-safe_dt / self.jitter_tau_ms)
-            self._smoothed_vx += alpha * (vx - self._smoothed_vx)
-            self._smoothed_vy += alpha * (vy - self._smoothed_vy)
-        residual = math.hypot(vx - self._smoothed_vx, vy - self._smoothed_vy)
-        self._jitter_sq_time_sum += residual * residual * safe_dt
-        self._jitter_time_ms += safe_dt
-        self._mean_abs_velocity_time_sum += speed * safe_dt
-        self._mean_abs_velocity_time_ms += safe_dt
-
         return speed, magnitude
 
     def result(self) -> dict[str, Any]:
         net = math.hypot(self.net_counts_x, self.net_counts_y)
         path_efficiency = min(1.0, net / self.path_counts) if self.path_counts > 0 else None
-        mean_speed = self.speed_time_sum / self.active_time_ms if self.active_time_ms > 0 else 0.0
+        mean_speed = (
+            self.speed_time_sum / self.active_time_ms
+            if self.active_time_ms > 0 else None
+        )
+        p95_speed = (
+            _histogram_percentile(
+                self._speed_histogram,
+                self._speed_histogram_step,
+                self.timed_samples,
+                0.95,
+            )
+            if self.timed_samples else None
+        )
         jitter_rms = (
             math.sqrt(self._jitter_sq_time_sum / self._jitter_time_ms)
             if self._jitter_time_ms > 0 else None
@@ -150,33 +181,32 @@ class _ChannelAccumulator:
         )
         result = {
             "sample_count": self.samples,
+            "timed_sample_count": self.timed_samples,
             "delta_counts": {"x": self.sum_dx, "y": self.sum_dy},
             "absolute_delta_counts": {"x": self.sum_abs_x, "y": self.sum_abs_y},
             "path_distance_counts": round(self.path_counts, 3),
             "net_displacement_counts": round(net, 3),
             "path_efficiency": round(path_efficiency, 5) if path_efficiency is not None else None,
             "active_movement_time_ms": round(self.active_time_ms, 3),
-            "mean_speed_counts_ms": round(mean_speed, 4),
-            "p95_speed_counts_ms": round(
-                _histogram_percentile(
-                    self._speed_histogram,
-                    self._speed_histogram_step,
-                    self.samples,
-                    0.95,
-                ),
-                4,
+            "mean_speed_counts_ms": round(mean_speed, 4) if mean_speed is not None else None,
+            "p95_speed_counts_ms": round(p95_speed, 4) if p95_speed is not None else None,
+            "p95_speed_histogram_saturated": bool(
+                p95_speed is not None and p95_speed >= len(self._speed_histogram) * self._speed_histogram_step - self._speed_histogram_step / 2
             ),
-            "max_speed_counts_ms": round(self.speed_max, 4),
+            "speed_histogram_overflow_samples": self.speed_histogram_overflow_samples,
+            "max_speed_counts_ms": round(self.speed_max, 4) if self.timed_samples else None,
             "acceleration_rms_counts_ms2": (
                 round(math.sqrt(self.acceleration_sq_sum / self.acceleration_count), 5)
                 if self.acceleration_count else None
             ),
-            "max_abs_acceleration_counts_ms2": round(self.acceleration_abs_max, 5),
+            "max_abs_acceleration_counts_ms2": (
+                round(self.acceleration_abs_max, 5) if self.acceleration_count else None
+            ),
             "jerk_rms_counts_ms3": (
                 round(math.sqrt(self.jerk_sq_sum / self.jerk_count), 5)
                 if self.jerk_count else None
             ),
-            "max_abs_jerk_counts_ms3": round(self.jerk_abs_max, 5),
+            "max_abs_jerk_counts_ms3": round(self.jerk_abs_max, 5) if self.jerk_count else None,
             "mean_direction_change_deg": (
                 round(self.direction_change_sum / self.direction_change_count, 3)
                 if self.direction_change_count else None
@@ -191,14 +221,24 @@ class _ChannelAccumulator:
             "high_frequency_metric_note": (
                 "Low-pass velocity residual proxy; not target-relative jitter or aim error."
             ),
+            "timing_note": (
+                "Samples after the first packet and after long inter-event gaps are excluded "
+                "from speed/acceleration statistics, but their movement deltas remain in path totals."
+            ),
         }
         if self.dpi and self.dpi > 0:
             result["path_distance_cm"] = round(self.path_counts * 2.54 / self.dpi, 4)
             result["path_distance_mm"] = round(self.path_counts * 25.4 / self.dpi, 3)
             result["net_displacement_cm"] = round(net * 2.54 / self.dpi, 4)
             result["net_displacement_mm"] = round(net * 25.4 / self.dpi, 3)
-            result["mean_speed_cm_s"] = round(mean_speed * 1000.0 * 2.54 / self.dpi, 3)
-            result["max_speed_cm_s"] = round(self.speed_max * 1000.0 * 2.54 / self.dpi, 3)
+            result["mean_speed_cm_s"] = (
+                round(mean_speed * 1000.0 * 2.54 / self.dpi, 3)
+                if mean_speed is not None else None
+            )
+            result["max_speed_cm_s"] = (
+                round(self.speed_max * 1000.0 * 2.54 / self.dpi, 3)
+                if self.timed_samples else None
+            )
         return result
 
 
@@ -240,6 +280,9 @@ def analyze_telemetry_rows(
     }
     previous_timestamp: int | None = None
     observed_device_paths: set[str] = set()
+    foreground_process_counts: dict[str, int] = {}
+    previous_foreground_pid: str | None = None
+    foreground_switch_count = 0
     physical_input_device_paths: set[str] = set()
     paired_output_path_counts = 0.0
     paired_output_abs = {"x": 0.0, "y": 0.0}
@@ -252,6 +295,15 @@ def analyze_telemetry_rows(
         device_path = row.get("device_path")
         if device_path:
             observed_device_paths.add(str(device_path))
+        foreground_pid = row.get("foreground_process_id")
+        if foreground_pid is not None:
+            foreground_key = str(int(foreground_pid))
+            foreground_process_counts[foreground_key] = (
+                foreground_process_counts.get(foreground_key, 0) + 1
+            )
+            if previous_foreground_pid is not None and foreground_key != previous_foreground_pid:
+                foreground_switch_count += 1
+            previous_foreground_pid = foreground_key
         timestamp = int(row.get("timestamp_ns") or 0)
         dt_ms = float(row.get("dt_ms") or 0.0)
         if dt_ms <= 0 and previous_timestamp is not None and timestamp > previous_timestamp:
@@ -262,7 +314,10 @@ def analyze_telemetry_rows(
 
         out_x = int(row.get("output_dx", row.get("dx", 0)) or 0)
         out_y = int(row.get("output_dy", row.get("dy", 0)) or 0)
-        out_speed, out_path = output_metrics.add(out_x, out_y, dt_ms)
+        timing_valid = bool(row.get("timing_valid", True))
+        out_speed, out_path = output_metrics.add(
+            out_x, out_y, dt_ms, timing_valid=timing_valid
+        )
 
         input_x = row.get("physical_dx")
         input_y = row.get("physical_dy")
@@ -276,10 +331,12 @@ def analyze_telemetry_rows(
         paired_output_path_counts += out_path
         paired_output_abs["x"] += abs(out_x)
         paired_output_abs["y"] += abs(out_y)
-        in_speed, in_path = input_metrics.add(in_x, in_y, dt_ms)
+        in_speed, in_path = input_metrics.add(
+            in_x, in_y, dt_ms, timing_valid=timing_valid
+        )
         axis_input_abs["x"] += abs(in_x)
         axis_input_abs["y"] += abs(in_y)
-        if in_path > 0:
+        if in_path > 0 and in_speed is not None:
             band = input_speed_gain[_speed_band(in_speed)]
             band["input_path_counts"] += in_path
             band["output_path_counts"] += out_path
@@ -348,6 +405,8 @@ def analyze_telemetry_rows(
             "status": (
                 "incomplete_dual_channel"
                 if input_available and sample_count_matches is False
+                else "mixed_device_input"
+                if input_available and len(physical_input_device_paths) > 1
                 else "verified_dual_channel"
                 if input_available and coverage >= 0.999
                 else "partial_dual_channel"
@@ -368,6 +427,15 @@ def analyze_telemetry_rows(
         "physical_hand_input": input_result,
         "post_accel_output": output_result,
         "observed_acceleration_response": transform,
+        "foreground_context": {
+            "process_sample_counts": foreground_process_counts,
+            "unique_process_count": len(foreground_process_counts),
+            "observed_focus_switch_count": foreground_switch_count,
+            "sampling_note": (
+                "Foreground PID is sampled by a lightweight 50 ms timer and attached to mouse packets; "
+                "a focus change may therefore be attributed within approximately one timer interval."
+            ),
+        },
         "movement_only_diagnostics": {
             "input_direction_reversals": (
                 input_result["direction_reversal_count"] if input_result else None

@@ -60,6 +60,7 @@ class MouseSample:
     device_handle: str | None
     elapsed_s: float
     dt_ms: float
+    timing_valid: bool
     dx: int
     dy: int
     speed_counts_ms: float
@@ -80,6 +81,7 @@ class MouseSample:
     candidate_physical_dy: int | None = None
     rawaccel_extra_information: int | None = None
     device_path: str | None = None
+    foreground_process_id: int | None = None
     physical_input_source: str = "unavailable"
     input_speed_counts_ms: float | None = None
     input_speed_cm_s: float | None = None
@@ -162,7 +164,7 @@ class SessionRecorder:
         self.sessions_root = sessions_root
         self.samples: deque[MouseSample] = deque(maxlen=10000)
         self._lock = threading.Lock()
-        self._queue: queue.Queue[tuple[str, dict[str, Any]] | None] = queue.Queue(maxsize=50000)
+        self._queue: queue.Queue[tuple[str, dict[str, Any]] | None] = queue.Queue(maxsize=16384)
         self._writer_thread: threading.Thread | None = None
         self._raw_file = None
         self._aggregate_file = None
@@ -268,13 +270,13 @@ class SessionRecorder:
             self._session_dir / "telemetry.jsonl.gz",
             mode="wt",
             encoding="utf-8",
-            compresslevel=6,
+            compresslevel=1,
             newline="\n",
         )
         self._aggregate_file = (self._session_dir / "motion_aggregates.jsonl").open(
             "a", encoding="utf-8", buffering=1
         )
-        self._queue = queue.Queue(maxsize=50000)
+        self._queue = queue.Queue(maxsize=16384)
         self.samples.clear()
         self._started_ns = time.perf_counter_ns()
         self._previous_event_ns = None
@@ -353,6 +355,7 @@ class SessionRecorder:
         device_handle: int | None = None,
         extra_information: int | None = None,
         device_path: str | None = None,
+        foreground_process_id: int | None = None,
         physical_input_trusted: bool = False,
     ) -> MouseSample | None:
         """Record post-driver output and, only when trusted, original physical input.
@@ -375,8 +378,16 @@ class SessionRecorder:
             1.0 if self._previous_event_ns is None
             else max(0.001, (now_ns - self._previous_event_ns) / 1_000_000.0)
         )
-        idle_gap = raw_dt_ms > 100.0
-        dt_ms = min(max(raw_dt_ms, 0.05), 100.0)
+        timing_valid = self._previous_event_ns is not None and raw_dt_ms <= 100.0
+        idle_gap = not timing_valid
+        if timing_valid:
+            dt_ms = min(max(raw_dt_ms, 0.05), 100.0)
+        else:
+            polling_rate = (
+                self.current_metadata.polling_rate_hz
+                if self.current_metadata is not None else None
+            )
+            dt_ms = max(0.05, 1000.0 / polling_rate) if polling_rate else 1.0
         if idle_gap:
             self._previous_speed = None
             self._previous_acceleration = None
@@ -396,7 +407,6 @@ class SessionRecorder:
             self._previous_angle,
         )
         output_path_counts = math.hypot(output_dx, output_dy)
-        output_step_cm_equivalent = mouse_counts_to_cm(output_dx, output_dy, self._dpi)
 
         candidate_x = None
         candidate_y = None
@@ -488,6 +498,7 @@ class SessionRecorder:
             device_handle=(f"0x{device_handle:X}" if device_handle else None),
             elapsed_s=elapsed_s,
             dt_ms=dt_ms,
+            timing_valid=timing_valid,
             # Legacy dx/dy and speed fields are explicitly the post-driver channel.
             dx=output_dx,
             dy=output_dy,
@@ -511,6 +522,7 @@ class SessionRecorder:
                 int(extra_information) & 0xFFFFFFFF if extra_information is not None else None
             ),
             device_path=device_path,
+            foreground_process_id=foreground_process_id,
             physical_input_source=(
                 "rawaccel_extra_info_user_confirmed"
                 if physical_dx is not None else "unverified_or_unavailable"
@@ -573,8 +585,12 @@ class SessionRecorder:
             output_dx = sum(sample.output_dx for sample in selected)
             output_dy = sum(sample.output_dy for sample in selected)
             output_path = sum(sample.output_step_distance_counts for sample in selected)
-            output_speeds = [sample.speed_counts_ms for sample in selected]
-            output_accels = [sample.acceleration_counts_ms2 for sample in selected]
+            output_speeds = [
+                sample.speed_counts_ms for sample in selected if sample.timing_valid
+            ]
+            output_accels = [
+                sample.acceleration_counts_ms2 for sample in selected if sample.timing_valid
+            ]
             physical = [
                 sample for sample in selected
                 if sample.physical_dx is not None and sample.physical_dy is not None
@@ -584,11 +600,11 @@ class SessionRecorder:
             input_path_cm = sum(float(sample.physical_step_distance_cm or 0.0) for sample in physical)
             input_speeds = [
                 float(sample.input_speed_counts_ms or 0.0) for sample in physical
-                if sample.input_speed_counts_ms is not None
+                if sample.timing_valid and sample.input_speed_counts_ms is not None
             ]
             input_accels = [
                 float(sample.input_acceleration_counts_ms2 or 0.0) for sample in physical
-                if sample.input_acceleration_counts_ms2 is not None
+                if sample.timing_valid and sample.input_acceleration_counts_ms2 is not None
             ]
             input_directions = [
                 sample.input_direction_change_deg for sample in physical

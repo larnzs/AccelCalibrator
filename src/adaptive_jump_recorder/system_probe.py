@@ -43,6 +43,17 @@ class SystemProbe:
         self.own_pid = os.getpid()
         self._last_external_app = ForegroundApplication()
 
+    def foreground_process_id(self) -> int | None:
+        """Return the current foreground HWND owner PID without process enumeration."""
+        if os.name != "nt":
+            return None
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return None
+        pid = wintypes.DWORD(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return int(pid.value) if pid.value else None
+
     def foreground_application(self) -> ForegroundApplication:
         if os.name != "nt":
             return ForegroundApplication(name="Unsupported OS")

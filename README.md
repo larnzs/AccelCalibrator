@@ -16,10 +16,12 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - Configurable floating telemetry HUD with Compact / Normal / Detailed layouts, opacity, and screen-corner placement.
 - Session duration, sample and dropped-sample counters, and one-click access to the current or last session folder.
 - Four live charts: velocity, acceleration, raw X/Y deltas, and velocity distribution; charts can be hidden when not needed.
-- Session metadata, losslessly compressed dual-channel telemetry, compact motion aggregates, a movement-analysis report, and summary export.
+- Session metadata, losslessly compressed dual-channel telemetry, 50 ms foreground-process tagging during recording, compact motion aggregates, a movement-analysis report, and summary export.
 - Jump-only calibration plan for measuring short / medium / long desktop pointer-control tasks and repeatability.
-- Background telemetry writer so file I/O does not run in the Raw Input callback.
-- Verified physical hand-travel estimates in centimeters and millimeters, with path length separated from net displacement; post-driver output travel is reported independently.
+- Background telemetry writer so file I/O does not run in the Raw Input callback; the live UI uses a bounded 10,000-sample ring buffer and a bounded 16,384-item writer queue.
+- Session-scoped Raw Input registration: the app unregisters while idle and only processes WM_INPUT during an active recording.
+- 50 ms foreground-process PID tagging so later game-session analysis can separate game focus from desktop / app focus.
+- Original-input-derived physical hand-travel estimates in centimeters and millimeters when Raw Accel setExtraInfo is configured and confirmed, with path length separated from net displacement; post-driver output travel is reported independently.
 - Persistent mousepad width / height settings and a user-defined starting position to anchor relative Raw Input movement to physical pad coordinates.
 - Mousepad movement heatmap weighted by physical path distance, plus the densest movement area and shortest X/Y ranges containing 80% of mapped movement.
 - Raw Accel X/Y calculator and in-app guide for Jump curves: independently models horizontal and vertical profiles, Whole vs By Component, Domain / Range anisotropy, Y/X Ratio, directional output ratios, vector input, and high-speed sensitivity plateaus.
@@ -41,7 +43,7 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - Total path length is the sum of movement segments; net displacement is the straight-line distance from the start to the end of the session. They are intentionally reported separately.
 - Movement distance bands are calculated from overlapping rolling time windows. Their counts are window observations, not independent gestures or a model of hand anatomy or comfort.
 - The overlay is a standard topmost window. Some exclusive-fullscreen games may cover it; borderless mode is recommended for initial validation.
-- Velocity, acceleration, and jerk are estimates derived from Raw Input packet arrival timestamps, not the driver's exact internal speed processor timebase.
+- Velocity, acceleration, and jerk are estimates derived from Raw Input packet arrival timestamps, not the driver's exact internal speed processor timebase. The first packet and first packet after a long idle gap remain in path totals but are excluded from timing-derived metrics.
 - The movement-only high-frequency velocity residual is a low-pass residual proxy. It is not crosshair jitter, target-relative error, or a direct measure of aim quality.
 - Overshoot, undershoot, endpoint error, hit rate, tracking error/lag, time-on-target, and recoil-control quality are deliberately unavailable until timestamped game/environment target and hit events are integrated. The current analyzer does not invent these values or recommend an optimal profile from hand motion alone.
 

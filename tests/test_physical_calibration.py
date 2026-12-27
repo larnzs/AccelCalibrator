@@ -53,6 +53,7 @@ def test_session_writes_losslessly_compressed_raw_and_time_aggregates(tmp_path):
     first = recorder.add_raw_motion(
         800, 0, start_ns + 1_000_000,
         extra_information=_pack_extra_info(400, 0),
+        foreground_process_id=4242,
         physical_input_trusted=True,
     )
     second = recorder.add_raw_motion(
@@ -68,6 +69,8 @@ def test_session_writes_losslessly_compressed_raw_and_time_aggregates(tmp_path):
     assert first.output_dx == 800
     assert first.physical_dx == 400
     assert first.physical_input_source == "rawaccel_extra_info_user_confirmed"
+    assert first.timing_valid is False
+    assert second.timing_valid is True
 
     recorder.flush_aggregates(start_ns + 51_000_000)
     recorder.stop()
@@ -79,6 +82,7 @@ def test_session_writes_losslessly_compressed_raw_and_time_aggregates(tmp_path):
     assert len(raw_rows) == 2
     assert raw_rows[0]["dx"] == 800
     assert raw_rows[0]["physical_dx"] == 400
+    assert raw_rows[0]["foreground_process_id"] == 4242
     assert raw_rows[1]["dy"] == 800
     assert raw_rows[1]["physical_dy"] == 400
 
@@ -107,7 +111,7 @@ def test_session_writes_losslessly_compressed_raw_and_time_aggregates(tmp_path):
     assert summary["telemetry_file"] == "telemetry.jsonl.gz"
     assert summary["motion_aggregates_file"] == "motion_aggregates.jsonl"
     assert movement["total_path_distance_cm"] == 5.08
-    assert movement["net_displacement_cm"] == 3.59
+    assert round(movement["net_displacement_cm"], 2) == 3.59
     assert movement["most_common_50ms_distance_band_cm"] == "5–10 cm"
 
 
@@ -210,3 +214,52 @@ def test_zero_extra_information_is_not_accepted_as_verified_original_input(tmp_p
         (session_dir / "movement_analysis.json").read_text(encoding="utf-8")
     )
     assert analysis["data_quality"]["status"] == "output_only"
+
+
+
+def test_long_idle_gap_is_excluded_from_timing_but_kept_in_path_totals(tmp_path):
+    recorder = SessionRecorder(tmp_path)
+    session_dir = recorder.start(_metadata())
+    start_ns = recorder._started_ns
+
+    first = recorder.add_raw_motion(
+        10, 0, start_ns + 1_000_000,
+        extra_information=_pack_extra_info(10, 0),
+        physical_input_trusted=True,
+    )
+    second = recorder.add_raw_motion(
+        10, 0, start_ns + 2_000_000,
+        extra_information=_pack_extra_info(10, 0),
+        physical_input_trusted=True,
+    )
+    after_idle = recorder.add_raw_motion(
+        10, 0, start_ns + 203_000_000,
+        extra_information=_pack_extra_info(10, 0),
+        physical_input_trusted=True,
+    )
+
+    assert first is not None and second is not None and after_idle is not None
+    assert [first.timing_valid, second.timing_valid, after_idle.timing_valid] == [
+        False, True, False
+    ]
+    recorder.stop()
+    analysis = json.loads(
+        (session_dir / "movement_analysis.json").read_text(encoding="utf-8")
+    )
+    hand = analysis["physical_hand_input"]
+    assert hand["sample_count"] == 3
+    assert hand["timed_sample_count"] == 1
+    assert hand["path_distance_counts"] == 30.0
+
+
+
+def test_live_sample_cache_is_bounded_for_long_recordings(tmp_path):
+    recorder = SessionRecorder(tmp_path)
+    recorder.start(_metadata())
+
+    for _ in range(10_005):
+        recorder.add_raw_motion(1, 0)
+
+    assert recorder.total_sample_count == 10_005
+    assert len(recorder.snapshot()) == 10_000
+    recorder.stop()

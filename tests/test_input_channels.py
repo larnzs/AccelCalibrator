@@ -33,7 +33,7 @@ def test_device_path_normalization_is_case_insensitive_and_prefix_agnostic():
         RAW_INPUT_PATH.lower(), RAWACCEL_BUS_ID.lower()
     )
     assert not raw_input_path_matches_rawaccel_device_id(
-        RAW_INPUT_PATH, r"HID\\VID_1234&PID_9999"
+        RAW_INPUT_PATH, r"HID\VID_1234&PID_9999"
     )
 
 

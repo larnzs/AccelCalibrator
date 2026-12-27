@@ -109,8 +109,10 @@ class RawMouseInputFilter(QAbstractNativeEventFilter):
         super().__init__()
         self.on_motion = on_motion
         self.registered = False
+        self.capture_enabled = False
         self.last_error: str | None = None
         self._device_path_cache: dict[int, str | None] = {}
+        self._target_hwnd: int | None = None
 
     def _device_path(self, device_handle: int) -> str | None:
         if not IS_WINDOWS or not device_handle:
@@ -144,10 +146,15 @@ class RawMouseInputFilter(QAbstractNativeEventFilter):
         self._device_path_cache[device_handle] = path
         return path
 
+    def set_capture_enabled(self, enabled: bool) -> None:
+        """Skip WM_INPUT decoding entirely outside an active recording session."""
+        self.capture_enabled = bool(enabled)
+
     def register(self, hwnd: int) -> RawInputStatus:
         if not IS_WINDOWS:
             return RawInputStatus(False, "Raw Input capture is only available on Windows.")
 
+        self._target_hwnd = int(hwnd)
         device = RAWINPUTDEVICE(
             usUsagePage=0x01,
             usUsage=0x02,
@@ -177,9 +184,10 @@ class RawMouseInputFilter(QAbstractNativeEventFilter):
             ctypes.byref(device), 1, ctypes.sizeof(RAWINPUTDEVICE)
         )
         self.registered = False
+        self.capture_enabled = False
 
     def nativeEventFilter(self, event_type, message):  # noqa: N802 - Qt API name
-        if not IS_WINDOWS or not self.registered:
+        if not IS_WINDOWS or not self.registered or not self.capture_enabled:
             return False, 0
 
         try:
@@ -188,8 +196,10 @@ class RawMouseInputFilter(QAbstractNativeEventFilter):
             if msg.message != WM_INPUT:
                 return False, 0
             self._read_raw_input(msg.lParam)
-        except (ValueError, TypeError, OSError):
-            # Never interrupt the application's regular input dispatch.
+        except Exception as exc:
+            # Raw Input must never break regular mouse/keyboard dispatch or
+            # propagate callback failures into the Qt native message pump.
+            self.last_error = f"Raw Input callback failed: {exc}"
             return False, 0
         return False, 0
 

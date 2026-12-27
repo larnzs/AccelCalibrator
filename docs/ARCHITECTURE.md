@@ -7,6 +7,9 @@
 3. Raw Accel's setExtraInfo path is used only after checking the selected settings snapshot, matching the Raw Input device path, driver availability, and explicit user confirmation that the setting was applied.
 4. The Raw Input callback performs bounded decoding/numeric work only. JSON serialization, compression, disk writes, and full-session analysis happen outside the callback.
 5. Raw packet telemetry is losslessly compressed. Analysis streams the file in bounded memory rather than loading a full hour-long session into RAM.
+6. Raw Input registration is session-scoped: validate at startup, unregister while idle, register on RECORD, and unregister immediately on STOP. The native event filter also skips all WM_INPUT decoding outside active recording.
+7. The live UI retains only a 10,000-sample ring buffer; lossless full-session data is written to disk by a bounded 16,384-item background queue. Gzip uses fast compression level 1 to reduce writer CPU cost; queue overflow is counted and invalidates data-quality verification.
+8. Foreground PID polling runs only during a recording, at 50 ms intervals.
 6. Movement-only diagnostics never claim to measure aim quality. Target-relative metrics require timestamped environment/game events.
 7. Raw Accel remains an external dependency. The project does not patch the upstream driver.
 
@@ -65,11 +68,12 @@ The settings file is only a snapshot. The application cannot prove that the driv
 
 Windows Raw Input packet timestamps use the local monotonic performance counter when AccelCalibrator receives the message. Velocity, acceleration, jerk, direction changes, and the low-pass high-frequency velocity residual are derived from those arrival timestamps. They do not necessarily reproduce Raw Accel's internal polling/timebase or speed processor.
 
-The analyzer reads telemetry.jsonl.gz sequentially. It produces:
+The analyzer reads telemetry.jsonl.gz sequentially. The first movement sample and the first sample after a long inter-event gap are retained for path totals but excluded from time-derived speed, acceleration, jerk and velocity-residual metrics. A lightweight 50 ms foreground-PID sampler tags each received mouse packet; the report summarizes process sample counts and focus switches so game sessions can later exclude desktop/application focus periods. This is an approximate focus tag with up to one timer interval of attribution uncertainty, not a per-packet synchronous OS query. It produces:
 - Separate physical_hand_input and post_accel_output summaries.
 - Sample coverage and integrity checks.
 - Speed-band empirical output/input path ratios, clearly labeled as packet-path observations rather than instantaneous sensitivity.
 - Path efficiency, direction reversals, and a low-pass velocity-residual proxy for each channel.
+- Foreground process sample distribution and observed focus switches for later game-event correlation.
 - Explicit aim_performance.available = false and a reason until target/crosshair/hit event telemetry exists.
 - An empty recommendation set until task outcomes can be measured.
 
