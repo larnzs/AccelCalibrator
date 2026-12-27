@@ -1,0 +1,115 @@
+import json
+import socket
+import threading
+import time
+
+import pytest
+
+from adaptive_jump_recorder.environment_bridge import (
+    EnvironmentEventBridge,
+    EnvironmentEventValidationError,
+    normalize_environment_event,
+)
+
+
+def test_normalizes_crosshair_event_and_preserves_source_clock():
+    event = normalize_environment_event(
+        {
+            "schema_version": 1,
+            "event_type": "crosshair_position",
+            "timestamp_ns": 123456789,
+            "trial_id": "trial-1",
+            "coordinate_space": "screen_pixels",
+            "crosshair_position": {"x": 960, "y": 540},
+            "viewport": {"width": 1920, "height": 1080},
+        },
+        received_timestamp_ns=123456999,
+    )
+
+    assert event["timestamp_ns"] == 123456789
+    assert event["source_timestamp_ns"] == 123456789
+    assert event["received_timestamp_ns"] == 123456999
+    assert event["clock_source"] == "sender_monotonic"
+    assert event["crosshair_position"] == {"x": 960.0, "y": 540.0}
+    assert event["viewport"] == {"width": 1920.0, "height": 1080.0}
+
+
+def test_target_update_requires_position_identifier_and_coordinate_space():
+    with pytest.raises(EnvironmentEventValidationError, match="target_position"):
+        normalize_environment_event(
+            {
+                "event_type": "target_update",
+                "target_id": "target-1",
+                "coordinate_space": "screen_pixels",
+            }
+        )
+
+
+def test_rejects_non_finite_coordinates_and_unknown_event_types():
+    with pytest.raises(EnvironmentEventValidationError, match="finite"):
+        normalize_environment_event(
+            {
+                "event_type": "crosshair_position",
+                "coordinate_space": "screen_pixels",
+                "crosshair_position": {"x": float("nan"), "y": 10},
+            }
+        )
+    with pytest.raises(EnvironmentEventValidationError, match="unsupported"):
+        normalize_environment_event({"event_type": "arbitrary_payload"})
+
+
+def test_loopback_udp_bridge_receives_valid_event_and_stops_cleanly():
+    received = []
+    got_event = threading.Event()
+    bridge = EnvironmentEventBridge(
+        lambda event: (received.append(event), got_event.set()),
+        port=0,
+    )
+    ok, message = bridge.start()
+    assert ok, message
+    assert bridge.bound_address is not None
+
+    sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        payload = {
+            "schema_version": 1,
+            "event_type": "target_spawn",
+            "timestamp_ns": time.perf_counter_ns(),
+            "trial_id": "trial-smoke",
+            "target_id": "target-A",
+            "coordinate_space": "normalized_screen",
+            "target_position": {"x": 0.5, "y": 0.5},
+            "target_velocity": {"x": -0.1, "y": 0.0},
+            "target_radius": 0.025,
+        }
+        sender.sendto(
+            json.dumps(payload).encode("utf-8"),
+            bridge.bound_address,
+        )
+        assert got_event.wait(1.0)
+        assert received[0]["event_type"] == "target_spawn"
+        assert received[0]["target_id"] == "target-A"
+        assert bridge.accepted_count == 1
+    finally:
+        sender.close()
+        bridge.stop()
+
+    assert not bridge.running
+    assert bridge.bound_address is None
+
+
+def test_rejects_oversized_datagram_without_stopping_receiver():
+    bridge = EnvironmentEventBridge(lambda _event: None, port=0)
+    ok, message = bridge.start()
+    assert ok, message
+    sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sender.sendto(b" " * 9000, bridge.bound_address)
+        deadline = time.monotonic() + 1.0
+        while bridge.invalid_count == 0 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert bridge.invalid_count == 1
+        assert bridge.running
+    finally:
+        sender.close()
+        bridge.stop()
