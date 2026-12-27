@@ -102,7 +102,7 @@ The screenshot shows:
 - Domain X/Y=1 and Range X/Y=1.
 - Different X/Y profile controls are visible, indicating independent axis configuration.
 
-That means the Y curve is in fact distinct. It starts from the same base sensitivity as X and gradually approaches a larger high-speed plateau. With the displayed base of 1, the expected asymptotic sensitivities are approximately X=2 and Y=4. If the base multiplier were 0.75 instead, the plateaus would be X=1.5 and Y=3.0.
+That means the Y curve is in fact distinct. It starts from the same base sensitivity as X and gradually approaches a larger high-speed plateau. With the displayed base of 1, at 60 counts/ms the sensitivities are approximately X=1.9166 and Y=3.7499; the ratio is about 1.9565. At much higher speed they approach X=2 and Y=4. If the base multiplier were 0.75 instead, the 60-count values would be about X=1.4375 and Y=2.8124, and the high-speed plateaus would be X=1.5 and Y=3.0.
 
 ## Practical starting points
 

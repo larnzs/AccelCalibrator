@@ -59,7 +59,7 @@ It separately models the anisotropy controls:
 - Lp Norm controls how Whole combines vector components. It is not used by By Component.
 - Y/X Ratio is applied after acceleration to the complete Y output, including the base sensitivity. It can be combined with independent Y curves or anisotropy; the effects multiply.
 
-The calculator reads Output DPI / 1000 as the global base sensitivity. The Gain switch is modeled for Jump, including the fact that Jump Output is the high-speed gain plateau and the resulting sensitivity curve approaches it over speed. The calculator also applies L/R and U/D output ratios for negative components.
+The calculator reads Output DPI / 1000 as the global base sensitivity. The Gain switch is modeled for Jump, including the fact that Jump Output is the high-speed gain plateau and the resulting sensitivity curve approaches it over speed. The UI and docs distinguish the finite-speed sensitivity from the asymptotic plateau. The calculator also applies L/R and U/D output ratios for negative components.
 
 Other curve styles are explicitly rejected rather than approximated. The tool does not simulate time-based EMA smoothing, rotation, angle snapping, input-speed caps, or device-specific DPI normalization.
 

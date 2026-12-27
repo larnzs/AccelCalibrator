@@ -428,8 +428,10 @@ class RawAccelCalculatorDialog(QDialog):
         starts at four times the base sensitivity. With base sensitivity 0.75, the low-speed
         sensitivity is approximately 0.75 and the high-speed plateau approaches 3.0.</p>
         <p>Example with Domain=1, Range=1 and Y/X Ratio=1: X Jump Output=2 and Y Jump Output=4
-        gives high-speed plateaus of 2× and 4× the base multiplier. Thus Y approaches twice X
-        at high speed, but both axes share the same low-speed baseline.</p>
+        gives high-speed plateaus of 2× and 4× the base multiplier. At 60 counts/ms with
+        Jump Input=5 and Smooth=1, the curve values are still approximately X=1.9166 and
+        Y=3.7499 (before the global base multiplier); the ratio is about 1.9565, approaching
+        2 only as speed increases further. Both axes share the same low-speed baseline.</p>
 
         <h2>4. Y/X Ratio: a final vertical multiplier</h2>
         <p>Y/X Ratio is applied to the complete Y output after acceleration and the global

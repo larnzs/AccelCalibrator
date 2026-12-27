@@ -56,7 +56,7 @@ def test_by_component_uses_independent_x_and_y_jump_profiles():
     assert x["plateau_sensitivity"] == pytest.approx(1.5)
     assert y["plateau_sensitivity"] == pytest.approx(3.0)
     assert y["final_sensitivity"] > x["final_sensitivity"]
-    assert y["final_sensitivity"] / x["final_sensitivity"] == pytest.approx(2.0, abs=0.02)
+    assert y["final_sensitivity"] / x["final_sensitivity"] == pytest.approx(1.9565, abs=0.002)
 
 
 def test_yx_ratio_multiplies_the_complete_y_output_including_baseline():
