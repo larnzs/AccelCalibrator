@@ -1,94 +1,84 @@
-# Data Dictionary — v0.4
+# Data Dictionary — v0.5
 
-## \`session.json\`
+## session.json
+
+One immutable metadata snapshot for the recording.
 
 | Field | Meaning |
 |---|---|
-| \`session_id\` | UUID for one recording session |
-| \`started_at_utc\` | Session start timestamp in UTC |
-| \`application_name\` | Foreground process name at start |
-| \`executable\` | Foreground executable path, when accessible |
-| \`process_id\` | Foreground process ID |
-| \`mouse_dpi\` | User-entered hardware DPI (not auto-verified) |
-| \`polling_rate_hz\` | User-selected polling rate (not auto-verified) |
-| \`rawaccel_driver_detected\` | Whether the Raw Accel control device responded |
-| \`rawaccel_driver_version\` | Version returned by the Raw Accel driver |
-| \`rawaccel_config_path\` | Automatically discovered or manually selected Raw Accel \`settings.json\` path |
-| \`rawaccel_config_snapshot\` | Compact snapshot of the selected settings-file profile. It is not proof of active profile/device assignment. |
-| \`capture_method\` | Input capture method |
-| \`notes\` | Scope and capture limitations |
-| \`mousepad_width_cm\`, \`mousepad_height_cm\` | User-entered physical pad dimensions used for coordinate reconstruction |
-| \`mousepad_start_x_cm\`, \`mousepad_start_y_cm\` | User-entered initial mouse position, measured from the left / top pad edges |
+| session_id | UUID for one recording session |
+| started_at_utc | Session start timestamp in UTC |
+| application_name, executable, process_id | Foreground application at recording start |
+| mouse_dpi | User-entered hardware DPI; not automatically verified |
+| polling_rate_hz | User-selected polling-rate label; not automatically verified |
+| rawaccel_driver_detected, rawaccel_driver_version | Whether the Raw Accel control endpoint responded and its reported version |
+| rawaccel_config_path | Selected/discovered settings file path |
+| rawaccel_config_snapshot | Read-only normalized profile/device settings snapshot, not proof of in-memory driver state |
+| rawaccel_extra_info_user_confirmed | User attestation that setExtraInfo was enabled/applied before recording |
+| mousepad_width_cm, mousepad_height_cm | User-entered physical pad dimensions |
+| mousepad_start_x_cm, mousepad_start_y_cm | User-entered initial mouse position from the left/top edges |
 
-The selected Raw Accel profile snapshot also normalizes the anisotropy vectors to `domain_xy.x/y` and `range_xy.x/y`, Lp norm, Output DPI, Y/X Ratio and the negative-direction L/R / U/D output ratios for the X/Y calculator.
+## telemetry.jsonl.gz
 
-## \`telemetry.jsonl.gz\`
-
-Losslessly compressed JSON Lines stream. One row per relative mouse movement packet. Decompress with standard gzip tools or Python's \`gzip.open(path, "rt", encoding="utf-8")\`.
+Losslessly compressed JSON Lines, one record per received relative mouse movement packet. Read it with Python's gzip.open(path, "rt", encoding="utf-8").
 
 | Field | Unit | Meaning |
 |---|---|---|
-| \`timestamp_ns\` | nanoseconds | Local monotonic timestamp when the app received the packet |
-| \`device_handle\` | hex string | Session-local Windows Raw Input device handle; not a persistent device ID |
-| \`elapsed_s\` | seconds | Time since Record started |
-| \`dt_ms\` | milliseconds | Time since previous mouse movement packet, bounded for derivative stability |
-| \`dx\`, \`dy\` | counts | Relative raw mouse movement for this packet |
-| \`speed_counts_ms\` | counts/ms | Magnitude of packet delta divided by packet interval |
-| \`speed_cm_s\` | cm/s | Estimated physical mouse speed from raw counts and entered DPI |
-| \`step_distance_cm\` | cm | Physical path length represented by this packet |
-| \`step_distance_mm\` | mm | Same packet path length in millimeters |
-| \`acceleration_counts_ms2\` | counts/ms² | Finite-difference change in packet speed |
-| \`jerk_counts_ms3\` | counts/ms³ | Finite-difference change in estimated acceleration |
-| \`angle_deg\` | degrees | Direction of the current nonzero delta |
-| \`direction_change_deg\` | degrees | Absolute wrapped angle change from prior nonzero movement |
-| \`mousepad_x_cm\`, \`mousepad_y_cm\` | cm | Reconstructed mouse position after this packet, relative to the configured pad's left / top edges |
+| timestamp_ns | ns | Local monotonic timestamp at application receipt |
+| device_handle | identifier | Session-local Windows Raw Input handle |
+| device_path | string | Raw Input device interface path, when Windows returns it |
+| elapsed_s, dt_ms | s, ms | Session elapsed time and bounded inter-packet interval |
+| dx, dy | counts | Backward-compatible aliases for post-driver output |
+| output_dx, output_dy | counts | X/Y values delivered in the Raw Input packet after the driver/filter path |
+| physical_dx, physical_dy | counts | Original signed-16-bit X/Y decoded from Raw Accel ExtraInformation, only when trusted; otherwise null |
+| candidate_physical_dx, candidate_physical_dy | counts | Decoded candidate values, retained for diagnostics but not trusted as physical input |
+| rawaccel_extra_information | uint32 | Original 32-bit ExtraInformation field, when non-null |
+| physical_input_source | string | Whether the physical channel passed device/config/confirmation checks |
+| speed_counts_ms, acceleration_counts_ms2, jerk_counts_ms3 | counts-based | Post-driver output channel estimates |
+| input_speed_counts_ms, input_acceleration_counts_ms2, input_jerk_counts_ms3 | counts-based | Physical-input estimates; null if physical input is not trusted |
+| angle_deg, direction_change_deg | degrees | Post-driver output direction and change |
+| input_angle_deg, input_direction_change_deg | degrees | Physical-input direction and change |
+| speed_cm_s, input_speed_cm_s | cm/s | Estimated physical speed from input counts and entered DPI; null if unavailable |
+| step_distance_cm, physical_step_distance_cm | cm | Physical step distance; null when not verified |
+| output_step_distance_counts | counts | Post-driver output path length for this sample |
+| mousepad_x_cm, mousepad_y_cm | cm | Reconstructed physical hand position after the sample, only with trusted input and configured pad |
 
-Physical distance uses \`hypot(dx, dy) / DPI × 2.54\`. Values are estimates because hardware DPI is manually entered and may differ from measured CPI. Raw Input is captured before Raw Accel's output transformation, so these values estimate physical mouse travel rather than post-driver pointer travel.
+Raw Accel's upstream setExtraInfo implementation packs original LastX into the low signed 16-bit word and original LastY into the high signed 16-bit word of ExtraInformation. Values outside the signed-16-bit range are truncated. AccelCalibrator only treats decoded values as hand input when the Raw Input device interface path is available, its BusQueryDeviceID matches the per-device mapping (or the default-device configuration applies), the control device responds, and the user explicitly reconfirms for that recording that the setting was applied.
 
-The speed, acceleration, and jerk values are estimates based on message arrival timing. They are useful for initial research but are not guaranteed to equal the driver's internal input-speed calculation.
+The configured DPI is a user-provided value. Distance and speed values remain estimates, not an independent physical measurement.
 
-## \`motion_aggregates.jsonl\`
+## motion_aggregates.jsonl
 
-One record every 50 ms while recent nonzero mouse movement exists. Each record contains the same monotonic timestamp and four rolling windows.
+One aggregate record every 50 ms while recent movement is present. Each record contains 50/100/250/500 ms windows. Each window keeps two separate sections:
 
-| Window | Meaning |
+- physical_input: only trusted original X/Y samples; includes path length, net displacement, speed, acceleration and direction change.
+- post_accel_output: post-driver X/Y samples; includes output path, net displacement, speed, acceleration and direction change.
+
+These are overlapping rolling windows, not independent gestures.
+
+## movement_analysis.json
+
+A streaming, bounded-memory analysis of the raw compressed packet stream.
+
+| Section | Meaning |
 |---|---|
-| \`50ms\` | Recent movement in the last 50 milliseconds |
-| \`100ms\` | Recent movement in the last 100 milliseconds |
-| \`250ms\` | Recent movement in the last 250 milliseconds |
-| \`500ms\` | Recent movement in the last 500 milliseconds |
+| data_quality | Total packets, physical-channel coverage, expected sample-count check and trust status |
+| physical_hand_input | Physical hand-path, displacement, speed percentiles, acceleration, jerk, direction changes, reversals, path efficiency and high-frequency velocity residual proxy; null if no trusted channel exists |
+| post_accel_output | Corresponding metrics for the post-driver output stream |
+| observed_acceleration_response | Empirical output/input packet-path ratios overall, per-axis and by physical input-speed band; not instantaneous sensitivity |
+| movement_only_diagnostics | Explicit movement variation and reversal metrics; aim quality is marked not measured |
+| aim_performance | Currently unavailable; requires target/crosshair/fire/hit event telemetry |
+| optimization | No automatic profile recommendations until task outcome measurements exist |
+| limitations | Data and measurement caveats |
 
-Each window includes sample count, summed X/Y counts, total path length, net displacement, mean and maximum physical speed, mean and maximum absolute physical acceleration, and mean direction change when available. Physical distances are rounded to two decimal places.
+The high-frequency velocity residual is a low-pass residual proxy. It is not target-relative crosshair jitter, aim error, or proof that one acceleration profile is better. If more than one physical mouse device contributes trusted input, the report flags the mix; paths are not silently treated as one single-device trace.
 
-The distance-band histograms in \`summary.json\` count rolling-window observations. Consecutive observations overlap in time; they are not independent hand gestures. This replaces the earlier idle-gap burst histogram, which could describe an arbitrarily long continuous movement as one burst.
+## summary.json
 
-## \`summary.json\`
+Contains session counts, dropped packet/aggregate counts, mousepad usage when verified physical input is available, physical hand movement totals, post-driver output movement totals, embedded movement-analysis results and the names of separate report files.
 
-| Field | Meaning |
-|---|---|
-| \`session_id\` | UUID for one recording session |
-| \`ended_at_utc\` | Session stop timestamp in UTC |
-| \`sample_count\` | Total packets received by the recorder |
-| \`dropped_samples\` | Raw packets skipped if the bounded writer queue filled |
-| \`dropped_aggregate_records\` | Aggregate records skipped if the bounded writer queue filled |
-| \`telemetry_file\` | Compressed raw telemetry filename |
-| \`motion_aggregates_file\` | Lower-rate aggregate filename |
-| \`aggregate_interval_ms\` | Requested interval between aggregate records |
-| \`aggregate_windows_ms\` | Rolling-window durations represented in each aggregate |
-| \`aggregate_record_count\` | Aggregate records queued by the recorder |
-| \`mousepad_usage\` | Optional physical mousepad heatmap grid, mapped / off-pad path lengths, densest 80% movement area, and 80% X/Y axis intervals |
-| \`mouse_physical_movement.dpi\` | DPI used for physical-distance estimates |
-| \`mouse_physical_movement.total_path_distance_cm\` | Sum of all packet movement lengths in centimetres |
-| \`mouse_physical_movement.total_path_distance_mm\` | Same path length in millimetres |
-| \`mouse_physical_movement.net_displacement_cm\` | Straight-line displacement from summed X/Y counts |
-| \`mouse_physical_movement.net_displacement_mm\` | Same net displacement in millimetres |
-| \`mouse_physical_movement.window_distance_histograms\` | Per-window distributions across fixed physical distance bands |
-| \`mouse_physical_movement.most_common_50ms_distance_band_cm\` | Most frequent observed travel band in 50 ms rolling windows |
+Mousepad heatmap and Most Frequent X/Y ranges use only trusted physical-input deltas. If physical input cannot be verified, the app marks the mousepad usage result unavailable rather than drawing a hand heatmap from post-acceleration output.
 
-The total path length and net displacement are intentionally reported separately. Both are based on Raw Input counts and user-entered DPI; neither is an independent physical measurement.
+## Compact Analysis Bundle
 
-When mousepad dimensions are configured, `mousepad_usage` is also written to `summary.json`. It contains the path-distance weighted grid (`heatmap.grid_path_distance_cm`), cell dimensions, mapped / off-pad path lengths, the densest area containing 80% of mapped path distance, and the shortest independent X and Y intervals containing 80% of path distance on each axis. These are movement-path statistics, not stationary dwell time or a direct comfort / cm/360 measurement. Absolute placement depends on the user-entered starting X/Y coordinate.
-
-## Compact analysis bundle
-
-The **Export Analysis Bundle** ZIP contains \`session.json\`, \`summary.json\`, \`motion_aggregates.jsonl\`, and \`analysis_manifest.json\`. It intentionally excludes \`telemetry.jsonl.gz\`, the full raw packet stream, so the exported bundle remains practical to share. The raw compressed file stays in the original session folder for detailed inspection.
+The Export Analysis Bundle ZIP contains session.json, summary.json, movement_analysis.json, motion_aggregates.jsonl, and analysis_manifest.json. It excludes telemetry.jsonl.gz because the full packet stream can be much larger; the original session folder retains it for detailed re-analysis.

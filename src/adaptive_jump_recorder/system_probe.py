@@ -241,6 +241,25 @@ def _summarize_accel_axis(section: Any) -> dict[str, Any]:
     }
 
 
+def _summarize_device(device: Any) -> dict[str, Any]:
+    if not isinstance(device, dict):
+        device = {}
+    config = device.get("config")
+    if not isinstance(config, dict):
+        config = {}
+    return {
+        "name": device.get("name"),
+        "id": device.get("id"),
+        "profile": device.get("profile"),
+        "config": {
+            "disable": bool(config.get("disable", False)),
+            "set_extra_info": bool(config.get("setExtraInfo", False)),
+            "dpi": config.get("DPI (normalizes input speed unit: counts/ms -> in/s)", 0),
+            "polling_rate_hz": config.get("Polling rate Hz (keep at 0 for automatic adjustment)", 0),
+        },
+    }
+
+
 def _summarize_profile(profile: Any) -> dict[str, Any]:
     if not isinstance(profile, dict):
         profile = {}
@@ -314,11 +333,17 @@ def read_rawaccel_settings(settings_path: str | Path | None) -> dict[str, Any] |
             "file_version": data.get("version"),
             "default_device_config": {
                 "disable": device_config.get("disable"),
+                "set_extra_info": bool(device_config.get("setExtraInfo", False)),
                 "constant_time_interval": device_config.get("Use constant time interval based on polling rate"),
                 "dpi": device_config.get("DPI (normalizes input speed unit: counts/ms -> in/s)"),
                 "polling_rate_hz": device_config.get("Polling rate Hz (keep at 0 for automatic adjustment)"),
             },
             "devices_count": len(data.get("devices") or []) if isinstance(data.get("devices") or [], list) else None,
+            "devices": [
+                _summarize_device(device)
+                for device in (data.get("devices") or [])
+                if isinstance(device, dict)
+            ] if isinstance(data.get("devices") or [], list) else [],
             "profiles": [_summarize_profile(profile) for profile in profiles],
             "note": (
                 "Read-only settings.json snapshot. It does not prove which profile or device "
@@ -348,6 +373,7 @@ def select_rawaccel_profile(document: dict[str, Any] | None, profile_index: int 
         "file_version": document.get("file_version"),
         "default_device_config": document.get("default_device_config"),
         "devices_count": document.get("devices_count"),
+        "devices": document.get("devices") or [],
         "profile_count": len(profiles),
         "profile_index": index,
         "active_profile_verified": False,

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QDoubleSpinBox,
     QSlider,
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QGridLayout,
@@ -41,6 +42,7 @@ from .system_probe import (
     read_rawaccel_settings,
     select_rawaccel_profile,
 )
+from .input_channels import rawaccel_extra_info_device_status
 from .session_export import export_analysis_bundle
 from .rawaccel_calculator_dialog import RawAccelCalculatorDialog
 from .telemetry import SessionMetadata, SessionRecorder
@@ -78,6 +80,10 @@ class MainWindow(QMainWindow):
         self.settings_path_manual = False
         self.settings_document: dict | None = None
         self.current_rawaccel_snapshot: dict | None = None
+        self.rawaccel_driver_available = False
+        self._extra_info_device_status_cache: dict[str, dict] = {}
+        self._recording_rawaccel_snapshot: dict | None = None
+        self._recording_extra_info_confirmed = False
         self._settings_file_signature: tuple[int, int] | None = None
         self._last_settings_scan = 0.0
         self.foreground = self.probe.foreground_application()
@@ -108,6 +114,7 @@ class MainWindow(QMainWindow):
         self._refresh_system_status()
         self._refresh_rawaccel_settings(force=True)
         self._refresh_mousepad_analysis(self.last_session_dir)
+        self._refresh_motion_analysis(self.last_session_dir)
 
     def _build_ui(self) -> None:
         pg.setConfigOptions(antialias=True, background="#0d1117", foreground="#d7dee8")
@@ -153,6 +160,7 @@ class MainWindow(QMainWindow):
         self.config_path_edit.setReadOnly(True)
         browse_button = QPushButton("Browse settings.json")
         browse_button.clicked.connect(self._browse_settings)
+        self.browse_settings_button = browse_button
         info_grid.addWidget(self.config_path_edit, 2, 0, 1, 3)
         info_grid.addWidget(browse_button, 2, 3)
         main_layout.addLayout(info_grid)
@@ -248,6 +256,25 @@ class MainWindow(QMainWindow):
         settings_header.addWidget(self.y_axis_calculator_button)
         current_settings_layout.addLayout(settings_header)
 
+        extra_info_row = QHBoxLayout()
+        self.rawaccel_extra_info_checkbox = QCheckBox(
+            "I enabled setExtraInfo and clicked Apply in Raw Accel for this mouse"
+        )
+        # This is a per-session attestation that the user applied setExtraInfo
+        # in Raw Accel. Never persist it across app launches.
+        self.rawaccel_extra_info_checkbox.setChecked(False)
+        self.rawaccel_extra_info_checkbox.toggled.connect(
+            self._on_rawaccel_extra_info_confirmation_changed
+        )
+        self.rawaccel_extra_info_status_label = QLabel(
+            "Physical input unavailable until setExtraInfo is enabled and applied in Raw Accel."
+        )
+        self.rawaccel_extra_info_status_label.setObjectName("muted")
+        self.rawaccel_extra_info_status_label.setWordWrap(True)
+        extra_info_row.addWidget(self.rawaccel_extra_info_checkbox)
+        extra_info_row.addWidget(self.rawaccel_extra_info_status_label, 1)
+        current_settings_layout.addLayout(extra_info_row)
+
         self.current_setting_labels: dict[str, QLabel] = {}
         self.current_setting_fields = [
             ("Profile", "profile_name"),
@@ -342,7 +369,7 @@ class MainWindow(QMainWindow):
         main_layout.addWidget(self.current_settings_group)
 
         # Physical mouse travel metrics are independent of any game or target.
-        movement_group = QGroupBox("MOUSE PHYSICAL MOVEMENT")
+        movement_group = QGroupBox("DUAL-CHANNEL MOUSE MOVEMENT")
         movement_grid = QGridLayout(movement_group)
         movement_grid.setContentsMargins(8, 6, 8, 6)
         movement_grid.setHorizontalSpacing(12)
@@ -351,23 +378,28 @@ class MainWindow(QMainWindow):
         self.mouse_path_distance_label = QLabel("0.00 cm  ·  0.00 mm")
         self.mouse_net_displacement_label = QLabel("0.00 cm  ·  0.00 mm")
         self.mouse_dominant_range_label = QLabel("—")
+        self.mouse_output_path_label = QLabel("0 counts")
         for value_label in (
             self.mouse_path_distance_label,
             self.mouse_net_displacement_label,
             self.mouse_dominant_range_label,
+            self.mouse_output_path_label,
         ):
             value_label.setObjectName("sessionStats")
-        movement_grid.addWidget(QLabel("Total path length"), 0, 0)
+        movement_grid.addWidget(QLabel("Physical hand path"), 0, 0)
         movement_grid.addWidget(self.mouse_path_distance_label, 0, 1)
-        movement_grid.addWidget(QLabel("Net displacement"), 0, 2)
-        movement_grid.addWidget(self.mouse_net_displacement_label, 0, 3)
-        movement_grid.addWidget(QLabel("Most common 50ms travel band"), 0, 4)
-        movement_grid.addWidget(self.mouse_dominant_range_label, 0, 5)
+        movement_grid.addWidget(QLabel("Post-Accel output path"), 0, 2)
+        movement_grid.addWidget(self.mouse_output_path_label, 0, 3)
+        movement_grid.addWidget(QLabel("Physical net displacement"), 0, 4)
+        movement_grid.addWidget(self.mouse_net_displacement_label, 0, 5)
+        movement_grid.addWidget(QLabel("Most common 50ms hand travel band"), 1, 0)
+        movement_grid.addWidget(self.mouse_dominant_range_label, 1, 1, 1, 2)
         movement_note = QLabel(
-            "Estimated from Raw Input counts and the manually entered mouse DPI; displayed to 2 decimal places."
+            "Physical hand metrics require Raw Accel setExtraInfo for the matching mouse, Apply in Raw Accel, "
+            "and the explicit confirmation above. The output path is always recorded separately."
         )
         movement_note.setObjectName("muted")
-        movement_grid.addWidget(movement_note, 1, 0, 1, 6)
+        movement_grid.addWidget(movement_note, 2, 0, 1, 6)
         main_layout.addWidget(movement_group)
 
         mousepad_analysis_group = QGroupBox("MOST FREQUENT MOUSEPAD AREA")
@@ -384,6 +416,24 @@ class MainWindow(QMainWindow):
         mousepad_analysis_layout.addWidget(self.mousepad_result_label, 0, 0)
         mousepad_analysis_layout.addWidget(self.view_mousepad_heatmap_button, 0, 1)
         main_layout.addWidget(mousepad_analysis_group)
+
+        motion_analysis_group = QGroupBox("MOVEMENT RESPONSE ANALYSIS")
+        motion_analysis_layout = QGridLayout(motion_analysis_group)
+        motion_analysis_layout.setContentsMargins(8, 6, 8, 6)
+        self.motion_analysis_label = QLabel(
+            "Complete a recording to compare physical hand input with post-Raw Accel output."
+        )
+        self.motion_analysis_label.setObjectName("sessionStats")
+        self.motion_analysis_label.setWordWrap(True)
+        self.open_motion_analysis_button = QPushButton("Open movement_analysis.json")
+        self.open_motion_analysis_button.setEnabled(
+            self.last_session_dir is not None
+            and (self.last_session_dir / "movement_analysis.json").is_file()
+        )
+        self.open_motion_analysis_button.clicked.connect(self._open_motion_analysis_file)
+        motion_analysis_layout.addWidget(self.motion_analysis_label, 0, 0)
+        motion_analysis_layout.addWidget(self.open_motion_analysis_button, 0, 1)
+        main_layout.addWidget(motion_analysis_group)
 
         controls = QHBoxLayout()
 
@@ -433,10 +483,11 @@ class MainWindow(QMainWindow):
         main_layout.addLayout(session_controls)
 
         stats = QGridLayout()
-        self.speed_value = self._stat_card(stats, 0, "VELOCITY", "0.00", "counts/ms")
-        self.accel_value = self._stat_card(stats, 1, "ACCELERATION", "0.00", "counts/ms²")
-        self.jerk_value = self._stat_card(stats, 2, "JERK", "0.00", "counts/ms³")
+        self.speed_value = self._stat_card(stats, 0, "OUTPUT VELOCITY", "0.00", "counts/ms")
+        self.accel_value = self._stat_card(stats, 1, "OUTPUT ACCELERATION", "0.00", "counts/ms²")
+        self.jerk_value = self._stat_card(stats, 2, "OUTPUT JERK", "0.00", "counts/ms³")
         self.samples_value = self._stat_card(stats, 3, "SAMPLES", "0", "recorded packets")
+        self.input_speed_value = self._stat_card(stats, 4, "HAND INPUT VELOCITY", "—", "counts/ms · verified channel")
         main_layout.addLayout(stats)
 
         self.graph_container = QWidget()
@@ -463,7 +514,8 @@ class MainWindow(QMainWindow):
         self.graph_container.setVisible(False)
 
         footer = QLabel(
-            "Capture scope: relative mouse movement only. No keyboard, button clicks, screenshots, or game-memory access."
+            "Capture scope: post-driver mouse output plus optional verified Raw Accel original-input channel. "
+            "No keyboard, button clicks, screenshots, or game-memory access."
         )
         footer.setObjectName("muted")
         main_layout.addWidget(footer)
@@ -572,11 +624,55 @@ class MainWindow(QMainWindow):
         return QApplication.instance()
 
     def _on_raw_mouse_motion(
-        self, dx: int, dy: int, timestamp_ns: int, device_handle: int | None = None
+        self,
+        dx: int,
+        dy: int,
+        timestamp_ns: int,
+        device_handle: int | None = None,
+        extra_information: int | None = None,
+        device_path: str | None = None,
     ) -> None:
         if not self.recorder.recording:
             return
-        sample = self.recorder.add_raw_motion(dx, dy, timestamp_ns, device_handle)
+
+        physical_input_trusted = False
+        session_snapshot = (
+            self._recording_rawaccel_snapshot
+            if self._recording_rawaccel_snapshot is not None
+            else self.current_rawaccel_snapshot
+        )
+        if device_path and device_path not in self._extra_info_device_status_cache:
+            self._extra_info_device_status_cache[device_path] = rawaccel_extra_info_device_status(
+                session_snapshot, device_path
+            )
+        status = (
+            self._extra_info_device_status_cache.get(device_path)
+            if device_path else rawaccel_extra_info_device_status(session_snapshot, None)
+        )
+        if (
+            self._recording_extra_info_confirmed
+            and self.rawaccel_driver_available
+            and status
+            and status.get("configured")
+            and status.get("matched")
+        ):
+            physical_input_trusted = True
+            if self.rawaccel_extra_info_status_label.text() != "Dual channel active for the selected mouse.":
+                self.rawaccel_extra_info_status_label.setText(
+                    "Dual channel active for the selected mouse. Original input and post-driver output are being stored separately."
+                )
+        elif self._recording_extra_info_confirmed and status:
+            self.rawaccel_extra_info_status_label.setText(status.get("message", "Physical input configuration is not verified."))
+
+        sample = self.recorder.add_raw_motion(
+            dx,
+            dy,
+            timestamp_ns,
+            device_handle,
+            extra_information=extra_information,
+            device_path=device_path,
+            physical_input_trusted=physical_input_trusted,
+        )
         if sample is not None:
             self.latest_sample = sample
 
@@ -587,6 +683,7 @@ class MainWindow(QMainWindow):
             f"Foreground application: {app_name}  |  PID: {self.foreground.process_id or '—'}"
         )
         raw = self.probe.rawaccel_status()
+        self.rawaccel_driver_available = raw.detected
         if raw.detected:
             self.driver_badge.setText(f"RAW ACCEL: RESPONDING {raw.version or ''}".strip())
             self.driver_badge.setStyleSheet("color: #34d399; border: 1px solid #275d45; border-radius: 8px; padding: 6px 9px;")
@@ -595,6 +692,7 @@ class MainWindow(QMainWindow):
             self.driver_badge.setStyleSheet("color: #f6ad55; border: 1px solid #8a5a25; border-radius: 8px; padding: 6px 9px;")
         self.driver_detail.setText(raw.detail + "  A responding driver does not prove a specific profile is assigned to this mouse.")
         self._refresh_rawaccel_settings()
+        self._refresh_rawaccel_extra_info_status()
 
     def _browse_settings(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -646,12 +744,52 @@ class MainWindow(QMainWindow):
     def _on_settings_profile_changed(self, index: int) -> None:
         if not self.settings_document or index < 0:
             self.current_rawaccel_snapshot = None
+            self._extra_info_device_status_cache.clear()
             self._show_current_settings(None)
             self.y_axis_calculator_button.setEnabled(False)
+            self._refresh_rawaccel_extra_info_status()
             return
         self.current_rawaccel_snapshot = select_rawaccel_profile(self.settings_document, index)
+        self._extra_info_device_status_cache.clear()
         self._show_current_settings(self.current_rawaccel_snapshot)
         self.y_axis_calculator_button.setEnabled(self.current_rawaccel_snapshot is not None)
+        self._refresh_rawaccel_extra_info_status()
+
+    def _on_rawaccel_extra_info_confirmation_changed(self, checked: bool) -> None:
+        self._extra_info_device_status_cache.clear()
+        self._refresh_rawaccel_extra_info_status()
+
+    def _refresh_rawaccel_extra_info_status(self) -> None:
+        snapshot = self.current_rawaccel_snapshot
+        if not snapshot:
+            self.rawaccel_extra_info_status_label.setText(
+                "settings.json unavailable; physical input channel cannot be verified."
+            )
+            return
+        default_enabled = bool(
+            (snapshot.get("default_device_config") or {}).get("set_extra_info", False)
+        )
+        device_enabled = any(
+            bool((device.get("config") or {}).get("set_extra_info", False))
+            for device in (snapshot.get("devices") or [])
+            if isinstance(device, dict)
+        )
+        if not default_enabled and not device_enabled:
+            self.rawaccel_extra_info_status_label.setText(
+                "setExtraInfo appears OFF in this settings.json. Enable it for the mouse/default device and Apply in Raw Accel."
+            )
+        elif not self.rawaccel_driver_available:
+            self.rawaccel_extra_info_status_label.setText(
+                "settings.json contains setExtraInfo, but the Raw Accel driver is not responding."
+            )
+        elif not self.rawaccel_extra_info_checkbox.isChecked():
+            self.rawaccel_extra_info_status_label.setText(
+                "Configuration appears enabled. Confirm only after clicking Apply in Raw Accel; confirmation is reset after each recording."
+            )
+        else:
+            self.rawaccel_extra_info_status_label.setText(
+                "Confirmation enabled. Physical input will only be trusted for a matching device configuration."
+            )
 
     def _open_y_axis_calculator(self) -> None:
         snapshot = self.current_rawaccel_snapshot
@@ -915,17 +1053,80 @@ class MainWindow(QMainWindow):
             self.recorder.flush_aggregates()
 
     def _refresh_mouse_distance_metrics(self) -> None:
-        path_cm = self.recorder.total_path_distance_cm
-        net_cm = self.recorder.net_displacement_cm
-        self.mouse_path_distance_label.setText(
-            f"{path_cm:.2f} cm  ·  {path_cm * 10.0:.2f} mm"
+        if self.recorder.physical_input_available:
+            path_cm = self.recorder.total_path_distance_cm
+            net_cm = self.recorder.net_displacement_cm
+            self.mouse_path_distance_label.setText(
+                f"{path_cm:.2f} cm  ·  {path_cm * 10.0:.2f} mm"
+            )
+            self.mouse_net_displacement_label.setText(
+                f"{net_cm:.2f} cm  ·  {net_cm * 10.0:.2f} mm"
+            )
+            self.mouse_dominant_range_label.setText(
+                self.recorder.dominant_50ms_band or "Collecting…"
+            )
+        else:
+            self.mouse_path_distance_label.setText("Not verified")
+            self.mouse_net_displacement_label.setText("Not verified")
+            self.mouse_dominant_range_label.setText("No physical-input samples")
+        self.mouse_output_path_label.setText(
+            f"{self.recorder.output_path_counts:.1f} counts"
         )
-        self.mouse_net_displacement_label.setText(
-            f"{net_cm:.2f} cm  ·  {net_cm * 10.0:.2f} mm"
-        )
-        self.mouse_dominant_range_label.setText(
-            self.recorder.dominant_50ms_band or "Collecting…"
-        )
+
+    def _refresh_motion_analysis(self, session_dir: Path | None) -> None:
+        self.open_motion_analysis_button.setEnabled(False)
+        if session_dir is None or not session_dir.is_dir():
+            self.motion_analysis_label.setText(
+                "Complete a recording to compare physical hand input with post-Raw Accel output."
+            )
+            return
+        path = session_dir / "movement_analysis.json"
+        if not path.is_file():
+            self.motion_analysis_label.setText("No movement analysis report is available for this session.")
+            return
+        try:
+            result = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            self.motion_analysis_label.setText(f"Could not read movement analysis: {exc}")
+            return
+
+        quality = result.get("data_quality") or {}
+        hand = result.get("physical_hand_input") or {}
+        output = result.get("post_accel_output") or {}
+        response = result.get("observed_acceleration_response") or {}
+        coverage = 100.0 * float(quality.get("physical_input_coverage_fraction") or 0.0)
+        if result.get("physical_hand_input"):
+            output_input_ratio = response.get("overall_output_to_input_path_ratio")
+            ratio_text = (
+                f"{output_input_ratio:.4f}"
+                if output_input_ratio is not None else "—"
+            )
+            self.motion_analysis_label.setText(
+                f"Physical input coverage: {coverage:.1f}%  ·  "
+                f"Hand path: {float(hand.get('path_distance_cm') or 0.0):.2f} cm  ·  "
+                f"Output path: {float(output.get('path_distance_counts') or 0.0):.1f} counts\n"
+                f"Observed output/input path ratio: {ratio_text}  ·  "
+                f"Hand variation proxy: {hand.get('high_frequency_velocity_residual_percent', '—')}%  ·  "
+                f"Output variation proxy: {output.get('high_frequency_velocity_residual_percent', '—')}%\n"
+                "Target-relative aim metrics are not measured yet; they require timestamped target and hit events."
+            )
+        else:
+            self.motion_analysis_label.setText(
+                "Output-only recording. Enable Raw Accel setExtraInfo for the matching mouse, Apply it, "
+                "then confirm the option above to measure physical hand input.\n"
+                "Target-relative aim metrics remain unavailable until the game environment supplies target, crosshair and hit events."
+            )
+        self.open_motion_analysis_button.setEnabled(True)
+
+    def _open_motion_analysis_file(self) -> None:
+        folder = self.last_session_dir
+        path = folder / "movement_analysis.json" if folder else None
+        if path is None or not path.is_file():
+            QMessageBox.information(self, "No analysis", "No movement analysis report exists for this session.")
+            return
+        opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.resolve())))
+        if not opened:
+            QMessageBox.warning(self, "Could not open analysis", "Windows did not open movement_analysis.json.")
 
     def _refresh_session_controls(self) -> None:
         elapsed = self._last_duration_s
@@ -978,6 +1179,7 @@ class MainWindow(QMainWindow):
             rawaccel_driver_version=raw_status.version,
             rawaccel_config_path=self.settings_path,
             rawaccel_config_snapshot=config_snapshot,
+            rawaccel_extra_info_user_confirmed=self.rawaccel_extra_info_checkbox.isChecked(),
             mousepad_width_cm=self.mousepad_width_spin.value(),
             mousepad_height_cm=self.mousepad_height_spin.value(),
             mousepad_start_x_cm=self.mousepad_start_x_spin.value(),
@@ -989,13 +1191,21 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Could not start recording", str(exc))
             return
         self.last_session_dir = session_dir
+        self._recording_rawaccel_snapshot = config_snapshot
+        self._recording_extra_info_confirmed = self.rawaccel_extra_info_checkbox.isChecked()
+        self.rawaccel_extra_info_checkbox.setEnabled(False)
+        self.settings_profile_combo.setEnabled(False)
+        self.browse_settings_button.setEnabled(False)
         self.settings_store.setValue("session/last_directory", str(session_dir))
         self.open_session_button.setEnabled(True)
         self.export_bundle_button.setEnabled(False)
         self._recording_started_monotonic = time.monotonic()
         self._last_duration_s = 0.0
         self.last_mousepad_analysis = None
+        self._extra_info_device_status_cache.clear()
         self.mousepad_result_label.setText("Recording mousepad movement…")
+        self.motion_analysis_label.setText("Recording dual-channel movement telemetry…")
+        self.open_motion_analysis_button.setEnabled(False)
         self.view_mousepad_heatmap_button.setEnabled(False)
         self.record_button.setEnabled(False)
         self.stop_button.setEnabled(True)
@@ -1019,8 +1229,18 @@ class MainWindow(QMainWindow):
         self.session_label.setText(
             f"Saved: {session_dir.name}" if session_dir else "No active session"
         )
+        self._recording_rawaccel_snapshot = None
+        self._recording_extra_info_confirmed = False
+        self.rawaccel_extra_info_checkbox.setEnabled(True)
+        self.rawaccel_extra_info_checkbox.setChecked(False)
+        self.settings_profile_combo.setEnabled(bool(
+            self.settings_document and self.settings_document.get("profiles")
+        ))
+        self.browse_settings_button.setEnabled(True)
+        self._extra_info_device_status_cache.clear()
         self._refresh_session_controls()
         self._refresh_mousepad_analysis(session_dir)
+        self._refresh_motion_analysis(session_dir)
         self.overlay.update_metrics(
             False, self.foreground.name, 0, 0, None, self._last_duration_s
         )
@@ -1050,6 +1270,10 @@ class MainWindow(QMainWindow):
             self.speed_value.setText(f"{sample.speed_counts_ms:.2f}")
             self.accel_value.setText(f"{sample.acceleration_counts_ms2:.2f}")
             self.jerk_value.setText(f"{sample.jerk_counts_ms3:.2f}")
+            self.input_speed_value.setText(
+                f"{sample.input_speed_counts_ms:.2f}"
+                if sample.input_speed_counts_ms is not None else "—"
+            )
         self.samples_value.setText(str(self.recorder.total_sample_count))
 
         if self.recorder.recording:
