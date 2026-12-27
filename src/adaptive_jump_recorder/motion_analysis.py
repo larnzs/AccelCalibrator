@@ -17,12 +17,153 @@ SPEED_BANDS = (
 )
 
 
+class _AxisAccumulator:
+    """Bounded-memory signed movement and timing metrics for one axis."""
+
+    def __init__(self, *, dpi: int | None = None) -> None:
+        self.dpi = dpi
+        self.samples = 0
+        self.timed_samples = 0
+        self.delta_counts = 0
+        self.absolute_delta_counts = 0
+        self.positive_sample_count = 0
+        self.negative_sample_count = 0
+        self.zero_sample_count = 0
+        self.direction_reversal_count = 0
+        self._previous_sign: int | None = None
+        self._previous_velocity: float | None = None
+        self._previous_acceleration: float | None = None
+        self.active_time_ms = 0.0
+        self.speed_time_sum = 0.0
+        self.max_abs_speed = 0.0
+        self._speed_histogram = [0] * 8193
+        self._speed_histogram_step = 0.5
+        self.speed_histogram_overflow_samples = 0
+        self.acceleration_sq_sum = 0.0
+        self.acceleration_count = 0
+        self.acceleration_abs_max = 0.0
+        self.jerk_sq_sum = 0.0
+        self.jerk_count = 0
+        self.jerk_abs_max = 0.0
+
+    def add(self, delta: int, dt_ms: float, *, timing_valid: bool) -> None:
+        value = int(delta)
+        self.samples += 1
+        self.delta_counts += value
+        self.absolute_delta_counts += abs(value)
+        if value > 0:
+            self.positive_sample_count += 1
+        elif value < 0:
+            self.negative_sample_count += 1
+        else:
+            self.zero_sample_count += 1
+
+        if not timing_valid:
+            # Do not infer a sign reversal or derivative across a long idle gap.
+            self._previous_sign = None
+            self._previous_velocity = None
+            self._previous_acceleration = None
+            return
+
+        safe_dt = max(0.001, float(dt_ms))
+        sign = 1 if value > 0 else -1 if value < 0 else None
+        if sign is not None:
+            if self._previous_sign is not None and sign != self._previous_sign:
+                self.direction_reversal_count += 1
+            self._previous_sign = sign
+
+        velocity = value / safe_dt
+        speed = abs(velocity)
+        self.timed_samples += 1
+        self.active_time_ms += safe_dt
+        self.speed_time_sum += speed * safe_dt
+        self.max_abs_speed = max(self.max_abs_speed, speed)
+        speed_bin = min(
+            len(self._speed_histogram) - 1,
+            int(speed / self._speed_histogram_step),
+        )
+        self._speed_histogram[speed_bin] += 1
+        if speed_bin == len(self._speed_histogram) - 1:
+            self.speed_histogram_overflow_samples += 1
+
+        if self._previous_velocity is not None:
+            acceleration = (velocity - self._previous_velocity) / safe_dt
+            self.acceleration_sq_sum += acceleration * acceleration
+            self.acceleration_count += 1
+            self.acceleration_abs_max = max(
+                self.acceleration_abs_max, abs(acceleration)
+            )
+            if self._previous_acceleration is not None:
+                jerk = (acceleration - self._previous_acceleration) / safe_dt
+                self.jerk_sq_sum += jerk * jerk
+                self.jerk_count += 1
+                self.jerk_abs_max = max(self.jerk_abs_max, abs(jerk))
+            self._previous_acceleration = acceleration
+        else:
+            self._previous_acceleration = 0.0
+        self._previous_velocity = velocity
+
+    def result(self) -> dict[str, Any]:
+        mean_speed = (
+            self.speed_time_sum / self.active_time_ms
+            if self.active_time_ms > 0 else None
+        )
+        p95_speed = (
+            _histogram_percentile(
+                self._speed_histogram,
+                self._speed_histogram_step,
+                self.timed_samples,
+                0.95,
+            )
+            if self.timed_samples else None
+        )
+        result = {
+            "sample_count": self.samples,
+            "timed_sample_count": self.timed_samples,
+            "delta_counts": self.delta_counts,
+            "absolute_delta_counts": self.absolute_delta_counts,
+            "positive_sample_count": self.positive_sample_count,
+            "negative_sample_count": self.negative_sample_count,
+            "zero_sample_count": self.zero_sample_count,
+            "direction_reversal_count": self.direction_reversal_count,
+            "active_movement_time_ms": round(self.active_time_ms, 3),
+            "mean_abs_speed_counts_ms": round(mean_speed, 4) if mean_speed is not None else None,
+            "p95_abs_speed_counts_ms": round(p95_speed, 4) if p95_speed is not None else None,
+            "max_abs_speed_counts_ms": round(self.max_abs_speed, 4) if self.timed_samples else None,
+            "speed_histogram_overflow_samples": self.speed_histogram_overflow_samples,
+            "acceleration_rms_counts_ms2": (
+                round(math.sqrt(self.acceleration_sq_sum / self.acceleration_count), 5)
+                if self.acceleration_count else None
+            ),
+            "max_abs_acceleration_counts_ms2": (
+                round(self.acceleration_abs_max, 5) if self.acceleration_count else None
+            ),
+            "jerk_rms_counts_ms3": (
+                round(math.sqrt(self.jerk_sq_sum / self.jerk_count), 5)
+                if self.jerk_count else None
+            ),
+            "max_abs_jerk_counts_ms3": (
+                round(self.jerk_abs_max, 5) if self.jerk_count else None
+            ),
+        }
+        if self.dpi and self.dpi > 0:
+            result["absolute_path_cm"] = round(
+                self.absolute_delta_counts * 2.54 / self.dpi, 4
+            )
+            result["net_displacement_cm"] = round(
+                abs(self.delta_counts) * 2.54 / self.dpi, 4
+            )
+        return result
+
+
 class _ChannelAccumulator:
     def __init__(self, *, dpi: int | None = None, jitter_tau_ms: float = 30.0) -> None:
         self.dpi = dpi
         self.jitter_tau_ms = max(1.0, float(jitter_tau_ms))
         self.samples = 0
         self.timed_samples = 0
+        self.axis_x = _AxisAccumulator(dpi=dpi)
+        self.axis_y = _AxisAccumulator(dpi=dpi)
         self.sum_dx = 0
         self.sum_dy = 0
         self.sum_abs_x = 0
@@ -71,6 +212,8 @@ class _ChannelAccumulator:
         magnitude = math.hypot(x, y)
 
         self.samples += 1
+        self.axis_x.add(x, dt_ms, timing_valid=timing_valid)
+        self.axis_y.add(y, dt_ms, timing_valid=timing_valid)
         self.sum_dx += x
         self.sum_dy += y
         self.net_counts_x += x
@@ -184,6 +327,10 @@ class _ChannelAccumulator:
             "timed_sample_count": self.timed_samples,
             "delta_counts": {"x": self.sum_dx, "y": self.sum_dy},
             "absolute_delta_counts": {"x": self.sum_abs_x, "y": self.sum_abs_y},
+            "axis_metrics": {
+                "x": self.axis_x.result(),
+                "y": self.axis_y.result(),
+            },
             "path_distance_counts": round(self.path_counts, 3),
             "net_displacement_counts": round(net, 3),
             "path_efficiency": round(path_efficiency, 5) if path_efficiency is not None else None,
