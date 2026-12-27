@@ -19,6 +19,7 @@ def test_direction_change_wraps_across_180_degrees():
 
 
 def test_session_recorder_writes_session_and_telemetry(tmp_path):
+    import gzip
     import json
     import time
     from datetime import datetime, timezone
@@ -45,9 +46,10 @@ def test_session_recorder_writes_session_and_telemetry(tmp_path):
     recorder.stop()
 
     assert (session_dir / "session.json").is_file()
-    assert (session_dir / "telemetry.jsonl").is_file()
+    assert (session_dir / "telemetry.jsonl.gz").is_file()
     assert (session_dir / "summary.json").is_file()
-    rows = [json.loads(line) for line in (session_dir / "telemetry.jsonl").read_text().splitlines()]
+    with gzip.open(session_dir / "telemetry.jsonl.gz", "rt", encoding="utf-8") as handle:
+        rows = [json.loads(line) for line in handle if line.strip()]
     assert len(rows) == 2
     assert rows[0]["device_handle"] == "0x4D"
     summary = json.loads((session_dir / "summary.json").read_text())
