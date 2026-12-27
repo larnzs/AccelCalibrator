@@ -16,12 +16,12 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - Configurable floating telemetry HUD with Compact / Normal / Detailed layouts, opacity, and screen-corner placement.
 - Session duration, sample and dropped-sample counters, and one-click access to the current or last session folder.
 - Four live charts: velocity, acceleration, raw X/Y deltas, and velocity distribution; charts can be hidden when not needed.
-- Session metadata, JSONL telemetry, and summary export.
+- Session metadata, losslessly compressed raw telemetry, compact motion aggregates, and summary export.
 - Jump-only calibration plan for measuring short / medium / long desktop pointer-control tasks and repeatability.
 - Background telemetry writer so file I/O does not run in the Raw Input callback.
 - Physical mouse travel estimates in centimeters and millimeters, with total path length separated from net displacement.
-- Movement-burst histogram showing which physical movement-length range occurs most often.
-- Compact Analysis Bundle export containing session metadata and movement aggregates while excluding the large raw telemetry JSONL file.
+- Time-window movement distributions at 50, 100, 250, and 500 ms, sampled every 50 ms; distance bands describe windowed travel, not individual hand gestures.
+- Compact Analysis Bundle export containing session metadata, summary statistics, and motion aggregates while excluding the high-volume compressed raw packet stream.
 
 ## Important limitations
 
@@ -32,7 +32,7 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - Hardware DPI and polling rate are user-entered labels, not automatically verified measurements.
 - Physical mouse-distance estimates are derived from Raw Input counts and the entered DPI; actual accuracy depends on the accuracy of that DPI value.
 - Total path length is the sum of movement segments; net displacement is the straight-line distance from the start to the end of the session. They are intentionally reported separately.
-- Movement-length ranges are calculated from bursts separated by an idle gap of more than 120 ms. These are descriptive statistics, not a model of hand anatomy or comfort.
+- Movement distance bands are calculated from overlapping rolling time windows. Their counts are window observations, not independent gestures or a model of hand anatomy or comfort.
 - The overlay is a standard topmost window. Some exclusive-fullscreen games may cover it; borderless mode is recommended for initial validation.
 - Velocity, acceleration, and jerk are estimates derived from packet arrival times.
 
@@ -76,8 +76,13 @@ Double-click run_windows.bat, or run manually in PowerShell:
 6. Press RECORD, then return to the game.
 7. Press STOP to finalize the session.
 
-Sessions are written to data/sessions/<timestamp>_<session-id>/ and include session.json, telemetry.jsonl, and summary.json. The summary contains total physical path length, net displacement, and a histogram of movement-burst lengths.
-Use **Export Analysis Bundle** to create a compact ZIP with session.json and summary.json. The high-volume telemetry.jsonl is excluded by design, so the bundle is easier to share for offline review.
+Sessions are written to data/sessions/<timestamp>_<session-id>/ and include:
+- session.json
+- telemetry.jsonl.gz — all raw packet records, compressed with gzip without dropping fields.
+- motion_aggregates.jsonl — one record every 50 ms when recent movement exists, with 50/100/250/500 ms rolling-window metrics.
+- summary.json — session totals and windowed distance histograms.
+
+Use **Export Analysis Bundle** to create a compact ZIP with session.json, summary.json, and motion_aggregates.jsonl. The high-volume telemetry.jsonl.gz is excluded by design. The compressed raw stream remains available separately when detailed inspection is needed.
 
 ## Development and tests
 
