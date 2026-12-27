@@ -36,7 +36,7 @@ jobs:
 
       - name: Build standalone Windows application
         run: |
-          pyinstaller --noconfirm --clean --windowed --onedir --name AccelCalibrator --collect-all pyqtgraph --paths src src/adaptive_jump_recorder/app.py
+          pyinstaller --noconfirm --clean --windowed --onedir --name AccelCalibrator --paths src --collect-submodules adaptive_jump_recorder --collect-all PySide6 --collect-all pyqtgraph --collect-all numpy --collect-all psutil src/adaptive_jump_recorder/app.py
 
       - name: Add build metadata and create ZIP package
         shell: pwsh
