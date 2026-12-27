@@ -5,17 +5,11 @@ import zipfile
 from pathlib import Path
 
 
-ANALYSIS_FILES = (
-    "session.json",
-    "summary.json",
-    "trials.jsonl",
-    "visual/frames.jsonl",
-    "visual/capture_status.json",
-)
+ANALYSIS_FILES = ("session.json", "summary.json")
 
 
 def export_analysis_bundle(session_dir: str | Path, destination: str | Path) -> Path:
-    """Export compact session metadata and visual samples, deliberately excluding raw telemetry."""
+    """Export compact session metadata and aggregates, excluding raw packet telemetry."""
     source = Path(session_dir).expanduser().resolve()
     target = Path(destination).expanduser().resolve()
     if not source.is_dir():
@@ -25,13 +19,13 @@ def export_analysis_bundle(session_dir: str | Path, destination: str | Path) -> 
 
     target.parent.mkdir(parents=True, exist_ok=True)
     manifest = {
-        "format": "AccelCalibrator analysis bundle",
+        "format": "AccelCalibrator compact mouse-calibration bundle",
         "version": 1,
         "included": [],
         "excluded": ["telemetry.jsonl"],
         "note": (
-            "Raw per-packet telemetry is intentionally excluded. Mouse distance and "
-            "movement-range aggregates are included in summary.json and trials.jsonl."
+            "Contains session metadata and physical-movement aggregates. "
+            "Raw per-packet telemetry is intentionally excluded to keep the bundle small."
         ),
     }
 
@@ -41,14 +35,6 @@ def export_analysis_bundle(session_dir: str | Path, destination: str | Path) -> 
             if path.is_file():
                 archive.write(path, arcname=relative)
                 manifest["included"].append(relative)
-
-        frames_dir = source / "visual" / "frames"
-        if frames_dir.is_dir():
-            for frame in sorted(frames_dir.glob("*.jpg")):
-                relative = frame.relative_to(source).as_posix()
-                archive.write(frame, arcname=relative)
-                manifest["included"].append(relative)
-
         archive.writestr(
             "analysis_manifest.json",
             json.dumps(manifest, indent=2, ensure_ascii=False),
