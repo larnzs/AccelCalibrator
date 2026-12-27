@@ -1,4 +1,4 @@
-# Architecture Notes — v0.2
+# Architecture Notes — v0.3
 
 ## Principles
 
@@ -10,8 +10,10 @@
 6. Raw Input registration is session-scoped: validate at startup, unregister while idle, register on RECORD, and unregister immediately on STOP. The native event filter also skips all WM_INPUT decoding outside active recording.
 7. The live UI retains only a 10,000-sample ring buffer; lossless full-session data is written to disk by a bounded 16,384-item background queue. Gzip uses fast compression level 1 to reduce writer CPU cost; queue overflow is counted and invalidates data-quality verification.
 8. Foreground PID polling runs only during a recording, at 50 ms intervals.
-6. Movement-only diagnostics never claim to measure aim quality. Target-relative metrics require timestamped environment/game events.
-7. Raw Accel remains an external dependency. The project does not patch the upstream driver.
+9. Movement-only diagnostics never claim to measure aim quality. Target-relative metrics require timestamped environment/game events.
+10. Raw Accel remains an external dependency. The project does not patch the upstream driver.
+11. A loopback-only UDP environment bridge accepts validated, timestamped target/crosshair/trial events only while recording. Event I/O uses the bounded background writer and is reported independently from raw mouse packet drops.
+12. Movement analysis reports X and Y independently for each trusted telemetry channel; a single vector reversal count is not used as a substitute for horizontal/vertical reversals.
 
 ## Data flow
 
@@ -50,6 +52,22 @@
             movement-only diagnostics                   hand pad heatmap
             and data-quality status                     and movement stats
 
+    Local test/companion process
+               |
+       UDP 127.0.0.1:47631
+               |
+       EnvironmentEventBridge
+               |
+       schema validation + timestamps
+               |
+       SessionRecorder.add_environment_event()
+               |
+       bounded background writer
+               |
+       environment_events.jsonl
+               |
+       compact Analysis Bundle
+
 ## Raw Accel ExtraInformation contract
 
 The upstream Raw Accel driver optionally writes the original LastX / LastY values into MOUSE_INPUT_DATA.ExtraInformation as two signed 16-bit values before it modifies the mouse packet. The application decodes the low word as X and the high word as Y with signed extension.
@@ -87,16 +105,16 @@ The grid measures path-distance density. It does not measure stationary dwell ti
 
 ## Game / environment boundary
 
-The current phase deliberately does not implement an aim trainer or FFA integration. The recorder can identify the foreground process, but it cannot infer target distance, target velocity, crosshair position, overshoot, undershoot, endpoint error, hit rate, tracking error, lag, time-on-target, or recoil control from mouse deltas alone.
+The project still does not implement an Aim Lab or FFA adapter. A generic local UDP receiver is now available while recording, but it only stores events explicitly sent by a separate local test environment or companion process. It cannot infer target distance, target velocity, crosshair position, overshoot, undershoot, endpoint error, hit rate, tracking error, lag, time-on-target, or recoil control from mouse deltas alone.
 
-A future game/environment adapter should provide a timestamped event stream containing at least:
-- A session/profile/condition identifier and clock synchronization information.
+A supported sender should provide:
+- Trial/session/profile/condition identifiers and a documented monotonic clock.
 - Target identity, position, radius/shape, velocity and spawn/despawn times.
-- Crosshair or view-angle position at corresponding times.
+- Crosshair or view-angle position at corresponding timestamps.
 - Fire/click and hit/miss outcomes.
-- Scenario/task labels and known world/screen coordinate transforms.
+- Coordinate-space declarations, viewport dimensions, and known world/screen transforms.
 
-Those events can later feed a separate AimPerformanceAnalyzer and an explainable optimizer. No game-memory reading or injection should be added as a shortcut.
+The receiver validates event shape and records source/receive timestamps, but it cannot verify that coordinates match the rendered scene or that a clock transform is correct. The full contract is documented in docs/ENVIRONMENT_EVENT_PROTOCOL.md. AimPerformanceAnalyzer should only pair mouse motion with target/crosshair streams after a controlled timing/coordinate validation test. No game-memory reading or injection should be added as a shortcut.
 
 ## Module boundaries
 
@@ -104,8 +122,9 @@ Those events can later feed a separate AimPerformanceAnalyzer and an explainable
 - input_channels.py: signed ExtraInformation decode and device-setting trust resolution.
 - system_probe.py: foreground process, Raw Accel control-device status, read-only settings snapshot.
 - telemetry.py: session lifecycle, dual-channel samples, queue, aggregates and summaries.
-- motion_analysis.py: bounded-memory movement-only analysis.
+- motion_analysis.py: bounded-memory movement-only analysis with separate X/Y metrics for physical-input and post-driver channels.
+- environment_bridge.py: loopback-only UDP ingestion, event schema validation, and source/receive timestamp capture.
 - mousepad_analysis.py: physical hand path heatmap and X/Y movement ranges.
-- session_export.py: compact, privacy-conscious analysis bundle.
+- session_export.py: compact, privacy-conscious analysis bundle including the low-volume environment event stream.
 - Session files live in %LOCALAPPDATA%\\larnzs\\AccelCalibrator\\sessions on Windows, outside the replaceable app bundle.
 - Future: GameTelemetryAdapter, AimPerformanceAnalyzer, and ProfileOptimizer, implemented only when a supported environment event contract exists.
