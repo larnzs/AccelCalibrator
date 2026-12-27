@@ -307,21 +307,42 @@ class MainWindow(QMainWindow):
         self.current_setting_fields = [
             ("Profile", "profile_name"),
             ("File version", "file_version"),
-            ("H mode", "horizontal.mode"),
-            ("H gain", "horizontal.gain_enabled"),
-            ("Jump input", "horizontal.jump_input"),
-            ("Jump output", "horizontal.jump_output"),
-            ("H cap mode", "horizontal.cap_mode"),
-            ("H smooth", "horizontal.smooth"),
-            ("H input offset", "horizontal.input_offset"),
-            ("H output offset", "horizontal.output_offset"),
-            ("V mode", "vertical.mode"),
-            ("V gain", "vertical.gain_enabled"),
-            ("V jump input", "vertical.jump_input"),
-            ("V jump output", "vertical.jump_output"),
-            ("V smooth", "vertical.smooth"),
-            ("V input offset", "vertical.input_offset"),
-            ("V output offset", "vertical.output_offset"),
+            ("X mode", "horizontal.mode"),
+            ("X gain / velocity", "horizontal.gain_enabled"),
+            ("X Jump input", "horizontal.jump_input"),
+            ("X Jump output", "horizontal.jump_output"),
+            ("X cap mode", "horizontal.cap_mode"),
+            ("X smooth", "horizontal.smooth"),
+            ("X input offset", "horizontal.input_offset"),
+            ("X output offset", "horizontal.output_offset"),
+            ("X acceleration", "horizontal.acceleration"),
+            ("X decay rate", "horizontal.decay_rate"),
+            ("X gamma", "horizontal.gamma"),
+            ("X motivity", "horizontal.motivity"),
+            ("X classic exponent", "horizontal.exponent_classic"),
+            ("X scale", "horizontal.scale"),
+            ("X power exponent", "horizontal.exponent_power"),
+            ("X limit", "horizontal.limit"),
+            ("X sync speed", "horizontal.sync_speed"),
+            ("X LUT points", "horizontal.lut_point_count"),
+            ("Y mode", "vertical.mode"),
+            ("Y gain / velocity", "vertical.gain_enabled"),
+            ("Y Jump input", "vertical.jump_input"),
+            ("Y Jump output", "vertical.jump_output"),
+            ("Y cap mode", "vertical.cap_mode"),
+            ("Y smooth", "vertical.smooth"),
+            ("Y input offset", "vertical.input_offset"),
+            ("Y output offset", "vertical.output_offset"),
+            ("Y acceleration", "vertical.acceleration"),
+            ("Y decay rate", "vertical.decay_rate"),
+            ("Y gamma", "vertical.gamma"),
+            ("Y motivity", "vertical.motivity"),
+            ("Y classic exponent", "vertical.exponent_classic"),
+            ("Y scale", "vertical.scale"),
+            ("Y power exponent", "vertical.exponent_power"),
+            ("Y limit", "vertical.limit"),
+            ("Y sync speed", "vertical.sync_speed"),
+            ("Y LUT points", "vertical.lut_point_count"),
             ("Output DPI", "output_dpi"),
             ("Y/X ratio", "yx_output_dpi_ratio"),
             ("Domain X", "domain_xy.x"),
@@ -333,12 +354,13 @@ class MainWindow(QMainWindow):
             ("Rotation", "rotation_degrees"),
             ("Angle snap", "angle_snapping_degrees"),
             ("Input speed cap", "input_speed_cap"),
-            ("Speed calculation", "input_speed.combined"),
+            ("Axis processing", "input_speed.combined"),
             ("LpNorm", "input_speed.lp_norm"),
             ("Input half-life", "input_speed.input_half_life_ms"),
             ("Scale half-life", "input_speed.scale_half_life_ms"),
             ("Output half-life", "input_speed.output_half_life_ms"),
             ("Device disabled", "default_device_config.disable"),
+            ("Default ExtraInfo", "default_device_config.set_extra_info"),
             ("Raw Accel DPI", "default_device_config.dpi"),
             ("Raw Accel polling", "default_device_config.polling_rate_hz"),
             ("Fixed polling interval", "default_device_config.constant_time_interval"),
@@ -346,6 +368,7 @@ class MainWindow(QMainWindow):
         ]
         basic_keys = {
             "profile_name",
+            "input_speed.combined",
             "horizontal.mode",
             "horizontal.gain_enabled",
             "horizontal.jump_input",
@@ -394,6 +417,10 @@ class MainWindow(QMainWindow):
         self._add_setting_cells(advanced_grid, self.advanced_setting_fields, columns=6)
         self.advanced_settings_container.setVisible(False)
         current_settings_layout.addWidget(self.advanced_settings_container)
+        self.xy_profile_interpretation_label = QLabel("")
+        self.xy_profile_interpretation_label.setObjectName("muted")
+        self.xy_profile_interpretation_label.setWordWrap(True)
+        current_settings_layout.addWidget(self.xy_profile_interpretation_label)
         main_layout.addWidget(self.current_settings_group)
 
         # Physical mouse travel metrics are independent of any game or target.
@@ -781,6 +808,41 @@ class MainWindow(QMainWindow):
             value = self._nested_setting_value(values, key)
             self.current_setting_labels[key].setText(self._format_setting_value(key, value))
 
+        processing = self._nested_setting_value(values, "input_speed.combined")
+        x_mode = self._nested_setting_value(values, "horizontal.mode")
+        y_mode = self._nested_setting_value(values, "vertical.mode")
+        yx_ratio = self._nested_setting_value(values, "yx_output_dpi_ratio")
+        if processing is False:
+            interpretation = (
+                "BY COMPONENT: X and Y use separate acceleration profiles. "
+                f"X mode = {x_mode or 'unknown'}; Y mode = {y_mode or 'unknown'}. "
+            )
+            if str(y_mode).casefold() == "noaccel":
+                interpretation += (
+                    "The Y acceleration curve is disabled (noaccel). "
+                    "However, Y/X output ratio is still applied after the curve"
+                )
+                if yx_ratio is not None:
+                    interpretation += f" ({float(yx_ratio):g}×)."
+                else:
+                    interpretation += "."
+        elif processing is True:
+            interpretation = (
+                "WHOLE / COMBINED: one shared X/horizontal curve processes the input vector; "
+                "the saved Y curve is not applied as an independent acceleration curve. "
+            )
+            if yx_ratio is not None:
+                interpretation += f"The Y/X output ratio is still applied after the shared curve ({float(yx_ratio):g}×)."
+        else:
+            interpretation = (
+                "Axis processing mode is unavailable. The displayed values are a settings.json snapshot, "
+                "not proof of the profile currently active in the driver."
+            )
+        interpretation += (
+            " Settings file values do not prove which device/profile is currently active in Raw Accel."
+        )
+        self.xy_profile_interpretation_label.setText(interpretation)
+
     def _toggle_advanced_settings(self) -> None:
         visible = not self.advanced_settings_container.isVisible()
         self.advanced_settings_container.setVisible(visible)
@@ -823,7 +885,9 @@ class MainWindow(QMainWindow):
         )
         if not default_enabled and not device_enabled:
             self.rawaccel_extra_info_status_label.setText(
-                "setExtraInfo appears OFF in this settings.json. Enable it for the mouse/default device and Apply in Raw Accel."
+                "No setExtraInfo=true value was found. Raw Accel omits this JSON field while disabled, "
+                "so its absence means OFF. Physical hand input will remain unavailable unless the driver "
+                "configuration actually enables it and the matching device receives the original deltas."
             )
         elif not self.rawaccel_driver_available:
             self.rawaccel_extra_info_status_label.setText(
@@ -831,7 +895,9 @@ class MainWindow(QMainWindow):
             )
         elif not self.rawaccel_extra_info_checkbox.isChecked():
             self.rawaccel_extra_info_status_label.setText(
-                "Configuration appears enabled. Confirm only after clicking Apply in Raw Accel; confirmation is reset after each recording."
+                "Configuration file contains setExtraInfo=true. This is only a file snapshot; confirm only after "
+                "you have applied the setting and verified that Raw Accel exposes it for the selected mouse. "
+                "Confirmation is reset after each recording."
             )
         else:
             self.rawaccel_extra_info_status_label.setText(
