@@ -94,7 +94,7 @@ class RawInputStatus:
 class RawMouseInputFilter(QAbstractNativeEventFilter):
     """Receives relative mouse Raw Input without suppressing normal input."""
 
-    def __init__(self, on_motion: Callable[[int, int, int], None]) -> None:
+    def __init__(self, on_motion: Callable[[int, int, int, int], None]) -> None:
         super().__init__()
         self.on_motion = on_motion
         self.registered = False
