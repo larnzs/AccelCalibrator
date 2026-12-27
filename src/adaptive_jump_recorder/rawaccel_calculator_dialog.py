@@ -23,7 +23,7 @@ class RawAccelCalculatorDialog(QDialog):
         super().__init__(parent)
         self.profile = profile
         self.setWindowTitle("AccelCalibrator · Raw Accel Y-Axis Calculator")
-        self.resize(760, 620)
+        self.resize(980, 650)
 
         horizontal = profile.get("horizontal") or {}
         vertical = profile.get("vertical") or {}
@@ -102,13 +102,19 @@ class RawAccelCalculatorDialog(QDialog):
         results = QGridLayout(results_group)
         results.setHorizontalSpacing(12)
         results.setVerticalSpacing(7)
-        headers = ("Scenario", "Curve × Range", "Final Y sensitivity", "Output Y speed")
+        headers = (
+            "Scenario",
+            "Curve × Range",
+            "Sensitivity at speed",
+            "High-speed plateau",
+            "Output Y speed",
+        )
         for column, header in enumerate(headers):
             label = QLabel(header)
             label.setObjectName("settingCaption")
             results.addWidget(label, 0, column)
 
-        self.result_labels: dict[str, tuple[QLabel, QLabel, QLabel]] = {}
+        self.result_labels: dict[str, tuple[QLabel, QLabel, QLabel, QLabel]] = {}
         rows = (
             ("x_reference", "X reference"),
             ("current", "Current selected profile"),
@@ -121,14 +127,18 @@ class RawAccelCalculatorDialog(QDialog):
             title_label.setWordWrap(True)
             curve_label = QLabel("—")
             sensitivity_label = QLabel("—")
+            plateau_label = QLabel("—")
             output_label = QLabel("—")
-            for label in (curve_label, sensitivity_label, output_label):
+            for label in (curve_label, sensitivity_label, plateau_label, output_label):
                 label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             results.addWidget(title_label, row_index, 0)
             results.addWidget(curve_label, row_index, 1)
             results.addWidget(sensitivity_label, row_index, 2)
-            results.addWidget(output_label, row_index, 3)
-            self.result_labels[key] = (curve_label, sensitivity_label, output_label)
+            results.addWidget(plateau_label, row_index, 3)
+            results.addWidget(output_label, row_index, 4)
+            self.result_labels[key] = (
+                curve_label, sensitivity_label, plateau_label, output_label
+            )
         root.addWidget(results_group)
 
         self.formula_note = QLabel(
@@ -214,10 +224,12 @@ class RawAccelCalculatorDialog(QDialog):
         self.formula_note.setText(
             "Range applies 1 + (curve − 1) × Range. "
             "Y/X Ratio multiplies the complete post-acceleration Y result. "
-            f"Current profile mode: {comparison['current_mode']}."
+            f"Current profile mode: {comparison['current_mode']}. "
+            "High-speed plateau is the asymptotic sensitivity once the Jump curve reaches its output."
         )
         for key, labels in self.result_labels.items():
             row = comparison[key]
             labels[0].setText(f"{row['range_adjusted_multiplier']:.3f}×")
             labels[1].setText(f"{row['final_sensitivity']:.3f}×")
-            labels[2].setText(f"{row['output_velocity']:.2f} counts/ms")
+            labels[2].setText(f"{row['plateau_sensitivity']:.3f}×")
+            labels[3].setText(f"{row['output_velocity']:.2f} counts/ms")

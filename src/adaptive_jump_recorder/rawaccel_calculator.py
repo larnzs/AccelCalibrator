@@ -142,12 +142,20 @@ def _scenario(
     final_sensitivity = (
         base_sensitivity * evaluated["range_adjusted_multiplier"] * ratio
     )
+    plateau_curve = _number(axis.get("jump_output"), f"{label} Jump Output")
+    plateau_after_range = 1.0 + (plateau_curve - 1.0) * _number(
+        range_weight, f"{label} Range"
+    )
+    plateau_sensitivity = base_sensitivity * plateau_after_range * ratio
     return {
         **evaluated,
         "base_sensitivity": base_sensitivity,
         "yx_ratio": ratio,
         "final_sensitivity": final_sensitivity,
         "output_velocity": input_speed * final_sensitivity,
+        "plateau_curve_multiplier": plateau_curve,
+        "plateau_range_adjusted_multiplier": plateau_after_range,
+        "plateau_sensitivity": plateau_sensitivity,
     }
 
 

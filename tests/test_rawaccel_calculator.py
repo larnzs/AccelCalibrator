@@ -50,6 +50,8 @@ def test_yx_ratio_multiplies_the_entire_post_acceleration_output():
 
     assert result["whole_yx_ratio"]["final_sensitivity"] == pytest.approx(expected)
     assert result["whole_yx_ratio"]["final_sensitivity"] == pytest.approx(2.874, abs=0.02)
+    assert result["x_reference"]["plateau_sensitivity"] == pytest.approx(1.5)
+    assert result["whole_yx_ratio"]["plateau_sensitivity"] == pytest.approx(3.0)
 
 
 def test_range_y_scales_only_the_acceleration_delta_around_one():
@@ -68,6 +70,7 @@ def test_range_y_scales_only_the_acceleration_delta_around_one():
     assert result["whole_range_y"]["range_adjusted_multiplier"] == pytest.approx(expected_curve)
     assert result["whole_range_y"]["final_sensitivity"] == pytest.approx(expected_sensitivity)
     assert result["whole_range_y"]["final_sensitivity"] == pytest.approx(2.124, abs=0.02)
+    assert result["whole_range_y"]["plateau_sensitivity"] == pytest.approx(2.25)
 
 
 def test_by_component_uses_the_independent_vertical_jump_curve():
