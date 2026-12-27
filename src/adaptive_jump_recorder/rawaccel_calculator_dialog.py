@@ -17,7 +17,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .rawaccel_calculator import calculate_axis_comparison, calculate_xy_response
+from .rawaccel_calculator import (
+    calculate_axis_comparison,
+    calculate_synchronous_limits,
+    calculate_xy_response,
+    solve_synchronous_motivity_for_minimum,
+    synchronous_effective_multiplier,
+)
 
 
 class RawAccelCalculatorDialog(QDialog):
@@ -26,7 +32,7 @@ class RawAccelCalculatorDialog(QDialog):
     def __init__(self, profile: dict, parent=None) -> None:
         super().__init__(parent)
         self.profile = profile
-        self.setWindowTitle("AccelCalibrator · Raw Accel X/Y Calculator & Guide")
+        self.setWindowTitle("AccelCalibrator · Raw Accel Curve Calculator & Guide")
         self.resize(1120, 900)
         self.setMinimumSize(900, 720)
 
@@ -42,6 +48,10 @@ class RawAccelCalculatorDialog(QDialog):
         self.calculator_tab = QWidget()
         self._build_calculator_tab()
         self.tabs.addTab(self.calculator_tab, "X/Y Calculator")
+
+        self.synchronous_tab = QWidget()
+        self._build_synchronous_tab()
+        self.tabs.addTab(self.synchronous_tab, "Synchronous Min/Max")
 
         self.xy_guide = QTextBrowser()
         self.xy_guide.setOpenExternalLinks(True)
@@ -259,8 +269,8 @@ class RawAccelCalculatorDialog(QDialog):
         layout.addWidget(self.formula_note)
 
         warning = QLabel(
-            "Calculator scope: Raw Accel Jump curves only. It models Domain, Range, Whole / By Component, "
-            "Output DPI, Y/X Ratio, and negative-direction L/R or U/D output ratios. It does not simulate "
+            "X/Y tab scope: Raw Accel Jump curves only. Use the Synchronous Min/Max tab for Synchronous formulas. "
+            "The Jump tab models Output DPI, Y/X Ratio, and negative-direction L/R or U/D output ratios. It does not simulate "
             "time-based EMA smoothing, rotation, angle snapping, input-speed caps, or device-specific DPI normalization."
         )
         warning.setWordWrap(True)
@@ -392,6 +402,221 @@ class RawAccelCalculatorDialog(QDialog):
                 "post-acceleration Y output. If Range X=Range Y=1 and Domain X=Domain Y=1, anisotropy "
                 "is neutral and the separate X/Y Jump curves determine the axis-specific acceleration."
             )
+
+    def _synchronous_axis_profile(self, axis: str) -> tuple[dict, str]:
+        combined = bool((self.profile.get("input_speed") or {}).get("combined", True))
+        if axis == "y" and not combined:
+            return self.vertical, "By Component · independent Y curve"
+        if axis == "y" and combined:
+            return self.horizontal, "Whole · shared X curve on vertical movement"
+        return self.horizontal, "Horizontal / X curve"
+
+    def _build_synchronous_tab(self) -> None:
+        layout = QVBoxLayout(self.synchronous_tab)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+
+        intro = QLabel(
+            "Synchronous uses Motivity to set reciprocal low/high curve limits. "
+            "This calculator reads the selected profile as a starting point, but it never edits "
+            "settings.json or applies changes to the Raw Accel driver."
+        )
+        intro.setWordWrap(True)
+        intro.setObjectName("muted")
+        layout.addWidget(intro)
+
+        parameters = QGroupBox("SYNCHRONOUS PARAMETERS")
+        grid = QGridLayout(parameters)
+        self.sync_axis_combo = QComboBox()
+        self.sync_axis_combo.addItem("Horizontal / X", "x")
+        self.sync_axis_combo.addItem("Vertical / Y", "y")
+        self.sync_base_sensitivity = self._spin(
+            0.001, 1000.0, self._value(self.profile, "output_dpi", 1000.0) / 1000.0,
+            5, 0.01
+        )
+        self.sync_motivity = self._spin(
+            1.0, 1000.0, 1.5, 4, 0.05
+        )
+        self.sync_target_minimum = self._spin(
+            0.001, 1000.0, 0.5, 5, 0.01
+        )
+        self.sync_range = self._spin(0.0, 1000.0, 1.0, 4, 0.05)
+        self.sync_post_multiplier = self._spin(0.001, 1000.0, 1.0, 4, 0.05)
+        self.sync_domain = self._spin(0.001, 1000.0, 1.0, 4, 0.05)
+        self.sync_speed = self._spin(0.001, 10000.0, 5.0, 4, 0.1)
+        self.sync_gamma = self._spin(0.0, 1000.0, 1.0, 4, 0.05)
+        self.sync_smooth = self._spin(0.0, 1.0, 0.5, 4, 0.05)
+        self.sync_test_speed = self._spin(0.0, 1000.0, 5.0, 3, 0.5, " counts/ms")
+        self.sync_gain = QCheckBox("Gain / Velocity mode (integrate the gain curve)")
+        self.sync_curve_source = QLabel("—")
+        self.sync_curve_source.setWordWrap(True)
+        self.sync_curve_source.setObjectName("muted")
+
+        grid.addWidget(QLabel("Axis to calculate"), 0, 0)
+        grid.addWidget(self.sync_axis_combo, 0, 1)
+        grid.addWidget(QLabel("Profile curve source"), 0, 2)
+        grid.addWidget(self.sync_curve_source, 0, 3)
+        grid.addWidget(QLabel("Base sensitivity · Output DPI / 1000"), 1, 0)
+        grid.addWidget(self.sync_base_sensitivity, 1, 1)
+        grid.addWidget(QLabel("Motivity"), 1, 2)
+        grid.addWidget(self.sync_motivity, 1, 3)
+        grid.addWidget(QLabel("Target final minimum sensitivity"), 2, 0)
+        grid.addWidget(self.sync_target_minimum, 2, 1)
+        grid.addWidget(QLabel("Range"), 2, 2)
+        grid.addWidget(self.sync_range, 2, 3)
+        grid.addWidget(QLabel("Post multiplier · Y/X for Y"), 3, 0)
+        grid.addWidget(self.sync_post_multiplier, 3, 1)
+        grid.addWidget(QLabel("Domain"), 3, 2)
+        grid.addWidget(self.sync_domain, 3, 3)
+        grid.addWidget(QLabel("Synchronous speed"), 4, 0)
+        grid.addWidget(self.sync_speed, 4, 1)
+        grid.addWidget(QLabel("Gamma"), 4, 2)
+        grid.addWidget(self.sync_gamma, 4, 3)
+        grid.addWidget(QLabel("Smooth"), 5, 0)
+        grid.addWidget(self.sync_smooth, 5, 1)
+        grid.addWidget(QLabel("Test hand speed"), 5, 2)
+        grid.addWidget(self.sync_test_speed, 5, 3)
+        grid.addWidget(self.sync_gain, 6, 0, 1, 4)
+        layout.addWidget(parameters)
+
+        results_group = QGroupBox("CALCULATED RESULTS")
+        results = QGridLayout(results_group)
+        self.sync_min_curve_label = QLabel("—")
+        self.sync_max_curve_label = QLabel("—")
+        self.sync_min_final_label = QLabel("—")
+        self.sync_max_final_label = QLabel("—")
+        self.sync_required_motivity_label = QLabel("—")
+        self.sync_test_result_label = QLabel("—")
+        self.sync_formula_label = QLabel("—")
+        for label in (
+            self.sync_min_curve_label, self.sync_max_curve_label,
+            self.sync_min_final_label, self.sync_max_final_label,
+            self.sync_required_motivity_label, self.sync_test_result_label,
+            self.sync_formula_label,
+        ):
+            label.setWordWrap(True)
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.sync_min_final_label.setObjectName("sessionStats")
+        self.sync_required_motivity_label.setObjectName("sessionStats")
+        results.addWidget(QLabel("<b>Raw curve minimum · 1 / Motivity</b>"), 0, 0)
+        results.addWidget(self.sync_min_curve_label, 0, 1)
+        results.addWidget(QLabel("<b>Raw curve maximum · Motivity</b>"), 0, 2)
+        results.addWidget(self.sync_max_curve_label, 0, 3)
+        results.addWidget(QLabel("<b>Final minimum sensitivity</b>"), 1, 0)
+        results.addWidget(self.sync_min_final_label, 1, 1)
+        results.addWidget(QLabel("<b>Final maximum sensitivity</b>"), 1, 2)
+        results.addWidget(self.sync_max_final_label, 1, 3)
+        results.addWidget(QLabel("<b>Motivity required for target minimum</b>"), 2, 0)
+        results.addWidget(self.sync_required_motivity_label, 2, 1, 1, 3)
+        results.addWidget(QLabel("<b>Curve at test speed</b>"), 3, 0)
+        results.addWidget(self.sync_test_result_label, 3, 1, 1, 3)
+        results.addWidget(self.sync_formula_label, 4, 0, 1, 4)
+        layout.addWidget(results_group)
+
+        note = QLabel(
+            "Base sensitivity here means Raw Accel's global multiplier (Output DPI / 1000), "
+            "not the game's in-game sensitivity. Range scales the curve delta around 1; Y/X Ratio "
+            "is applied afterward. In Gain mode, Motivity defines the gain curve limits and the "
+            "displayed sensitivity is the integrated gain divided by input speed."
+        )
+        note.setWordWrap(True)
+        note.setObjectName("muted")
+        layout.addWidget(note)
+        layout.addStretch(1)
+
+        self.sync_axis_combo.currentIndexChanged.connect(self._load_synchronous_axis_defaults)
+        for control in (
+            self.sync_base_sensitivity, self.sync_motivity,
+            self.sync_target_minimum, self.sync_range,
+            self.sync_post_multiplier, self.sync_domain,
+            self.sync_speed, self.sync_gamma, self.sync_smooth,
+            self.sync_test_speed,
+        ):
+            control.valueChanged.connect(self._refresh_synchronous)
+        self.sync_gain.toggled.connect(self._refresh_synchronous)
+        self._load_synchronous_axis_defaults()
+
+    def _load_synchronous_axis_defaults(self, *_args) -> None:
+        axis = str(self.sync_axis_combo.currentData() or "x")
+        curve, source = self._synchronous_axis_profile(axis)
+        self.sync_curve_source.setText(source)
+        self.sync_motivity.setValue(max(1.0, self._value(curve, "motivity", 1.5)))
+        self.sync_gamma.setValue(max(0.0, self._value(curve, "gamma", 1.0)))
+        self.sync_speed.setValue(max(0.001, self._value(curve, "sync_speed", 5.0)))
+        self.sync_smooth.setValue(min(1.0, max(0.0, self._value(curve, "smooth", 0.5))))
+        range_xy = self.profile.get("range_xy") or {}
+        domain_xy = self.profile.get("domain_xy") or {}
+        key = "x" if axis == "x" else "y"
+        self.sync_range.setValue(max(0.0, float(range_xy.get(key, 1.0) or 0.0)))
+        self.sync_domain.setValue(max(0.001, float(domain_xy.get(key, 1.0) or 1.0)))
+        ratio = 1.0 if axis == "x" else self._value(self.profile, "yx_output_dpi_ratio", 1.0)
+        self.sync_post_multiplier.setValue(max(0.001, ratio))
+        self.sync_gain.setChecked(bool(curve.get("gain_enabled", True)))
+        self._refresh_synchronous()
+
+    def _refresh_synchronous(self, *_args) -> None:
+        try:
+            base = self.sync_base_sensitivity.value()
+            motivity = self.sync_motivity.value()
+            range_weight = self.sync_range.value()
+            post = self.sync_post_multiplier.value()
+            limits = calculate_synchronous_limits(
+                base, motivity, range_weight, post
+            )
+            required = solve_synchronous_motivity_for_minimum(
+                base,
+                self.sync_target_minimum.value(),
+                range_weight,
+                post,
+            )
+            curve_speed = self.sync_test_speed.value() * self.sync_domain.value()
+            curve_multiplier = synchronous_effective_multiplier(
+                curve_speed,
+                self.sync_speed.value(),
+                motivity,
+                self.sync_gamma.value(),
+                self.sync_smooth.value(),
+                self.sync_gain.isChecked(),
+            )
+            range_adjusted = 1.0 + (curve_multiplier - 1.0) * range_weight
+            final_at_speed = base * post * range_adjusted
+
+            self.sync_min_curve_label.setText(
+                f"{limits['curve_minimum_multiplier']:.5f}×"
+            )
+            self.sync_max_curve_label.setText(
+                f"{limits['curve_maximum_multiplier']:.5f}×"
+            )
+            self.sync_min_final_label.setText(
+                f"{limits['minimum_sensitivity']:.5f}"
+            )
+            self.sync_max_final_label.setText(
+                f"{limits['maximum_sensitivity']:.5f}"
+            )
+            self.sync_required_motivity_label.setText(
+                f"{required:.5f}  ·  Motivity needed to reach "
+                f"{self.sync_target_minimum.value():.5f}"
+            )
+            mode_text = "Gain-integrated" if self.sync_gain.isChecked() else "Sensitivity"
+            self.sync_test_result_label.setText(
+                f"{mode_text} curve multiplier = {curve_multiplier:.5f}×  ·  "
+                f"Domain-adjusted speed = {curve_speed:.3f} counts/ms  ·  "
+                f"Final sensitivity = {final_at_speed:.5f}"
+            )
+            self.sync_formula_label.setText(
+                "Formulas: curve minimum = 1 / Motivity; curve maximum = Motivity; "
+                "final minimum = Base × Post × [1 + (1 / Motivity − 1) × Range]; "
+                "required Motivity = Range / (Target / (Base × Post) − 1 + Range). "
+                "Sync Speed, Gamma and Smooth shape the transition, not its theoretical limits."
+            )
+        except (ValueError, TypeError, OverflowError) as exc:
+            for label in (
+                self.sync_min_curve_label, self.sync_max_curve_label,
+                self.sync_min_final_label, self.sync_max_final_label,
+                self.sync_required_motivity_label, self.sync_test_result_label,
+            ):
+                label.setText("—")
+            self.sync_formula_label.setText(f"Cannot calculate this Synchronous profile: {exc}")
 
     @staticmethod
     def _xy_guide_html() -> str:
