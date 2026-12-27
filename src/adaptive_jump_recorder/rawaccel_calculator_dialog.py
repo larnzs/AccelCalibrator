@@ -539,7 +539,13 @@ class RawAccelCalculatorDialog(QDialog):
     def _load_synchronous_axis_defaults(self, *_args) -> None:
         axis = str(self.sync_axis_combo.currentData() or "x")
         curve, source = self._synchronous_axis_profile(axis)
-        self.sync_curve_source.setText(source)
+        stored_mode = str(curve.get("mode") or "unknown").lower()
+        mode_status = (
+            "Synchronous is active in this profile."
+            if stored_mode == "synchronous"
+            else f"Stored mode is {stored_mode}; this is a Synchronous preview only."
+        )
+        self.sync_curve_source.setText(f"{source} · {mode_status}")
         self.sync_motivity.setValue(max(1.0, self._value(curve, "motivity", 1.5)))
         self.sync_gamma.setValue(max(0.0, self._value(curve, "gamma", 1.0)))
         self.sync_speed.setValue(max(0.001, self._value(curve, "sync_speed", 5.0)))
