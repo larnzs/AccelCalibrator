@@ -13,6 +13,10 @@ from pathlib import Path
 from typing import Any
 
 from .calibration_math import mouse_counts_to_cm
+from .environment_bridge import (
+    DEFAULT_ENVIRONMENT_BRIDGE_HOST,
+    DEFAULT_ENVIRONMENT_BRIDGE_PORT,
+)
 from .input_channels import decode_rawaccel_extra_information
 from .mousepad_analysis import accumulate_segment, create_heatmap_grid, summarize_mousepad_usage
 from .motion_analysis import analyze_telemetry_file
@@ -766,9 +770,19 @@ class SessionRecorder:
                 "y_mode": y_config.get("mode"),
                 "x_curve": x_config,
                 "y_curve": y_config,
-                "y_acceleration_curve_active": (
+                "y_independent_curve_active": (
                     str(y_config.get("mode", "")).casefold() != "noaccel"
-                    if combined is False else False if combined is True else None
+                    if combined is False and y_config.get("mode") is not None
+                    else False if combined is True else None
+                ),
+                "y_effective_acceleration_source": (
+                    "vertical_profile"
+                    if combined is False and y_config.get("mode") is not None
+                    and str(y_config.get("mode")).casefold() != "noaccel"
+                    else "none"
+                    if combined is False and str(y_config.get("mode", "")).casefold() == "noaccel"
+                    else "shared_horizontal_profile"
+                    if combined is True else "unknown"
                 ),
                 "y_output_ratio": yx_ratio,
                 "settings_are_file_snapshot_only": True,
@@ -827,6 +841,13 @@ class SessionRecorder:
                 "environment_event_schema_version": 1,
                 "environment_event_count": self._environment_event_count,
                 "dropped_environment_events": self._dropped_environment_events,
+                "environment_bridge": {
+                    "transport": "udp",
+                    "host": DEFAULT_ENVIRONMENT_BRIDGE_HOST,
+                    "port": DEFAULT_ENVIRONMENT_BRIDGE_PORT,
+                    "loopback_only": True,
+                    "active_during_recording_only": True,
+                },
                 "movement_analysis_file": "movement_analysis.json",
                 "aggregate_interval_ms": 50,
                 "aggregate_windows_ms": list(AGGREGATE_WINDOWS_MS),
