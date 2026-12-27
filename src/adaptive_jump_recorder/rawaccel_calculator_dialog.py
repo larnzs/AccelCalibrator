@@ -27,7 +27,7 @@ from .rawaccel_calculator import (
 
 
 class RawAccelCalculatorDialog(QDialog):
-    """Interactive X/Y Raw Accel calculator and in-app guide for Jump profiles."""
+    """Interactive Raw Accel X/Y and Synchronous calculators with in-app guides."""
 
     def __init__(self, profile: dict, parent=None) -> None:
         super().__init__(parent)
@@ -750,14 +750,21 @@ class RawAccelCalculatorDialog(QDialog):
         When Gain is disabled, Jump Output directly defines the high-speed sensitivity plateau.
         Smooth shapes the transition in both cases.</p>
 
+        <h2>Synchronous</h2>
+        <p>The Synchronous Min/Max tab implements the upstream log-symmetric activation formula.
+        Motivity sets the theoretical curve limits to <code>1 / Motivity</code> and
+        <code>Motivity</code>; Sync Speed, Gamma and Smooth control the transition. In Gain mode,
+        the sensitivity result is calculated by numerically integrating the gain curve and dividing
+        by input speed, matching the mathematical velocity-curve definition. Raw Accel stores this
+        in a finite lookup table, so small numerical differences from the live driver are possible.</p>
+
         <h2>What is not simulated</h2>
-        <p>This calculator models the Raw Accel Jump curve from the upstream implementation and
-        the static X/Y processing order. It does not reproduce time-dependent EMA packet smoothing,
-        rotation, angle snapping, input-speed caps, or device-specific DPI normalization. The selected
-        settings.json profile is a file snapshot; it does not prove that the profile is currently
-        assigned to the physical mouse. For other acceleration styles (Classic, Natural, Power,
-        Synchronous or LUT), the calculator reports that the curve is unsupported rather than
-        showing a misleading approximation.</p>
+        <p>The X/Y tab models the Raw Accel Jump curve and static X/Y processing order. The
+        Synchronous tab models the mathematical Synchronous curve and Gain integration, but neither
+        tab reproduces time-dependent EMA packet smoothing, rotation, angle snapping, input-speed caps,
+        or device-specific DPI normalization. The selected settings.json profile is a file snapshot;
+        it does not prove that the profile is currently assigned to the physical mouse. Other
+        acceleration styles (Classic, Natural, Power and LUT) are not approximated.</p>
 
         <p>Reference: <a href="https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md#horizontal-and-vertical">
         Raw Accel Guide — Horizontal and Vertical</a> ·
