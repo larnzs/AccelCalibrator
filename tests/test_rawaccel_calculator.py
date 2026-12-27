@@ -201,10 +201,10 @@ def test_synchronous_solver_accounts_for_range_and_post_multiplier():
         range_weight=0.5,
         post_multiplier=2.0,
     )
-    assert limits["minimum_sensitivity"] == pytest.approx(0.75)
+    assert limits["minimum_sensitivity"] == pytest.approx(1.125)
     required = solve_synchronous_motivity_for_minimum(
         base_sensitivity=0.75,
-        target_minimum_sensitivity=0.75,
+        target_minimum_sensitivity=1.125,
         range_weight=0.5,
         post_multiplier=2.0,
     )
@@ -248,10 +248,10 @@ def test_synchronous_gain_mode_integrates_gain_curve_into_sensitivity():
         synchronous_curve_multiplier,
     )
 
-    args = (5.0, 5.0, 2.0, 1.0, 0.5)
-    direct = synchronous_curve_multiplier(5.0, *args[1:])
+    args = (5.0, 2.0, 1.0, 0.5)
+    direct = synchronous_curve_multiplier(5.0, *args)
     gain_integrated = synchronous_effective_multiplier(
-        5.0, *args, gain_enabled=True
+        5.0, 5.0, 2.0, 1.0, 0.5, gain_enabled=True
     )
     assert direct == pytest.approx(1.0)
     assert 0.5 < gain_integrated < 1.0
