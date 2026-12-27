@@ -11,11 +11,13 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - Foreground application and process detection.
 - Raw Accel control-device detection and driver version query.
 - Automatic Raw Accel settings.json discovery (with manual Browse and RAWACCEL_SETTINGS_PATH fallback).
-- Read-only Current Settings panel for profile, horizontal/vertical Jump values, Gain, Smooth, output DPI/ratios, rotation, speed calculation, and device defaults.
+- Read-only Current Settings panel with Basic and Advanced views for profile, horizontal/vertical Jump values, Gain, Smooth, output DPI/ratios, rotation, speed calculation, and device defaults.
 - Compact Raw Accel configuration snapshot stored in session.json at Record start.
-- Floating always-on-top telemetry overlay.
-- Four live charts: velocity, acceleration, raw X/Y deltas, and velocity distribution.
+- Configurable floating telemetry HUD with Compact / Normal / Detailed layouts, opacity, and screen-corner placement.
+- Session duration, sample and dropped-sample counters, and one-click access to the current or last session folder.
+- Four live charts: velocity, acceleration, raw X/Y deltas, and velocity distribution; charts can be hidden when not needed.
 - Session metadata, JSONL telemetry, and summary export.
+- Jump-only calibration plan documenting required task outcomes and the future near / medium / far evaluation workflow.
 - Background telemetry writer so file I/O does not run in the Raw Input callback.
 
 ## Important limitations
@@ -78,16 +80,17 @@ Sessions are written to data/sessions/<timestamp>_<session-id>/ and include sess
     pip install pytest
     pytest -q
 
-See docs/ARCHITECTURE.md and docs/DATA_DICTIONARY.md.
+See docs/ARCHITECTURE.md, docs/DATA_DICTIONARY.md, and docs/CALIBRATION_PLAN.md.
 
 ## Roadmap
 
 - Device enumeration and reliable mouse identity mapping.
 - Polling-rate estimation with confidence intervals.
 - Version-safe active Raw Accel profile inspection.
-- Controlled calibration scenarios and target-performance labels.
-- Input/output correlation after a safe, documented Raw Accel telemetry interface exists.
-- Adaptive Jump algorithm and optional upstream contribution.
+- Controlled near / medium / far Jump calibration trials and target-performance labels.
+- Target / crosshair outcome capture and input / outcome synchronization.
+- Offline per-range comparison and explainable Jump parameter recommendations.
+- Evaluate richer curve models only if measured results show that Jump cannot meet the calibration goals.
 
 ## Privacy
 
