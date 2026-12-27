@@ -760,7 +760,8 @@ class RawAccelCalculatorDialog(QDialog):
         <code>z = (g / ln(M)) × |ln(v / v_s)|</code>:
         <code>S(v) = exp(sign(ln(v / v_s)) × ln(M) × tanh(z^k)^(1/k))</code>.
         At <code>v = 0</code>, the value is <code>1/M</code>.</p>
-        <p>For <code>Smooth = 0</code>, the curve uses a linear clamp in log-space:
+        <p>When <code>Smooth ≤ 0.03125</code> (equivalently <code>k ≥ 16</code>), Raw Accel
+        switches to a linear clamp in log-space:
         <code>S(v) = exp(ln(M) × clamp((g / ln(M)) × ln(v / v_s), -1, 1))</code>.</p>
         <p>After Raw Accel's Range and output scaling, the final sensitivity is
         <code>Base × Post × [1 + (S(v) − 1) × Range]</code>, where
@@ -788,6 +789,8 @@ class RawAccelCalculatorDialog(QDialog):
         <a href="https://github.com/RawAccelOfficial/rawaccel/blob/master/common/rawaccel.hpp">
         Driver processing order</a> ·
         <a href="https://github.com/RawAccelOfficial/rawaccel/blob/master/common/accel-jump.hpp">
-        Jump curve source</a>.</p>
+        Jump curve source</a> ·
+        <a href="https://github.com/RawAccelOfficial/rawaccel/blob/master/common/accel-synchronous.hpp">
+        Synchronous curve source</a>.</p>
         </body></html>
         """
