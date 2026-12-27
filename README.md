@@ -10,7 +10,9 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - Windows Raw Input capture for relative mouse movement.
 - Foreground application and process detection.
 - Raw Accel control-device detection and driver version query.
-- Optional parsing of a user-selected settings.json snapshot.
+- Automatic Raw Accel settings.json discovery (with manual Browse and RAWACCEL_SETTINGS_PATH fallback).
+- Read-only Current Settings panel for profile, horizontal/vertical Jump values, Gain, Smooth, output DPI/ratios, rotation, speed calculation, and device defaults.
+- Compact Raw Accel configuration snapshot stored in session.json at Record start.
 - Floating always-on-top telemetry overlay.
 - Four live charts: velocity, acceleration, raw X/Y deltas, and velocity distribution.
 - Session metadata, JSONL telemetry, and summary export.
@@ -20,7 +22,7 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 
 - The recorder does not inject into games, read game memory, capture screenshots, keyboard input, or mouse buttons.
 - A responding Raw Accel control device proves only that the control endpoint answered a version query. It does not prove that acceleration is enabled or which profile is assigned to a device.
-- A selected settings.json is only a file snapshot; the driver may have a different active configuration.
+- The Current Settings panel reads the discovered or selected settings.json file. It is a read-only file snapshot; it does not prove which profile or per-device configuration is currently active in the driver.
 - Windows Raw Input captures relative movement before Raw Accel's output transformation. This MVP does not capture post-driver output.
 - Hardware DPI and polling rate are user-entered labels, not automatically verified measurements.
 - The overlay is a standard topmost window. Some exclusive-fullscreen games may cover it; borderless mode is recommended for initial validation.
@@ -61,7 +63,7 @@ Double-click run_windows.bat, or run manually in PowerShell:
 1. Launch the recorder.
 2. Confirm that Raw Input capture reports READY.
 3. Enter the mouse DPI and select a polling-rate label if known.
-4. Optionally select a Raw Accel settings.json snapshot.
+4. Confirm the Current Settings panel found the expected settings.json and selected the intended file profile. If auto-discovery fails, use Browse settings.json or set RAWACCEL_SETTINGS_PATH.
 5. Bring the target game to the foreground.
 6. Press RECORD, then return to the game.
 7. Press STOP to finalize the session.
