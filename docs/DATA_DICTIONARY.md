@@ -1,4 +1,4 @@
-# Data Dictionary — v0.2
+# Data Dictionary — v0.3
 
 ## \`session.json\`
 
@@ -18,9 +18,9 @@
 | \`capture_method\` | Input capture method |
 | \`notes\` | Scope and capture limitations |
 
-## \`telemetry.jsonl\`
+## \`telemetry.jsonl.gz\`
 
-One row per relative mouse movement packet.
+Losslessly compressed JSON Lines stream. One row per relative mouse movement packet. Decompress with standard gzip tools or Python's \`gzip.open(path, "rt", encoding="utf-8")\`.
 
 | Field | Unit | Meaning |
 |---|---|---|
@@ -42,6 +42,21 @@ Physical distance uses \`hypot(dx, dy) / DPI × 2.54\`. Values are estimates bec
 
 The speed, acceleration, and jerk values are estimates based on message arrival timing. They are useful for initial research but are not guaranteed to equal the driver's internal input-speed calculation.
 
+## \`motion_aggregates.jsonl\`
+
+One record every 50 ms while recent nonzero mouse movement exists. Each record contains the same monotonic timestamp and four rolling windows.
+
+| Window | Meaning |
+|---|---|
+| \`50ms\` | Recent movement in the last 50 milliseconds |
+| \`100ms\` | Recent movement in the last 100 milliseconds |
+| \`250ms\` | Recent movement in the last 250 milliseconds |
+| \`500ms\` | Recent movement in the last 500 milliseconds |
+
+Each window includes sample count, summed X/Y counts, total path length, net displacement, mean and maximum physical speed, mean and maximum absolute physical acceleration, and mean direction change when available. Physical distances are rounded to two decimal places.
+
+The distance-band histograms in \`summary.json\` count rolling-window observations. Consecutive observations overlap in time; they are not independent hand gestures. This replaces the earlier idle-gap burst histogram, which could describe an arbitrarily long continuous movement as one burst.
+
 ## \`summary.json\`
 
 | Field | Meaning |
@@ -49,18 +64,23 @@ The speed, acceleration, and jerk values are estimates based on message arrival 
 | \`session_id\` | UUID for one recording session |
 | \`ended_at_utc\` | Session stop timestamp in UTC |
 | \`sample_count\` | Total packets received by the recorder |
-| \`dropped_samples\` | Packets skipped if the bounded writer queue filled |
-| \`telemetry_file\` | Raw telemetry filename |
+| \`dropped_samples\` | Raw packets skipped if the bounded writer queue filled |
+| \`dropped_aggregate_records\` | Aggregate records skipped if the bounded writer queue filled |
+| \`telemetry_file\` | Compressed raw telemetry filename |
+| \`motion_aggregates_file\` | Lower-rate aggregate filename |
+| \`aggregate_interval_ms\` | Requested interval between aggregate records |
+| \`aggregate_windows_ms\` | Rolling-window durations represented in each aggregate |
+| \`aggregate_record_count\` | Aggregate records queued by the recorder |
 | \`mouse_physical_movement.dpi\` | DPI used for physical-distance estimates |
 | \`mouse_physical_movement.total_path_distance_cm\` | Sum of all packet movement lengths in centimetres |
 | \`mouse_physical_movement.total_path_distance_mm\` | Same path length in millimetres |
 | \`mouse_physical_movement.net_displacement_cm\` | Straight-line displacement from summed X/Y counts |
 | \`mouse_physical_movement.net_displacement_mm\` | Same net displacement in millimetres |
-| \`mouse_physical_movement.movement_burst_histogram\` | Count of movement bursts in each physical-length range |
-| \`mouse_physical_movement.dominant_movement_range_cm\` | Range containing the largest number of movement bursts |
+| \`mouse_physical_movement.window_distance_histograms\` | Per-window distributions across fixed physical distance bands |
+| \`mouse_physical_movement.most_common_50ms_distance_band_cm\` | Most frequent observed travel band in 50 ms rolling windows |
 
-A movement burst ends when the next nonzero mouse packet arrives more than 120 ms after the previous packet. The histogram describes observed pointer-device movement lengths; it is not a measurement of hand anatomy, comfort, or task success.
+The total path length and net displacement are intentionally reported separately. Both are based on Raw Input counts and user-entered DPI; neither is an independent physical measurement.
 
 ## Compact analysis bundle
 
-The **Export Analysis Bundle** ZIP contains \`session.json\`, \`summary.json\`, and \`analysis_manifest.json\`. It intentionally excludes \`telemetry.jsonl\`, which can contain tens of thousands of rows. This compact bundle is suitable for sharing high-level session metadata and physical-movement aggregates.
+The **Export Analysis Bundle** ZIP contains \`session.json\`, \`summary.json\`, \`motion_aggregates.jsonl\`, and \`analysis_manifest.json\`. It intentionally excludes \`telemetry.jsonl.gz\`, the full raw packet stream, so the exported bundle remains practical to share. The raw compressed file stays in the original session folder for detailed inspection.
