@@ -18,6 +18,21 @@ References:
 - Raw Accel Guide: https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md
 - Jump implementation: https://github.com/RawAccelOfficial/rawaccel/blob/master/common/accel-jump.hpp
 
+## Physical mouse-travel measurements
+
+The recorder also reports physical-device movement estimates using the user-entered DPI:
+
+- Per-packet path length: `hypot(dx, dy) / DPI × 2.54` centimetres.
+- Total path length: the sum of all packet path lengths.
+- Net displacement: the straight-line distance computed from the sum of X counts and the sum of Y counts.
+- Millimetres: centimetres multiplied by 10. All exported display values are rounded to two decimal places.
+
+Path length and net displacement must remain separate. A curved movement can have a long path but a much shorter start-to-end displacement.
+
+For a simple movement-range histogram, consecutive nonzero packets belong to one movement burst until an idle gap greater than 120 ms occurs. Each completed burst is assigned to a fixed physical-length band. The most frequent band describes the observed distribution of mouse movement lengths; it is not a measurement of hand anatomy, comfort, or task success.
+
+These estimates depend on the DPI value entered by the user. Raw Input is captured before Raw Accel's output transformation, so the values estimate physical mouse travel, not the resulting on-screen pointer displacement.
+
 ## What "fits the hand" means
 
 The application cannot infer a person's hand mechanics or comfort from mouse velocity alone. It needs repeated, controlled pointer tasks and outcome measurements. A faster movement is not necessarily a better movement: it may arrive sooner but overshoot, require more corrections, or become less repeatable.
