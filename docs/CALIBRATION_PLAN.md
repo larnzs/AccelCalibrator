@@ -29,7 +29,9 @@ The recorder also reports physical-device movement estimates using the user-ente
 
 Path length and net displacement must remain separate. A curved movement can have a long path but a much shorter start-to-end displacement.
 
-For a simple movement-range histogram, consecutive nonzero packets belong to one movement burst until an idle gap greater than 120 ms occurs. Each completed burst is assigned to a fixed physical-length band. The most frequent band describes the observed distribution of mouse movement lengths; it is not a measurement of hand anatomy, comfort, or task success.
+The recorder no longer treats a long uninterrupted movement as one representative hand movement. Instead, it emits a record every 50 ms while recent movement is available, and calculates rolling 50, 100, 250, and 500 ms windows. Each window contains sample count, summed X/Y counts, path length, net displacement, mean and maximum physical speed, acceleration summaries, and direction-change summaries. Distance bands are accumulated independently for each window size.
+
+These windows intentionally overlap. Their histogram counts describe how much the mouse tended to travel over fixed durations; they are not independent hand gestures. This makes the distribution less sensitive to an arbitrary pause threshold, while preserving the original per-packet data for event-level analysis.
 
 These estimates depend on the DPI value entered by the user. Raw Input is captured before Raw Accel's output transformation, so the values estimate physical mouse travel, not the resulting on-screen pointer displacement.
 
