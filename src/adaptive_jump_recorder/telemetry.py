@@ -897,6 +897,38 @@ class SessionRecorder:
                     "the vertical acceleration curve."
                 ),
             }
+            turn_calibration = _build_turn_calibration(
+                self.current_metadata,
+                axis_config,
+                self._rawaccel_device_config_by_path,
+            )
+            analysis["turn_calibration"] = turn_calibration
+            base_cm360_for_distance_bins = (
+                {"cm_per_360": float(turn_calibration["base_cm360"])}
+                if turn_calibration.get("available") else None
+            )
+            distance_analysis = analyze_distance_condition_files(
+                self._session_dir / "telemetry.jsonl.gz",
+                self._session_dir / "environment_events.jsonl",
+                dpi=self._dpi,
+                physical_input_user_confirmed=(
+                    self.current_metadata.rawaccel_extra_info_user_confirmed
+                ),
+                base_cm360=base_cm360_for_distance_bins,
+                yx_output_ratio=(
+                    float(yx_ratio) if yx_ratio is not None else None
+                ),
+            )
+            (self._session_dir / "distance_analysis.json").write_text(
+                json.dumps(distance_analysis, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            analysis["distance_condition_analysis"] = {
+                "file": "distance_analysis.json",
+                "coverage": distance_analysis["coverage"],
+                "distance_bins": 100,
+                "distance_is_a_context_label_not_a_driver_input": True,
+            }
             (self._session_dir / "movement_analysis.json").write_text(
                 json.dumps(analysis, indent=2, ensure_ascii=False), encoding="utf-8"
             )
@@ -953,6 +985,9 @@ class SessionRecorder:
                     "active_during_recording_only": True,
                 },
                 "movement_analysis_file": "movement_analysis.json",
+                "distance_analysis_file": "distance_analysis.json",
+                "distance_analysis_coverage": distance_analysis["coverage"],
+                "turn_calibration": turn_calibration,
                 "aggregate_interval_ms": 50,
                 "aggregate_windows_ms": list(AGGREGATE_WINDOWS_MS),
                 "aggregate_record_count": self._aggregate_record_count,
@@ -968,13 +1003,13 @@ class SessionRecorder:
                     "available": self._physical_input_sample_count > 0,
                     "verified_sample_count": self._physical_input_sample_count,
                     "dpi": self._dpi,
-                    "total_path_distance_cm": round(self._total_path_distance_cm, 4)
+                    "total_path_distance_cm": round(self._total_path_distance_cm, 2)
                     if self._physical_input_sample_count else None,
-                    "total_path_distance_mm": round(self._total_path_distance_cm * 10.0, 3)
+                    "total_path_distance_mm": round(self._total_path_distance_cm * 10.0, 2)
                     if self._physical_input_sample_count else None,
-                    "net_displacement_cm": round(self.net_displacement_cm, 4)
+                    "net_displacement_cm": round(self.net_displacement_cm, 2)
                     if self._physical_input_sample_count else None,
-                    "net_displacement_mm": round(self.net_displacement_cm * 10.0, 3)
+                    "net_displacement_mm": round(self.net_displacement_cm * 10.0, 2)
                     if self._physical_input_sample_count else None,
                     "window_distance_histograms": self._window_histograms,
                     "most_common_50ms_distance_band_cm": _dominant_band(
