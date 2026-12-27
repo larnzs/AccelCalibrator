@@ -132,6 +132,7 @@ class TelemetryOverlay(QWidget):
             }
             """
         )
+        self._base_panel_stylesheet = self.panel.styleSheet()
         self.apply_preferences()
         self.hide()
 
@@ -188,7 +189,7 @@ class TelemetryOverlay(QWidget):
         self.game_label.setMaximumWidth(width - (horizontal * 2) - 6)
         self.setWindowOpacity(self._opacity / 100.0)
         self.panel.setStyleSheet(
-            self.panel.styleSheet()
+            self._base_panel_stylesheet
             + f"\nQLabel#metricValue {{ font-size: {value_font}pt; }}"
             + f"\nQLabel#application {{ font-size: {app_font}pt; }}"
         )
