@@ -64,12 +64,18 @@ def test_rejects_non_finite_coordinates_and_unknown_event_types():
         normalize_environment_event(
             {
                 "event_type": "crosshair_position",
+                "trial_id": "trial-invalid",
                 "coordinate_space": "screen_pixels",
                 "crosshair_position": {"x": float("nan"), "y": 10},
             }
         )
     with pytest.raises(EnvironmentEventValidationError, match="unsupported"):
-        normalize_environment_event({"event_type": "arbitrary_payload"})
+        normalize_environment_event(
+            {
+                "event_type": "arbitrary_payload",
+                "trial_id": "trial-invalid",
+            }
+        )
 
 
 def test_loopback_udp_bridge_receives_valid_event_and_stops_cleanly():
@@ -101,6 +107,9 @@ def test_loopback_udp_bridge_receives_valid_event_and_stops_cleanly():
             bridge.bound_address,
         )
         assert got_event.wait(1.0)
+        deadline = time.monotonic() + 1.0
+        while bridge.accepted_count < 1 and time.monotonic() < deadline:
+            time.sleep(0.005)
         assert received[0]["event_type"] == "target_spawn"
         assert received[0]["target_id"] == "target-A"
         assert bridge.accepted_count == 1
