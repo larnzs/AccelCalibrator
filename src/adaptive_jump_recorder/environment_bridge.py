@@ -300,7 +300,14 @@ class EnvironmentEventBridge:
             try:
                 payload = json.loads(raw.decode("utf-8"))
                 event = normalize_environment_event(payload)
-                self.on_event(event)
+                queued = self.on_event(event)
+                if queued is False:
+                    self.invalid_count += 1
+                    self.last_error = (
+                        "Environment event was valid but the recorder queue was full; "
+                        "the event was not persisted."
+                    )
+                    continue
                 self.accepted_count += 1
             except (UnicodeDecodeError, json.JSONDecodeError, EnvironmentEventValidationError, TypeError, ValueError) as exc:
                 self.invalid_count += 1
