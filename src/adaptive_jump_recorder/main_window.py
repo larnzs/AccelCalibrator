@@ -242,7 +242,7 @@ class MainWindow(QMainWindow):
         settings_header.addWidget(self.settings_status_label, 1)
         settings_header.addWidget(QLabel("File profile:"))
         settings_header.addWidget(self.settings_profile_combo)
-        self.y_axis_calculator_button = QPushButton("Y-Axis Calculator")
+        self.y_axis_calculator_button = QPushButton("X/Y Calculator & Guide")
         self.y_axis_calculator_button.setEnabled(False)
         self.y_axis_calculator_button.clicked.connect(self._open_y_axis_calculator)
         settings_header.addWidget(self.y_axis_calculator_button)

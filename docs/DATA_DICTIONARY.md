@@ -20,7 +20,7 @@
 | \`mousepad_width_cm\`, \`mousepad_height_cm\` | User-entered physical pad dimensions used for coordinate reconstruction |
 | \`mousepad_start_x_cm\`, \`mousepad_start_y_cm\` | User-entered initial mouse position, measured from the left / top pad edges |
 
-The selected Raw Accel profile snapshot also normalizes the anisotropy vectors to `domain_xy.x/y` and `range_xy.x/y` for the Y-axis calculator.
+The selected Raw Accel profile snapshot also normalizes the anisotropy vectors to `domain_xy.x/y` and `range_xy.x/y`, Lp norm, Output DPI, Y/X Ratio and the negative-direction L/R / U/D output ratios for the X/Y calculator.
 
 ## \`telemetry.jsonl.gz\`
 

@@ -19,7 +19,7 @@ def _number(value: Any, name: str, default: float | None = None) -> float:
 
 
 def _softplus(value: float) -> float:
-    # Stable equivalent of log(1 + exp(value)).
+    """Stable equivalent of log(1 + exp(value))."""
     if value > 40.0:
         return value
     if value < -40.0:
@@ -34,10 +34,11 @@ def jump_acceleration_multiplier(
     smooth: float,
     gain_enabled: bool = True,
 ) -> float:
-    """Evaluate Raw Accel's Jump curve using the upstream C++ implementation.
+    """Evaluate the Raw Accel Jump curve from common/accel-jump.hpp.
 
-    The UI's Jump Output is the final sensitivity at the top of the jump.
-    Raw Accel stores its delta from 1 internally, hence step_y = output - 1.
+    In Gain mode, Jump Output is the high-speed gain plateau. The sensitivity
+    shown by Raw Accel is the integrated gain curve, so it starts at 1 and
+    approaches Jump Output as speed increases.
     """
     speed = _number(input_speed, "Input speed")
     threshold = _number(jump_input, "Jump Input")
@@ -90,161 +91,289 @@ def jump_acceleration_multiplier(
 
 def _axis_curve(
     axis: dict[str, Any],
-    speed: float,
+    input_speed: float,
     domain: float,
     range_weight: float,
+    base_sensitivity: float,
+    output_ratio: float,
     label: str,
 ) -> dict[str, float]:
     mode = str(axis.get("mode") or "").lower()
     if mode != "jump":
         raise ValueError(
             f"{label} uses '{mode or 'unknown'}' acceleration. "
-            "The calculator currently implements the Jump curve shown in your Raw Accel screenshots."
+            "The calculator currently models the Jump curve exactly; "
+            "other Raw Accel curve styles are not approximated."
         )
 
     domain_value = _number(domain, f"{label} Domain")
     range_value = _number(range_weight, f"{label} Range")
+    ratio_value = _number(output_ratio, f"{label} output ratio")
     if domain_value <= 0:
         raise ValueError(f"{label} Domain must be greater than zero.")
     if range_value < 0:
         raise ValueError(f"{label} Range cannot be negative.")
+    if ratio_value <= 0:
+        raise ValueError(f"{label} output ratio must be greater than zero.")
 
-    curve_input_speed = speed * domain_value
+    curve_speed = abs(input_speed) * domain_value
     curve_multiplier = jump_acceleration_multiplier(
-        curve_input_speed,
+        curve_speed,
         _number(axis.get("jump_input"), f"{label} Jump Input"),
         _number(axis.get("jump_output"), f"{label} Jump Output"),
         _number(axis.get("smooth"), f"{label} Smooth", 0.0),
         bool(axis.get("gain_enabled", True)),
     )
-    # Raw Accel's callback_template: 1 + (accel_fn(x) - 1) * range_weight.
     ranged_multiplier = 1.0 + (curve_multiplier - 1.0) * range_value
+    plateau_curve = _number(axis.get("jump_output"), f"{label} Jump Output")
+    plateau_after_range = 1.0 + (plateau_curve - 1.0) * range_value
+
+    final_sensitivity = base_sensitivity * ranged_multiplier * ratio_value
+    plateau_sensitivity = base_sensitivity * plateau_after_range * ratio_value
     return {
-        "curve_input_speed": curve_input_speed,
+        "input_speed": float(input_speed),
+        "curve_input_speed": curve_speed,
+        "domain": domain_value,
+        "range_weight": range_value,
         "curve_multiplier": curve_multiplier,
         "range_adjusted_multiplier": ranged_multiplier,
-    }
-
-
-def _scenario(
-    axis: dict[str, Any],
-    input_speed: float,
-    domain: float,
-    range_weight: float,
-    base_sensitivity: float,
-    yx_ratio: float,
-    label: str,
-) -> dict[str, float]:
-    ratio = _number(yx_ratio, f"{label} Y/X Ratio")
-    if ratio <= 0:
-        raise ValueError(f"{label} Y/X Ratio must be greater than zero.")
-    evaluated = _axis_curve(axis, input_speed, domain, range_weight, label)
-    final_sensitivity = (
-        base_sensitivity * evaluated["range_adjusted_multiplier"] * ratio
-    )
-    plateau_curve = _number(axis.get("jump_output"), f"{label} Jump Output")
-    plateau_after_range = 1.0 + (plateau_curve - 1.0) * _number(
-        range_weight, f"{label} Range"
-    )
-    plateau_sensitivity = base_sensitivity * plateau_after_range * ratio
-    return {
-        **evaluated,
         "base_sensitivity": base_sensitivity,
-        "yx_ratio": ratio,
+        "output_ratio": ratio_value,
         "final_sensitivity": final_sensitivity,
-        "output_velocity": input_speed * final_sensitivity,
+        "output_velocity": float(input_speed) * final_sensitivity,
         "plateau_curve_multiplier": plateau_curve,
         "plateau_range_adjusted_multiplier": plateau_after_range,
         "plateau_sensitivity": plateau_sensitivity,
     }
 
 
-def calculate_y_axis_comparison(
+def _lp_speed(x: float, y: float, domain_x: float, domain_y: float, p: float) -> float:
+    weighted_x = abs(x) * domain_x
+    weighted_y = abs(y) * domain_y
+    if p > 64.0:
+        return max(weighted_x, weighted_y)
+    return (weighted_x**p + weighted_y**p) ** (1.0 / p)
+
+
+def _whole_range_weight(x: float, y: float, range_x: float, range_y: float) -> float:
+    """Interpolate Range X to Range Y by input-vector direction."""
+    if abs(x) <= 1e-12 and abs(y) <= 1e-12:
+        angle = 0.0
+    else:
+        angle = math.atan2(abs(y), abs(x))
+    return range_x + (2.0 / math.pi) * angle * (range_y - range_x)
+
+
+def _axis_output(
+    axis: dict[str, Any],
+    component: float,
+    domain: float,
+    range_weight: float,
+    base_sensitivity: float,
+    output_ratio: float,
+    label: str,
+    directional_ratio: float = 1.0,
+) -> dict[str, float]:
+    result = _axis_curve(
+        axis, component, domain, range_weight, base_sensitivity,
+        output_ratio, label
+    )
+    result["directional_output_ratio"] = directional_ratio
+    result["final_sensitivity"] *= directional_ratio
+    result["output_velocity"] = component * result["final_sensitivity"]
+    result["plateau_sensitivity"] *= directional_ratio
+    return result
+
+
+def calculate_xy_response(
     profile: dict[str, Any],
-    input_speed: float,
+    input_x: float,
+    input_y: float,
     *,
+    application_mode: str | None = None,
+    x_curve_override: dict[str, Any] | None = None,
+    y_curve_override: dict[str, Any] | None = None,
+    domain_x: float | None = None,
     domain_y: float | None = None,
+    range_x: float | None = None,
     range_y: float | None = None,
     yx_ratio: float | None = None,
-    vertical_curve_override: dict[str, Any] | None = None,
+    lp_norm: float | None = None,
 ) -> dict[str, Any]:
-    """Compare Raw Accel's Whole/Range, Whole/Y-X Ratio and By Component paths.
+    """Calculate horizontal/vertical output using Raw Accel's processing order.
 
-    The input is a pure vertical movement, so Whole mode's directional weight
-    resolves to Range Y and its domain-weighted Lp speed resolves to |Y|*DomainY.
-    The calculator uses profile Output DPI / 1000 as the sensitivity multiplier.
+    Whole:
+      - one shared X acceleration curve evaluates domain-weighted Lp vector speed;
+      - Range X/Y is interpolated by the input-vector angle;
+      - the shared scalar is applied to both components.
+
+    By Component:
+      - X and Y speeds are evaluated independently with their own curves;
+      - Domain/Range X/Y scale each component's speed and acceleration delta.
+
+    Output DPI / 1000 is the global sensitivity multiplier. Y/X Ratio is applied
+    after acceleration to the complete Y output. Left/right and up/down ratios
+    apply only to negative X/Y output components, matching the driver.
     """
-    speed = _number(input_speed, "Input speed")
-    if speed < 0:
-        raise ValueError("Input speed cannot be negative.")
-
-    horizontal = profile.get("horizontal") or {}
-    vertical = profile.get("vertical") or {}
-    if vertical_curve_override:
-        vertical = {**vertical, **vertical_curve_override}
+    x = _number(input_x, "Input X")
+    y = _number(input_y, "Input Y")
+    horizontal = dict(profile.get("horizontal") or {})
+    vertical = dict(profile.get("vertical") or {})
+    if x_curve_override:
+        horizontal.update(x_curve_override)
+    if y_curve_override:
+        vertical.update(y_curve_override)
+    if not vertical.get("mode"):
+        vertical = dict(horizontal)
 
     domain_xy = profile.get("domain_xy") or {}
     range_xy = profile.get("range_xy") or {}
-    input_speed_settings = profile.get("input_speed") or {}
-    domain_x_default = _number(domain_xy.get("x"), "Domain X", 1.0)
-    domain_y_default = _number(domain_xy.get("y"), "Domain Y", 1.0)
-    range_x_default = _number(range_xy.get("x"), "Range X", 1.0)
-    range_y_default = _number(range_xy.get("y"), "Range Y", 1.0)
-    ratio_default = _number(profile.get("yx_output_dpi_ratio"), "Y/X Ratio", 1.0)
-    output_dpi = _number(profile.get("output_dpi"), "Output DPI")
-    base_sensitivity = output_dpi / 1000.0
-    if base_sensitivity <= 0:
-        raise ValueError("Output DPI must be greater than zero.")
+    input_settings = profile.get("input_speed") or {}
 
-    actual_domain_y = domain_y_default if domain_y is None else _number(domain_y, "Domain Y")
-    actual_range_y = range_y_default if range_y is None else _number(range_y, "Range Y")
-    actual_ratio = ratio_default if yx_ratio is None else _number(yx_ratio, "Y/X Ratio")
-    if actual_domain_y <= 0 or actual_range_y < 0 or actual_ratio <= 0:
-        raise ValueError("Domain Y and Y/X Ratio must be positive; Range Y cannot be negative.")
+    dx = _number(domain_xy.get("x"), "Domain X", 1.0) if domain_x is None else _number(domain_x, "Domain X")
+    dy = _number(domain_xy.get("y"), "Domain Y", 1.0) if domain_y is None else _number(domain_y, "Domain Y")
+    rx = _number(range_xy.get("x"), "Range X", 1.0) if range_x is None else _number(range_x, "Range X")
+    ry = _number(range_xy.get("y"), "Range Y", 1.0) if range_y is None else _number(range_y, "Range Y")
+    ratio = _number(profile.get("yx_output_dpi_ratio"), "Y/X Ratio", 1.0) if yx_ratio is None else _number(yx_ratio, "Y/X Ratio")
+    p = _number(input_settings.get("lp_norm"), "Lp norm", 2.0) if lp_norm is None else _number(lp_norm, "Lp norm")
+    base_sensitivity = _number(profile.get("output_dpi"), "Output DPI") / 1000.0
+    lr_ratio = _number(profile.get("lr_output_dpi_ratio"), "L/R output ratio", 1.0)
+    ud_ratio = _number(profile.get("ud_output_dpi_ratio"), "U/D output ratio", 1.0)
 
-    whole_range = _scenario(
-        horizontal, speed, actual_domain_y, actual_range_y,
-        base_sensitivity, 1.0, "Whole / Range Y"
-    )
-    whole_ratio = _scenario(
-        horizontal, speed, actual_domain_y, 1.0,
-        base_sensitivity, actual_ratio, "Whole / Y-X Ratio"
-    )
-    by_component = _scenario(
-        vertical, speed, actual_domain_y, actual_range_y,
-        base_sensitivity, 1.0, "By Component / Y"
-    )
+    if dx <= 0 or dy <= 0 or p <= 0:
+        raise ValueError("Domain X/Y and Lp norm must be greater than zero.")
+    if rx < 0 or ry < 0:
+        raise ValueError("Range X/Y cannot be negative.")
+    if ratio <= 0 or lr_ratio <= 0 or ud_ratio <= 0 or base_sensitivity <= 0:
+        raise ValueError("Output DPI and output ratios must be greater than zero.")
 
-    combined = bool(input_speed_settings.get("combined", True))
-    current_axis = horizontal if combined else vertical
-    current_mode = "Whole" if combined else "By Component"
-    current = _scenario(
-        current_axis, speed, actual_domain_y, actual_range_y,
-        base_sensitivity, actual_ratio, f"Current profile ({current_mode})"
-    )
-    x_reference = _scenario(
-        horizontal, speed, domain_x_default, range_x_default,
-        base_sensitivity, 1.0, "X reference"
-    )
+    if application_mode is None or application_mode == "profile":
+        whole = bool(input_settings.get("combined", True))
+        mode = "whole" if whole else "by_component"
+    else:
+        mode = str(application_mode).lower().replace(" ", "_")
+    if mode not in {"whole", "by_component"}:
+        raise ValueError("Application mode must be 'whole' or 'by_component'.")
 
+    x_direction_ratio = lr_ratio if x < 0 else 1.0
+    y_direction_ratio = ud_ratio if y < 0 else 1.0
+
+    if mode == "whole":
+        shared_speed = _lp_speed(x, y, dx, dy, p)
+        effective_range = _whole_range_weight(x, y, rx, ry)
+        shared = _axis_curve(
+            horizontal, shared_speed, 1.0, effective_range,
+            base_sensitivity, 1.0, "Whole-mode shared X curve"
+        )
+        common_scale = shared["range_adjusted_multiplier"]
+        common_plateau = shared["plateau_range_adjusted_multiplier"]
+        curve_x = _axis_curve(
+            horizontal, abs(x), dx, rx, base_sensitivity, 1.0, "Whole X reference"
+        )
+        curve_y = _axis_curve(
+            horizontal, abs(y), dy, ry, base_sensitivity, 1.0, "Whole Y reference"
+        )
+        x_sensitivity = base_sensitivity * common_scale * x_direction_ratio
+        y_sensitivity = base_sensitivity * common_scale * ratio * y_direction_ratio
+        x_plateau = base_sensitivity * common_plateau * x_direction_ratio
+        y_plateau = base_sensitivity * common_plateau * ratio * y_direction_ratio
+        x_result = {
+            **curve_x,
+            "shared_curve_input_speed": shared_speed,
+            "shared_curve_multiplier": shared["curve_multiplier"],
+            "effective_range_weight": effective_range,
+            "range_adjusted_multiplier": common_scale,
+            "final_sensitivity": x_sensitivity,
+            "output_velocity": x * x_sensitivity,
+            "plateau_sensitivity": x_plateau,
+        }
+        y_result = {
+            **curve_y,
+            "shared_curve_input_speed": shared_speed,
+            "shared_curve_multiplier": shared["curve_multiplier"],
+            "effective_range_weight": effective_range,
+            "range_adjusted_multiplier": common_scale,
+            "final_sensitivity": y_sensitivity,
+            "output_velocity": y * y_sensitivity,
+            "plateau_sensitivity": y_plateau,
+        }
+        shared_result = {
+            "curve_input_speed": shared_speed,
+            "curve_multiplier": shared["curve_multiplier"],
+            "effective_range_weight": effective_range,
+            "range_adjusted_multiplier": common_scale,
+            "plateau_sensitivity_x": x_plateau,
+            "plateau_sensitivity_y": y_plateau,
+        }
+    else:
+        x_result = _axis_output(
+            horizontal, x, dx, rx, base_sensitivity, 1.0,
+            "By Component X", x_direction_ratio
+        )
+        y_result = _axis_output(
+            vertical, y, dy, ry, base_sensitivity, ratio,
+            "By Component Y", y_direction_ratio
+        )
+        shared_result = None
+
+    vector_output_x = x_result["output_velocity"]
+    vector_output_y = y_result["output_velocity"]
     return {
-        "profile_name": str(profile.get("profile_name") or "(unnamed profile)"),
-        "input_speed": speed,
-        "output_dpi": output_dpi,
+        "application_mode": mode,
+        "input_x": x,
+        "input_y": y,
+        "input_speed_l2": math.hypot(x, y),
+        "output_x": vector_output_x,
+        "output_y": vector_output_y,
+        "output_speed_l2": math.hypot(vector_output_x, vector_output_y),
         "base_sensitivity": base_sensitivity,
-        "domain_y": actual_domain_y,
-        "range_y": actual_range_y,
-        "yx_ratio": actual_ratio,
-        "current_mode": current_mode,
-        "x_reference": x_reference,
-        "current": current,
-        "whole_range_y": whole_range,
-        "whole_yx_ratio": whole_ratio,
-        "by_component_y": by_component,
-        "limitations": [
-            "The calculation is for pure vertical movement; diagonal movement uses a direction-dependent Whole-mode calculation or separate X/Y component curves.",
-            "It models the Jump curve exactly, but does not model EMA smoothing over time, output smoothing, rotation, angle snapping, input-speed caps, or device-specific DPI normalization.",
-            "Output velocity is expressed in the same counts/ms scale as the input chart, assuming the profile's default device DPI normalization is zero and U/D output ratio is 1.",
-            "The profile is read from settings.json; this does not verify that the selected profile is assigned to the physical mouse.",
+        "yx_ratio": ratio,
+        "domain_x": dx,
+        "domain_y": dy,
+        "range_x": rx,
+        "range_y": ry,
+        "lp_norm": p,
+        "x": x_result,
+        "y": y_result,
+        "whole_shared_curve": shared_result,
+        "notes": [
+            "The X and Y input components are signed counts/ms; curve speeds use their absolute values.",
+            "Whole mode uses the horizontal/X acceleration curve for the shared domain-weighted Lp speed and interpolates Range X to Range Y by direction.",
+            "By Component mode evaluates the horizontal and vertical acceleration curves independently.",
+            "Domain changes the speed fed into the acceleration curve; Range scales only the acceleration delta around 1.",
+            "Output DPI / 1000 is applied as the global sensitivity multiplier; Y/X Ratio is then applied to the complete Y output.",
+            "L/R and U/D output ratios are applied only to negative X/Y components.",
+            "The calculation models the Jump curve. It does not simulate time-based EMA smoothing, rotation, angle snapping, input-speed caps, or device-specific DPI normalization.",
+            "The settings.json profile is a file snapshot; it does not verify which profile is currently assigned to the physical mouse.",
         ],
     }
+
+
+def calculate_axis_comparison(
+    profile: dict[str, Any],
+    input_speed: float,
+    *,
+    application_mode: str | None = None,
+    x_curve_override: dict[str, Any] | None = None,
+    y_curve_override: dict[str, Any] | None = None,
+    domain_x: float | None = None,
+    domain_y: float | None = None,
+    range_x: float | None = None,
+    range_y: float | None = None,
+    yx_ratio: float | None = None,
+) -> dict[str, Any]:
+    """Return pure-horizontal and pure-vertical results at the same hand speed."""
+    speed = abs(_number(input_speed, "Axis test speed"))
+    horizontal = calculate_xy_response(
+        profile, speed, 0.0, application_mode=application_mode,
+        x_curve_override=x_curve_override, y_curve_override=y_curve_override,
+        domain_x=domain_x, domain_y=domain_y, range_x=range_x, range_y=range_y,
+        yx_ratio=yx_ratio,
+    )
+    vertical = calculate_xy_response(
+        profile, 0.0, speed, application_mode=application_mode,
+        x_curve_override=x_curve_override, y_curve_override=y_curve_override,
+        domain_x=domain_x, domain_y=domain_y, range_x=range_x, range_y=range_y,
+        yx_ratio=yx_ratio,
+    )
+    return {"horizontal": horizontal, "vertical": vertical}

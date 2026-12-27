@@ -22,7 +22,7 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - Physical mouse travel estimates in centimeters and millimeters, with total path length separated from net displacement.
 - Persistent mousepad width / height settings and a user-defined starting position to anchor relative Raw Input movement to physical pad coordinates.
 - Mousepad movement heatmap weighted by physical path distance, plus the densest movement area and shortest X/Y ranges containing 80% of mapped movement.
-- Raw Accel Y-axis calculator for Jump curves: compares Whole + Range Y, Whole + Y/X Ratio, separate By Component Y curve, and the currently selected settings.json profile.
+- Raw Accel X/Y calculator and in-app guide for Jump curves: independently models horizontal and vertical profiles, Whole vs By Component, Domain / Range anisotropy, Y/X Ratio, directional output ratios, vector input, and high-speed sensitivity plateaus.
 - Time-window movement distributions at 50, 100, 250, and 500 ms, sampled every 50 ms; distance bands describe windowed travel, not individual hand gestures.
 - Compact Analysis Bundle export containing session metadata, summary statistics, and motion aggregates while excluding the high-volume compressed raw packet stream.
 
@@ -36,7 +36,7 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - Physical mouse-distance estimates are derived from Raw Input counts and the entered DPI; actual accuracy depends on the accuracy of that DPI value.
 - Mousepad coordinates are reconstructed by integrating relative movement from a user-entered start position. The heatmap represents path-distance density while the mouse is moving, not stationary dwell time; an inaccurate start point shifts the map's absolute placement.
 - Mousepad movement ranges are not `cm/360`. A reliable cm/360 value also requires a known game / sensitivity and a validated relationship between mouse input and in-game angular output.
-- The Y-axis calculator currently evaluates Raw Accel's Jump curve for pure vertical movement. It does not simulate time-based EMA smoothing, rotation, angle snapping, input-speed caps, or device-specific DPI normalization.
+- The X/Y calculator evaluates Raw Accel's Jump curve for horizontal, vertical, and vector inputs. It does not simulate time-based EMA smoothing, rotation, angle snapping, input-speed caps, or device-specific DPI normalization. Other acceleration styles are reported as unsupported rather than approximated.
 - Total path length is the sum of movement segments; net displacement is the straight-line distance from the start to the end of the session. They are intentionally reported separately.
 - Movement distance bands are calculated from overlapping rolling time windows. Their counts are window observations, not independent gestures or a model of hand anatomy or comfort.
 - The overlay is a standard topmost window. Some exclusive-fullscreen games may cover it; borderless mode is recommended for initial validation.

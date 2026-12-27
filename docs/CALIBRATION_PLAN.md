@@ -43,20 +43,28 @@ The heatmap adds the physical path distance travelled through each spatial cell,
 
 These measurements describe where movement was concentrated during the recording. They are not a direct measurement of hand comfort, and the axis ranges are not cm/360. Calculating cm/360 requires a game / sensitivity context and a validated mapping from mouse input to angular output.
 
-## Raw Accel Y-axis calculator
+## Raw Accel X/Y calculator and anisotropy guide
 
-The desktop UI includes a what-if calculator for the Jump acceleration style. It reads the selected `settings.json` profile and lets the user compare:
+The UI includes an interactive calculator and three in-app guide tabs for the Jump acceleration style. It reads the selected `settings.json` profile and lets the user compare pure X, pure Y, and a two-dimensional vector input while editing the relevant values as a what-if scenario.
 
-- Whole mode with Range Y applied to the acceleration delta.
-- Whole mode with Y/X Ratio applied after the acceleration calculation.
-- By Component mode using a separately editable vertical Jump curve.
-- The current selected profile, with its stored Whole / By Component flag, Range Y, and Y/X Ratio.
+The calculator models both application modes:
 
-For pure vertical input, Whole mode evaluates the horizontal curve at `abs(input_y) × DomainY`, then uses Range Y as the directional range weight. By Component evaluates the vertical curve on its own Y speed. The output DPI multiplier is `Output DPI / 1000`; Y/X Ratio is multiplied into the Y result after the acceleration calculation.
+- **Whole:** one shared horizontal/X acceleration curve evaluates the domain-weighted Lp speed of the complete input vector. The Range weight is interpolated from X to Y by the input angle. The Y-specific acceleration profile is not used as a separate curve in this mode.
+- **By Component:** horizontal and vertical components are evaluated independently. X uses the horizontal curve with Domain X and Range X; Y uses the vertical curve with Domain Y and Range Y. Unlocking `Lock X & Y` in the Raw Accel editor is required to maintain different saved X/Y profiles.
 
-Raw Accel's Range callback is `1 + (acceleration_curve - 1) × range_weight`. It does not multiply the complete sensitivity. The Y/X Ratio is a separate post-calculation multiplier on the Y component. The calculator currently implements the upstream Jump curve and a pure vertical input; it deliberately labels unsupported modes and ignored time / device options rather than implying those effects are simulated.
+It separately models the anisotropy controls:
 
-Implementation references: [Raw Accel guide — Horizontal and Vertical](https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md#horizontal-and-vertical), [driver output pipeline](https://github.com/RawAccelOfficial/rawaccel/blob/master/common/rawaccel.hpp), and [Jump curve implementation](https://github.com/RawAccelOfficial/rawaccel/blob/master/common/accel-jump.hpp).
+- Domain scales the input speed sent to the curve. Domain Y=2 makes the Y curve see twice the raw vertical speed.
+- Range scales only the acceleration delta around 1: `1 + (curve - 1) × Range`. It does not multiply the base sensitivity.
+- Lp Norm controls how Whole combines vector components. It is not used by By Component.
+- Y/X Ratio is applied after acceleration to the complete Y output, including the base sensitivity. It can be combined with independent Y curves or anisotropy; the effects multiply.
+
+The calculator reads Output DPI / 1000 as the global base sensitivity. The Gain switch is modeled for Jump, including the fact that Jump Output is the high-speed gain plateau and the resulting sensitivity curve approaches it over speed. The calculator also applies L/R and U/D output ratios for negative components.
+
+Other curve styles are explicitly rejected rather than approximated. The tool does not simulate time-based EMA smoothing, rotation, angle snapping, input-speed caps, or device-specific DPI normalization.
+
+Implementation references: [Raw Accel Guide — Horizontal and Vertical](https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md#horizontal-and-vertical), [driver output pipeline](https://github.com/RawAccelOfficial/rawaccel/blob/master/common/rawaccel.hpp), and [Jump curve implementation](https://github.com/RawAccelOfficial/rawaccel/blob/master/common/accel-jump.hpp).
+
 
 ## What "fits the hand" means
 
