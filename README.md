@@ -17,7 +17,7 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - Session duration, sample and dropped-sample counters, and one-click access to the current or last session folder.
 - Four live charts: velocity, acceleration, raw X/Y deltas, and velocity distribution; charts can be hidden when not needed.
 - Session metadata, JSONL telemetry, and summary export.
-- Jump-only calibration plan documenting required task outcomes and the future near / medium / far evaluation workflow.
+- Jump-only calibration plan for measuring short / medium / long desktop pointer-control tasks and repeatability.
 - Background telemetry writer so file I/O does not run in the Raw Input callback.
 
 ## Important limitations
@@ -66,7 +66,7 @@ Double-click run_windows.bat, or run manually in PowerShell:
 2. Confirm that Raw Input capture reports READY.
 3. Enter the mouse DPI and select a polling-rate label if known.
 4. Confirm the Current Settings panel found the expected settings.json and selected the intended file profile. If auto-discovery fails, use Browse settings.json or set RAWACCEL_SETTINGS_PATH.
-5. Bring the target game to the foreground.
+5. Bring the application you want to monitor to the foreground.
 6. Press RECORD, then return to the game.
 7. Press STOP to finalize the session.
 
@@ -87,10 +87,10 @@ See docs/ARCHITECTURE.md, docs/DATA_DICTIONARY.md, and docs/CALIBRATION_PLAN.md.
 - Device enumeration and reliable mouse identity mapping.
 - Polling-rate estimation with confidence intervals.
 - Version-safe active Raw Accel profile inspection.
-- Controlled near / medium / far Jump calibration trials and target-performance labels.
-- Target / crosshair outcome capture and input / outcome synchronization.
+- Controlled short / medium / long desktop pointer-control trials and outcome labels.
+- Pointer-position and mouse-input synchronization on a dedicated desktop calibration surface.
 - Offline per-range comparison and explainable Jump parameter recommendations.
-- Evaluate richer curve models only if measured results show that Jump cannot meet the calibration goals.
+- Evaluate richer curve models only if measured results show that Jump cannot meet the pointer-control requirements.
 
 ## Privacy
 
