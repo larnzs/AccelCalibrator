@@ -39,8 +39,22 @@ def test_target_update_requires_position_identifier_and_coordinate_space():
         normalize_environment_event(
             {
                 "event_type": "target_update",
+                "trial_id": "trial-1",
                 "target_id": "target-1",
                 "coordinate_space": "screen_pixels",
+            }
+        )
+
+
+def test_normalized_screen_coordinates_must_be_inside_viewport():
+    with pytest.raises(EnvironmentEventValidationError, match="within 0..1"):
+        normalize_environment_event(
+            {
+                "event_type": "target_spawn",
+                "trial_id": "trial-1",
+                "target_id": "target-1",
+                "coordinate_space": "normalized_screen",
+                "target_position": {"x": 1.2, "y": 0.5},
             }
         )
 
