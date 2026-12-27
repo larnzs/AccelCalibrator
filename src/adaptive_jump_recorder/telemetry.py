@@ -5,21 +5,13 @@ import math
 import queue
 import threading
 import time
-import uuid
 from collections import deque
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .calibration_math import (
-    HAND_MOVEMENT_RANGES_CM,
-    distance_bin_1m,
-    hand_movement_range,
-    meters_to_centimeters,
-    meters_to_millimeters,
-    mouse_counts_to_cm,
-)
+from .calibration_math import HAND_MOVEMENT_RANGES_CM, hand_movement_range, mouse_counts_to_cm
 
 
 @dataclass(slots=True)
@@ -55,13 +47,9 @@ class SessionMetadata:
     rawaccel_config_snapshot: dict[str, Any] | None
     capture_method: str = "Windows Raw Input (relative mouse deltas)"
     notes: str = (
-        "Raw mouse movement only. Visual frames are opt-in. No keyboard, click, "
-        "or game-memory capture."
+        "Raw relative mouse movement only. Physical distance is estimated from "
+        "user-entered DPI; no keyboard, click, screen, or game-memory capture."
     )
-    game_sensitivity: float = 0.75
-    yaw_degrees_per_count: float = 0.022
-    cm_per_360_base: float | None = None
-    visual_capture: dict[str, Any] | None = None
 
 
 def calculate_sample_metrics(
@@ -108,7 +96,7 @@ def _dominant_range(histogram: dict[str, int]) -> str | None:
 
 
 class SessionRecorder:
-    """Writes raw telemetry and compact physical-movement/trial aggregates."""
+    """Writes raw mouse telemetry and compact physical-movement aggregates."""
 
     BURST_IDLE_GAP_NS = 120_000_000
 
@@ -119,7 +107,6 @@ class SessionRecorder:
         self._queue: queue.Queue[dict[str, Any] | None] = queue.Queue(maxsize=50000)
         self._writer_thread: threading.Thread | None = None
         self._jsonl_file = None
-        self._trials_file = None
         self._session_dir: Path | None = None
         self._started_ns = 0
         self._previous_event_ns: int | None = None
@@ -136,9 +123,6 @@ class SessionRecorder:
         self._total_path_distance_cm = 0.0
         self._hand_histogram = _empty_hand_histogram()
         self._current_burst: dict[str, Any] | None = None
-        self._active_trial: dict[str, Any] | None = None
-        self.trials: list[dict[str, Any]] = []
-        self._distance_bins: dict[int, dict[str, Any]] = {}
 
     @property
     def recording(self) -> bool:
@@ -157,12 +141,20 @@ class SessionRecorder:
         return self._session_dir
 
     @property
-    def started_ns(self) -> int:
-        return self._started_ns
+    def total_path_distance_cm(self) -> float:
+        return self._total_path_distance_cm
 
     @property
-    def current_trial(self) -> dict[str, Any] | None:
-        return self._active_trial
+    def net_displacement_cm(self) -> float:
+        return mouse_counts_to_cm(self._total_dx_counts, self._total_dy_counts, self._dpi)
+
+    @property
+    def dominant_movement_range(self) -> str | None:
+        return _dominant_range(self._hand_histogram)
+
+    @property
+    def movement_range_histogram(self) -> dict[str, int]:
+        return dict(self._hand_histogram)
 
     def start(self, metadata: SessionMetadata) -> Path:
         if self._recording:
@@ -177,9 +169,6 @@ class SessionRecorder:
         )
 
         self._jsonl_file = (self._session_dir / "telemetry.jsonl").open(
-            "a", encoding="utf-8", buffering=1
-        )
-        self._trials_file = (self._session_dir / "trials.jsonl").open(
             "a", encoding="utf-8", buffering=1
         )
         self._queue = queue.Queue(maxsize=50000)
@@ -197,18 +186,6 @@ class SessionRecorder:
         self._total_path_distance_cm = 0.0
         self._hand_histogram = _empty_hand_histogram()
         self._current_burst = None
-        self._active_trial = None
-        self.trials = []
-        self._distance_bins = {
-            distance: {
-                "distance_bin_m": distance,
-                "trial_count": 0,
-                "sample_count": 0,
-                "path_distance_cm": 0.0,
-                "net_displacement_cm": 0.0,
-            }
-            for distance in range(1, 101)
-        }
         self.current_metadata = metadata
         self._recording = True
         self._writer_thread = threading.Thread(
@@ -216,92 +193,6 @@ class SessionRecorder:
         )
         self._writer_thread.start()
         return self._session_dir
-
-    def begin_trial(self, target_distance_m: float) -> dict[str, Any]:
-        if not self._recording:
-            raise RuntimeError("Start a recording session before beginning a trial.")
-        if self._active_trial is not None:
-            raise RuntimeError("End the current trial before beginning another one.")
-
-        distance = round(float(target_distance_m), 2)
-        distance_bin = distance_bin_1m(distance)
-        now_ns = time.perf_counter_ns()
-        trial = {
-            "trial_id": str(uuid.uuid4()),
-            "target_distance_m": distance,
-            "target_distance_cm": round(meters_to_centimeters(distance), 2),
-            "target_distance_mm": round(meters_to_millimeters(distance), 2),
-            "distance_bin_1m": distance_bin,
-            "distance_source": "manual_user_label",
-            "started_at_elapsed_s": round((now_ns - self._started_ns) / 1e9, 6),
-            "started_at_monotonic_ns": now_ns,
-            "sample_count": 0,
-            "path_distance_cm": 0.0,
-            "dx_counts": 0,
-            "dy_counts": 0,
-            "speed_sum_cm_s": 0.0,
-            "max_speed_cm_s": 0.0,
-            "movement_burst_count": 0,
-            "movement_range_histogram": _empty_hand_histogram(),
-        }
-        self._active_trial = trial
-        return dict(trial)
-
-    def end_trial(self) -> dict[str, Any] | None:
-        if self._active_trial is None:
-            return None
-        self._finalize_movement_burst()
-        trial = self._active_trial
-        now_ns = time.perf_counter_ns()
-        duration_s = max(
-            0.0, (now_ns - trial["started_at_monotonic_ns"]) / 1_000_000_000.0
-        )
-        net_cm = mouse_counts_to_cm(
-            trial["dx_counts"], trial["dy_counts"], self._dpi
-        )
-        sample_count = int(trial["sample_count"])
-        histogram = dict(trial["movement_range_histogram"])
-        completed = {
-            **trial,
-            "ended_at_elapsed_s": round((now_ns - self._started_ns) / 1e9, 6),
-            "duration_s": round(duration_s, 3),
-            "net_displacement_cm": round(net_cm, 2),
-            "net_displacement_mm": round(net_cm * 10.0, 2),
-            "path_distance_cm": round(trial["path_distance_cm"], 2),
-            "path_distance_mm": round(trial["path_distance_cm"] * 10.0, 2),
-            "mean_packet_speed_cm_s": round(
-                trial["speed_sum_cm_s"] / sample_count, 2
-            ) if sample_count else 0.0,
-            "max_speed_cm_s": round(trial["max_speed_cm_s"], 2),
-            "dominant_hand_movement_range_cm": _dominant_range(histogram),
-            "movement_range_histogram": histogram,
-            "overshoot_analysis": {
-                "status": "pending_visual_analysis",
-                "note": "Requires target/crosshair localisation in synchronized visual frames.",
-            },
-            "undershoot_analysis": {
-                "status": "pending_visual_analysis",
-                "note": "Requires target/crosshair localisation in synchronized visual frames.",
-            },
-        }
-        completed.pop("started_at_monotonic_ns", None)
-        completed.pop("speed_sum_cm_s", None)
-        completed.pop("dx_counts", None)
-        completed.pop("dy_counts", None)
-        self.trials.append(completed)
-        if self._trials_file is not None:
-            self._trials_file.write(
-                json.dumps(completed, separators=(",", ":"), ensure_ascii=False) + "\n"
-            )
-            self._trials_file.flush()
-
-        distance_bin = self._distance_bins[completed["distance_bin_1m"]]
-        distance_bin["trial_count"] += 1
-        distance_bin["sample_count"] += completed["sample_count"]
-        distance_bin["path_distance_cm"] += completed["path_distance_cm"]
-        distance_bin["net_displacement_cm"] += completed["net_displacement_cm"]
-        self._active_trial = None
-        return completed
 
     def add_raw_motion(
         self, dx: int, dy: int, timestamp_ns: int | None = None, device_handle: int | None = None
@@ -358,15 +249,6 @@ class SessionRecorder:
         self._total_dx_counts += int(dx)
         self._total_dy_counts += int(dy)
         self._total_path_distance_cm += step_cm
-        if self._active_trial is not None:
-            trial = self._active_trial
-            trial["sample_count"] += 1
-            trial["path_distance_cm"] += step_cm
-            trial["dx_counts"] += int(dx)
-            trial["dy_counts"] += int(dy)
-            trial["speed_sum_cm_s"] += speed_cm_s
-            trial["max_speed_cm_s"] = max(trial["max_speed_cm_s"], speed_cm_s)
-
         self._accumulate_movement_burst(sample)
         with self._lock:
             self.samples.append(sample)
@@ -382,17 +264,12 @@ class SessionRecorder:
     def _accumulate_movement_burst(self, sample: MouseSample) -> None:
         if self._current_burst is None:
             self._current_burst = {
-                "start_elapsed_s": sample.elapsed_s,
                 "start_timestamp_ns": sample.timestamp_ns,
                 "end_timestamp_ns": sample.timestamp_ns,
                 "path_distance_cm": 0.0,
                 "dx_counts": 0,
                 "dy_counts": 0,
                 "sample_count": 0,
-                "max_speed_cm_s": 0.0,
-                "trial_id": (
-                    self._active_trial["trial_id"] if self._active_trial is not None else None
-                ),
             }
         burst = self._current_burst
         burst["end_timestamp_ns"] = sample.timestamp_ns
@@ -400,19 +277,13 @@ class SessionRecorder:
         burst["dx_counts"] += sample.dx
         burst["dy_counts"] += sample.dy
         burst["sample_count"] += 1
-        burst["max_speed_cm_s"] = max(burst["max_speed_cm_s"], sample.speed_cm_s)
 
     def _finalize_movement_burst(self) -> None:
         burst = self._current_burst
         if burst is None:
             return
-        path_cm = float(burst["path_distance_cm"])
-        label = hand_movement_range(path_cm)
+        label = hand_movement_range(float(burst["path_distance_cm"]))
         self._hand_histogram[label] += 1
-        trial = self._active_trial
-        if trial is not None and burst["trial_id"] == trial["trial_id"]:
-            trial["movement_burst_count"] += 1
-            trial["movement_range_histogram"][label] += 1
         self._current_burst = None
 
     def snapshot(self) -> list[MouseSample]:
@@ -423,8 +294,6 @@ class SessionRecorder:
         if not self._recording:
             return self._session_dir
 
-        if self._active_trial is not None:
-            self.end_trial()
         self._finalize_movement_burst()
         self._recording = False
         self._queue.put(None)
@@ -435,48 +304,28 @@ class SessionRecorder:
             self._jsonl_file.flush()
             self._jsonl_file.close()
             self._jsonl_file = None
-        if self._trials_file is not None:
-            self._trials_file.flush()
-            self._trials_file.close()
-            self._trials_file = None
 
         if self._session_dir and self.current_metadata:
-            net_cm = mouse_counts_to_cm(
-                self._total_dx_counts, self._total_dy_counts, self._dpi
-            )
-            bins = []
-            for distance in range(1, 101):
-                item = dict(self._distance_bins[distance])
-                item["path_distance_cm"] = round(item["path_distance_cm"], 2)
-                item["path_distance_mm"] = round(item["path_distance_cm"] * 10.0, 2)
-                item["net_displacement_cm"] = round(item["net_displacement_cm"], 2)
-                bins.append(item)
+            net_cm = self.net_displacement_cm
+            histogram = dict(self._hand_histogram)
             summary = {
                 "session_id": self.current_metadata.session_id,
                 "ended_at_utc": datetime.now(timezone.utc).isoformat(),
                 "sample_count": self._total_sample_count,
                 "dropped_samples": self._dropped_samples,
                 "telemetry_file": "telemetry.jsonl",
-                "trials_file": "trials.jsonl",
-                "trial_count": len(self.trials),
                 "mouse_physical_movement": {
-                    "measurement_basis": "Raw Input counts divided by user-entered hardware DPI",
+                    "measurement_basis": (
+                        "Raw Input counts divided by user-entered hardware DPI; "
+                        "an estimate of physical mouse travel."
+                    ),
                     "dpi": self._dpi,
                     "total_path_distance_cm": round(self._total_path_distance_cm, 2),
                     "total_path_distance_mm": round(self._total_path_distance_cm * 10.0, 2),
                     "net_displacement_cm": round(net_cm, 2),
                     "net_displacement_mm": round(net_cm * 10.0, 2),
-                    "movement_burst_histogram": dict(self._hand_histogram),
-                    "dominant_hand_movement_range_cm": _dominant_range(self._hand_histogram),
-                },
-                "distance_breakdown_1m": bins,
-                "trials": self.trials,
-                "visual_analysis": {
-                    "status": "frames_pending_offline_detection",
-                    "overshoot_undershoot": (
-                        "Not computed from mouse input alone. Use synchronized visual frames "
-                        "to locate the crosshair and target before assigning these metrics."
-                    ),
+                    "movement_burst_histogram": histogram,
+                    "dominant_movement_range_cm": _dominant_range(histogram),
                 },
             }
             (self._session_dir / "summary.json").write_text(
