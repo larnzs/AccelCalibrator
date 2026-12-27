@@ -33,7 +33,7 @@ The recorder no longer treats a long uninterrupted movement as one representativ
 
 These windows intentionally overlap. Their histogram counts describe how much the mouse tended to travel over fixed durations; they are not independent hand gestures. This makes the distribution less sensitive to an arbitrary pause threshold, while preserving the original per-packet data for event-level analysis.
 
-These estimates depend on the DPI value entered by the user. Raw Input is captured before Raw Accel's output transformation, so the values estimate physical mouse travel, not the resulting on-screen pointer displacement.
+These estimates depend on the DPI value entered by the user and on the optional Raw Accel original-input ExtraInformation channel. Ordinary Windows Raw Input in this application represents post-driver output; it must not be used as a substitute for original physical hand deltas. Without a trusted original-input channel, physical travel and mousepad mapping stay unavailable.
 
 ## Mousepad active area and movement heatmap
 
@@ -87,12 +87,27 @@ Short, medium, and long movements should be represented as separate test groups 
 
 A complete calibration trial needs synchronized information from two streams:
 
-1. **Mouse input:** timestamped relative movement, speed, acceleration, direction, and device identity when it can be reliably mapped.
-2. **Pointer-task outcome:** marker location and size, pointer location, trial start and end, and a reliable indication that the pointer entered and settled inside the marker tolerance area.
+1. **Mouse input:** timestamped relative X/Y movement, per-axis speed/acceleration/direction, and device identity when it can be reliably mapped.
+2. **Environment/task outcome:** trial and condition identifiers, target position/size/velocity/spawn/despawn, crosshair or pointer position, shot/hit/miss events, coordinate-space definitions, and a clock that can be aligned with the mouse stream.
 
 The first implementation should use a controlled desktop calibration surface with known marker positions and sizes. These measurements describe screen-space pointer behaviour; they do not represent physical distance or a person's hand anatomy.
 
-The current MVP captures relative mouse movement and reads a Raw Accel settings-file snapshot. It does not yet record pointer-to-marker outcomes. Consequently, it is not yet possible to score control performance or prove that a particular Jump setting is optimal. A responding driver and a settings file are also not proof that the selected profile is assigned to the captured mouse.
+The current build captures relative mouse movement, reports independent X/Y channel metrics, reads a Raw Accel settings-file snapshot, and exposes a generic loopback UDP receiver for timestamped environment events. It does not yet include an Aim Lab-specific sender, pointer-to-marker surface, target detector, or automatic coordinate transform. Consequently, the bridge alone does not score control performance or prove that a particular Jump setting is optimal. A responding driver and a settings file are also not proof that the selected profile is assigned to the captured mouse.
+
+## Environment event bridge and synchronization
+
+A generic loopback-only UDP event receiver is available at 127.0.0.1:47631 while a mouse recording is active. It accepts trial_start / trial_end, target_spawn / target_update / target_despawn, crosshair_position, shot, hit, and miss events. Events are persisted in environment_events.jsonl and included in the compact Analysis Bundle.
+
+A local sender should:
+- Include a stable trial_id and target_id where applicable.
+- Declare coordinate_space (normalized_screen, screen_pixels, world_angles, or world_units).
+- Publish target and crosshair positions in the same declared space.
+- Send timestamp_ns from time.perf_counter_ns() on the same host when possible, so events can be aligned with Raw Input packet timestamps.
+- Include target velocity and radius when available, plus viewport dimensions for screen-pixel coordinates.
+
+The receiver checks schema and numeric validity, but cannot prove that a published coordinate corresponds to the rendered Aim Lab crosshair or target. It also cannot correct different clock domains or infer screen/world transforms. See docs/ENVIRONMENT_EVENT_PROTOCOL.md for the v1 envelope and example sender.
+
+Before calculating aim performance, validate the bridge with a controlled known-position task: publish a static target, publish a static crosshair coordinate, move the crosshair by a known amount, then compare event timestamps and coordinates against the known setup. Only after this passes should a target-motion sender and hit/miss labels be trusted. No direct Aim Lab adapter is included yet.
 
 ## First test protocol
 
@@ -122,8 +137,9 @@ The first version should recommend parameter changes for the user to review. It 
 
 ## Implementation stages
 
-1. **UI and session foundation:** Basic / Advanced settings, persistent overlay preferences, session duration and counters, and direct access to saved session folders.
-2. **Controlled pointer trials:** short / medium / long task definitions, trial markers, repeat tracking, and a calibration-session schema.
-3. **Outcome capture:** pointer position and marker-state capture on the controlled desktop calibration surface.
-4. **Offline evaluation:** per-range metrics, candidate comparisons, confidence / repeatability checks, and human-readable recommendations.
-5. **Model decision:** decide from the evidence whether Jump is sufficient. If the measured requirement genuinely needs more than a two-regime response, evaluate a richer curve mode rather than forcing unsuitable settings into Jump.
+1. **UI and session foundation:** Basic / Advanced settings, complete X/Y settings snapshot, separate X/Y telemetry, session duration and counters, and saved-session access.
+2. **Generic event ingress:** validated local UDP receiver, timestamp preservation, event persistence, and analysis-bundle export.
+3. **Controlled environment sender:** implement a known-position pointer/target task that publishes crosshair/target/trial events and validates coordinate transforms and clock alignment.
+4. **Aim Lab / richer environment adapter:** add only a supported data source for target and crosshair coordinates; do not infer them from mouse deltas or read protected game memory.
+5. **Offline evaluation:** correlate per-axis mouse output/input with target-relative motion, per-range tracking error, overshoot/undershoot, hit outcomes, and repeatability.
+6. **Model decision:** decide from evidence whether Jump is sufficient. If measured requirements genuinely need more than two regimes, evaluate a richer curve mode rather than forcing unsuitable settings into Jump.
