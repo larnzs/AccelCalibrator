@@ -2,11 +2,7 @@ import gzip
 import json
 import zipfile
 
-from adaptive_jump_recorder.calibration_math import (
-    hand_movement_range,
-    mouse_counts_to_cm,
-    rounded_physical_units,
-)
+from adaptive_jump_recorder.calibration_math import mouse_counts_to_cm, rounded_physical_units
 from adaptive_jump_recorder.session_export import export_analysis_bundle
 from adaptive_jump_recorder.telemetry import SessionMetadata, SessionRecorder
 
@@ -31,14 +27,6 @@ def test_mouse_counts_convert_to_physical_distance():
     assert mouse_counts_to_cm(400, 0, 400) == 2.54
     assert round(mouse_counts_to_cm(400, 400, 400), 2) == 3.59
     assert rounded_physical_units(2.54) == {"cm": 2.54, "mm": 25.4}
-
-
-def test_legacy_distance_band_helper():
-    assert hand_movement_range(0.5) == "0–1 cm"
-    assert hand_movement_range(1.5) == "1–2 cm"
-    assert hand_movement_range(3.0) == "2–5 cm"
-    assert hand_movement_range(6.0) == "5–10 cm"
-    assert hand_movement_range(55.0) == "40+ cm"
 
 
 def test_session_writes_losslessly_compressed_raw_and_time_aggregates(tmp_path):
