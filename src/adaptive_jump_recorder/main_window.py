@@ -741,11 +741,13 @@ class MainWindow(QMainWindow):
             f"Saved: {session_dir.name}" if session_dir else "No active session"
         )
         self._refresh_session_controls()
-        self.overlay.update_metrics(False, self.foreground.name, 0, 0, None, 0)
+        self.overlay.update_metrics(
+            False, self.foreground.name, 0, 0, None, self._last_duration_s
+        )
 
     def _toggle_overlay(self, force_show: bool = False) -> None:
         if force_show or not self.overlay.isVisible():
-            self.overlay.move_to_top_right()
+            self.overlay.move_to_position()
             self.overlay.show()
             self.overlay_button.setText("Hide Overlay")
         else:
@@ -769,15 +771,19 @@ class MainWindow(QMainWindow):
             self.jerk_value.setText(f"{sample.jerk_counts_ms3:.2f}")
         self.samples_value.setText(str(self.recorder.total_sample_count))
 
-        if self.recorder.recording and samples:
-            elapsed = samples[-1].elapsed_s
-            current = samples[-1]
+        if self.recorder.recording:
+            elapsed = (
+                time.monotonic() - self._recording_started_monotonic
+                if self._recording_started_monotonic is not None
+                else 0.0
+            )
+            current = samples[-1] if samples else None
             self.overlay.update_metrics(
                 True,
                 self.foreground.name,
-                current.speed_counts_ms,
-                current.acceleration_counts_ms2,
-                current.direction_change_deg,
+                current.speed_counts_ms if current else 0.0,
+                current.acceleration_counts_ms2 if current else 0.0,
+                current.direction_change_deg if current else None,
                 elapsed,
             )
 
