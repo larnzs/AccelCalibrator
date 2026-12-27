@@ -46,8 +46,8 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(f"Adaptive Jump Recorder v{__version__}")
-        self.resize(1480, 1080)
-        self.setMinimumSize(1180, 820)
+        self.resize(1120, 790)
+        self.setMinimumSize(920, 660)
 
         self.probe = SystemProbe()
         self.recorder = SessionRecorder(SESSIONS_ROOT)
@@ -63,6 +63,7 @@ class MainWindow(QMainWindow):
         self.latest_sample = None
         self.latest_sample_time = 0.0
         self.graph_window_s = 12.0
+        self.graphs_visible = False
 
         self._build_ui()
         self._install_capture()
@@ -87,8 +88,8 @@ class MainWindow(QMainWindow):
 
         root = QWidget()
         main_layout = QVBoxLayout(root)
-        main_layout.setContentsMargins(18, 16, 18, 16)
-        main_layout.setSpacing(12)
+        main_layout.setContentsMargins(12, 10, 12, 10)
+        main_layout.setSpacing(7)
 
         header = QHBoxLayout()
         brand = QLabel("ADAPTIVE JUMP  /  RECORDER")
@@ -104,8 +105,8 @@ class MainWindow(QMainWindow):
         main_layout.addLayout(header)
 
         info_grid = QGridLayout()
-        info_grid.setHorizontalSpacing(12)
-        info_grid.setVerticalSpacing(8)
+        info_grid.setHorizontalSpacing(8)
+        info_grid.setVerticalSpacing(5)
         self.game_label = QLabel("Foreground app: detecting…")
         self.game_label.setObjectName("info")
         self.driver_detail = QLabel("Raw Accel: checking driver control device…")
@@ -134,11 +135,13 @@ class MainWindow(QMainWindow):
         # the Raw Accel profile. It is explicitly a settings-file snapshot.
         self.current_settings_group = QGroupBox("CURRENT SETTINGS  ·  RAW ACCEL")
         current_settings_layout = QVBoxLayout(self.current_settings_group)
+        current_settings_layout.setContentsMargins(8, 6, 8, 6)
+        current_settings_layout.setSpacing(4)
         settings_header = QHBoxLayout()
         self.settings_status_label = QLabel("Searching for settings.json…")
         self.settings_status_label.setObjectName("muted")
         self.settings_profile_combo = QComboBox()
-        self.settings_profile_combo.setMinimumWidth(180)
+        self.settings_profile_combo.setMinimumWidth(130)
         self.settings_profile_combo.currentIndexChanged.connect(self._on_settings_profile_changed)
         settings_header.addWidget(self.settings_status_label, 1)
         settings_header.addWidget(QLabel("File profile:"))
@@ -146,8 +149,8 @@ class MainWindow(QMainWindow):
         current_settings_layout.addLayout(settings_header)
 
         settings_grid = QGridLayout()
-        settings_grid.setHorizontalSpacing(8)
-        settings_grid.setVerticalSpacing(6)
+        settings_grid.setHorizontalSpacing(5)
+        settings_grid.setVerticalSpacing(3)
         self.current_setting_labels: dict[str, QLabel] = {}
         self.current_setting_fields = [
             ("Profile", "profile_name"),
@@ -188,8 +191,8 @@ class MainWindow(QMainWindow):
         for position, (caption, key) in enumerate(self.current_setting_fields):
             cell = QWidget()
             cell_layout = QVBoxLayout(cell)
-            cell_layout.setContentsMargins(8, 5, 8, 5)
-            cell_layout.setSpacing(1)
+            cell_layout.setContentsMargins(5, 3, 5, 3)
+            cell_layout.setSpacing(0)
             caption_label = QLabel(caption.upper())
             caption_label.setObjectName("settingCaption")
             value_label = QLabel("—")
@@ -198,7 +201,7 @@ class MainWindow(QMainWindow):
             cell_layout.addWidget(caption_label)
             cell_layout.addWidget(value_label)
             cell.setStyleSheet("background: #161b22; border: 1px solid #30363d; border-radius: 7px;")
-            settings_grid.addWidget(cell, position // 5, position % 5)
+            settings_grid.addWidget(cell, position // 6, position % 6)
             self.current_setting_labels[key] = value_label
         current_settings_layout.addLayout(settings_grid)
         main_layout.addWidget(self.current_settings_group)
@@ -218,6 +221,9 @@ class MainWindow(QMainWindow):
         controls.addWidget(self.record_button)
         controls.addWidget(self.stop_button)
         controls.addWidget(self.overlay_button)
+        self.graph_button = QPushButton("Show Graph")
+        self.graph_button.clicked.connect(self._toggle_graphs)
+        controls.addWidget(self.graph_button)
         controls.addStretch(1)
         controls.addWidget(self.session_label)
         main_layout.addLayout(controls)
@@ -229,8 +235,12 @@ class MainWindow(QMainWindow):
         self.samples_value = self._stat_card(stats, 3, "SAMPLES", "0", "recorded packets")
         main_layout.addLayout(stats)
 
-        chart_grid = QGridLayout()
-        chart_grid.setSpacing(10)
+        self.graph_container = QWidget()
+        self.graph_container.setMinimumHeight(340)
+        chart_grid = QGridLayout(self.graph_container)
+        chart_grid.setContentsMargins(0, 0, 0, 0)
+        chart_grid.setHorizontalSpacing(8)
+        chart_grid.setVerticalSpacing(8)
         self.speed_plot = self._make_plot("Mouse velocity", "counts/ms")
         self.accel_plot = self._make_plot("Mouse acceleration", "counts/ms²")
         self.delta_plot = self._make_plot("Raw X / Y movement", "counts / packet")
@@ -245,7 +255,8 @@ class MainWindow(QMainWindow):
         chart_grid.addWidget(self.accel_plot, 0, 1)
         chart_grid.addWidget(self.delta_plot, 1, 0)
         chart_grid.addWidget(self.hist_plot, 1, 1)
-        main_layout.addLayout(chart_grid, stretch=1)
+        main_layout.addWidget(self.graph_container, stretch=1)
+        self.graph_container.setVisible(False)
 
         footer = QLabel(
             "Capture scope: relative mouse movement only. No keyboard, button clicks, screenshots, or game-memory access."
@@ -255,42 +266,45 @@ class MainWindow(QMainWindow):
 
         self.setCentralWidget(root)
         self.setStyleSheet("""
-            QMainWindow, QWidget { background: #0d1117; color: #e6edf3; font-family: Segoe UI; font-size: 10pt; }
-            QLabel#brand { font-size: 16pt; font-weight: 800; letter-spacing: 1px; color: #f0f6fc; padding: 5px 0; }
-            QLabel#badge { border: 1px solid #30363d; border-radius: 8px; padding: 6px 9px; color: #9da7b3; }
-            QLabel#info { font-size: 12pt; font-weight: 650; color: #e6edf3; }
-            QLabel#muted { color: #8b949e; }
-            QLabel#settingCaption { color: #8b949e; font-size: 7pt; font-weight: 700; border: none; background: transparent; }
-            QLabel#settingValue { color: #f0f6fc; font-size: 9pt; font-weight: 650; border: none; background: transparent; }
-            QPushButton { background: #21262d; border: 1px solid #30363d; border-radius: 8px; padding: 9px 13px; font-weight: 650; }
+            QMainWindow, QWidget { background: #0d1117; color: #e6edf3; font-family: Segoe UI; font-size: 9pt; }
+            QLabel#brand { font-size: 12pt; font-weight: 800; letter-spacing: 1px; color: #f0f6fc; padding: 2px 0; }
+            QLabel#badge { border: 1px solid #30363d; border-radius: 6px; padding: 4px 7px; color: #9da7b3; font-size: 8pt; }
+            QLabel#info { font-size: 10pt; font-weight: 650; color: #e6edf3; }
+            QLabel#muted { color: #8b949e; font-size: 8pt; }
+            QLabel#settingCaption { color: #8b949e; font-size: 6.5pt; font-weight: 700; border: none; background: transparent; }
+            QLabel#settingValue { color: #f0f6fc; font-size: 8pt; font-weight: 650; border: none; background: transparent; }
+            QPushButton { background: #21262d; border: 1px solid #30363d; border-radius: 6px; padding: 6px 9px; font-weight: 650; }
             QPushButton:hover { background: #30363d; }
             QPushButton:disabled { color: #6e7681; background: #161b22; }
-            QPushButton#record { background: #7f1d1d; border-color: #b91c1c; color: white; min-width: 130px; }
+            QPushButton#record { background: #7f1d1d; border-color: #b91c1c; color: white; min-width: 106px; }
             QPushButton#record:hover { background: #991b1b; }
-            QPushButton#stop { background: #263341; color: #e6edf3; min-width: 100px; }
-            QSpinBox, QComboBox, QLineEdit { background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 6px; }
+            QPushButton#stop { background: #263341; color: #e6edf3; min-width: 82px; }
+            QSpinBox, QComboBox, QLineEdit { background: #161b22; border: 1px solid #30363d; border-radius: 5px; padding: 4px 6px; }
         """)
 
     def _stat_card(self, grid: QGridLayout, column: int, title: str, value: str, unit: str) -> QLabel:
         card = QWidget()
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(12, 8, 12, 8)
-        layout.setSpacing(2)
+        layout.setContentsMargins(8, 5, 8, 5)
+        layout.setSpacing(1)
         title_label = QLabel(title)
         title_label.setStyleSheet("color: #8b949e; font-size: 8pt; font-weight: 700;")
         value_label = QLabel(value)
-        value_label.setStyleSheet("font-size: 19pt; font-weight: 750; color: #f0f6fc;")
+        value_label.setStyleSheet("font-size: 15pt; font-weight: 750; color: #f0f6fc;")
         unit_label = QLabel(unit)
         unit_label.setStyleSheet("color: #8b949e; font-size: 8pt;")
         layout.addWidget(title_label)
         layout.addWidget(value_label)
         layout.addWidget(unit_label)
-        card.setStyleSheet("background: #161b22; border: 1px solid #30363d; border-radius: 10px;")
+        card.setMinimumHeight(66)
+        card.setStyleSheet("background: #161b22; border: 1px solid #30363d; border-radius: 8px;")
         grid.addWidget(card, 0, column)
         return value_label
 
     def _make_plot(self, title: str, y_label: str) -> pg.PlotWidget:
         plot = pg.PlotWidget(title=title)
+        plot.setTitle(title, size="9pt", color="#e6edf3")
+        plot.setMinimumHeight(160)
         plot.setLabel("left", y_label)
         plot.setLabel("bottom", "Time / speed")
         plot.showGrid(x=True, y=True, alpha=0.22)
@@ -518,6 +532,13 @@ class MainWindow(QMainWindow):
             self.overlay.hide()
             self.overlay_button.setText("Show Overlay")
 
+    def _toggle_graphs(self) -> None:
+        self.graphs_visible = not self.graphs_visible
+        self.graph_container.setVisible(self.graphs_visible)
+        self.graph_button.setText("Hide Graph" if self.graphs_visible else "Show Graph")
+        if self.graphs_visible:
+            self._refresh_graphs()
+
     def _refresh_metrics(self) -> None:
         samples = self.recorder.snapshot()
         if samples:
@@ -540,6 +561,8 @@ class MainWindow(QMainWindow):
             )
 
     def _refresh_graphs(self) -> None:
+        if not self.graphs_visible:
+            return
         samples = self.recorder.snapshot()
         if not samples:
             return
