@@ -5,11 +5,11 @@ import zipfile
 from pathlib import Path
 
 
-ANALYSIS_FILES = ("session.json", "summary.json")
+ANALYSIS_FILES = ("session.json", "summary.json", "motion_aggregates.jsonl")
 
 
 def export_analysis_bundle(session_dir: str | Path, destination: str | Path) -> Path:
-    """Export compact session metadata and aggregates, excluding raw packet telemetry."""
+    """Export session metadata and time-window aggregates, excluding compressed raw packets."""
     source = Path(session_dir).expanduser().resolve()
     target = Path(destination).expanduser().resolve()
     if not source.is_dir():
@@ -20,12 +20,13 @@ def export_analysis_bundle(session_dir: str | Path, destination: str | Path) -> 
     target.parent.mkdir(parents=True, exist_ok=True)
     manifest = {
         "format": "AccelCalibrator compact mouse-calibration bundle",
-        "version": 1,
+        "version": 2,
         "included": [],
-        "excluded": ["telemetry.jsonl"],
+        "excluded": ["telemetry.jsonl.gz", "telemetry.jsonl"],
         "note": (
-            "Contains session metadata and physical-movement aggregates. "
-            "Raw per-packet telemetry is intentionally excluded to keep the bundle small."
+            "Contains session metadata, summary statistics, and 50/100/250/500 ms "
+            "rolling-window aggregates. The full raw packet stream is kept separately "
+            "in a losslessly compressed file."
         ),
     }
 
