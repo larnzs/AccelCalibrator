@@ -751,12 +751,29 @@ class RawAccelCalculatorDialog(QDialog):
         Smooth shapes the transition in both cases.</p>
 
         <h2>Synchronous</h2>
-        <p>The Synchronous Min/Max tab implements the upstream log-symmetric activation formula.
-        Motivity sets the theoretical curve limits to <code>1 / Motivity</code> and
-        <code>Motivity</code>; Sync Speed, Gamma and Smooth control the transition. In Gain mode,
-        the sensitivity result is calculated by numerically integrating the gain curve and dividing
-        by input speed, matching the mathematical velocity-curve definition. Raw Accel stores this
-        in a finite lookup table, so small numerical differences from the live driver are possible.</p>
+        <p>Let <code>M = Motivity</code>, <code>v_s = Sync Speed</code>,
+        <code>g = Gamma</code>, and <code>v</code> be the domain-adjusted input speed.
+        The raw curve limits are <code>S_min = 1/M</code> and <code>S_max = M</code>,
+        and the curve is exactly <code>1</code> at <code>v = v_s</code>.</p>
+        <p>For <code>Smooth &gt; 0</code>, Raw Accel uses
+        <code>k = 0.5 / Smooth</code> and
+        <code>z = (g / ln(M)) × |ln(v / v_s)|</code>:
+        <code>S(v) = exp(sign(ln(v / v_s)) × ln(M) × tanh(z^k)^(1/k))</code>.
+        At <code>v = 0</code>, the value is <code>1/M</code>.</p>
+        <p>For <code>Smooth = 0</code>, the curve uses a linear clamp in log-space:
+        <code>S(v) = exp(ln(M) × clamp((g / ln(M)) × ln(v / v_s), -1, 1))</code>.</p>
+        <p>After Raw Accel's Range and output scaling, the final sensitivity is
+        <code>Base × Post × [1 + (S(v) − 1) × Range]</code>, where
+        <code>Base = Output DPI / 1000</code> and <code>Post</code> is the axis multiplier
+        (for example Y/X Ratio on the Y axis). Therefore:
+        <code>Final minimum = Base × Post × [1 + (1/M − 1) × Range]</code> and
+        <code>Final maximum = Base × Post × [1 + (M − 1) × Range]</code>.
+        For a requested final minimum <code>T</code>, the calculator solves
+        <code>M = Range / (T / (Base × Post) − 1 + Range)</code>.</p>
+        <p>In Gain mode, the sensitivity result is the integrated gain divided by input speed:
+        <code>S_gain(v) = (1/v) × ∫₀ᵛ S(u) du</code> for <code>v &gt; 0</code>.
+        The tab evaluates this integral numerically. Raw Accel stores its result in a finite
+        lookup table, so small numerical differences from the live driver are possible.</p>
 
         <h2>What is not simulated</h2>
         <p>The X/Y tab models the Raw Accel Jump curve and static X/Y processing order. The
