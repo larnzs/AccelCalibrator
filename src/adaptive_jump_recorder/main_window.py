@@ -18,8 +18,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QSlider,
     QComboBox,
-    QCheckBox,
-    QDoubleSpinBox,
     QFileDialog,
     QGridLayout,
     QGroupBox,
@@ -41,8 +39,6 @@ from .system_probe import (
     read_rawaccel_settings,
     select_rawaccel_profile,
 )
-from .calibration_math import calculate_cm_per_360
-from .screen_capture import ScreenFrameRecorder
 from .session_export import export_analysis_bundle
 from .telemetry import SessionMetadata, SessionRecorder
 from .windows_capture import IS_WINDOWS, RawMouseInputFilter
@@ -62,7 +58,6 @@ class MainWindow(QMainWindow):
         self.settings_store = QSettings("larnzs", "AccelCalibrator")
         self.probe = SystemProbe()
         self.recorder = SessionRecorder(SESSIONS_ROOT)
-        self.screen_recorder = ScreenFrameRecorder()
         self.overlay = TelemetryOverlay()
         self.overlay.apply_preferences(
             mode=str(self.settings_store.value("overlay/mode", "normal")),
@@ -256,74 +251,34 @@ class MainWindow(QMainWindow):
         current_settings_layout.addWidget(self.advanced_settings_container)
         main_layout.addWidget(self.current_settings_group)
 
-        # Physical calibration inputs and optional synchronized visual sampling.
-        calibration_group = QGroupBox("CALIBRATION  ·  PHYSICAL SCALE & TRIALS")
-        calibration_grid = QGridLayout(calibration_group)
-        calibration_grid.setContentsMargins(8, 6, 8, 6)
-        calibration_grid.setHorizontalSpacing(8)
-        calibration_grid.setVerticalSpacing(4)
+        # Physical mouse travel metrics are independent of any game or target.
+        movement_group = QGroupBox("MOUSE PHYSICAL MOVEMENT")
+        movement_grid = QGridLayout(movement_group)
+        movement_grid.setContentsMargins(8, 6, 8, 6)
+        movement_grid.setHorizontalSpacing(12)
+        movement_grid.setVerticalSpacing(3)
 
-        self.game_sensitivity_spin = QDoubleSpinBox()
-        self.game_sensitivity_spin.setDecimals(3)
-        self.game_sensitivity_spin.setRange(0.001, 100.0)
-        self.game_sensitivity_spin.setSingleStep(0.01)
-        self.game_sensitivity_spin.setValue(0.75)
-        self.yaw_factor_spin = QDoubleSpinBox()
-        self.yaw_factor_spin.setDecimals(4)
-        self.yaw_factor_spin.setRange(0.0001, 10.0)
-        self.yaw_factor_spin.setSingleStep(0.001)
-        self.yaw_factor_spin.setValue(0.022)
-        self.cm360_value_label = QLabel("—")
-        self.cm360_value_label.setObjectName("sessionStats")
-        calibration_grid.addWidget(QLabel("Game sensitivity"), 0, 0)
-        calibration_grid.addWidget(self.game_sensitivity_spin, 0, 1)
-        calibration_grid.addWidget(QLabel("Yaw factor (deg/count)"), 0, 2)
-        calibration_grid.addWidget(self.yaw_factor_spin, 0, 3)
-        calibration_grid.addWidget(QLabel("Base turn distance"), 0, 4)
-        calibration_grid.addWidget(self.cm360_value_label, 0, 5)
-
-        self.target_distance_spin = QDoubleSpinBox()
-        self.target_distance_spin.setDecimals(2)
-        self.target_distance_spin.setRange(1.0, 100.0)
-        self.target_distance_spin.setSingleStep(1.0)
-        self.target_distance_spin.setValue(1.0)
-        self.target_distance_value_label = QLabel("100.00 cm  ·  1000.00 mm")
-        self.target_distance_value_label.setObjectName("sessionStats")
-        self.start_trial_button = QPushButton("Start Trial")
-        self.start_trial_button.setEnabled(False)
-        self.start_trial_button.clicked.connect(self._start_trial)
-        self.end_trial_button = QPushButton("End Trial")
-        self.end_trial_button.setEnabled(False)
-        self.end_trial_button.clicked.connect(self._end_trial)
-        self.trial_status_label = QLabel("No active trial")
-        self.trial_status_label.setObjectName("muted")
-        calibration_grid.addWidget(QLabel("Target distance (m)"), 1, 0)
-        calibration_grid.addWidget(self.target_distance_spin, 1, 1)
-        calibration_grid.addWidget(self.target_distance_value_label, 1, 2, 1, 2)
-        calibration_grid.addWidget(self.start_trial_button, 1, 4)
-        calibration_grid.addWidget(self.end_trial_button, 1, 5)
-        calibration_grid.addWidget(self.trial_status_label, 2, 0, 1, 6)
-
-        self.capture_frames_checkbox = QCheckBox("Capture visual frames (optional)")
-        self.capture_frames_checkbox.setChecked(False)
-        self.capture_fps_combo = QComboBox()
-        self.capture_fps_combo.addItems(["5 FPS", "10 FPS", "15 FPS", "30 FPS"])
-        self.capture_fps_combo.setCurrentText("15 FPS")
-        self.visual_capture_note = QLabel(
-            "Primary monitor · JPEG samples · saved locally and time-synced with mouse input"
+        self.mouse_path_distance_label = QLabel("0.00 cm  ·  0.00 mm")
+        self.mouse_net_displacement_label = QLabel("0.00 cm  ·  0.00 mm")
+        self.mouse_dominant_range_label = QLabel("—")
+        for value_label in (
+            self.mouse_path_distance_label,
+            self.mouse_net_displacement_label,
+            self.mouse_dominant_range_label,
+        ):
+            value_label.setObjectName("sessionStats")
+        movement_grid.addWidget(QLabel("Total path length"), 0, 0)
+        movement_grid.addWidget(self.mouse_path_distance_label, 0, 1)
+        movement_grid.addWidget(QLabel("Net displacement"), 0, 2)
+        movement_grid.addWidget(self.mouse_net_displacement_label, 0, 3)
+        movement_grid.addWidget(QLabel("Most frequent movement range"), 0, 4)
+        movement_grid.addWidget(self.mouse_dominant_range_label, 0, 5)
+        movement_note = QLabel(
+            "Estimated from Raw Input counts and the manually entered mouse DPI; displayed to 2 decimal places."
         )
-        self.visual_capture_note.setObjectName("muted")
-        calibration_grid.addWidget(self.capture_frames_checkbox, 3, 0, 1, 2)
-        calibration_grid.addWidget(QLabel("Sampling"), 3, 2)
-        calibration_grid.addWidget(self.capture_fps_combo, 3, 3)
-        calibration_grid.addWidget(self.visual_capture_note, 3, 4, 1, 2)
-        main_layout.addWidget(calibration_group)
-
-        self.dpi_spin.valueChanged.connect(self._refresh_calibration_labels)
-        self.game_sensitivity_spin.valueChanged.connect(self._refresh_calibration_labels)
-        self.yaw_factor_spin.valueChanged.connect(self._refresh_calibration_labels)
-        self.target_distance_spin.valueChanged.connect(self._refresh_calibration_labels)
-        self._refresh_calibration_labels()
+        movement_note.setObjectName("muted")
+        movement_grid.addWidget(movement_note, 1, 0, 1, 6)
+        main_layout.addWidget(movement_group)
 
         controls = QHBoxLayout()
         self.record_button = QPushButton("●  RECORD")
@@ -739,55 +694,6 @@ class MainWindow(QMainWindow):
         minutes, seconds_part = divmod(remainder, 60)
         return f"{hours:02d}:{minutes:02d}:{seconds_part:02d}"
 
-    def _refresh_calibration_labels(self) -> None:
-        try:
-            cm360 = calculate_cm_per_360(
-                self.dpi_spin.value(),
-                self.game_sensitivity_spin.value(),
-                self.yaw_factor_spin.value(),
-            )
-            self.cm360_value_label.setText(f"{cm360:.2f} cm/360  (baseline)")
-        except ValueError:
-            self.cm360_value_label.setText("Invalid input")
-
-        distance_m = self.target_distance_spin.value()
-        self.target_distance_value_label.setText(
-            f"{distance_m * 100.0:.2f} cm  ·  {distance_m * 1000.0:.2f} mm"
-        )
-
-    def _start_trial(self) -> None:
-        if not self.recorder.recording:
-            QMessageBox.information(
-                self, "Start a session first", "Start recording before beginning a distance trial."
-            )
-            return
-        try:
-            trial = self.recorder.begin_trial(self.target_distance_spin.value())
-        except (RuntimeError, ValueError) as exc:
-            QMessageBox.warning(self, "Could not start trial", str(exc))
-            return
-        self.start_trial_button.setEnabled(False)
-        self.end_trial_button.setEnabled(True)
-        self.target_distance_spin.setEnabled(False)
-        self.trial_status_label.setText(
-            f"Trial active  ·  {trial['target_distance_m']:.2f} m  ·  "
-            f"{trial['target_distance_cm']:.2f} cm  ·  "
-            f"{trial['target_distance_mm']:.2f} mm"
-        )
-
-    def _end_trial(self) -> None:
-        completed = self.recorder.end_trial()
-        if completed is None:
-            return
-        self.start_trial_button.setEnabled(self.recorder.recording)
-        self.end_trial_button.setEnabled(False)
-        self.target_distance_spin.setEnabled(True)
-        self.trial_status_label.setText(
-            f"Last trial  ·  {completed['target_distance_m']:.2f} m  ·  "
-            f"{completed['sample_count']:,} samples  ·  "
-            f"{completed['path_distance_cm']:.2f} cm mouse path"
-        )
-
     def _export_analysis_bundle(self) -> None:
         if self.recorder.recording:
             QMessageBox.information(
@@ -812,7 +718,20 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self,
             "Analysis bundle exported",
-            f"Saved compact bundle to:\n{destination}\n\nRaw telemetry.jsonl is excluded; synchronized visual frames are included when available.",
+            f"Saved compact bundle to:\n{destination}\n\nRaw telemetry.jsonl is excluded; compact physical-movement metrics are included.",
+        )
+
+    def _refresh_mouse_distance_metrics(self) -> None:
+        path_cm = self.recorder.total_path_distance_cm
+        net_cm = self.recorder.net_displacement_cm
+        self.mouse_path_distance_label.setText(
+            f"{path_cm:.2f} cm  ·  {path_cm * 10.0:.2f} mm"
+        )
+        self.mouse_net_displacement_label.setText(
+            f"{net_cm:.2f} cm  ·  {net_cm * 10.0:.2f} mm"
+        )
+        self.mouse_dominant_range_label.setText(
+            self.recorder.dominant_movement_range or "—"
         )
 
     def _refresh_session_controls(self) -> None:
@@ -824,12 +743,6 @@ class MainWindow(QMainWindow):
             f"{self.recorder.total_sample_count:,} samples  ·  "
             f"{self.recorder.dropped_samples:,} dropped"
         )
-        active_trial = self.recorder.current_trial
-        if active_trial is not None:
-            self.trial_status_label.setText(
-                f"Trial active  ·  {active_trial['target_distance_m']:.2f} m  ·  "
-                f"{active_trial['sample_count']:,} samples"
-            )
 
     def _open_session_folder(self) -> None:
         folder = self.last_session_dir
@@ -872,21 +785,6 @@ class MainWindow(QMainWindow):
             rawaccel_driver_version=raw_status.version,
             rawaccel_config_path=self.settings_path,
             rawaccel_config_snapshot=config_snapshot,
-            game_sensitivity=self.game_sensitivity_spin.value(),
-            yaw_degrees_per_count=self.yaw_factor_spin.value(),
-            cm_per_360_base=calculate_cm_per_360(
-                self.dpi_spin.value(),
-                self.game_sensitivity_spin.value(),
-                self.yaw_factor_spin.value(),
-            ),
-            visual_capture={
-                "enabled": self.capture_frames_checkbox.isChecked(),
-                "fps": int(self.capture_fps_combo.currentText().split()[0]),
-                "monitor": "primary",
-                "max_width": 1280,
-                "jpeg_quality": 62,
-                "note": "Opt-in screen frames; no game-memory access.",
-            },
         )
         try:
             session_dir = self.recorder.start(metadata)
@@ -897,24 +795,6 @@ class MainWindow(QMainWindow):
         self.settings_store.setValue("session/last_directory", str(session_dir))
         self.open_session_button.setEnabled(True)
         self.export_bundle_button.setEnabled(False)
-        self.start_trial_button.setEnabled(True)
-        self.end_trial_button.setEnabled(False)
-        self.target_distance_spin.setEnabled(True)
-        self.capture_frames_checkbox.setEnabled(False)
-        self.capture_fps_combo.setEnabled(False)
-        if self.capture_frames_checkbox.isChecked():
-            try:
-                self.screen_recorder.start(
-                    session_dir,
-                    session_started_ns=self.recorder.started_ns,
-                    fps=int(self.capture_fps_combo.currentText().split()[0]),
-                )
-            except Exception as exc:
-                QMessageBox.warning(
-                    self,
-                    "Visual capture unavailable",
-                    f"Mouse recording is active, but visual capture could not start:\n{exc}",
-                )
         self._recording_started_monotonic = time.monotonic()
         self._last_duration_s = 0.0
         self.record_button.setEnabled(False)
@@ -925,9 +805,6 @@ class MainWindow(QMainWindow):
         self._toggle_overlay(force_show=True)
 
     def _stop_recording(self) -> None:
-        if self.recorder.current_trial is not None:
-            self._end_trial()
-        self.screen_recorder.stop()
         session_dir = self.recorder.stop()
         if self._recording_started_monotonic is not None:
             self._last_duration_s = time.monotonic() - self._recording_started_monotonic
@@ -938,11 +815,6 @@ class MainWindow(QMainWindow):
             self.open_session_button.setEnabled(session_dir.is_dir())
         self.record_button.setEnabled(True)
         self.stop_button.setEnabled(False)
-        self.start_trial_button.setEnabled(False)
-        self.end_trial_button.setEnabled(False)
-        self.target_distance_spin.setEnabled(True)
-        self.capture_frames_checkbox.setEnabled(True)
-        self.capture_fps_combo.setEnabled(True)
         self.export_bundle_button.setEnabled(session_dir is not None and session_dir.is_dir())
         self.session_label.setText(
             f"Saved: {session_dir.name}" if session_dir else "No active session"
@@ -970,6 +842,7 @@ class MainWindow(QMainWindow):
 
     def _refresh_metrics(self) -> None:
         self._refresh_session_controls()
+        self._refresh_mouse_distance_metrics()
         samples = self.recorder.snapshot()
         if samples:
             sample = samples[-1]
@@ -1017,7 +890,6 @@ class MainWindow(QMainWindow):
             self.hist_curve.setData(bin_centers, counts)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API name
-        self.screen_recorder.stop()
         if self.recorder.recording:
             self.recorder.stop()
         self.raw_filter.unregister()
