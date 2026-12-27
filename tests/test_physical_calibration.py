@@ -217,6 +217,7 @@ def test_environment_events_are_saved_and_axis_profile_is_interpreted(tmp_path):
             "timestamp_ns": start_ns + 2_000_000,
             "trial_id": "trial-01",
             "target_id": "target-01",
+            "target_distance_m": 1.0,
             "coordinate_space": "normalized_screen",
             "target_position": {"x": 0.75, "y": 0.5},
             "target_velocity": {"x": -0.1, "y": 0.0},
