@@ -302,16 +302,21 @@ class MainWindow(QMainWindow):
 
         extra_info_row = QHBoxLayout()
         self.rawaccel_extra_info_checkbox = QCheckBox(
-            "I enabled setExtraInfo and clicked Apply in Raw Accel for this mouse"
+            "Confirm original pre-acceleration X/Y data is enabled and applied for this mouse"
         )
-        # This is a per-session attestation that the user applied setExtraInfo
-        # in Raw Accel. Never persist it across app launches.
+        self.rawaccel_extra_info_checkbox.setToolTip(
+            "Only use this confirmation when Raw Accel exposes and has applied the optional original-input ExtraInformation setting."
+        )
+        # This is a per-session attestation, never persisted across launches.
+        # It is disabled unless the selected settings snapshot actually contains
+        # setExtraInfo=true for a default or mapped device configuration.
         self.rawaccel_extra_info_checkbox.setChecked(False)
+        self.rawaccel_extra_info_checkbox.setEnabled(False)
         self.rawaccel_extra_info_checkbox.toggled.connect(
             self._on_rawaccel_extra_info_confirmation_changed
         )
         self.rawaccel_extra_info_status_label = QLabel(
-            "Physical input unavailable until setExtraInfo is enabled and applied in Raw Accel."
+            "Original physical input is unavailable unless the Raw Accel configuration exposes and applies the optional ExtraInformation setting."
         )
         self.rawaccel_extra_info_status_label.setObjectName("muted")
         self.rawaccel_extra_info_status_label.setWordWrap(True)
@@ -466,8 +471,9 @@ class MainWindow(QMainWindow):
         movement_grid.addWidget(QLabel("Most common 50ms hand travel band"), 1, 0)
         movement_grid.addWidget(self.mouse_dominant_range_label, 1, 1, 1, 2)
         movement_note = QLabel(
-            "Physical hand metrics require Raw Accel setExtraInfo for the matching mouse, Apply in Raw Accel, "
-            "and the explicit confirmation above. The output path is always recorded separately."
+            "Physical hand metrics require a supported Raw Accel configuration with setExtraInfo=true for the matching mouse, "
+            "an applied driver configuration, and the explicit confirmation above. If your Raw Accel UI/config does not expose "
+            "that option, leave confirmation disabled; post-driver X/Y output is still recorded separately."
         )
         movement_note.setObjectName("muted")
         movement_grid.addWidget(movement_note, 2, 0, 1, 6)
@@ -887,8 +893,11 @@ class MainWindow(QMainWindow):
     def _refresh_rawaccel_extra_info_status(self) -> None:
         snapshot = self.current_rawaccel_snapshot
         if not snapshot:
+            self.rawaccel_extra_info_checkbox.setEnabled(False)
+            if self.rawaccel_extra_info_checkbox.isChecked():
+                self.rawaccel_extra_info_checkbox.setChecked(False)
             self.rawaccel_extra_info_status_label.setText(
-                "settings.json unavailable; physical input channel cannot be verified."
+                "settings.json unavailable; original physical X/Y input cannot be verified."
             )
             return
         default_enabled = bool(
@@ -899,25 +908,30 @@ class MainWindow(QMainWindow):
             for device in (snapshot.get("devices") or [])
             if isinstance(device, dict)
         )
-        if not default_enabled and not device_enabled:
+        config_enabled = default_enabled or device_enabled
+        self.rawaccel_extra_info_checkbox.setEnabled(config_enabled and self.rawaccel_driver_available)
+        if not config_enabled:
+            if self.rawaccel_extra_info_checkbox.isChecked():
+                self.rawaccel_extra_info_checkbox.setChecked(False)
             self.rawaccel_extra_info_status_label.setText(
-                "No setExtraInfo=true value was found. Raw Accel omits this JSON field while disabled, "
-                "so its absence means OFF. Physical hand input will remain unavailable unless the driver "
-                "configuration actually enables it and the matching device receives the original deltas."
+                "No setExtraInfo=true value was found. In Raw Accel 1.7.0 the optional field is omitted while disabled. "
+                "This configuration provides no verified original-input channel, so this checkbox is unavailable; "
+                "the app will still measure post-driver X/Y output."
             )
         elif not self.rawaccel_driver_available:
             self.rawaccel_extra_info_status_label.setText(
-                "settings.json contains setExtraInfo, but the Raw Accel driver is not responding."
+                "The settings snapshot contains setExtraInfo=true, but the Raw Accel driver is not responding. "
+                "Physical input confirmation is unavailable until the driver responds."
             )
         elif not self.rawaccel_extra_info_checkbox.isChecked():
             self.rawaccel_extra_info_status_label.setText(
-                "Configuration file contains setExtraInfo=true. This is only a file snapshot; confirm only after "
-                "you have applied the setting and verified that Raw Accel exposes it for the selected mouse. "
-                "Confirmation is reset after each recording."
+                "The settings file contains setExtraInfo=true. This is only a file snapshot; confirm only after "
+                "you have applied the configuration and verified that the selected mouse receives original X/Y deltas. "
+                "Confirmation resets after each recording."
             )
         else:
             self.rawaccel_extra_info_status_label.setText(
-                "Confirmation enabled. Physical input will only be trusted for a matching device configuration."
+                "Confirmation enabled. Physical input is still trusted only for a matching device configuration."
             )
 
     def _open_y_axis_calculator(self) -> None:
