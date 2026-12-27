@@ -201,6 +201,7 @@ class MainWindow(QMainWindow):
             ("Raw Accel polling", "default_device_config.polling_rate_hz"),
             ("Fixed polling interval", "default_device_config.constant_time_interval"),
             ("Device mappings", "devices_count"),
+        ]
         basic_keys = {
             "profile_name",
             "horizontal.mode",
