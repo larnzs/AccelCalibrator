@@ -1,4 +1,4 @@
-# Data Dictionary — v0.3
+# Data Dictionary — v0.4
 
 ## \`session.json\`
 
@@ -17,6 +17,8 @@
 | \`rawaccel_config_snapshot\` | Compact snapshot of the selected settings-file profile. It is not proof of active profile/device assignment. |
 | \`capture_method\` | Input capture method |
 | \`notes\` | Scope and capture limitations |
+| \`mousepad_width_cm\`, \`mousepad_height_cm\` | User-entered physical pad dimensions used for coordinate reconstruction |
+| \`mousepad_start_x_cm\`, \`mousepad_start_y_cm\` | User-entered initial mouse position, measured from the left / top pad edges |
 
 ## \`telemetry.jsonl.gz\`
 
@@ -37,6 +39,7 @@ Losslessly compressed JSON Lines stream. One row per relative mouse movement pac
 | \`jerk_counts_ms3\` | counts/ms³ | Finite-difference change in estimated acceleration |
 | \`angle_deg\` | degrees | Direction of the current nonzero delta |
 | \`direction_change_deg\` | degrees | Absolute wrapped angle change from prior nonzero movement |
+| \`mousepad_x_cm\`, \`mousepad_y_cm\` | cm | Reconstructed mouse position after this packet, relative to the configured pad's left / top edges |
 
 Physical distance uses \`hypot(dx, dy) / DPI × 2.54\`. Values are estimates because hardware DPI is manually entered and may differ from measured CPI. Raw Input is captured before Raw Accel's output transformation, so these values estimate physical mouse travel rather than post-driver pointer travel.
 
@@ -71,6 +74,7 @@ The distance-band histograms in \`summary.json\` count rolling-window observatio
 | \`aggregate_interval_ms\` | Requested interval between aggregate records |
 | \`aggregate_windows_ms\` | Rolling-window durations represented in each aggregate |
 | \`aggregate_record_count\` | Aggregate records queued by the recorder |
+| \`mousepad_usage\` | Optional physical mousepad heatmap grid, mapped / off-pad path lengths, densest 80% movement area, and 80% X/Y axis intervals |
 | \`mouse_physical_movement.dpi\` | DPI used for physical-distance estimates |
 | \`mouse_physical_movement.total_path_distance_cm\` | Sum of all packet movement lengths in centimetres |
 | \`mouse_physical_movement.total_path_distance_mm\` | Same path length in millimetres |
@@ -80,6 +84,8 @@ The distance-band histograms in \`summary.json\` count rolling-window observatio
 | \`mouse_physical_movement.most_common_50ms_distance_band_cm\` | Most frequent observed travel band in 50 ms rolling windows |
 
 The total path length and net displacement are intentionally reported separately. Both are based on Raw Input counts and user-entered DPI; neither is an independent physical measurement.
+
+When mousepad dimensions are configured, `mousepad_usage` is also written to `summary.json`. It contains the path-distance weighted grid (`heatmap.grid_path_distance_cm`), cell dimensions, mapped / off-pad path lengths, the densest area containing 80% of mapped path distance, and the shortest independent X and Y intervals containing 80% of path distance on each axis. These are movement-path statistics, not stationary dwell time or a direct comfort / cm/360 measurement. Absolute placement depends on the user-entered starting X/Y coordinate.
 
 ## Compact analysis bundle
 

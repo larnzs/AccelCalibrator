@@ -32,6 +32,8 @@ background JSONL writer
         +--> summary.json
 ```
 
+When a mousepad size and starting coordinate are configured, the recorder also integrates each relative packet into a physical pad coordinate, accumulates the in-bounds path distance into a bounded spatial grid, and writes the movement-density heatmap and active X/Y ranges into `summary.json`. The input callback still only performs bounded numeric work; file serialization and writes remain on the background writer thread.
+
 Foreground application detection and Raw Accel driver probing run on a timer in the GUI thread. Raw Accel settings are only read from a user-selected JSON file as a snapshot. The application currently probes the Raw Accel control device using its public IOCTL version request; it does not guess the layout of C++ profile structures to infer the active profile.
 
 ## Why input and output telemetry are separate

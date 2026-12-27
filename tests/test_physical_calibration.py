@@ -7,7 +7,13 @@ from adaptive_jump_recorder.session_export import export_analysis_bundle
 from adaptive_jump_recorder.telemetry import SessionMetadata, SessionRecorder
 
 
-def _metadata(dpi: int = 400) -> SessionMetadata:
+def _metadata(
+    dpi: int = 400,
+    mousepad_width_cm: float | None = None,
+    mousepad_height_cm: float | None = None,
+    mousepad_start_x_cm: float | None = None,
+    mousepad_start_y_cm: float | None = None,
+) -> SessionMetadata:
     return SessionMetadata(
         session_id="test-session-001",
         started_at_utc="2026-12-27T00:00:00+00:00",
@@ -20,6 +26,10 @@ def _metadata(dpi: int = 400) -> SessionMetadata:
         rawaccel_driver_version=None,
         rawaccel_config_path=None,
         rawaccel_config_snapshot=None,
+        mousepad_width_cm=mousepad_width_cm,
+        mousepad_height_cm=mousepad_height_cm,
+        mousepad_start_x_cm=mousepad_start_x_cm,
+        mousepad_start_y_cm=mousepad_start_y_cm,
     )
 
 
@@ -96,3 +106,47 @@ def test_analysis_bundle_includes_aggregates_but_excludes_raw_packets(tmp_path):
     assert "motion_aggregates.jsonl" in names
     assert "analysis_manifest.json" in names
     assert "telemetry.jsonl.gz" not in names
+
+
+
+def test_mousepad_positions_and_summary_are_saved_with_session(tmp_path):
+    recorder = SessionRecorder(tmp_path)
+    session_dir = recorder.start(
+        _metadata(
+            mousepad_width_cm=20.0,
+            mousepad_height_cm=15.0,
+            mousepad_start_x_cm=5.0,
+            mousepad_start_y_cm=5.0,
+        )
+    )
+    start_ns = recorder._started_ns
+
+    first = recorder.add_raw_motion(400, 0, start_ns + 1_000_000)
+    second = recorder.add_raw_motion(0, 400, start_ns + 2_000_000)
+
+    assert first is not None and second is not None
+    assert first.mousepad_x_cm == 7.54
+    assert first.mousepad_y_cm == 5.0
+    assert second.mousepad_x_cm == 7.54
+    assert second.mousepad_y_cm == 7.54
+
+    recorder.stop()
+
+    session = json.loads((session_dir / "session.json").read_text(encoding="utf-8"))
+    assert session["mousepad_width_cm"] == 20.0
+    assert session["mousepad_start_x_cm"] == 5.0
+
+    rows = [json.loads(line) for line in gzip.open(
+        session_dir / "telemetry.jsonl.gz", "rt", encoding="utf-8"
+    )]
+    assert rows[0]["mousepad_x_cm"] == 7.54
+    assert rows[1]["mousepad_y_cm"] == 7.54
+
+    summary = json.loads((session_dir / "summary.json").read_text(encoding="utf-8"))
+    usage = summary["mousepad_usage"]
+    assert usage["enabled"] is True
+    assert usage["pad_width_cm"] == 20.0
+    assert usage["mapped_path_distance_cm"] == 5.08
+    assert usage["most_frequent_x_range_cm"] is not None
+    assert usage["most_frequent_y_range_cm"] is not None
+    assert usage["heatmap"]["grid_path_distance_cm"]

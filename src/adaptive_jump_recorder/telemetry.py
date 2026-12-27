@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .calibration_math import mouse_counts_to_cm
+from .mousepad_analysis import accumulate_segment, create_heatmap_grid, summarize_mousepad_usage
 
 
 AGGREGATE_WINDOWS_MS = (50, 100, 250, 500)
@@ -67,6 +68,8 @@ class MouseSample:
     jerk_counts_ms3: float
     angle_deg: float | None
     direction_change_deg: float | None
+    mousepad_x_cm: float | None = None
+    mousepad_y_cm: float | None = None
 
 
 @dataclass(slots=True)
@@ -87,6 +90,10 @@ class SessionMetadata:
         "Raw relative mouse movement only. Physical distance is estimated from "
         "user-entered DPI; no keyboard, click, screen, or game-memory capture."
     )
+    mousepad_width_cm: float | None = None
+    mousepad_height_cm: float | None = None
+    mousepad_start_x_cm: float | None = None
+    mousepad_start_y_cm: float | None = None
 
 
 def calculate_sample_metrics(
@@ -152,6 +159,14 @@ class SessionRecorder:
         self._aggregate_samples: deque[MouseSample] = deque()
         self._last_aggregate_ns: int | None = None
         self._window_histograms = _empty_window_histograms()
+        self._pad_width_cm: float | None = None
+        self._pad_height_cm: float | None = None
+        self._pad_grid: list[list[float]] | None = None
+        self._pad_start_x_cm: float | None = None
+        self._pad_start_y_cm: float | None = None
+        self._pad_position_x_cm: float | None = None
+        self._pad_position_y_cm: float | None = None
+        self._pad_mapped_path_distance_cm = 0.0
 
     @property
     def recording(self) -> bool:
@@ -229,6 +244,41 @@ class SessionRecorder:
         self._aggregate_samples.clear()
         self._last_aggregate_ns = None
         self._window_histograms = _empty_window_histograms()
+        self._pad_width_cm = None
+        self._pad_height_cm = None
+        self._pad_grid = None
+        self._pad_start_x_cm = None
+        self._pad_start_y_cm = None
+        self._pad_position_x_cm = None
+        self._pad_position_y_cm = None
+        self._pad_mapped_path_distance_cm = 0.0
+        pad_width = metadata.mousepad_width_cm
+        pad_height = metadata.mousepad_height_cm
+        if (
+            pad_width is not None
+            and pad_height is not None
+            and math.isfinite(float(pad_width))
+            and math.isfinite(float(pad_height))
+            and float(pad_width) > 0
+            and float(pad_height) > 0
+        ):
+            self._pad_width_cm = float(pad_width)
+            self._pad_height_cm = float(pad_height)
+            self._pad_grid = create_heatmap_grid(self._pad_width_cm, self._pad_height_cm)
+            start_x = metadata.mousepad_start_x_cm
+            start_y = metadata.mousepad_start_y_cm
+            self._pad_start_x_cm = (
+                min(self._pad_width_cm, max(0.0, float(start_x)))
+                if start_x is not None and math.isfinite(float(start_x))
+                else self._pad_width_cm / 2.0
+            )
+            self._pad_start_y_cm = (
+                min(self._pad_height_cm, max(0.0, float(start_y)))
+                if start_y is not None and math.isfinite(float(start_y))
+                else self._pad_height_cm / 2.0
+            )
+            self._pad_position_x_cm = self._pad_start_x_cm
+            self._pad_position_y_cm = self._pad_start_y_cm
         self.current_metadata = metadata
         self._recording = True
         self._writer_thread = threading.Thread(
@@ -261,6 +311,32 @@ class SessionRecorder:
         )
         elapsed_s = (now_ns - self._started_ns) / 1_000_000_000.0
         step_cm = mouse_counts_to_cm(dx, dy, self._dpi)
+        mousepad_x_cm = None
+        mousepad_y_cm = None
+        if (
+            self._pad_grid is not None
+            and self._pad_width_cm is not None
+            and self._pad_height_cm is not None
+            and self._pad_position_x_cm is not None
+            and self._pad_position_y_cm is not None
+        ):
+            next_x_cm = self._pad_position_x_cm + int(dx) * 2.54 / self._dpi
+            next_y_cm = self._pad_position_y_cm + int(dy) * 2.54 / self._dpi
+            mapped_cm = accumulate_segment(
+                self._pad_grid,
+                self._pad_position_x_cm,
+                self._pad_position_y_cm,
+                next_x_cm,
+                next_y_cm,
+                self._pad_width_cm,
+                self._pad_height_cm,
+                step_cm,
+            )
+            self._pad_mapped_path_distance_cm += mapped_cm
+            self._pad_position_x_cm = next_x_cm
+            self._pad_position_y_cm = next_y_cm
+            mousepad_x_cm = next_x_cm
+            mousepad_y_cm = next_y_cm
         speed_cm_s = float(metrics["speed_counts_ms"] or 0.0) * 1000.0 * 2.54 / self._dpi
         sample = MouseSample(
             timestamp_ns=now_ns,
@@ -273,6 +349,8 @@ class SessionRecorder:
             step_distance_cm=step_cm,
             step_distance_mm=step_cm * 10.0,
             **metrics,
+            mousepad_x_cm=mousepad_x_cm,
+            mousepad_y_cm=mousepad_y_cm,
         )
 
         self._previous_event_ns = now_ns
@@ -398,6 +476,23 @@ class SessionRecorder:
 
         if self._session_dir and self.current_metadata:
             net_cm = self.net_displacement_cm
+            mousepad_usage = None
+            if (
+                self._pad_grid is not None
+                and self._pad_width_cm is not None
+                and self._pad_height_cm is not None
+                and self._pad_start_x_cm is not None
+                and self._pad_start_y_cm is not None
+            ):
+                mousepad_usage = summarize_mousepad_usage(
+                    self._pad_grid,
+                    self._pad_width_cm,
+                    self._pad_height_cm,
+                    self._pad_start_x_cm,
+                    self._pad_start_y_cm,
+                    self._pad_mapped_path_distance_cm,
+                    max(0.0, self._total_path_distance_cm - self._pad_mapped_path_distance_cm),
+                )
             summary = {
                 "session_id": self.current_metadata.session_id,
                 "ended_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -409,6 +504,7 @@ class SessionRecorder:
                 "aggregate_interval_ms": 50,
                 "aggregate_windows_ms": list(AGGREGATE_WINDOWS_MS),
                 "aggregate_record_count": self._aggregate_record_count,
+                "mousepad_usage": mousepad_usage,
                 "mouse_physical_movement": {
                     "measurement_basis": (
                         "Raw Input counts divided by user-entered hardware DPI; "

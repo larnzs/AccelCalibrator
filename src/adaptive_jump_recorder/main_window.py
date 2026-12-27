@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
@@ -10,12 +11,13 @@ from pathlib import Path
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QSettings, QTimer, Qt, QUrl
+from PySide6.QtCore import QSettings, QTimer, Qt, QUrl, QRectF
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QDoubleSpinBox,
     QSlider,
     QComboBox,
     QFileDialog,
@@ -104,6 +106,7 @@ class MainWindow(QMainWindow):
 
         self._refresh_system_status()
         self._refresh_rawaccel_settings(force=True)
+        self._refresh_mousepad_analysis(self.last_session_dir)
 
     def _build_ui(self) -> None:
         pg.setConfigOptions(antialias=True, background="#0d1117", foreground="#d7dee8")
@@ -152,6 +155,76 @@ class MainWindow(QMainWindow):
         info_grid.addWidget(self.config_path_edit, 2, 0, 1, 3)
         info_grid.addWidget(browse_button, 2, 3)
         main_layout.addLayout(info_grid)
+
+        mousepad_group = QGroupBox("MOUSEPAD SURFACE  ·  PHYSICAL COORDINATE MAP")
+        mousepad_grid = QGridLayout(mousepad_group)
+        mousepad_grid.setContentsMargins(8, 6, 8, 6)
+        mousepad_grid.setHorizontalSpacing(8)
+        mousepad_grid.setVerticalSpacing(4)
+
+        pad_width = self.settings_store.value("mousepad/width_cm", 45.0, type=float)
+        pad_height = self.settings_store.value("mousepad/height_cm", 40.0, type=float)
+        self.mousepad_width_spin = QDoubleSpinBox()
+        self.mousepad_width_spin.setRange(10.0, 300.0)
+        self.mousepad_width_spin.setDecimals(1)
+        self.mousepad_width_spin.setSingleStep(1.0)
+        self.mousepad_width_spin.setSuffix(" cm")
+        self.mousepad_width_spin.setValue(pad_width)
+
+        self.mousepad_height_spin = QDoubleSpinBox()
+        self.mousepad_height_spin.setRange(10.0, 300.0)
+        self.mousepad_height_spin.setDecimals(1)
+        self.mousepad_height_spin.setSingleStep(1.0)
+        self.mousepad_height_spin.setSuffix(" cm")
+        self.mousepad_height_spin.setValue(pad_height)
+
+        self.mousepad_start_x_spin = QDoubleSpinBox()
+        self.mousepad_start_x_spin.setRange(0.0, self.mousepad_width_spin.value())
+        self.mousepad_start_x_spin.setDecimals(1)
+        self.mousepad_start_x_spin.setSingleStep(0.5)
+        self.mousepad_start_x_spin.setSuffix(" cm")
+        self.mousepad_start_x_spin.setValue(
+            self.settings_store.value(
+                "mousepad/start_x_cm", self.mousepad_width_spin.value() / 2.0, type=float
+            )
+        )
+
+        self.mousepad_start_y_spin = QDoubleSpinBox()
+        self.mousepad_start_y_spin.setRange(0.0, self.mousepad_height_spin.value())
+        self.mousepad_start_y_spin.setDecimals(1)
+        self.mousepad_start_y_spin.setSingleStep(0.5)
+        self.mousepad_start_y_spin.setSuffix(" cm")
+        self.mousepad_start_y_spin.setValue(
+            self.settings_store.value(
+                "mousepad/start_y_cm", self.mousepad_height_spin.value() / 2.0, type=float
+            )
+        )
+
+        mousepad_grid.addWidget(QLabel("Width"), 0, 0)
+        mousepad_grid.addWidget(self.mousepad_width_spin, 0, 1)
+        mousepad_grid.addWidget(QLabel("Height"), 0, 2)
+        mousepad_grid.addWidget(self.mousepad_height_spin, 0, 3)
+        mousepad_grid.addWidget(QLabel("Start X · from left"), 1, 0)
+        mousepad_grid.addWidget(self.mousepad_start_x_spin, 1, 1)
+        mousepad_grid.addWidget(QLabel("Start Y · from top"), 1, 2)
+        mousepad_grid.addWidget(self.mousepad_start_y_spin, 1, 3)
+
+        mousepad_hint = QLabel(
+            "Set the real pad size once. Before RECORD, place the mouse at the chosen start point "
+            "and enter its approximate X/Y position; this anchors the relative Raw Input path to the pad."
+        )
+        mousepad_hint.setObjectName("muted")
+        mousepad_hint.setWordWrap(True)
+        mousepad_grid.addWidget(mousepad_hint, 2, 0, 1, 4)
+        self.mousepad_width_spin.valueChanged.connect(self._on_mousepad_width_changed)
+        self.mousepad_height_spin.valueChanged.connect(self._on_mousepad_height_changed)
+        self.mousepad_start_x_spin.valueChanged.connect(
+            lambda value: self.settings_store.setValue("mousepad/start_x_cm", round(value, 1))
+        )
+        self.mousepad_start_y_spin.valueChanged.connect(
+            lambda value: self.settings_store.setValue("mousepad/start_y_cm", round(value, 1))
+        )
+        main_layout.addWidget(mousepad_group)
 
         # A compact, read-only view of the values that matter for interpreting
         # the Raw Accel profile. It is explicitly a settings-file snapshot.
@@ -284,7 +357,23 @@ class MainWindow(QMainWindow):
         movement_grid.addWidget(movement_note, 1, 0, 1, 6)
         main_layout.addWidget(movement_group)
 
+        mousepad_analysis_group = QGroupBox("MOST FREQUENT MOUSEPAD AREA")
+        mousepad_analysis_layout = QGridLayout(mousepad_analysis_group)
+        mousepad_analysis_layout.setContentsMargins(8, 6, 8, 6)
+        self.mousepad_result_label = QLabel(
+            "Complete a recording to calculate the active X/Y ranges and mousepad movement heatmap."
+        )
+        self.mousepad_result_label.setObjectName("sessionStats")
+        self.mousepad_result_label.setWordWrap(True)
+        self.view_mousepad_heatmap_button = QPushButton("View Mousepad Heatmap")
+        self.view_mousepad_heatmap_button.setEnabled(False)
+        self.view_mousepad_heatmap_button.clicked.connect(self._open_mousepad_heatmap)
+        mousepad_analysis_layout.addWidget(self.mousepad_result_label, 0, 0)
+        mousepad_analysis_layout.addWidget(self.view_mousepad_heatmap_button, 0, 1)
+        main_layout.addWidget(mousepad_analysis_group)
+
         controls = QHBoxLayout()
+
         self.record_button = QPushButton("●  RECORD")
         self.record_button.setObjectName("record")
         self.record_button.clicked.connect(self._start_recording)
@@ -439,6 +528,14 @@ class MainWindow(QMainWindow):
         plot.getPlotItem().getAxis("left").setPen("#586069")
         plot.setBackground("#0d1117")
         return plot
+
+    def _on_mousepad_width_changed(self, value: float) -> None:
+        self.settings_store.setValue("mousepad/width_cm", round(value, 1))
+        self.mousepad_start_x_spin.setMaximum(value)
+
+    def _on_mousepad_height_changed(self, value: float) -> None:
+        self.settings_store.setValue("mousepad/height_cm", round(value, 1))
+        self.mousepad_start_y_spin.setMaximum(value)
 
     def _install_capture(self) -> None:
         if not IS_WINDOWS:
@@ -725,6 +822,64 @@ class MainWindow(QMainWindow):
             f"Saved compact bundle to:\n{destination}\n\nRaw telemetry.jsonl is excluded; compact physical-movement metrics are included.",
         )
 
+    def _refresh_mousepad_analysis(self, session_dir: Path | None) -> None:
+        self.view_mousepad_heatmap_button.setEnabled(False)
+        self.last_mousepad_analysis = None
+        if session_dir is None:
+            self.mousepad_result_label.setText("No saved mousepad analysis is available.")
+            return
+
+        summary_path = session_dir / "summary.json"
+        try:
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            analysis = summary.get("mousepad_usage")
+        except (OSError, json.JSONDecodeError) as exc:
+            self.mousepad_result_label.setText(f"Could not read mousepad analysis: {exc}")
+            return
+
+        if not isinstance(analysis, dict) or not analysis.get("enabled"):
+            self.mousepad_result_label.setText("Mousepad analysis is unavailable for this session.")
+            return
+
+        x_range = analysis.get("most_frequent_x_range_cm")
+        y_range = analysis.get("most_frequent_y_range_cm")
+        area = analysis.get("most_frequent_area_cm2", 0.0)
+        area_fraction = 100.0 * float(analysis.get("most_frequent_area_path_fraction", 0.0))
+        mapped = float(analysis.get("mapped_path_distance_cm", 0.0))
+        off_pad = float(analysis.get("off_pad_path_distance_cm", 0.0))
+
+        def format_range(value: dict | None) -> str:
+            if not isinstance(value, dict):
+                return "Not enough movement"
+            return (
+                f"{float(value.get('min_cm', 0.0)):.1f}–"
+                f"{float(value.get('max_cm', 0.0)):.1f} cm "
+                f"(span {float(value.get('range_cm', 0.0)):.1f} cm)"
+            )
+
+        self.mousepad_result_label.setText(
+            f"X most-frequent range (80% of X path): {format_range(x_range)}    ·    "
+            f"Y most-frequent range (80% of Y path): {format_range(y_range)}\n"
+            f"Most-frequent area: {float(area):.1f} cm² "
+            f"({area_fraction:.0f}% of mapped movement in the densest cells)    ·    "
+            f"Mapped path: {mapped:.1f} cm    ·    Off-pad: {off_pad:.1f} cm"
+        )
+        heatmap = analysis.get("heatmap")
+        self.last_mousepad_analysis = analysis
+        self.view_mousepad_heatmap_button.setEnabled(
+            isinstance(heatmap, dict) and isinstance(heatmap.get("grid_path_distance_cm"), list)
+        )
+
+    def _open_mousepad_heatmap(self) -> None:
+        analysis = getattr(self, "last_mousepad_analysis", None)
+        if not isinstance(analysis, dict):
+            self._refresh_mousepad_analysis(self.last_session_dir)
+            analysis = getattr(self, "last_mousepad_analysis", None)
+        if not isinstance(analysis, dict):
+            return
+        dialog = MousepadHeatmapDialog(analysis, self)
+        dialog.exec()
+
     def _flush_motion_aggregates(self) -> None:
         if self.recorder.recording:
             self.recorder.flush_aggregates()
@@ -793,6 +948,10 @@ class MainWindow(QMainWindow):
             rawaccel_driver_version=raw_status.version,
             rawaccel_config_path=self.settings_path,
             rawaccel_config_snapshot=config_snapshot,
+            mousepad_width_cm=self.mousepad_width_spin.value(),
+            mousepad_height_cm=self.mousepad_height_spin.value(),
+            mousepad_start_x_cm=self.mousepad_start_x_spin.value(),
+            mousepad_start_y_cm=self.mousepad_start_y_spin.value(),
         )
         try:
             session_dir = self.recorder.start(metadata)
@@ -805,6 +964,9 @@ class MainWindow(QMainWindow):
         self.export_bundle_button.setEnabled(False)
         self._recording_started_monotonic = time.monotonic()
         self._last_duration_s = 0.0
+        self.last_mousepad_analysis = None
+        self.mousepad_result_label.setText("Recording mousepad movement…")
+        self.view_mousepad_heatmap_button.setEnabled(False)
         self.record_button.setEnabled(False)
         self.stop_button.setEnabled(True)
         self.session_label.setText(f"Recording: {session_dir.name}")
@@ -828,6 +990,7 @@ class MainWindow(QMainWindow):
             f"Saved: {session_dir.name}" if session_dir else "No active session"
         )
         self._refresh_session_controls()
+        self._refresh_mousepad_analysis(session_dir)
         self.overlay.update_metrics(
             False, self.foreground.name, 0, 0, None, self._last_duration_s
         )
@@ -903,3 +1066,61 @@ class MainWindow(QMainWindow):
         self.raw_filter.unregister()
         self.overlay.close()
         super().closeEvent(event)
+
+class MousepadHeatmapDialog(QDialog):
+    """Render the saved physical mousepad path-density grid."""
+
+    def __init__(self, analysis: dict, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("AccelCalibrator · Mousepad Usage Heatmap")
+        self.resize(920, 680)
+        layout = QVBoxLayout(self)
+
+        width = float(analysis.get("pad_width_cm", 0.0))
+        height = float(analysis.get("pad_height_cm", 0.0))
+        heatmap = analysis.get("heatmap") or {}
+        grid = heatmap.get("grid_path_distance_cm")
+        if not isinstance(grid, list) or not grid or not grid[0]:
+            layout.addWidget(QLabel("No heatmap samples were recorded for this session."))
+            return
+
+        x_range = analysis.get("most_frequent_x_range_cm") or {}
+        y_range = analysis.get("most_frequent_y_range_cm") or {}
+        area = float(analysis.get("most_frequent_area_cm2", 0.0))
+        header = QLabel(
+            f"Pad: {width:.1f} × {height:.1f} cm    ·    "
+            f"X active range: {x_range.get('min_cm', '—')}–{x_range.get('max_cm', '—')} cm    ·    "
+            f"Y active range: {y_range.get('min_cm', '—')}–{y_range.get('max_cm', '—')} cm    ·    "
+            f"Dense area: {area:.1f} cm²"
+        )
+        header.setWordWrap(True)
+        layout.addWidget(header)
+
+        plot = pg.PlotWidget()
+        plot.setBackground("#0d1117")
+        plot.setLabel("bottom", "X · cm from left edge")
+        plot.setLabel("left", "Y · cm from top edge")
+        plot.showGrid(x=True, y=True, alpha=0.18)
+        plot.setTitle("Mouse movement density · path distance per cell", color="#e6edf3", size="10pt")
+
+        image_item = pg.ImageItem(axisOrder="row-major")
+        image_item.setImage(np.asarray(grid, dtype=float), autoLevels=True)
+        image_item.setLookupTable(pg.colormap.get("inferno").getLookupTable(0.0, 1.0, 256))
+        image_item.setRect(QRectF(0.0, 0.0, width, height))
+        plot.addItem(image_item)
+        view_box = plot.getViewBox()
+        view_box.setAspectLocked(True, ratio=1.0)
+        view_box.invertY(True)
+        plot.setXRange(0.0, width, padding=0)
+        plot.setYRange(0.0, height, padding=0)
+        layout.addWidget(plot, 1)
+
+        note = QLabel(
+            "Brighter cells represent more physical mouse travel through that part of the pad. "
+            "This is movement-path density, not time spent motionless; the map is anchored to "
+            "the start X/Y coordinate entered before recording."
+        )
+        note.setWordWrap(True)
+        note.setObjectName("muted")
+        layout.addWidget(note)
+

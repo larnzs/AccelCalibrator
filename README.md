@@ -2,7 +2,7 @@
 
 A standalone Windows desktop recorder for mouse telemetry and calibration research supporting Raw Accel / Adaptive Jump development.
 
-**Current version:** 0.1.0  
+**Current version:** 0.2.0  
 **Status:** MVP — Windows runtime validation required
 
 ## Features
@@ -20,6 +20,8 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - Jump-only calibration plan for measuring short / medium / long desktop pointer-control tasks and repeatability.
 - Background telemetry writer so file I/O does not run in the Raw Input callback.
 - Physical mouse travel estimates in centimeters and millimeters, with total path length separated from net displacement.
+- Persistent mousepad width / height settings and a user-defined starting position to anchor relative Raw Input movement to physical pad coordinates.
+- Mousepad movement heatmap weighted by physical path distance, plus the densest movement area and shortest X/Y ranges containing 80% of mapped movement.
 - Time-window movement distributions at 50, 100, 250, and 500 ms, sampled every 50 ms; distance bands describe windowed travel, not individual hand gestures.
 - Compact Analysis Bundle export containing session metadata, summary statistics, and motion aggregates while excluding the high-volume compressed raw packet stream.
 
@@ -31,6 +33,8 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - Windows Raw Input captures relative movement before Raw Accel's output transformation. This MVP does not capture post-driver output.
 - Hardware DPI and polling rate are user-entered labels, not automatically verified measurements.
 - Physical mouse-distance estimates are derived from Raw Input counts and the entered DPI; actual accuracy depends on the accuracy of that DPI value.
+- Mousepad coordinates are reconstructed by integrating relative movement from a user-entered start position. The heatmap represents path-distance density while the mouse is moving, not stationary dwell time; an inaccurate start point shifts the map's absolute placement.
+- Mousepad movement ranges are not `cm/360`. A reliable cm/360 value also requires a known game / sensitivity and a validated relationship between mouse input and in-game angular output.
 - Total path length is the sum of movement segments; net displacement is the straight-line distance from the start to the end of the session. They are intentionally reported separately.
 - Movement distance bands are calculated from overlapping rolling time windows. Their counts are window observations, not independent gestures or a model of hand anatomy or comfort.
 - The overlay is a standard topmost window. Some exclusive-fullscreen games may cover it; borderless mode is recommended for initial validation.
@@ -71,16 +75,17 @@ Double-click run_windows.bat, or run manually in PowerShell:
 1. Launch the recorder.
 2. Confirm that Raw Input capture reports READY.
 3. Enter the mouse DPI and select a polling-rate label if known.
-4. Confirm the Current Settings panel found the expected settings.json and selected the intended file profile. If auto-discovery fails, use Browse settings.json or set RAWACCEL_SETTINGS_PATH.
-5. Bring the application you want to monitor to the foreground.
-6. Press RECORD, then return to the game.
-7. Press STOP to finalize the session.
+4. Enter the physical mousepad width and height. Before pressing RECORD, place the mouse at the chosen start point and enter its approximate X/Y coordinates (measured from the left and top edges). These dimensions and the start point are remembered between launches.
+5. Confirm the Current Settings panel found the expected settings.json and selected the intended file profile. If auto-discovery fails, use Browse settings.json or set RAWACCEL_SETTINGS_PATH.
+6. Bring the application you want to monitor to the foreground.
+7. Press RECORD, then return to the game.
+8. Press STOP to finalize the session and calculate the mousepad ranges / heatmap.
 
 Sessions are written to data/sessions/<timestamp>_<session-id>/ and include:
 - session.json
 - telemetry.jsonl.gz — all raw packet records, compressed with gzip without dropping fields.
 - motion_aggregates.jsonl — one record every 50 ms when recent movement exists, with 50/100/250/500 ms rolling-window metrics.
-- summary.json — session totals and windowed distance histograms.
+- summary.json — session totals, windowed distance histograms, mousepad heatmap grid, most-frequent area, and 80% X/Y movement ranges.
 
 Use **Export Analysis Bundle** to create a compact ZIP with session.json, summary.json, and motion_aggregates.jsonl. The high-volume telemetry.jsonl.gz is excluded by design. The compressed raw stream remains available separately when detailed inspection is needed.
 

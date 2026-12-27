@@ -20,13 +20,13 @@ def export_analysis_bundle(session_dir: str | Path, destination: str | Path) -> 
     target.parent.mkdir(parents=True, exist_ok=True)
     manifest = {
         "format": "AccelCalibrator compact mouse-calibration bundle",
-        "version": 2,
+        "version": 3,
         "included": [],
         "excluded": ["telemetry.jsonl.gz", "telemetry.jsonl"],
         "note": (
-            "Contains session metadata, summary statistics, and 50/100/250/500 ms "
-            "rolling-window aggregates. The full raw packet stream is kept separately "
-            "in a losslessly compressed file."
+            "Contains session metadata, summary statistics, 50/100/250/500 ms rolling-window "
+            "aggregates, and optional mousepad movement analysis / heatmap data. The full "
+            "raw packet stream is kept separately in a losslessly compressed file."
         ),
     }
 
