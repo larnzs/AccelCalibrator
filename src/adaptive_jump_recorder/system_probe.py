@@ -235,11 +235,14 @@ class SystemProbe:
 
 
 def _summarize_accel_axis(section: Any) -> dict[str, Any]:
+    """Normalize every Raw Accel 1.7 axis parameter without interpreting inactive fields."""
     if not isinstance(section, dict):
         section = {}
     jump = section.get("Cap / Jump")
     if not isinstance(jump, dict):
         jump = {}
+    lut_data = section.get("data")
+    lut_point_count = len(lut_data) if isinstance(lut_data, list) else None
     return {
         "mode": section.get("mode"),
         "gain_enabled": section.get("Gain / Velocity"),
@@ -249,6 +252,16 @@ def _summarize_accel_axis(section: Any) -> dict[str, Any]:
         "jump_output": jump.get("y"),
         "cap_mode": section.get("Cap mode"),
         "smooth": section.get("smooth"),
+        "acceleration": section.get("acceleration"),
+        "decay_rate": section.get("decayRate"),
+        "gamma": section.get("gamma"),
+        "motivity": section.get("motivity"),
+        "exponent_classic": section.get("exponentClassic"),
+        "scale": section.get("scale"),
+        "exponent_power": section.get("exponentPower"),
+        "limit": section.get("limit"),
+        "sync_speed": section.get("syncSpeed"),
+        "lut_point_count": lut_point_count,
     }
 
 
