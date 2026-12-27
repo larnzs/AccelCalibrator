@@ -190,6 +190,9 @@ class EnvironmentEventBridge:
         if self.running:
             return True, f"Environment bridge is already listening on {self.bound_address}."
         self._stop_event.clear()
+        self.accepted_count = 0
+        self.invalid_count = 0
+        self.last_error = None
         udp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             udp_socket.bind((self.host, self.port))
