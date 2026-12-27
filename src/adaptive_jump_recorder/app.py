@@ -4,8 +4,10 @@ import sys
 
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from .main_window import MainWindow
-from .windows_capture import IS_WINDOWS
+# Use absolute package imports: PyInstaller executes this entry script outside a
+# package context, where relative imports have no known parent package.
+from adaptive_jump_recorder.main_window import MainWindow
+from adaptive_jump_recorder.windows_capture import IS_WINDOWS
 
 
 def main() -> int:
