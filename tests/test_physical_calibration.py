@@ -3,6 +3,7 @@ import json
 import zipfile
 
 from adaptive_jump_recorder.calibration_math import mouse_counts_to_cm, rounded_physical_units
+from adaptive_jump_recorder.environment_bridge import normalize_environment_event
 from adaptive_jump_recorder.session_export import export_analysis_bundle
 from adaptive_jump_recorder.telemetry import SessionMetadata, SessionRecorder
 
@@ -132,11 +133,13 @@ def test_analysis_bundle_includes_aggregates_but_excludes_raw_packets(tmp_path):
     assert "session.json" in names
     assert "summary.json" in names
     assert "motion_aggregates.jsonl" in names
+    (session_dir / "environment_events.jsonl").write_text('{"event_type":"hit"}\\n', encoding="utf-8")
     (session_dir / "movement_analysis.json").write_text('{"schema_version":1}', encoding="utf-8")
     export_analysis_bundle(session_dir, destination)
     with zipfile.ZipFile(destination) as archive:
         names = set(archive.namelist())
     assert "movement_analysis.json" in names
+    assert "environment_events.jsonl" in names
     assert "analysis_manifest.json" in names
     assert "telemetry.jsonl.gz" not in names
 
@@ -192,6 +195,73 @@ def test_mousepad_positions_and_summary_are_saved_with_session(tmp_path):
     assert usage["most_frequent_y_range_cm"] is not None
     assert usage["heatmap"]["grid_path_distance_cm"]
 
+
+
+def test_environment_events_are_saved_and_axis_profile_is_interpreted(tmp_path):
+    metadata = _metadata()
+    metadata.rawaccel_config_snapshot = {
+        "file_version": "1.7.0",
+        "profile_name": "default",
+        "input_speed": {"combined": False},
+        "horizontal": {"mode": "jump", "jump_input": 5.0, "jump_output": 2.0},
+        "vertical": {"mode": "noaccel"},
+        "yx_output_dpi_ratio": 2.0,
+    }
+    recorder = SessionRecorder(tmp_path)
+    session_dir = recorder.start(metadata)
+    start_ns = recorder._started_ns
+
+    target_event = normalize_environment_event(
+        {
+            "event_type": "target_spawn",
+            "timestamp_ns": start_ns + 2_000_000,
+            "trial_id": "trial-01",
+            "target_id": "target-01",
+            "coordinate_space": "normalized_screen",
+            "target_position": {"x": 0.75, "y": 0.5},
+            "target_velocity": {"x": -0.1, "y": 0.0},
+            "target_radius": 0.025,
+        },
+        received_timestamp_ns=start_ns + 2_100_000,
+    )
+    crosshair_event = normalize_environment_event(
+        {
+            "event_type": "crosshair_position",
+            "timestamp_ns": start_ns + 3_000_000,
+            "trial_id": "trial-01",
+            "coordinate_space": "normalized_screen",
+            "crosshair_position": {"x": 0.48, "y": 0.51},
+            "viewport": {"width": 1.0, "height": 1.0},
+        },
+        received_timestamp_ns=start_ns + 3_100_000,
+    )
+    assert recorder.add_environment_event(target_event) is True
+    assert recorder.add_environment_event(crosshair_event) is True
+    recorder.add_raw_motion(5, 0, start_ns + 4_000_000)
+    recorder.stop()
+
+    event_file = session_dir / "environment_events.jsonl"
+    event_rows = [json.loads(line) for line in event_file.read_text(encoding="utf-8").splitlines()]
+    assert len(event_rows) == 2
+    assert event_rows[0]["event_type"] == "target_spawn"
+    assert event_rows[0]["session_id"] == "test-session-001"
+    assert event_rows[0]["sequence"] == 1
+    assert event_rows[1]["event_type"] == "crosshair_position"
+    assert event_rows[1]["sequence"] == 2
+
+    summary = json.loads((session_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["environment_event_count"] == 2
+    assert summary["dropped_environment_events"] == 0
+    assert summary["environment_bridge"]["loopback_only"] is True
+
+    analysis = json.loads((session_dir / "movement_analysis.json").read_text(encoding="utf-8"))
+    axis_config = analysis["rawaccel_axis_configuration"]
+    assert axis_config["application_mode"] == "by_component"
+    assert axis_config["x_mode"] == "jump"
+    assert axis_config["y_mode"] == "noaccel"
+    assert axis_config["y_independent_curve_active"] is False
+    assert axis_config["y_output_ratio"] == 2.0
+    assert axis_config["settings_are_file_snapshot_only"] is True
 
 
 def test_zero_extra_information_is_not_accepted_as_verified_original_input(tmp_path):

@@ -37,6 +37,11 @@ from PySide6.QtWidgets import (
 
 from . import __version__
 from .overlay import TelemetryOverlay
+from .environment_bridge import (
+    DEFAULT_ENVIRONMENT_BRIDGE_HOST,
+    DEFAULT_ENVIRONMENT_BRIDGE_PORT,
+    EnvironmentEventBridge,
+)
 from .system_probe import (
     SystemProbe,
     read_rawaccel_settings,
@@ -86,6 +91,11 @@ class MainWindow(QMainWindow):
         self.settings_store = QSettings("larnzs", "AccelCalibrator")
         self.probe = SystemProbe()
         self.recorder = SessionRecorder(SESSIONS_ROOT)
+        self.environment_bridge = EnvironmentEventBridge(
+            self.recorder.add_environment_event,
+            host=DEFAULT_ENVIRONMENT_BRIDGE_HOST,
+            port=DEFAULT_ENVIRONMENT_BRIDGE_PORT,
+        )
         self.overlay = TelemetryOverlay()
         self.overlay.apply_preferences(
             mode=str(self.settings_store.value("overlay/mode", "normal")),
@@ -161,8 +171,14 @@ class MainWindow(QMainWindow):
         self.driver_badge.setObjectName("badge")
         self.capture_badge = QLabel("RAW INPUT: READY")
         self.capture_badge.setObjectName("badge")
+        self.environment_badge = QLabel("ENV LINK: IDLE")
+        self.environment_badge.setObjectName("badge")
+        self.environment_badge.setToolTip(
+            f"Loopback UDP event bridge: {DEFAULT_ENVIRONMENT_BRIDGE_HOST}:{DEFAULT_ENVIRONMENT_BRIDGE_PORT}"
+        )
         header.addWidget(self.driver_badge)
         header.addWidget(self.capture_badge)
+        header.addWidget(self.environment_badge)
         main_layout.addLayout(header)
 
         info_grid = QGridLayout()
@@ -286,16 +302,21 @@ class MainWindow(QMainWindow):
 
         extra_info_row = QHBoxLayout()
         self.rawaccel_extra_info_checkbox = QCheckBox(
-            "I enabled setExtraInfo and clicked Apply in Raw Accel for this mouse"
+            "Confirm original pre-acceleration X/Y data is enabled and applied for this mouse"
         )
-        # This is a per-session attestation that the user applied setExtraInfo
-        # in Raw Accel. Never persist it across app launches.
+        self.rawaccel_extra_info_checkbox.setToolTip(
+            "Only use this confirmation when Raw Accel exposes and has applied the optional original-input ExtraInformation setting."
+        )
+        # This is a per-session attestation, never persisted across launches.
+        # It is disabled unless the selected settings snapshot actually contains
+        # setExtraInfo=true for a default or mapped device configuration.
         self.rawaccel_extra_info_checkbox.setChecked(False)
+        self.rawaccel_extra_info_checkbox.setEnabled(False)
         self.rawaccel_extra_info_checkbox.toggled.connect(
             self._on_rawaccel_extra_info_confirmation_changed
         )
         self.rawaccel_extra_info_status_label = QLabel(
-            "Physical input unavailable until setExtraInfo is enabled and applied in Raw Accel."
+            "Original physical input is unavailable unless the Raw Accel configuration exposes and applies the optional ExtraInformation setting."
         )
         self.rawaccel_extra_info_status_label.setObjectName("muted")
         self.rawaccel_extra_info_status_label.setWordWrap(True)
@@ -307,21 +328,42 @@ class MainWindow(QMainWindow):
         self.current_setting_fields = [
             ("Profile", "profile_name"),
             ("File version", "file_version"),
-            ("H mode", "horizontal.mode"),
-            ("H gain", "horizontal.gain_enabled"),
-            ("Jump input", "horizontal.jump_input"),
-            ("Jump output", "horizontal.jump_output"),
-            ("H cap mode", "horizontal.cap_mode"),
-            ("H smooth", "horizontal.smooth"),
-            ("H input offset", "horizontal.input_offset"),
-            ("H output offset", "horizontal.output_offset"),
-            ("V mode", "vertical.mode"),
-            ("V gain", "vertical.gain_enabled"),
-            ("V jump input", "vertical.jump_input"),
-            ("V jump output", "vertical.jump_output"),
-            ("V smooth", "vertical.smooth"),
-            ("V input offset", "vertical.input_offset"),
-            ("V output offset", "vertical.output_offset"),
+            ("X mode", "horizontal.mode"),
+            ("X gain / velocity", "horizontal.gain_enabled"),
+            ("X Jump input", "horizontal.jump_input"),
+            ("X Jump output", "horizontal.jump_output"),
+            ("X cap mode", "horizontal.cap_mode"),
+            ("X smooth", "horizontal.smooth"),
+            ("X input offset", "horizontal.input_offset"),
+            ("X output offset", "horizontal.output_offset"),
+            ("X acceleration", "horizontal.acceleration"),
+            ("X decay rate", "horizontal.decay_rate"),
+            ("X gamma", "horizontal.gamma"),
+            ("X motivity", "horizontal.motivity"),
+            ("X classic exponent", "horizontal.exponent_classic"),
+            ("X scale", "horizontal.scale"),
+            ("X power exponent", "horizontal.exponent_power"),
+            ("X limit", "horizontal.limit"),
+            ("X sync speed", "horizontal.sync_speed"),
+            ("X LUT points", "horizontal.lut_point_count"),
+            ("Y mode", "vertical.mode"),
+            ("Y gain / velocity", "vertical.gain_enabled"),
+            ("Y Jump input", "vertical.jump_input"),
+            ("Y Jump output", "vertical.jump_output"),
+            ("Y cap mode", "vertical.cap_mode"),
+            ("Y smooth", "vertical.smooth"),
+            ("Y input offset", "vertical.input_offset"),
+            ("Y output offset", "vertical.output_offset"),
+            ("Y acceleration", "vertical.acceleration"),
+            ("Y decay rate", "vertical.decay_rate"),
+            ("Y gamma", "vertical.gamma"),
+            ("Y motivity", "vertical.motivity"),
+            ("Y classic exponent", "vertical.exponent_classic"),
+            ("Y scale", "vertical.scale"),
+            ("Y power exponent", "vertical.exponent_power"),
+            ("Y limit", "vertical.limit"),
+            ("Y sync speed", "vertical.sync_speed"),
+            ("Y LUT points", "vertical.lut_point_count"),
             ("Output DPI", "output_dpi"),
             ("Y/X ratio", "yx_output_dpi_ratio"),
             ("Domain X", "domain_xy.x"),
@@ -333,12 +375,13 @@ class MainWindow(QMainWindow):
             ("Rotation", "rotation_degrees"),
             ("Angle snap", "angle_snapping_degrees"),
             ("Input speed cap", "input_speed_cap"),
-            ("Speed calculation", "input_speed.combined"),
+            ("Axis processing", "input_speed.combined"),
             ("LpNorm", "input_speed.lp_norm"),
             ("Input half-life", "input_speed.input_half_life_ms"),
             ("Scale half-life", "input_speed.scale_half_life_ms"),
             ("Output half-life", "input_speed.output_half_life_ms"),
             ("Device disabled", "default_device_config.disable"),
+            ("Default ExtraInfo", "default_device_config.set_extra_info"),
             ("Raw Accel DPI", "default_device_config.dpi"),
             ("Raw Accel polling", "default_device_config.polling_rate_hz"),
             ("Fixed polling interval", "default_device_config.constant_time_interval"),
@@ -346,6 +389,7 @@ class MainWindow(QMainWindow):
         ]
         basic_keys = {
             "profile_name",
+            "input_speed.combined",
             "horizontal.mode",
             "horizontal.gain_enabled",
             "horizontal.jump_input",
@@ -394,6 +438,10 @@ class MainWindow(QMainWindow):
         self._add_setting_cells(advanced_grid, self.advanced_setting_fields, columns=6)
         self.advanced_settings_container.setVisible(False)
         current_settings_layout.addWidget(self.advanced_settings_container)
+        self.xy_profile_interpretation_label = QLabel("")
+        self.xy_profile_interpretation_label.setObjectName("muted")
+        self.xy_profile_interpretation_label.setWordWrap(True)
+        current_settings_layout.addWidget(self.xy_profile_interpretation_label)
         main_layout.addWidget(self.current_settings_group)
 
         # Physical mouse travel metrics are independent of any game or target.
@@ -423,8 +471,9 @@ class MainWindow(QMainWindow):
         movement_grid.addWidget(QLabel("Most common 50ms hand travel band"), 1, 0)
         movement_grid.addWidget(self.mouse_dominant_range_label, 1, 1, 1, 2)
         movement_note = QLabel(
-            "Physical hand metrics require Raw Accel setExtraInfo for the matching mouse, Apply in Raw Accel, "
-            "and the explicit confirmation above. The output path is always recorded separately."
+            "Physical hand metrics require a supported Raw Accel configuration with setExtraInfo=true for the matching mouse, "
+            "an applied driver configuration, and the explicit confirmation above. If your Raw Accel UI/config does not expose "
+            "that option, leave confirmation disabled; post-driver X/Y output is still recorded separately."
         )
         movement_note.setObjectName("muted")
         movement_grid.addWidget(movement_note, 2, 0, 1, 6)
@@ -781,6 +830,41 @@ class MainWindow(QMainWindow):
             value = self._nested_setting_value(values, key)
             self.current_setting_labels[key].setText(self._format_setting_value(key, value))
 
+        processing = self._nested_setting_value(values, "input_speed.combined")
+        x_mode = self._nested_setting_value(values, "horizontal.mode")
+        y_mode = self._nested_setting_value(values, "vertical.mode")
+        yx_ratio = self._nested_setting_value(values, "yx_output_dpi_ratio")
+        if processing is False:
+            interpretation = (
+                "BY COMPONENT: X and Y use separate acceleration profiles. "
+                f"X mode = {x_mode or 'unknown'}; Y mode = {y_mode or 'unknown'}. "
+            )
+            if str(y_mode).casefold() == "noaccel":
+                interpretation += (
+                    "The Y acceleration curve is disabled (noaccel). "
+                    "However, Y/X output ratio is still applied after the curve"
+                )
+                if yx_ratio is not None:
+                    interpretation += f" ({float(yx_ratio):g}×)."
+                else:
+                    interpretation += "."
+        elif processing is True:
+            interpretation = (
+                "WHOLE / COMBINED: one shared X/horizontal curve processes the input vector; "
+                "the saved Y curve is not applied as an independent acceleration curve. "
+            )
+            if yx_ratio is not None:
+                interpretation += f"The Y/X output ratio is still applied after the shared curve ({float(yx_ratio):g}×)."
+        else:
+            interpretation = (
+                "Axis processing mode is unavailable. The displayed values are a settings.json snapshot, "
+                "not proof of the profile currently active in the driver."
+            )
+        interpretation += (
+            " Settings file values do not prove which device/profile is currently active in Raw Accel."
+        )
+        self.xy_profile_interpretation_label.setText(interpretation)
+
     def _toggle_advanced_settings(self) -> None:
         visible = not self.advanced_settings_container.isVisible()
         self.advanced_settings_container.setVisible(visible)
@@ -809,8 +893,11 @@ class MainWindow(QMainWindow):
     def _refresh_rawaccel_extra_info_status(self) -> None:
         snapshot = self.current_rawaccel_snapshot
         if not snapshot:
+            self.rawaccel_extra_info_checkbox.setEnabled(False)
+            if self.rawaccel_extra_info_checkbox.isChecked():
+                self.rawaccel_extra_info_checkbox.setChecked(False)
             self.rawaccel_extra_info_status_label.setText(
-                "settings.json unavailable; physical input channel cannot be verified."
+                "settings.json unavailable; original physical X/Y input cannot be verified."
             )
             return
         default_enabled = bool(
@@ -821,21 +908,30 @@ class MainWindow(QMainWindow):
             for device in (snapshot.get("devices") or [])
             if isinstance(device, dict)
         )
-        if not default_enabled and not device_enabled:
+        config_enabled = default_enabled or device_enabled
+        self.rawaccel_extra_info_checkbox.setEnabled(config_enabled and self.rawaccel_driver_available)
+        if not config_enabled:
+            if self.rawaccel_extra_info_checkbox.isChecked():
+                self.rawaccel_extra_info_checkbox.setChecked(False)
             self.rawaccel_extra_info_status_label.setText(
-                "setExtraInfo appears OFF in this settings.json. Enable it for the mouse/default device and Apply in Raw Accel."
+                "No setExtraInfo=true value was found. In Raw Accel 1.7.0 the optional field is omitted while disabled. "
+                "This configuration provides no verified original-input channel, so this checkbox is unavailable; "
+                "the app will still measure post-driver X/Y output."
             )
         elif not self.rawaccel_driver_available:
             self.rawaccel_extra_info_status_label.setText(
-                "settings.json contains setExtraInfo, but the Raw Accel driver is not responding."
+                "The settings snapshot contains setExtraInfo=true, but the Raw Accel driver is not responding. "
+                "Physical input confirmation is unavailable until the driver responds."
             )
         elif not self.rawaccel_extra_info_checkbox.isChecked():
             self.rawaccel_extra_info_status_label.setText(
-                "Configuration appears enabled. Confirm only after clicking Apply in Raw Accel; confirmation is reset after each recording."
+                "The settings file contains setExtraInfo=true. This is only a file snapshot; confirm only after "
+                "you have applied the configuration and verified that the selected mouse receives original X/Y deltas. "
+                "Confirmation resets after each recording."
             )
         else:
             self.rawaccel_extra_info_status_label.setText(
-                "Confirmation enabled. Physical input will only be trusted for a matching device configuration."
+                "Confirmation enabled. Physical input is still trusted only for a matching device configuration."
             )
 
     def _open_y_axis_calculator(self) -> None:
@@ -1158,24 +1254,40 @@ class MainWindow(QMainWindow):
                 f"{output_input_ratio:.4f}"
                 if output_input_ratio is not None else "—"
             )
+            hand_axes = hand.get("axis_metrics") or {}
+            output_axes = output.get("axis_metrics") or {}
+            axis_text = (
+                f"Hand X/Y reversals: {((hand_axes.get('x') or {}).get('direction_reversal_count', 0))}/"
+                f"{((hand_axes.get('y') or {}).get('direction_reversal_count', 0))}  ·  "
+                f"Output X/Y reversals: {((output_axes.get('x') or {}).get('direction_reversal_count', 0))}/"
+                f"{((output_axes.get('y') or {}).get('direction_reversal_count', 0))}"
+            )
             self.motion_analysis_label.setText(
                 f"Physical input coverage: {coverage:.1f}%  ·  "
                 f"{integrity_text}\n"
                 f"Hand path: {float(hand.get('path_distance_cm') or 0.0):.2f} cm  ·  "
                 f"Output path: {float(output.get('path_distance_counts') or 0.0):.1f} counts\n"
-                f"Observed output/input path ratio: {ratio_text}  ·  "
-                f"{focus_text}\n"
+                f"{axis_text}  ·  {focus_text}\n"
+                f"Observed output/input path ratio: {ratio_text}\n"
                 f"Hand variation proxy: {hand.get('high_frequency_velocity_residual_percent', '—')}%  ·  "
                 f"Output variation proxy: {output.get('high_frequency_velocity_residual_percent', '—')}%\n"
                 "Target-relative aim metrics are not measured yet; they require timestamped target and hit events."
             )
         else:
+            output_axes = output.get("axis_metrics") or {}
+            x_axis = output_axes.get("x") or {}
+            y_axis = output_axes.get("y") or {}
             self.motion_analysis_label.setText(
-                "Output-only recording. Enable Raw Accel setExtraInfo for the matching mouse, Apply it, "
-                "then confirm the option above to measure physical hand input.\n"
+                "Output-only recording: physical hand input is not verified.\n"
+                f"Output X: path {x_axis.get('absolute_delta_counts', 0):,} counts  ·  "
+                f"reversals {x_axis.get('direction_reversal_count', 0)}  ·  "
+                f"p95 speed {x_axis.get('p95_abs_speed_counts_ms', '—')} counts/ms\n"
+                f"Output Y: path {y_axis.get('absolute_delta_counts', 0):,} counts  ·  "
+                f"reversals {y_axis.get('direction_reversal_count', 0)}  ·  "
+                f"p95 speed {y_axis.get('p95_abs_speed_counts_ms', '—')} counts/ms\n"
                 f"{integrity_text}\n"
                 f"{focus_text}\n"
-                "Target-relative aim metrics remain unavailable until the game environment supplies target, crosshair and hit events."
+                "Target-relative metrics need timestamped environment events; the loopback UDP bridge is available while recording."
             )
         self.open_motion_analysis_button.setEnabled(True)
 
@@ -1268,6 +1380,11 @@ class MainWindow(QMainWindow):
         self._recording_extra_info_confirmed = self.rawaccel_extra_info_checkbox.isChecked()
         self.rawaccel_extra_info_checkbox.setEnabled(False)
         self.settings_profile_combo.setEnabled(False)
+        bridge_ok, bridge_message = self.environment_bridge.start()
+        self.environment_badge.setText(
+            "ENV LINK: LISTENING" if bridge_ok else "ENV LINK: OFFLINE"
+        )
+        self.environment_badge.setToolTip(bridge_message)
         self.browse_settings_button.setEnabled(False)
         self.settings_store.setValue("session/last_directory", str(session_dir))
         self.open_session_button.setEnabled(True)
@@ -1289,6 +1406,12 @@ class MainWindow(QMainWindow):
 
     def _stop_recording(self) -> None:
         self.focus_timer.stop()
+        self.environment_bridge.stop()
+        self.environment_badge.setText("ENV LINK: IDLE")
+        self.environment_badge.setToolTip(
+            f"Loopback UDP event bridge stopped · {self.environment_bridge.accepted_count} accepted · "
+            f"{self.environment_bridge.invalid_count} rejected"
+        )
         self.raw_filter.set_capture_enabled(False)
         self.raw_filter.unregister()
         session_dir = self.recorder.stop()
@@ -1407,6 +1530,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API name
         self.focus_timer.stop()
+        self.environment_bridge.stop()
         self.raw_filter.set_capture_enabled(False)
         self.raw_filter.unregister()
         if self.recorder.recording:

@@ -10,6 +10,7 @@ ANALYSIS_FILES = (
     "summary.json",
     "movement_analysis.json",
     "motion_aggregates.jsonl",
+    "environment_events.jsonl",
 )
 
 
@@ -30,8 +31,9 @@ def export_analysis_bundle(session_dir: str | Path, destination: str | Path) -> 
         "excluded": ["telemetry.jsonl.gz", "telemetry.jsonl"],
         "note": (
             "Contains session metadata, summary statistics, dual-channel movement analysis, "
-            "50/100/250/500 ms rolling-window aggregates, and optional mousepad movement "
-            "analysis / heatmap data. The full packet stream remains in telemetry.jsonl.gz."
+            "50/100/250/500 ms rolling-window aggregates, timestamped target/crosshair environment "
+            "events, and optional mousepad movement analysis / heatmap data. The full packet stream "
+            "remains in telemetry.jsonl.gz."
         ),
     }
 

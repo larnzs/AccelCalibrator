@@ -109,6 +109,68 @@ def test_reads_core_jump_profile_values(tmp_path):
     assert snapshot["active_profile_verified"] is False
 
 
+def test_reads_full_x_and_y_curves_and_treats_absent_extra_info_as_off(tmp_path):
+    settings = _settings_document()
+    settings["defaultDeviceConfig"].pop("setExtraInfo", None)
+    x_axis = settings["profiles"][0]["Whole or horizontal accel parameters"]
+    x_axis.update(
+        {
+            "acceleration": 0.005,
+            "decayRate": 0.1,
+            "gamma": 1.0,
+            "motivity": 1.5,
+            "exponentClassic": 2.0,
+            "scale": 1.0,
+            "exponentPower": 0.05,
+            "limit": 1.5,
+            "syncSpeed": 5.0,
+            "data": [],
+        }
+    )
+    y_axis = settings["profiles"][0]["Vertical accel parameters"]
+    y_axis.update(
+        {
+            "mode": "noaccel",
+            "acceleration": 0.005,
+            "decayRate": 0.1,
+            "gamma": 1.0,
+            "motivity": 1.5,
+            "exponentClassic": 2.0,
+            "scale": 1.0,
+            "exponentPower": 0.05,
+            "limit": 1.5,
+            "syncSpeed": 5.0,
+            "data": [],
+        }
+    )
+    settings["profiles"][0]["Input speed calculation parameters"][
+        "Whole/combined accel (set false for 'by component' mode)"
+    ] = False
+
+    settings_path = tmp_path / "settings.json"
+    settings_path.write_text(json.dumps(settings), encoding="utf-8")
+    snapshot = summarize_rawaccel_settings(settings_path)
+
+    assert snapshot["input_speed"]["combined"] is False
+    assert snapshot["horizontal"]["mode"] == "jump"
+    assert snapshot["horizontal"]["acceleration"] == 0.005
+    assert snapshot["horizontal"]["decay_rate"] == 0.1
+    assert snapshot["horizontal"]["gamma"] == 1.0
+    assert snapshot["horizontal"]["motivity"] == 1.5
+    assert snapshot["horizontal"]["exponent_classic"] == 2.0
+    assert snapshot["horizontal"]["scale"] == 1.0
+    assert snapshot["horizontal"]["exponent_power"] == 0.05
+    assert snapshot["horizontal"]["limit"] == 1.5
+    assert snapshot["horizontal"]["sync_speed"] == 5.0
+    assert snapshot["horizontal"]["lut_point_count"] == 0
+    assert snapshot["vertical"]["mode"] == "noaccel"
+    assert snapshot["vertical"]["acceleration"] == 0.005
+    assert snapshot["vertical"]["decay_rate"] == 0.1
+    assert snapshot["vertical"]["lut_point_count"] == 0
+    # In Raw Accel 1.7.0 the optional field is omitted while disabled.
+    assert snapshot["default_device_config"]["set_extra_info"] is False
+
+
 def test_selects_another_file_profile_without_claiming_it_is_active(tmp_path):
     settings_path = tmp_path / "settings.json"
     settings_path.write_text(json.dumps(_settings_document()), encoding="utf-8")

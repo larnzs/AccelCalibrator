@@ -2,7 +2,7 @@
 
 A standalone Windows desktop recorder for mouse telemetry and calibration research supporting Raw Accel / Adaptive Jump development.
 
-**Current version:** 0.3.0  
+**Current version:** 0.4.0  
 **Status:** MVP — Windows runtime validation required
 
 ## Features
@@ -11,7 +11,7 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - Foreground application and process detection.
 - Raw Accel control-device detection and driver version query.
 - Automatic Raw Accel settings.json discovery (with manual Browse and RAWACCEL_SETTINGS_PATH fallback).
-- Read-only Current Settings panel with Basic and Advanced views for profile, horizontal/vertical Jump values, Gain, Smooth, output DPI/ratios, rotation, speed calculation, and device defaults.
+- Read-only Raw Accel 1.7 settings parser and Current Settings panel with independent X/Y curve details, Whole vs By Component mode, Domain/Range, output ratios, and advanced curve parameters.
 - Compact Raw Accel configuration snapshot stored in session.json at Record start.
 - Configurable floating telemetry HUD with Compact / Normal / Detailed layouts, opacity, and screen-corner placement.
 - Session duration, sample and dropped-sample counters, and one-click access to the current or last session folder.
@@ -27,15 +27,16 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - Mousepad movement heatmap weighted by physical path distance, plus the densest movement area and shortest X/Y ranges containing 80% of mapped movement.
 - Raw Accel X/Y calculator and in-app guide for Jump curves: independently models horizontal and vertical profiles, Whole vs By Component, Domain / Range anisotropy, Y/X Ratio, directional output ratios, vector input, and high-speed sensitivity plateaus.
 - Time-window movement distributions at 50, 100, 250, and 500 ms, sampled every 50 ms; distance bands describe windowed travel, not individual hand gestures.
-- Movement-only analysis of hand/output speed distributions, acceleration, jerk, direction reversals, path efficiency, high-frequency velocity residuals, and empirical output/input path ratios, with data-coverage validation.
-- Compact Analysis Bundle export containing session metadata, movement analysis, summary statistics, and motion aggregates while excluding the high-volume compressed raw packet stream.
+- Separate per-axis X/Y movement analysis for signed travel, positive/negative packets, direction reversals, absolute speed percentiles, acceleration RMS, and jerk, independently for trusted physical input and post-driver output.
+- Loopback-only UDP environment event bridge on 127.0.0.1:47631 while recording, accepting timestamped trial, target, crosshair, shot, hit, and miss events for future controlled-environment correlation.
+- Compact Analysis Bundle export containing session metadata, movement analysis, summary statistics, motion aggregates, and timestamped environment events while excluding the high-volume compressed raw packet stream.
 
 ## Important limitations
 
-- The recorder does not inject into games, read game memory, capture screenshots, keyboard input, or mouse buttons.
+- The recorder does not inject into games, read game memory, capture screenshots, keyboard input, or mouse buttons. The UDP event bridge is only a local event receiver; it is not an Aim Lab or CS2 adapter and does not discover target/crosshair coordinates by itself.
 - A responding Raw Accel control device proves only that the control endpoint answered a version query. It does not prove that acceleration is enabled or which profile is assigned to a device.
 - The Current Settings panel reads the discovered or selected settings.json file. It is a read-only file snapshot; it does not prove which profile or per-device configuration is currently active in the driver.
-- Original hand input is not assumed from ordinary Raw Input. It is trusted only when Raw Accel setExtraInfo is enabled for the matching device, applied in the driver, and explicitly confirmed in AccelCalibrator. Raw Input X/Y are stored separately as the post-driver output channel; this path still requires runtime validation on the actual Windows + Raw Accel setup.
+- Original hand input is not assumed from ordinary Raw Input. It is trusted only when Raw Accel setExtraInfo is present and enabled for the matching device, applied in the driver, and explicitly confirmed in AccelCalibrator. In Raw Accel 1.7.0 the optional setExtraInfo field is omitted from settings.json when false. If the Raw Accel UI does not expose a way to enable it and no matching true value exists in settings.json, leave confirmation off: the session will be output-only and cannot produce a physical hand path or pad heatmap. Raw Input X/Y are stored separately as post-driver output.
 - Hardware DPI and polling rate are user-entered labels, not automatically verified measurements.
 - Physical hand-distance estimates use the original X/Y deltas packed into Raw Accel ExtraInformation as signed 16-bit values, converted using the user-entered hardware DPI. Accuracy depends on the DPI and the Raw Accel/device configuration. The upstream ExtraInformation representation can truncate values outside the signed 16-bit range.
 - Mousepad coordinates are reconstructed by integrating relative movement from a user-entered start position. The heatmap represents path-distance density while the mouse is moving, not stationary dwell time; an inaccurate start point shifts the map's absolute placement.
@@ -46,7 +47,7 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - The overlay is a standard topmost window. Some exclusive-fullscreen games may cover it; borderless mode is recommended for initial validation.
 - Velocity, acceleration, and jerk are estimates derived from Raw Input packet arrival timestamps, not the driver's exact internal speed processor timebase. The first packet and first packet after a long idle gap remain in path totals but are excluded from timing-derived metrics.
 - The movement-only high-frequency velocity residual is a low-pass residual proxy. It is not crosshair jitter, target-relative error, or a direct measure of aim quality.
-- Overshoot, undershoot, endpoint error, hit rate, tracking error/lag, time-on-target, and recoil-control quality are deliberately unavailable until timestamped game/environment target and hit events are integrated. The current analyzer does not invent these values or recommend an optimal profile from hand motion alone.
+- Overshoot, undershoot, endpoint error, hit rate, tracking error/lag, time-on-target, and recoil-control quality are deliberately unavailable until a supported environment sender supplies synchronized target/crosshair/fire/hit events and a coordinate transform. The generic loopback UDP receiver is now present, but no Aim Lab-specific or CS2-specific event adapter is included yet. The analyzer does not invent these values or recommend an optimal profile from hand motion alone.
 
 ## Download the Windows package
 
@@ -85,7 +86,7 @@ Double-click run_windows.bat, or run manually in PowerShell:
 3. Enter the mouse DPI and select a polling-rate label if known.
 4. Enter the physical mousepad width and height. Before pressing RECORD, place the mouse at the chosen start point and enter its approximate X/Y coordinates (measured from the left and top edges). These dimensions and the start point are remembered between launches.
 5. Confirm the Current Settings panel found the expected settings.json and selected the intended file profile. If auto-discovery fails, use Browse settings.json or set RAWACCEL_SETTINGS_PATH.
-6. In Raw Accel, enable setExtraInfo in the matching mouse device configuration (or default device configuration), click Apply, then enable the explicit confirmation checkbox in AccelCalibrator. The app checks the settings snapshot and the matching Raw Input device path; it does not claim it can independently prove the driver's in-memory setting.
+6. Check the Raw Accel settings snapshot. If the matching device (or default device) contains setExtraInfo=true and you have applied that configuration, you may confirm it in AccelCalibrator. Raw Accel 1.7.0 omits this field when disabled. If your Raw Accel UI does not expose this setting or the JSON contains no true value, leave confirmation off; the app will correctly record output-only data rather than pretending it knows physical hand movement.
 7. Bring the application you want to monitor to the foreground.
 8. Press RECORD, then return to the application.
 9. Press STOP to finalize the dual-channel movement analysis and, when verified physical input is available, calculate the mousepad ranges / heatmap.
@@ -95,9 +96,10 @@ Sessions are written to data/sessions/<timestamp>_<session-id>/ and include:
 - telemetry.jsonl.gz — all raw packet records, compressed with gzip without dropping fields.
 - motion_aggregates.jsonl — one record every 50 ms when recent movement exists, with 50/100/250/500 ms rolling-window metrics.
 - summary.json — session totals, data-quality status, dual-channel movement summary, windowed distance histograms, and optional mousepad heatmap/ranges.
-- movement_analysis.json — movement-only diagnostics for physical hand input and post-driver output; explicitly marks target-relative aim metrics unavailable until environment events exist.
+- movement_analysis.json — movement-only diagnostics, separate X/Y metrics, Raw Accel axis-configuration snapshot, and explicit target-relative aim limitations.
+- environment_events.jsonl — timestamped target/crosshair/trial events accepted through the loopback UDP bridge (empty if no sender is connected).
 
-Use **Export Analysis Bundle** to create a compact ZIP with session.json, summary.json, movement_analysis.json, and motion_aggregates.jsonl. The high-volume telemetry.jsonl.gz is excluded by design. The compressed raw stream remains available separately when detailed inspection is needed.
+Use **Export Analysis Bundle** to create a compact ZIP with session.json, summary.json, movement_analysis.json, motion_aggregates.jsonl, and environment_events.jsonl. The high-volume telemetry.jsonl.gz is excluded by design. The compressed raw stream remains available separately when detailed inspection is needed.
 
 ## Development and tests
 
@@ -114,8 +116,9 @@ See docs/ARCHITECTURE.md, docs/DATA_DICTIONARY.md, and docs/CALIBRATION_PLAN.md.
 - Device enumeration and reliable mouse identity mapping.
 - Polling-rate estimation with confidence intervals.
 - Version-safe active Raw Accel profile inspection.
-- Controlled short / medium / long desktop pointer-control trials and outcome labels.
-- Pointer-position and mouse-input synchronization on a dedicated desktop calibration surface.
+- A small reference sender and then a supported Aim Lab / dedicated test-environment adapter for target and crosshair events.
+- Controlled short / medium / long trials with synchronized pointer/crosshair position, target motion, and outcome labels.
+- Coordinate transforms and timing validation between the environment event clock and mouse telemetry clock.
 - Offline per-range comparison and explainable Jump parameter recommendations.
 - Evaluate richer curve models only if measured results show that Jump cannot meet the pointer-control requirements.
 

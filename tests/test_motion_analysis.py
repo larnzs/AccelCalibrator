@@ -97,6 +97,51 @@ def test_direction_reversal_and_variation_proxies_are_available():
 
 
 
+def test_axis_metrics_keep_horizontal_and_vertical_motion_separate():
+    rows = [
+        _row(1_000_000, 10, 0, 12, 0),
+        _row(2_000_000, -10, 5, -12, 6),
+        _row(3_000_000, 10, -5, 12, -6),
+        _row(4_000_000, -10, 5, -12, 6),
+    ]
+    result = analyze_telemetry_rows(
+        rows,
+        dpi=400,
+        expected_sample_count=4,
+        physical_input_user_confirmed=True,
+    )
+
+    hand_axes = result["physical_hand_input"]["axis_metrics"]
+    output_axes = result["post_accel_output"]["axis_metrics"]
+    assert hand_axes["x"]["absolute_delta_counts"] == 40
+    assert hand_axes["y"]["absolute_delta_counts"] == 15
+    assert hand_axes["x"]["direction_reversal_count"] == 3
+    assert hand_axes["y"]["direction_reversal_count"] == 2
+    assert hand_axes["x"]["p95_abs_speed_counts_ms"] == pytest.approx(10.25)
+    assert hand_axes["y"]["p95_abs_speed_counts_ms"] == pytest.approx(5.25)
+    assert output_axes["x"]["absolute_delta_counts"] == 48
+    assert output_axes["y"]["absolute_delta_counts"] == 18
+    assert output_axes["x"]["direction_reversal_count"] == 3
+    assert output_axes["y"]["direction_reversal_count"] == 2
+
+
+def test_axis_reversals_do_not_bridge_invalid_timing_gaps():
+    rows = [
+        {**_row(1_000_000, 10, 0, 10, 0), "timing_valid": True},
+        {**_row(2_000_000, -10, 0, -10, 0), "timing_valid": False},
+        {**_row(3_000_000, -10, 0, -10, 0), "timing_valid": True},
+    ]
+    result = analyze_telemetry_rows(
+        rows,
+        dpi=400,
+        physical_input_user_confirmed=True,
+    )
+    axes = result["physical_hand_input"]["axis_metrics"]
+    assert axes["x"]["absolute_delta_counts"] == 30
+    assert axes["x"]["direction_reversal_count"] == 0
+    assert axes["x"]["timed_sample_count"] == 2
+
+
 def test_recording_integrity_mismatch_downgrades_dual_channel_status():
     rows = [
         _row(1_000_000, 10, 0, 20, 0),
