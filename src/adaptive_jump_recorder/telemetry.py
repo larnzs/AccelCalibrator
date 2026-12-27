@@ -62,6 +62,90 @@ def _dominant_band(histogram: dict[str, int]) -> str | None:
     return max(histogram, key=histogram.get)
 
 
+def _build_turn_calibration(
+    metadata: "SessionMetadata",
+    rawaccel_snapshot: dict[str, Any] | None,
+    device_configs_by_path: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Build a transparent unaccelerated cm/360 baseline or explain missing inputs."""
+    snapshot = rawaccel_snapshot if isinstance(rawaccel_snapshot, dict) else {}
+    output_dpi = snapshot.get("output_dpi")
+    device_dpi: float | None = None
+    normalization_source = "unresolved"
+
+    if len(device_configs_by_path) == 1:
+        resolved = next(iter(device_configs_by_path.values()))
+        if resolved.get("resolved"):
+            try:
+                device_dpi = float(resolved.get("dpi") or 0.0)
+                normalization_source = str(resolved.get("source") or "matched_device")
+            except (TypeError, ValueError):
+                device_dpi = None
+    elif len(device_configs_by_path) == 0 and not (snapshot.get("devices") or []):
+        default_config = snapshot.get("default_device_config") or {}
+        try:
+            device_dpi = float(default_config.get("dpi") or 0.0)
+            normalization_source = "default_device_config"
+        except (TypeError, ValueError):
+            device_dpi = None
+    elif len(device_configs_by_path) > 1:
+        normalization_source = "multiple_mouse_devices"
+    else:
+        normalization_source = "per_device_mapping_not_resolved"
+
+    game_sensitivity = metadata.game_sensitivity
+    game_yaw = metadata.game_yaw_deg_per_count
+    missing: list[str] = []
+    if game_sensitivity is None or float(game_sensitivity) <= 0:
+        missing.append("game sensitivity")
+    if game_yaw is None or float(game_yaw) <= 0:
+        missing.append("game yaw (degrees per count)")
+    if output_dpi is None or float(output_dpi) <= 0:
+        missing.append("Raw Accel Output DPI")
+    if device_dpi is None:
+        missing.append("matched Raw Accel device DPI normalization")
+    if not metadata.mouse_dpi or metadata.mouse_dpi <= 0:
+        missing.append("hardware mouse DPI")
+
+    baseline = None
+    if not missing:
+        try:
+            baseline = calculate_base_cm360(
+                metadata.mouse_dpi,
+                float(game_sensitivity),
+                float(game_yaw),
+                rawaccel_output_dpi=float(output_dpi),
+                rawaccel_device_dpi=device_dpi or 0.0,
+            )
+        except (TypeError, ValueError) as exc:
+            missing.append(str(exc))
+
+    return {
+        "available": baseline is not None,
+        "model": "unaccelerated_base_sensitivity",
+        "hardware_dpi": metadata.mouse_dpi,
+        "game_sensitivity": game_sensitivity,
+        "game_yaw_deg_per_count": game_yaw,
+        "rawaccel_output_dpi": output_dpi,
+        "rawaccel_device_dpi": device_dpi,
+        "rawaccel_device_dpi_source": normalization_source,
+        "base_cm360": baseline.get("cm_per_360") if baseline else None,
+        "base_mm360": baseline.get("mm_per_360") if baseline else None,
+        "effective_output_dpi": baseline.get("effective_output_dpi") if baseline else None,
+        "rawaccel_output_multiplier": baseline.get("rawaccel_output_multiplier") if baseline else None,
+        "rawaccel_device_normalization_factor": (
+            baseline.get("rawaccel_device_normalization_factor") if baseline else None
+        ),
+        "acceleration_multiplier_assumed": 1.0,
+        "missing_inputs": missing,
+        "note": (
+            "This is the no-acceleration baseline only. A Raw Accel Jump/LUT curve changes effective "
+            "cm/360 as input speed changes; use the per-distance empirical speed-band ratios for those values. "
+            "The game sensitivity, yaw, hardware DPI, profile Output DPI and matched device DPI setting must be correct."
+        ),
+    }
+
+
 @dataclass(slots=True)
 class MouseSample:
     timestamp_ns: int
