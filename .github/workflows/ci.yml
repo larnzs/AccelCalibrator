@@ -65,12 +65,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $refPath = "repos/$env:GITHUB_REPOSITORY/git/ref/tags/continuous"
-          gh api $refPath *> $null
+          $getRefPath = "repos/$env:GITHUB_REPOSITORY/git/ref/tags/continuous"
+          $patchRefPath = "repos/$env:GITHUB_REPOSITORY/git/refs/tags/continuous"
+          gh api $getRefPath *> $null
           $tagExists = ($LASTEXITCODE -eq 0)
 
           if ($tagExists) {
-            gh api --method PATCH $refPath -f sha="$env:GITHUB_SHA" -F force=true | Out-Null
+            gh api --method PATCH $patchRefPath -f sha="$env:GITHUB_SHA" -F force=true | Out-Null
           } else {
             gh api --method POST "repos/$env:GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/continuous" -f sha="$env:GITHUB_SHA" | Out-Null
           }
