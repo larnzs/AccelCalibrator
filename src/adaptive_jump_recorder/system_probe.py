@@ -110,8 +110,8 @@ class SystemProbe:
                 import winreg
 
                 uninstall_roots = (
-                    r"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
-                    r"SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+                    r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
                 )
                 for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
                     for root_name in uninstall_roots:
