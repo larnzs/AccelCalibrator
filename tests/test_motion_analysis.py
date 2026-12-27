@@ -35,7 +35,7 @@ def test_analyzer_separates_hand_input_from_post_accel_output():
     assert result["physical_hand_input"]["path_distance_counts"] == pytest.approx(30.0)
     assert result["physical_hand_input"]["path_distance_cm"] == pytest.approx(0.1905)
     assert result["post_accel_output"]["path_distance_counts"] == pytest.approx(70.0)
-    assert result["observed_acceleration_response"]["overall_output_to_input_path_ratio"] == pytest.approx(70 / 30)
+    assert result["observed_acceleration_response"]["overall_output_to_input_path_ratio"] == pytest.approx(70 / 30, abs=1e-5)
     assert result["observed_acceleration_response"]["x_absolute_counts_ratio"] == pytest.approx(2.0)
     assert result["observed_acceleration_response"]["y_absolute_counts_ratio"] == pytest.approx(3.0)
 

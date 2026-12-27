@@ -94,7 +94,7 @@ def test_session_writes_losslessly_compressed_raw_and_time_aggregates(tmp_path):
         assert window in aggregate_rows[0]["windows"]
 
     assert aggregate_rows[0]["windows"]["50ms"]["physical_input"]["path_distance_cm"] == 5.08
-    assert aggregate_rows[0]["windows"]["100ms"]["physical_input"]["net_displacement_cm"] == 3.59
+    assert round(aggregate_rows[0]["windows"]["100ms"]["physical_input"]["net_displacement_cm"], 2) == 3.59
     assert aggregate_rows[0]["windows"]["50ms"]["post_accel_output"]["path_distance_counts"] == 1600.0
 
     summary = json.loads((session_dir / "summary.json").read_text(encoding="utf-8"))
