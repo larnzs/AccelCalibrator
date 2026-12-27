@@ -168,6 +168,7 @@ class SessionRecorder:
         self._writer_thread: threading.Thread | None = None
         self._raw_file = None
         self._aggregate_file = None
+        self._environment_file = None
         self._session_dir: Path | None = None
         self._started_ns = 0
         self._previous_event_ns: int | None = None
@@ -182,6 +183,9 @@ class SessionRecorder:
         self._dropped_aggregate_records = 0
         self._total_sample_count = 0
         self._aggregate_record_count = 0
+        self._environment_event_count = 0
+        self._dropped_environment_events = 0
+        self._environment_event_lock = threading.Lock()
         self.current_metadata: SessionMetadata | None = None
         self._dpi = 400
         self._total_dx_counts = 0
@@ -276,6 +280,9 @@ class SessionRecorder:
         self._aggregate_file = (self._session_dir / "motion_aggregates.jsonl").open(
             "a", encoding="utf-8", buffering=1
         )
+        self._environment_file = (self._session_dir / "environment_events.jsonl").open(
+            "a", encoding="utf-8", buffering=1
+        )
         self._queue = queue.Queue(maxsize=16384)
         self.samples.clear()
         self._started_ns = time.perf_counter_ns()
@@ -290,6 +297,9 @@ class SessionRecorder:
         self._dropped_aggregate_records = 0
         self._total_sample_count = 0
         self._aggregate_record_count = 0
+        with self._environment_event_lock:
+            self._environment_event_count = 0
+            self._dropped_environment_events = 0
         self._dpi = max(1, int(metadata.mouse_dpi))
         self._total_dx_counts = 0
         self._total_dy_counts = 0
@@ -562,6 +572,36 @@ class SessionRecorder:
             self._aggregate_samples.popleft()
         return sample
 
+    def add_environment_event(self, event: dict[str, Any]) -> bool:
+        """Queue one validated environment event for the session's JSONL event stream."""
+        if not self._recording or self.current_metadata is None:
+            return False
+        received_ns = int(event.get("received_timestamp_ns") or time.perf_counter_ns())
+        source_ns = event.get("source_timestamp_ns")
+        event_record = dict(event)
+        with self._environment_event_lock:
+            sequence = self._environment_event_count + 1
+            event_record.update(
+                {
+                    "session_id": self.current_metadata.session_id,
+                    "sequence": sequence,
+                    "session_elapsed_s": round(
+                        (received_ns - self._started_ns) / 1_000_000_000.0, 6
+                    ),
+                    "source_elapsed_s": (
+                        round((int(source_ns) - self._started_ns) / 1_000_000_000.0, 6)
+                        if source_ns is not None else None
+                    ),
+                }
+            )
+            try:
+                self._queue.put_nowait(("environment", event_record))
+            except queue.Full:
+                self._dropped_environment_events += 1
+                return False
+            self._environment_event_count += 1
+        return True
+
     def flush_aggregates(self, timestamp_ns: int | None = None) -> None:
         """Write time windows with separate physical-input and post-driver channels."""
         if not self._recording or not self._aggregate_samples:
@@ -690,6 +730,10 @@ class SessionRecorder:
             self._aggregate_file.flush()
             self._aggregate_file.close()
             self._aggregate_file = None
+        if self._environment_file is not None:
+            self._environment_file.flush()
+            self._environment_file.close()
+            self._environment_file = None
 
         if self._session_dir and self.current_metadata:
             analysis = analyze_telemetry_file(
@@ -703,6 +747,37 @@ class SessionRecorder:
             analysis["recorder_integrity"] = {
                 "dropped_samples": self._dropped_samples,
                 "dropped_aggregate_records": self._dropped_aggregate_records,
+                "environment_events": self._environment_event_count,
+                "dropped_environment_events": self._dropped_environment_events,
+            }
+            axis_config = self.current_metadata.rawaccel_config_snapshot or {}
+            combined = (axis_config.get("input_speed") or {}).get("combined")
+            x_config = axis_config.get("horizontal") or {}
+            y_config = axis_config.get("vertical") or {}
+            yx_ratio = axis_config.get("yx_output_dpi_ratio")
+            analysis["rawaccel_axis_configuration"] = {
+                "profile_name": axis_config.get("profile_name"),
+                "file_version": axis_config.get("file_version"),
+                "application_mode": (
+                    "whole" if combined is True else
+                    "by_component" if combined is False else "unknown"
+                ),
+                "x_mode": x_config.get("mode"),
+                "y_mode": y_config.get("mode"),
+                "x_curve": x_config,
+                "y_curve": y_config,
+                "y_acceleration_curve_active": (
+                    str(y_config.get("mode", "")).casefold() != "noaccel"
+                    if combined is False else False if combined is True else None
+                ),
+                "y_output_ratio": yx_ratio,
+                "settings_are_file_snapshot_only": True,
+                "note": (
+                    "This records the selected settings.json profile, not verified in-memory driver state. "
+                    "In By Component mode X and Y have separate curves. In Whole mode the X curve is shared; "
+                    "the vertical curve is not used independently. Y/X output scaling remains separate from "
+                    "the vertical acceleration curve."
+                ),
             }
             (self._session_dir / "movement_analysis.json").write_text(
                 json.dumps(analysis, indent=2, ensure_ascii=False), encoding="utf-8"
@@ -748,6 +823,10 @@ class SessionRecorder:
                 "telemetry_schema_version": 2,
                 "telemetry_file": "telemetry.jsonl.gz",
                 "motion_aggregates_file": "motion_aggregates.jsonl",
+                "environment_events_file": "environment_events.jsonl",
+                "environment_event_schema_version": 1,
+                "environment_event_count": self._environment_event_count,
+                "dropped_environment_events": self._dropped_environment_events,
                 "movement_analysis_file": "movement_analysis.json",
                 "aggregate_interval_ms": 50,
                 "aggregate_windows_ms": list(AGGREGATE_WINDOWS_MS),
@@ -797,8 +876,10 @@ class SessionRecorder:
     def _writer_loop(self) -> None:
         assert self._raw_file is not None
         assert self._aggregate_file is not None
+        assert self._environment_file is not None
         raw_batch: list[str] = []
         aggregate_batch: list[str] = []
+        environment_batch: list[str] = []
 
         def flush_raw() -> None:
             if raw_batch:
@@ -810,11 +891,17 @@ class SessionRecorder:
                 self._aggregate_file.write("\n".join(aggregate_batch) + "\n")
                 aggregate_batch.clear()
 
+        def flush_environment() -> None:
+            if environment_batch:
+                self._environment_file.write("\n".join(environment_batch) + "\n")
+                environment_batch.clear()
+
         while True:
             item = self._queue.get()
             if item is None:
                 flush_raw()
                 flush_aggregates()
+                flush_environment()
                 break
 
             stream, payload = item
@@ -823,7 +910,11 @@ class SessionRecorder:
                 raw_batch.append(serialized)
                 if len(raw_batch) >= 100:
                     flush_raw()
-            else:
+            elif stream == "aggregate":
                 aggregate_batch.append(serialized)
                 if len(aggregate_batch) >= 20:
                     flush_aggregates()
+            elif stream == "environment":
+                environment_batch.append(serialized)
+                if len(environment_batch) >= 20:
+                    flush_environment()
