@@ -22,6 +22,7 @@ if IS_WINDOWS:
     RIDEV_REMOVE = 0x00000001
     RIM_TYPEMOUSE = 0
     MOUSE_MOVE_ABSOLUTE = 0x0001
+    RIDI_DEVICENAME = 0x20000007
 
     class RAWINPUTDEVICE(ctypes.Structure):
         _fields_ = [
@@ -83,6 +84,13 @@ if IS_WINDOWS:
         wintypes.UINT,
     ]
     user32.GetRawInputData.restype = wintypes.UINT
+    user32.GetRawInputDeviceInfoW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.UINT,
+        wintypes.LPVOID,
+        ctypes.POINTER(wintypes.UINT),
+    ]
+    user32.GetRawInputDeviceInfoW.restype = wintypes.UINT
 
 
 @dataclass(slots=True)
@@ -94,16 +102,59 @@ class RawInputStatus:
 class RawMouseInputFilter(QAbstractNativeEventFilter):
     """Receives relative mouse Raw Input without suppressing normal input."""
 
-    def __init__(self, on_motion: Callable[[int, int, int, int], None]) -> None:
+    def __init__(
+        self,
+        on_motion: Callable[[int, int, int, int, int, str | None], None],
+    ) -> None:
         super().__init__()
         self.on_motion = on_motion
         self.registered = False
+        self.capture_enabled = False
         self.last_error: str | None = None
+        self._device_path_cache: dict[int, str | None] = {}
+        self._target_hwnd: int | None = None
+
+    def _device_path(self, device_handle: int) -> str | None:
+        if not IS_WINDOWS or not device_handle:
+            return None
+        if device_handle in self._device_path_cache:
+            return self._device_path_cache[device_handle]
+
+        size = wintypes.UINT(0)
+        result = user32.GetRawInputDeviceInfoW(
+            wintypes.HANDLE(device_handle),
+            RIDI_DEVICENAME,
+            None,
+            ctypes.byref(size),
+        )
+        if result == 0xFFFFFFFF or size.value <= 1:
+            self._device_path_cache[device_handle] = None
+            return None
+
+        name_buffer = ctypes.create_unicode_buffer(size.value)
+        result = user32.GetRawInputDeviceInfoW(
+            wintypes.HANDLE(device_handle),
+            RIDI_DEVICENAME,
+            ctypes.cast(name_buffer, wintypes.LPVOID),
+            ctypes.byref(size),
+        )
+        if result == 0xFFFFFFFF:
+            self._device_path_cache[device_handle] = None
+            return None
+
+        path = name_buffer.value or None
+        self._device_path_cache[device_handle] = path
+        return path
+
+    def set_capture_enabled(self, enabled: bool) -> None:
+        """Skip WM_INPUT decoding entirely outside an active recording session."""
+        self.capture_enabled = bool(enabled)
 
     def register(self, hwnd: int) -> RawInputStatus:
         if not IS_WINDOWS:
             return RawInputStatus(False, "Raw Input capture is only available on Windows.")
 
+        self._target_hwnd = int(hwnd)
         device = RAWINPUTDEVICE(
             usUsagePage=0x01,
             usUsage=0x02,
@@ -133,9 +184,10 @@ class RawMouseInputFilter(QAbstractNativeEventFilter):
             ctypes.byref(device), 1, ctypes.sizeof(RAWINPUTDEVICE)
         )
         self.registered = False
+        self.capture_enabled = False
 
     def nativeEventFilter(self, event_type, message):  # noqa: N802 - Qt API name
-        if not IS_WINDOWS or not self.registered:
+        if not IS_WINDOWS or not self.registered or not self.capture_enabled:
             return False, 0
 
         try:
@@ -144,8 +196,10 @@ class RawMouseInputFilter(QAbstractNativeEventFilter):
             if msg.message != WM_INPUT:
                 return False, 0
             self._read_raw_input(msg.lParam)
-        except (ValueError, TypeError, OSError):
-            # Never interrupt the application's regular input dispatch.
+        except Exception as exc:
+            # Raw Input must never break regular mouse/keyboard dispatch or
+            # propagate callback failures into the Qt native message pump.
+            self.last_error = f"Raw Input callback failed: {exc}"
             return False, 0
         return False, 0
 
@@ -171,10 +225,16 @@ class RawMouseInputFilter(QAbstractNativeEventFilter):
         mouse = raw.mouse
         if mouse.usFlags & MOUSE_MOVE_ABSOLUTE:
             return
-        if mouse.lLastX or mouse.lLastY:
+        device_handle = int(raw.header.hDevice or 0)
+        extra_information = int(mouse.ulExtraInformation)
+        # ExtraInformation may contain the original non-zero input even when
+        # the post-driver integer output rounds to (0, 0).
+        if mouse.lLastX or mouse.lLastY or extra_information:
             self.on_motion(
                 int(mouse.lLastX),
                 int(mouse.lLastY),
                 time.perf_counter_ns(),
-                int(raw.header.hDevice or 0),
+                device_handle,
+                extra_information,
+                self._device_path(device_handle),
             )

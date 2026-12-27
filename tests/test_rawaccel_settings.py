@@ -13,6 +13,7 @@ def _settings_document():
         "version": "1.7.0",
         "defaultDeviceConfig": {
             "disable": False,
+            "setExtraInfo": False,
             "Use constant time interval based on polling rate": False,
             "DPI (normalizes input speed unit: counts/ms -> in/s)": 0,
             "Polling rate Hz (keep at 0 for automatic adjustment)": 0,
@@ -36,6 +37,8 @@ def _settings_document():
                     "Cap / Jump": {"x": 5.0, "y": 2.0},
                     "Cap mode": "output",
                 },
+                "Stretches domain for horizontal vs vertical inputs": {"x": 1.0, "y": 1.0},
+                "Stretches accel range for horizontal vs vertical inputs": {"x": 1.0, "y": 2.0},
                 "Input speed calculation parameters": {
                     "Whole/combined accel (set false for 'by component' mode)": True,
                     "lpNorm": 2.0,
@@ -64,7 +67,14 @@ def _settings_document():
                 "Output DPI": 800.0,
             },
         ],
-        "devices": [],
+        "devices": [
+            {
+                "name": "Test mouse",
+                "profile": "default",
+                "id": r"\\\\?\\HID#VID_046D&PID_C52B#DEVICE",
+                "config": {"disable": False, "setExtraInfo": True},
+            }
+        ],
     }
 
 
@@ -86,11 +96,16 @@ def test_reads_core_jump_profile_values(tmp_path):
     assert snapshot["vertical"]["mode"] == "jump"
     assert snapshot["output_dpi"] == 750.0
     assert snapshot["yx_output_dpi_ratio"] == 2.0
+    assert snapshot["domain_xy"] == {"x": 1.0, "y": 1.0}
+    assert snapshot["range_xy"] == {"x": 1.0, "y": 2.0}
     assert snapshot["rotation_degrees"] == 0.0
     assert snapshot["angle_snapping_degrees"] == 0.0
+    assert snapshot["default_device_config"]["set_extra_info"] is False
     assert snapshot["default_device_config"]["dpi"] == 0
     assert snapshot["default_device_config"]["polling_rate_hz"] == 0
-    assert snapshot["devices_count"] == 0
+    assert snapshot["devices_count"] == 1
+    assert snapshot["devices"][0]["config"]["set_extra_info"] is True
+    assert snapshot["devices"][0]["profile"] == "default"
     assert snapshot["active_profile_verified"] is False
 
 
@@ -105,6 +120,7 @@ def test_selects_another_file_profile_without_claiming_it_is_active(tmp_path):
     assert snapshot["horizontal"]["mode"] == "classic"
     assert snapshot["horizontal"]["jump_input"] == 7.0
     assert snapshot["profile_index"] == 1
+    assert snapshot["devices"][0]["config"]["set_extra_info"] is True
     assert snapshot["active_profile_verified"] is False
 
 

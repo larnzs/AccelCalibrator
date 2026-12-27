@@ -35,6 +35,37 @@ These windows intentionally overlap. Their histogram counts describe how much th
 
 These estimates depend on the DPI value entered by the user. Raw Input is captured before Raw Accel's output transformation, so the values estimate physical mouse travel, not the resulting on-screen pointer displacement.
 
+## Mousepad active area and movement heatmap
+
+The user can enter the physical mousepad width / height and the approximate mouse position at the start of a recording. The recorder integrates each Raw Input delta using the entered DPI to reconstruct a relative physical path over the configured pad rectangle. The start anchor is user-supplied because relative Raw Input does not reveal the mouse's absolute location on the physical pad.
+
+The heatmap adds the physical path distance travelled through each spatial cell, rather than counting packets or claiming to measure stationary dwell time. Movement outside the pad rectangle is excluded from the map and reported separately. The densest cells containing 80% of mapped path distance form the reported most-frequent area. The X and Y reports are the shortest independent axis intervals containing 80% of mapped path distance on their respective axes.
+
+These measurements describe where movement was concentrated during the recording. They are not a direct measurement of hand comfort, and the axis ranges are not cm/360. Calculating cm/360 requires a game / sensitivity context and a validated mapping from mouse input to angular output.
+
+## Raw Accel X/Y calculator and anisotropy guide
+
+The UI includes an interactive calculator and three in-app guide tabs for the Jump acceleration style. It reads the selected `settings.json` profile and lets the user compare pure X, pure Y, and a two-dimensional vector input while editing the relevant values as a what-if scenario.
+
+The calculator models both application modes:
+
+- **Whole:** one shared horizontal/X acceleration curve evaluates the domain-weighted Lp speed of the complete input vector. The Range weight is interpolated from X to Y by the input angle. The Y-specific acceleration profile is not used as a separate curve in this mode.
+- **By Component:** horizontal and vertical components are evaluated independently. X uses the horizontal curve with Domain X and Range X; Y uses the vertical curve with Domain Y and Range Y. Unlocking `Lock X & Y` in the Raw Accel editor is required to maintain different saved X/Y profiles.
+
+It separately models the anisotropy controls:
+
+- Domain scales the input speed sent to the curve. Domain Y=2 makes the Y curve see twice the raw vertical speed.
+- Range scales only the acceleration delta around 1: `1 + (curve - 1) × Range`. It does not multiply the base sensitivity.
+- Lp Norm controls how Whole combines vector components. It is not used by By Component.
+- Y/X Ratio is applied after acceleration to the complete Y output, including the base sensitivity. It can be combined with independent Y curves or anisotropy; the effects multiply.
+
+The calculator reads Output DPI / 1000 as the global base sensitivity. The Gain switch is modeled for Jump, including the fact that Jump Output is the high-speed gain plateau and the resulting sensitivity curve approaches it over speed. The UI and docs distinguish the finite-speed sensitivity from the asymptotic plateau. The calculator also applies L/R and U/D output ratios for negative components.
+
+Other curve styles are explicitly rejected rather than approximated. The tool does not simulate time-based EMA smoothing, rotation, angle snapping, input-speed caps, or device-specific DPI normalization.
+
+Implementation references: [Raw Accel Guide — Horizontal and Vertical](https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md#horizontal-and-vertical), [driver output pipeline](https://github.com/RawAccelOfficial/rawaccel/blob/master/common/rawaccel.hpp), and [Jump curve implementation](https://github.com/RawAccelOfficial/rawaccel/blob/master/common/accel-jump.hpp).
+
+
 ## What "fits the hand" means
 
 The application cannot infer a person's hand mechanics or comfort from mouse velocity alone. It needs repeated, controlled pointer tasks and outcome measurements. A faster movement is not necessarily a better movement: it may arrive sooner but overshoot, require more corrections, or become less repeatable.

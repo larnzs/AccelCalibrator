@@ -13,6 +13,9 @@ from pathlib import Path
 from typing import Any
 
 from .calibration_math import mouse_counts_to_cm
+from .input_channels import decode_rawaccel_extra_information
+from .mousepad_analysis import accumulate_segment, create_heatmap_grid, summarize_mousepad_usage
+from .motion_analysis import analyze_telemetry_file
 
 
 AGGREGATE_WINDOWS_MS = (50, 100, 250, 500)
@@ -57,16 +60,38 @@ class MouseSample:
     device_handle: str | None
     elapsed_s: float
     dt_ms: float
+    timing_valid: bool
     dx: int
     dy: int
     speed_counts_ms: float
-    speed_cm_s: float
-    step_distance_cm: float
-    step_distance_mm: float
+    speed_cm_s: float | None
+    step_distance_cm: float | None
+    step_distance_mm: float | None
     acceleration_counts_ms2: float
     jerk_counts_ms3: float
     angle_deg: float | None
     direction_change_deg: float | None
+    mousepad_x_cm: float | None = None
+    mousepad_y_cm: float | None = None
+    output_dx: int = 0
+    output_dy: int = 0
+    physical_dx: int | None = None
+    physical_dy: int | None = None
+    candidate_physical_dx: int | None = None
+    candidate_physical_dy: int | None = None
+    rawaccel_extra_information: int | None = None
+    device_path: str | None = None
+    foreground_process_id: int | None = None
+    physical_input_source: str = "unavailable"
+    input_speed_counts_ms: float | None = None
+    input_speed_cm_s: float | None = None
+    input_acceleration_counts_ms2: float | None = None
+    input_jerk_counts_ms3: float | None = None
+    input_angle_deg: float | None = None
+    input_direction_change_deg: float | None = None
+    physical_step_distance_cm: float | None = None
+    physical_step_distance_mm: float | None = None
+    output_step_distance_counts: float = 0.0
 
 
 @dataclass(slots=True)
@@ -82,11 +107,21 @@ class SessionMetadata:
     rawaccel_driver_version: str | None
     rawaccel_config_path: str | None
     rawaccel_config_snapshot: dict[str, Any] | None
-    capture_method: str = "Windows Raw Input (relative mouse deltas)"
-    notes: str = (
-        "Raw relative mouse movement only. Physical distance is estimated from "
-        "user-entered DPI; no keyboard, click, screen, or game-memory capture."
+    capture_method: str = (
+        "Windows Raw Input post-driver deltas; optional Raw Accel setExtraInfo "
+        "signed-16-bit original input channel."
     )
+    notes: str = (
+        "Physical hand input is only trusted when Raw Accel setExtraInfo is configured "
+        "for the matching device, applied in the driver, and explicitly confirmed. "
+        "Post-driver output is always stored separately. No keyboard, click, screen, "
+        "or game-memory capture; target-relative aim outcomes require a future environment event stream."
+    )
+    mousepad_width_cm: float | None = None
+    mousepad_height_cm: float | None = None
+    mousepad_start_x_cm: float | None = None
+    mousepad_start_y_cm: float | None = None
+    rawaccel_extra_info_user_confirmed: bool = False
 
 
 def calculate_sample_metrics(
@@ -129,7 +164,7 @@ class SessionRecorder:
         self.sessions_root = sessions_root
         self.samples: deque[MouseSample] = deque(maxlen=10000)
         self._lock = threading.Lock()
-        self._queue: queue.Queue[tuple[str, dict[str, Any]] | None] = queue.Queue(maxsize=50000)
+        self._queue: queue.Queue[tuple[str, dict[str, Any]] | None] = queue.Queue(maxsize=16384)
         self._writer_thread: threading.Thread | None = None
         self._raw_file = None
         self._aggregate_file = None
@@ -139,6 +174,9 @@ class SessionRecorder:
         self._previous_speed: float | None = None
         self._previous_acceleration: float | None = None
         self._previous_angle: float | None = None
+        self._previous_input_speed: float | None = None
+        self._previous_input_acceleration: float | None = None
+        self._previous_input_angle: float | None = None
         self._recording = False
         self._dropped_samples = 0
         self._dropped_aggregate_records = 0
@@ -149,9 +187,24 @@ class SessionRecorder:
         self._total_dx_counts = 0
         self._total_dy_counts = 0
         self._total_path_distance_cm = 0.0
+        self._input_total_dx_counts = 0
+        self._input_total_dy_counts = 0
+        self._input_total_path_counts = 0.0
+        self._output_total_dx_counts = 0
+        self._output_total_dy_counts = 0
+        self._output_total_path_counts = 0.0
+        self._physical_input_sample_count = 0
         self._aggregate_samples: deque[MouseSample] = deque()
         self._last_aggregate_ns: int | None = None
         self._window_histograms = _empty_window_histograms()
+        self._pad_width_cm: float | None = None
+        self._pad_height_cm: float | None = None
+        self._pad_grid: list[list[float]] | None = None
+        self._pad_start_x_cm: float | None = None
+        self._pad_start_y_cm: float | None = None
+        self._pad_position_x_cm: float | None = None
+        self._pad_position_y_cm: float | None = None
+        self._pad_mapped_path_distance_cm = 0.0
 
     @property
     def recording(self) -> bool:
@@ -186,6 +239,18 @@ class SessionRecorder:
         return mouse_counts_to_cm(self._total_dx_counts, self._total_dy_counts, self._dpi)
 
     @property
+    def physical_input_sample_count(self) -> int:
+        return self._physical_input_sample_count
+
+    @property
+    def physical_input_available(self) -> bool:
+        return self._physical_input_sample_count > 0
+
+    @property
+    def output_path_counts(self) -> float:
+        return self._output_total_path_counts
+
+    @property
     def dominant_50ms_band(self) -> str | None:
         return _dominant_band(self._window_histograms["50ms"])
 
@@ -205,19 +270,22 @@ class SessionRecorder:
             self._session_dir / "telemetry.jsonl.gz",
             mode="wt",
             encoding="utf-8",
-            compresslevel=6,
+            compresslevel=1,
             newline="\n",
         )
         self._aggregate_file = (self._session_dir / "motion_aggregates.jsonl").open(
             "a", encoding="utf-8", buffering=1
         )
-        self._queue = queue.Queue(maxsize=50000)
+        self._queue = queue.Queue(maxsize=16384)
         self.samples.clear()
         self._started_ns = time.perf_counter_ns()
         self._previous_event_ns = None
         self._previous_speed = None
         self._previous_acceleration = None
         self._previous_angle = None
+        self._previous_input_speed = None
+        self._previous_input_acceleration = None
+        self._previous_input_angle = None
         self._dropped_samples = 0
         self._dropped_aggregate_records = 0
         self._total_sample_count = 0
@@ -226,9 +294,51 @@ class SessionRecorder:
         self._total_dx_counts = 0
         self._total_dy_counts = 0
         self._total_path_distance_cm = 0.0
+        self._input_total_dx_counts = 0
+        self._input_total_dy_counts = 0
+        self._input_total_path_counts = 0.0
+        self._output_total_dx_counts = 0
+        self._output_total_dy_counts = 0
+        self._output_total_path_counts = 0.0
+        self._physical_input_sample_count = 0
         self._aggregate_samples.clear()
         self._last_aggregate_ns = None
         self._window_histograms = _empty_window_histograms()
+        self._pad_width_cm = None
+        self._pad_height_cm = None
+        self._pad_grid = None
+        self._pad_start_x_cm = None
+        self._pad_start_y_cm = None
+        self._pad_position_x_cm = None
+        self._pad_position_y_cm = None
+        self._pad_mapped_path_distance_cm = 0.0
+        pad_width = metadata.mousepad_width_cm
+        pad_height = metadata.mousepad_height_cm
+        if (
+            pad_width is not None
+            and pad_height is not None
+            and math.isfinite(float(pad_width))
+            and math.isfinite(float(pad_height))
+            and float(pad_width) > 0
+            and float(pad_height) > 0
+        ):
+            self._pad_width_cm = float(pad_width)
+            self._pad_height_cm = float(pad_height)
+            self._pad_grid = create_heatmap_grid(self._pad_width_cm, self._pad_height_cm)
+            start_x = metadata.mousepad_start_x_cm
+            start_y = metadata.mousepad_start_y_cm
+            self._pad_start_x_cm = (
+                min(self._pad_width_cm, max(0.0, float(start_x)))
+                if start_x is not None and math.isfinite(float(start_x))
+                else self._pad_width_cm / 2.0
+            )
+            self._pad_start_y_cm = (
+                min(self._pad_height_cm, max(0.0, float(start_y)))
+                if start_y is not None and math.isfinite(float(start_y))
+                else self._pad_height_cm / 2.0
+            )
+            self._pad_position_x_cm = self._pad_start_x_cm
+            self._pad_position_y_cm = self._pad_start_y_cm
         self.current_metadata = metadata
         self._recording = True
         self._writer_thread = threading.Thread(
@@ -238,52 +348,205 @@ class SessionRecorder:
         return self._session_dir
 
     def add_raw_motion(
-        self, dx: int, dy: int, timestamp_ns: int | None = None, device_handle: int | None = None
+        self,
+        dx: int,
+        dy: int,
+        timestamp_ns: int | None = None,
+        device_handle: int | None = None,
+        extra_information: int | None = None,
+        device_path: str | None = None,
+        foreground_process_id: int | None = None,
+        physical_input_trusted: bool = False,
     ) -> MouseSample | None:
-        if not self._recording or (dx == 0 and dy == 0):
+        """Record post-driver output and, only when trusted, original physical input.
+
+        dx/dy are the values exposed by Windows Raw Input after the mouse class
+        filter stack. Raw Accel's setExtraInfo optionally preserves the original
+        signed 16-bit input pair in ulExtraInformation.
+        """
+        if not self._recording:
+            return None
+        if dx == 0 and dy == 0 and (
+            not physical_input_trusted or extra_information in (None, 0)
+        ):
+            # Do not turn arbitrary device-specific ExtraInformation values
+            # into zero-motion telemetry when Raw Accel is not verified.
             return None
 
         now_ns = timestamp_ns or time.perf_counter_ns()
-        if self._previous_event_ns is None:
-            dt_ms = 1.0
+        raw_dt_ms = (
+            1.0 if self._previous_event_ns is None
+            else max(0.001, (now_ns - self._previous_event_ns) / 1_000_000.0)
+        )
+        timing_valid = self._previous_event_ns is not None and raw_dt_ms <= 100.0
+        idle_gap = not timing_valid
+        if timing_valid:
+            dt_ms = min(max(raw_dt_ms, 0.05), 100.0)
         else:
-            dt_ms = (now_ns - self._previous_event_ns) / 1_000_000.0
-            # Avoid pathological derivative spikes after idle periods or timer anomalies.
-            dt_ms = min(max(dt_ms, 0.05), 100.0)
+            polling_rate = (
+                self.current_metadata.polling_rate_hz
+                if self.current_metadata is not None else None
+            )
+            dt_ms = max(0.05, 1000.0 / polling_rate) if polling_rate else 1.0
+        if idle_gap:
+            self._previous_speed = None
+            self._previous_acceleration = None
+            self._previous_angle = None
+            self._previous_input_speed = None
+            self._previous_input_acceleration = None
+            self._previous_input_angle = None
 
-        metrics = calculate_sample_metrics(
-            dx,
-            dy,
+        output_dx = int(dx)
+        output_dy = int(dy)
+        output_metrics = calculate_sample_metrics(
+            output_dx,
+            output_dy,
             dt_ms,
             self._previous_speed,
             self._previous_acceleration,
             self._previous_angle,
         )
+        output_path_counts = math.hypot(output_dx, output_dy)
+
+        candidate_x = None
+        candidate_y = None
+        if extra_information is not None:
+            candidate_x, candidate_y = decode_rawaccel_extra_information(extra_information)
+
+        physical_channel_valid = (
+            physical_input_trusted
+            and extra_information not in (None, 0)
+            and candidate_x is not None
+            and candidate_y is not None
+        )
+        physical_dx = candidate_x if physical_channel_valid else None
+        physical_dy = candidate_y if physical_channel_valid else None
+        input_metrics: dict[str, float | None] = {
+            "speed_counts_ms": None,
+            "acceleration_counts_ms2": None,
+            "jerk_counts_ms3": None,
+            "angle_deg": None,
+            "direction_change_deg": None,
+        }
+        physical_step_cm = None
+        physical_step_mm = None
+        mousepad_x_cm = None
+        mousepad_y_cm = None
+
+        if physical_dx is not None and physical_dy is not None:
+            input_metrics = calculate_sample_metrics(
+                physical_dx,
+                physical_dy,
+                dt_ms,
+                self._previous_input_speed,
+                self._previous_input_acceleration,
+                self._previous_input_angle,
+            )
+            physical_step_cm = mouse_counts_to_cm(physical_dx, physical_dy, self._dpi)
+            physical_step_mm = physical_step_cm * 10.0
+            if (
+                self._pad_grid is not None
+                and self._pad_width_cm is not None
+                and self._pad_height_cm is not None
+                and self._pad_position_x_cm is not None
+                and self._pad_position_y_cm is not None
+            ):
+                next_x_cm = self._pad_position_x_cm + physical_dx * 2.54 / self._dpi
+                next_y_cm = self._pad_position_y_cm + physical_dy * 2.54 / self._dpi
+                mapped_cm = accumulate_segment(
+                    self._pad_grid,
+                    self._pad_position_x_cm,
+                    self._pad_position_y_cm,
+                    next_x_cm,
+                    next_y_cm,
+                    self._pad_width_cm,
+                    self._pad_height_cm,
+                    physical_step_cm,
+                )
+                self._pad_mapped_path_distance_cm += mapped_cm
+                self._pad_position_x_cm = next_x_cm
+                self._pad_position_y_cm = next_y_cm
+                mousepad_x_cm = next_x_cm
+                mousepad_y_cm = next_y_cm
+
+            self._previous_input_speed = float(input_metrics["speed_counts_ms"] or 0.0)
+            self._previous_input_acceleration = float(input_metrics["acceleration_counts_ms2"] or 0.0)
+            if input_metrics["angle_deg"] is not None:
+                self._previous_input_angle = float(input_metrics["angle_deg"])
+            self._input_total_dx_counts += physical_dx
+            self._input_total_dy_counts += physical_dy
+            self._input_total_path_counts += math.hypot(physical_dx, physical_dy)
+            self._total_dx_counts += physical_dx
+            self._total_dy_counts += physical_dy
+            self._total_path_distance_cm += physical_step_cm
+            self._physical_input_sample_count += 1
+        else:
+            # A missing physical channel breaks derivative continuity.
+            self._previous_input_speed = None
+            self._previous_input_acceleration = None
+            self._previous_input_angle = None
+
         elapsed_s = (now_ns - self._started_ns) / 1_000_000_000.0
-        step_cm = mouse_counts_to_cm(dx, dy, self._dpi)
-        speed_cm_s = float(metrics["speed_counts_ms"] or 0.0) * 1000.0 * 2.54 / self._dpi
+        output_speed = float(output_metrics["speed_counts_ms"] or 0.0)
+        input_speed = input_metrics["speed_counts_ms"]
+        input_speed_cm_s = (
+            float(input_speed) * 1000.0 * 2.54 / self._dpi
+            if input_speed is not None else None
+        )
         sample = MouseSample(
             timestamp_ns=now_ns,
             device_handle=(f"0x{device_handle:X}" if device_handle else None),
             elapsed_s=elapsed_s,
             dt_ms=dt_ms,
-            dx=int(dx),
-            dy=int(dy),
-            speed_cm_s=speed_cm_s,
-            step_distance_cm=step_cm,
-            step_distance_mm=step_cm * 10.0,
-            **metrics,
+            timing_valid=timing_valid,
+            # Legacy dx/dy and speed fields are explicitly the post-driver channel.
+            dx=output_dx,
+            dy=output_dy,
+            speed_counts_ms=output_speed,
+            speed_cm_s=input_speed_cm_s,
+            step_distance_cm=physical_step_cm,
+            step_distance_mm=physical_step_mm,
+            acceleration_counts_ms2=float(output_metrics["acceleration_counts_ms2"] or 0.0),
+            jerk_counts_ms3=float(output_metrics["jerk_counts_ms3"] or 0.0),
+            angle_deg=output_metrics["angle_deg"],
+            direction_change_deg=output_metrics["direction_change_deg"],
+            mousepad_x_cm=mousepad_x_cm,
+            mousepad_y_cm=mousepad_y_cm,
+            output_dx=output_dx,
+            output_dy=output_dy,
+            physical_dx=physical_dx,
+            physical_dy=physical_dy,
+            candidate_physical_dx=candidate_x,
+            candidate_physical_dy=candidate_y,
+            rawaccel_extra_information=(
+                int(extra_information) & 0xFFFFFFFF if extra_information is not None else None
+            ),
+            device_path=device_path,
+            foreground_process_id=foreground_process_id,
+            physical_input_source=(
+                "rawaccel_extra_info_user_confirmed"
+                if physical_dx is not None else "unverified_or_unavailable"
+            ),
+            input_speed_counts_ms=input_speed,
+            input_speed_cm_s=input_speed_cm_s,
+            input_acceleration_counts_ms2=input_metrics["acceleration_counts_ms2"],
+            input_jerk_counts_ms3=input_metrics["jerk_counts_ms3"],
+            input_angle_deg=input_metrics["angle_deg"],
+            input_direction_change_deg=input_metrics["direction_change_deg"],
+            physical_step_distance_cm=physical_step_cm,
+            physical_step_distance_mm=physical_step_mm,
+            output_step_distance_counts=output_path_counts,
         )
 
         self._previous_event_ns = now_ns
-        self._previous_speed = sample.speed_counts_ms
+        self._previous_speed = output_speed
         self._previous_acceleration = sample.acceleration_counts_ms2
         if sample.angle_deg is not None:
             self._previous_angle = sample.angle_deg
 
-        self._total_dx_counts += int(dx)
-        self._total_dy_counts += int(dy)
-        self._total_path_distance_cm += step_cm
+        self._output_total_dx_counts += output_dx
+        self._output_total_dy_counts += output_dy
+        self._output_total_path_counts += output_path_counts
         self._aggregate_samples.append(sample)
         with self._lock:
             self.samples.append(sample)
@@ -294,20 +557,18 @@ class SessionRecorder:
         except queue.Full:
             self._dropped_samples += 1
 
-        # Keep the rolling window bounded even if the UI timer is delayed.
         cutoff_ns = now_ns - 500_000_000
         while self._aggregate_samples and self._aggregate_samples[0].timestamp_ns < cutoff_ns:
             self._aggregate_samples.popleft()
         return sample
 
     def flush_aggregates(self, timestamp_ns: int | None = None) -> None:
-        """Write one timestamped record with 50/100/250/500 ms rolling windows."""
+        """Write time windows with separate physical-input and post-driver channels."""
         if not self._recording or not self._aggregate_samples:
             return
         now_ns = timestamp_ns or time.perf_counter_ns()
-        if self._last_aggregate_ns is not None:
-            if now_ns - self._last_aggregate_ns < AGGREGATE_INTERVAL_NS:
-                return
+        if self._last_aggregate_ns is not None and now_ns - self._last_aggregate_ns < AGGREGATE_INTERVAL_NS:
+            return
         self._last_aggregate_ns = now_ns
 
         cutoff_ns = now_ns - 500_000_000
@@ -318,48 +579,82 @@ class SessionRecorder:
         for window_ms in AGGREGATE_WINDOWS_MS:
             start_ns = now_ns - window_ms * 1_000_000
             selected = [
-                sample
-                for sample in self._aggregate_samples
+                sample for sample in self._aggregate_samples
                 if sample.timestamp_ns >= start_ns
             ]
-            sum_dx = sum(sample.dx for sample in selected)
-            sum_dy = sum(sample.dy for sample in selected)
-            path_cm = sum(sample.step_distance_cm for sample in selected)
-            net_cm = mouse_counts_to_cm(sum_dx, sum_dy, self._dpi) if selected else 0.0
-            speed_values = [sample.speed_cm_s for sample in selected]
-            acceleration_values = [
-                sample.acceleration_counts_ms2 * 2.54 * 1_000_000.0 / self._dpi
-                for sample in selected
+            output_dx = sum(sample.output_dx for sample in selected)
+            output_dy = sum(sample.output_dy for sample in selected)
+            output_path = sum(sample.output_step_distance_counts for sample in selected)
+            output_speeds = [
+                sample.speed_counts_ms for sample in selected if sample.timing_valid
             ]
-            direction_values = [
-                sample.direction_change_deg
-                for sample in selected
+            output_accels = [
+                sample.acceleration_counts_ms2 for sample in selected if sample.timing_valid
+            ]
+            physical = [
+                sample for sample in selected
+                if sample.physical_dx is not None and sample.physical_dy is not None
+            ]
+            input_dx = sum(int(sample.physical_dx or 0) for sample in physical)
+            input_dy = sum(int(sample.physical_dy or 0) for sample in physical)
+            input_path_cm = sum(float(sample.physical_step_distance_cm or 0.0) for sample in physical)
+            input_speeds = [
+                float(sample.input_speed_counts_ms or 0.0) for sample in physical
+                if sample.timing_valid and sample.input_speed_counts_ms is not None
+            ]
+            input_accels = [
+                float(sample.input_acceleration_counts_ms2 or 0.0) for sample in physical
+                if sample.timing_valid and sample.input_acceleration_counts_ms2 is not None
+            ]
+            input_directions = [
+                sample.input_direction_change_deg for sample in physical
+                if sample.input_direction_change_deg is not None
+            ]
+            output_directions = [
+                sample.direction_change_deg for sample in selected
                 if sample.direction_change_deg is not None
             ]
+
             windows[f"{window_ms}ms"] = {
                 "sample_count": len(selected),
-                "dx_counts": sum_dx,
-                "dy_counts": sum_dy,
-                "path_distance_cm": round(path_cm, 2),
-                "path_distance_mm": round(path_cm * 10.0, 2),
-                "net_displacement_cm": round(net_cm, 2),
-                "net_displacement_mm": round(net_cm * 10.0, 2),
-                "mean_speed_cm_s": round(sum(speed_values) / len(speed_values), 2)
-                if speed_values else 0.0,
-                "max_speed_cm_s": round(max(speed_values), 2) if speed_values else 0.0,
-                "mean_acceleration_cm_s2": round(
-                    sum(acceleration_values) / len(acceleration_values), 2
-                ) if acceleration_values else 0.0,
-                "max_abs_acceleration_cm_s2": round(
-                    max((abs(value) for value in acceleration_values), default=0.0), 2
-                ),
-                "mean_direction_change_deg": round(
-                    sum(direction_values) / len(direction_values), 2
-                ) if direction_values else None,
+                "post_accel_output": {
+                    "dx_counts": output_dx,
+                    "dy_counts": output_dy,
+                    "path_distance_counts": round(output_path, 3),
+                    "net_displacement_counts": round(math.hypot(output_dx, output_dy), 3),
+                    "mean_speed_counts_ms": round(sum(output_speeds) / len(output_speeds), 4)
+                    if output_speeds else 0.0,
+                    "max_speed_counts_ms": round(max(output_speeds), 4) if output_speeds else 0.0,
+                    "mean_abs_acceleration_counts_ms2": round(
+                        sum(abs(value) for value in output_accels) / len(output_accels), 5
+                    ) if output_accels else 0.0,
+                    "mean_direction_change_deg": round(
+                        sum(output_directions) / len(output_directions), 2
+                    ) if output_directions else None,
+                },
+                "physical_input": {
+                    "available": bool(physical),
+                    "verified_sample_count": len(physical),
+                    "dx_counts": input_dx,
+                    "dy_counts": input_dy,
+                    "path_distance_cm": round(input_path_cm, 4),
+                    "net_displacement_cm": round(
+                        mouse_counts_to_cm(input_dx, input_dy, self._dpi), 4
+                    ) if physical else None,
+                    "mean_speed_counts_ms": round(
+                        sum(input_speeds) / len(input_speeds), 4
+                    ) if input_speeds else None,
+                    "max_speed_counts_ms": round(max(input_speeds), 4) if input_speeds else None,
+                    "mean_abs_acceleration_counts_ms2": round(
+                        sum(abs(value) for value in input_accels) / len(input_accels), 5
+                    ) if input_accels else None,
+                    "mean_direction_change_deg": round(
+                        sum(input_directions) / len(input_directions), 2
+                    ) if input_directions else None,
+                },
             }
-            if selected:
-                label = _distance_band(path_cm)
-                self._window_histograms[f"{window_ms}ms"][label] += 1
+            if physical:
+                self._window_histograms[f"{window_ms}ms"][_distance_band(input_path_cm)] += 1
 
         record = {
             "timestamp_ns": now_ns,
@@ -397,36 +692,101 @@ class SessionRecorder:
             self._aggregate_file = None
 
         if self._session_dir and self.current_metadata:
-            net_cm = self.net_displacement_cm
+            analysis = analyze_telemetry_file(
+                self._session_dir / "telemetry.jsonl.gz",
+                dpi=self._dpi,
+                expected_sample_count=self._total_sample_count,
+                physical_input_user_confirmed=(
+                    self.current_metadata.rawaccel_extra_info_user_confirmed
+                ),
+            )
+            analysis["recorder_integrity"] = {
+                "dropped_samples": self._dropped_samples,
+                "dropped_aggregate_records": self._dropped_aggregate_records,
+            }
+            (self._session_dir / "movement_analysis.json").write_text(
+                json.dumps(analysis, indent=2, ensure_ascii=False), encoding="utf-8"
+            )
+
+            mousepad_usage: dict[str, Any]
+            if (
+                self._physical_input_sample_count > 0
+                and self._pad_grid is not None
+                and self._pad_width_cm is not None
+                and self._pad_height_cm is not None
+                and self._pad_start_x_cm is not None
+                and self._pad_start_y_cm is not None
+            ):
+                mousepad_usage = summarize_mousepad_usage(
+                    self._pad_grid,
+                    self._pad_width_cm,
+                    self._pad_height_cm,
+                    self._pad_start_x_cm,
+                    self._pad_start_y_cm,
+                    self._pad_mapped_path_distance_cm,
+                    max(
+                        0.0,
+                        self._total_path_distance_cm - self._pad_mapped_path_distance_cm,
+                    ),
+                )
+            else:
+                mousepad_usage = {
+                    "enabled": False,
+                    "reason": (
+                        "Verified physical-input samples are unavailable. "
+                        "Enable Raw Accel setExtraInfo for the matching device, apply it, "
+                        "and confirm that setting before recording."
+                    ),
+                }
+
             summary = {
                 "session_id": self.current_metadata.session_id,
                 "ended_at_utc": datetime.now(timezone.utc).isoformat(),
                 "sample_count": self._total_sample_count,
                 "dropped_samples": self._dropped_samples,
                 "dropped_aggregate_records": self._dropped_aggregate_records,
+                "telemetry_schema_version": 2,
                 "telemetry_file": "telemetry.jsonl.gz",
                 "motion_aggregates_file": "motion_aggregates.jsonl",
+                "movement_analysis_file": "movement_analysis.json",
                 "aggregate_interval_ms": 50,
                 "aggregate_windows_ms": list(AGGREGATE_WINDOWS_MS),
                 "aggregate_record_count": self._aggregate_record_count,
+                "physical_input_samples": self._physical_input_sample_count,
+                "post_accel_output_path_counts": round(self._output_total_path_counts, 3),
+                "mousepad_usage": mousepad_usage,
+                "movement_analysis": analysis,
                 "mouse_physical_movement": {
                     "measurement_basis": (
-                        "Raw Input counts divided by user-entered hardware DPI; "
-                        "an estimate of physical mouse travel."
+                        "Raw Accel setExtraInfo signed 16-bit original input deltas, "
+                        "converted using user-entered hardware DPI."
                     ),
+                    "available": self._physical_input_sample_count > 0,
+                    "verified_sample_count": self._physical_input_sample_count,
                     "dpi": self._dpi,
-                    "total_path_distance_cm": round(self._total_path_distance_cm, 2),
-                    "total_path_distance_mm": round(self._total_path_distance_cm * 10.0, 2),
-                    "net_displacement_cm": round(net_cm, 2),
-                    "net_displacement_mm": round(net_cm * 10.0, 2),
+                    "total_path_distance_cm": round(self._total_path_distance_cm, 4)
+                    if self._physical_input_sample_count else None,
+                    "total_path_distance_mm": round(self._total_path_distance_cm * 10.0, 3)
+                    if self._physical_input_sample_count else None,
+                    "net_displacement_cm": round(self.net_displacement_cm, 4)
+                    if self._physical_input_sample_count else None,
+                    "net_displacement_mm": round(self.net_displacement_cm * 10.0, 3)
+                    if self._physical_input_sample_count else None,
                     "window_distance_histograms": self._window_histograms,
                     "most_common_50ms_distance_band_cm": _dominant_band(
                         self._window_histograms["50ms"]
                     ),
-                    "histogram_note": (
-                        "Counts are overlapping rolling-window observations, not independent "
-                        "hand gestures. Use the timestamps and raw data for event-level segmentation."
+                },
+                "post_accel_output_movement": {
+                    "measurement_basis": "Post-driver relative deltas exposed by Windows Raw Input.",
+                    "total_path_distance_counts": round(self._output_total_path_counts, 3),
+                    "net_displacement_counts": round(
+                        math.hypot(self._output_total_dx_counts, self._output_total_dy_counts), 3
                     ),
+                    "delta_counts": {
+                        "x": self._output_total_dx_counts,
+                        "y": self._output_total_dy_counts,
+                    },
                 },
             }
             (self._session_dir / "summary.json").write_text(

@@ -43,6 +43,17 @@ class SystemProbe:
         self.own_pid = os.getpid()
         self._last_external_app = ForegroundApplication()
 
+    def foreground_process_id(self) -> int | None:
+        """Return the current foreground HWND owner PID without process enumeration."""
+        if os.name != "nt":
+            return None
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return None
+        pid = wintypes.DWORD(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return int(pid.value) if pid.value else None
+
     def foreground_application(self) -> ForegroundApplication:
         if os.name != "nt":
             return ForegroundApplication(name="Unsupported OS")
@@ -241,6 +252,25 @@ def _summarize_accel_axis(section: Any) -> dict[str, Any]:
     }
 
 
+def _summarize_device(device: Any) -> dict[str, Any]:
+    if not isinstance(device, dict):
+        device = {}
+    config = device.get("config")
+    if not isinstance(config, dict):
+        config = {}
+    return {
+        "name": device.get("name"),
+        "id": device.get("id"),
+        "profile": device.get("profile"),
+        "config": {
+            "disable": bool(config.get("disable", False)),
+            "set_extra_info": bool(config.get("setExtraInfo", False)),
+            "dpi": config.get("DPI (normalizes input speed unit: counts/ms -> in/s)", 0),
+            "polling_rate_hz": config.get("Polling rate Hz (keep at 0 for automatic adjustment)", 0),
+        },
+    }
+
+
 def _summarize_profile(profile: Any) -> dict[str, Any]:
     if not isinstance(profile, dict):
         profile = {}
@@ -249,12 +279,26 @@ def _summarize_profile(profile: Any) -> dict[str, Any]:
     speed = profile.get("Input speed calculation parameters")
     if not isinstance(speed, dict):
         speed = {}
+    domain_xy = profile.get("Stretches domain for horizontal vs vertical inputs")
+    if not isinstance(domain_xy, dict):
+        domain_xy = {}
+    range_xy = profile.get("Stretches accel range for horizontal vs vertical inputs")
+    if not isinstance(range_xy, dict):
+        range_xy = {}
     return {
         "profile_name": profile.get("name") or "(unnamed profile)",
         "horizontal": horizontal,
         "vertical": vertical,
         "output_dpi": profile.get("Output DPI"),
         "yx_output_dpi_ratio": profile.get("Y/X output DPI ratio (vertical sens multiplier)"),
+        "domain_xy": {
+            "x": domain_xy.get("x", 1.0),
+            "y": domain_xy.get("y", 1.0),
+        },
+        "range_xy": {
+            "x": range_xy.get("x", 1.0),
+            "y": range_xy.get("y", 1.0),
+        },
         "lr_output_dpi_ratio": profile.get("L/R output DPI ratio (left sens multiplier)"),
         "ud_output_dpi_ratio": profile.get("U/D output DPI ratio (up sens multiplier)"),
         "rotation_degrees": profile.get("Degrees of rotation"),
@@ -300,11 +344,17 @@ def read_rawaccel_settings(settings_path: str | Path | None) -> dict[str, Any] |
             "file_version": data.get("version"),
             "default_device_config": {
                 "disable": device_config.get("disable"),
+                "set_extra_info": bool(device_config.get("setExtraInfo", False)),
                 "constant_time_interval": device_config.get("Use constant time interval based on polling rate"),
                 "dpi": device_config.get("DPI (normalizes input speed unit: counts/ms -> in/s)"),
                 "polling_rate_hz": device_config.get("Polling rate Hz (keep at 0 for automatic adjustment)"),
             },
             "devices_count": len(data.get("devices") or []) if isinstance(data.get("devices") or [], list) else None,
+            "devices": [
+                _summarize_device(device)
+                for device in (data.get("devices") or [])
+                if isinstance(device, dict)
+            ] if isinstance(data.get("devices") or [], list) else [],
             "profiles": [_summarize_profile(profile) for profile in profiles],
             "note": (
                 "Read-only settings.json snapshot. It does not prove which profile or device "
@@ -334,6 +384,7 @@ def select_rawaccel_profile(document: dict[str, Any] | None, profile_index: int 
         "file_version": document.get("file_version"),
         "default_device_config": document.get("default_device_config"),
         "devices_count": document.get("devices_count"),
+        "devices": document.get("devices") or [],
         "profile_count": len(profiles),
         "profile_index": index,
         "active_profile_verified": False,

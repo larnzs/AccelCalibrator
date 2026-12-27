@@ -2,12 +2,12 @@
 
 A standalone Windows desktop recorder for mouse telemetry and calibration research supporting Raw Accel / Adaptive Jump development.
 
-**Current version:** 0.1.0  
+**Current version:** 0.3.0  
 **Status:** MVP — Windows runtime validation required
 
 ## Features
 
-- Windows Raw Input capture for relative mouse movement.
+- Windows Raw Input capture with separate post-driver output and optional Raw Accel original-input telemetry via setExtraInfo.
 - Foreground application and process detection.
 - Raw Accel control-device detection and driver version query.
 - Automatic Raw Accel settings.json discovery (with manual Browse and RAWACCEL_SETTINGS_PATH fallback).
@@ -16,25 +16,37 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - Configurable floating telemetry HUD with Compact / Normal / Detailed layouts, opacity, and screen-corner placement.
 - Session duration, sample and dropped-sample counters, and one-click access to the current or last session folder.
 - Four live charts: velocity, acceleration, raw X/Y deltas, and velocity distribution; charts can be hidden when not needed.
-- Session metadata, losslessly compressed raw telemetry, compact motion aggregates, and summary export.
+- Session metadata, losslessly compressed dual-channel telemetry, 50 ms foreground-process tagging during recording, compact motion aggregates, a movement-analysis report, and summary export.
+- Session folders are stored under the user's Local AppData directory, outside the replaceable PyInstaller application bundle, so recordings persist across app updates.
 - Jump-only calibration plan for measuring short / medium / long desktop pointer-control tasks and repeatability.
-- Background telemetry writer so file I/O does not run in the Raw Input callback.
-- Physical mouse travel estimates in centimeters and millimeters, with total path length separated from net displacement.
+- Background telemetry writer so file I/O does not run in the Raw Input callback; the live UI uses a bounded 10,000-sample ring buffer and a bounded 16,384-item writer queue.
+- Session-scoped Raw Input registration: the app unregisters while idle and only processes WM_INPUT during an active recording.
+- 50 ms foreground-process PID tagging so later game-session analysis can separate game focus from desktop / app focus.
+- Original-input-derived physical hand-travel estimates in centimeters and millimeters when Raw Accel setExtraInfo is configured and confirmed, with path length separated from net displacement; post-driver output travel is reported independently.
+- Persistent mousepad width / height settings and a user-defined starting position to anchor relative Raw Input movement to physical pad coordinates.
+- Mousepad movement heatmap weighted by physical path distance, plus the densest movement area and shortest X/Y ranges containing 80% of mapped movement.
+- Raw Accel X/Y calculator and in-app guide for Jump curves: independently models horizontal and vertical profiles, Whole vs By Component, Domain / Range anisotropy, Y/X Ratio, directional output ratios, vector input, and high-speed sensitivity plateaus.
 - Time-window movement distributions at 50, 100, 250, and 500 ms, sampled every 50 ms; distance bands describe windowed travel, not individual hand gestures.
-- Compact Analysis Bundle export containing session metadata, summary statistics, and motion aggregates while excluding the high-volume compressed raw packet stream.
+- Movement-only analysis of hand/output speed distributions, acceleration, jerk, direction reversals, path efficiency, high-frequency velocity residuals, and empirical output/input path ratios, with data-coverage validation.
+- Compact Analysis Bundle export containing session metadata, movement analysis, summary statistics, and motion aggregates while excluding the high-volume compressed raw packet stream.
 
 ## Important limitations
 
 - The recorder does not inject into games, read game memory, capture screenshots, keyboard input, or mouse buttons.
 - A responding Raw Accel control device proves only that the control endpoint answered a version query. It does not prove that acceleration is enabled or which profile is assigned to a device.
 - The Current Settings panel reads the discovered or selected settings.json file. It is a read-only file snapshot; it does not prove which profile or per-device configuration is currently active in the driver.
-- Windows Raw Input captures relative movement before Raw Accel's output transformation. This MVP does not capture post-driver output.
+- Original hand input is not assumed from ordinary Raw Input. It is trusted only when Raw Accel setExtraInfo is enabled for the matching device, applied in the driver, and explicitly confirmed in AccelCalibrator. Raw Input X/Y are stored separately as the post-driver output channel; this path still requires runtime validation on the actual Windows + Raw Accel setup.
 - Hardware DPI and polling rate are user-entered labels, not automatically verified measurements.
-- Physical mouse-distance estimates are derived from Raw Input counts and the entered DPI; actual accuracy depends on the accuracy of that DPI value.
+- Physical hand-distance estimates use the original X/Y deltas packed into Raw Accel ExtraInformation as signed 16-bit values, converted using the user-entered hardware DPI. Accuracy depends on the DPI and the Raw Accel/device configuration. The upstream ExtraInformation representation can truncate values outside the signed 16-bit range.
+- Mousepad coordinates are reconstructed by integrating relative movement from a user-entered start position. The heatmap represents path-distance density while the mouse is moving, not stationary dwell time; an inaccurate start point shifts the map's absolute placement.
+- Mousepad movement ranges are not `cm/360`. A reliable cm/360 value also requires a known game / sensitivity and a validated relationship between mouse input and in-game angular output.
+- The X/Y calculator evaluates Raw Accel's Jump curve for horizontal, vertical, and vector inputs. It does not simulate time-based EMA smoothing, rotation, angle snapping, input-speed caps, or device-specific DPI normalization. Other acceleration styles are reported as unsupported rather than approximated.
 - Total path length is the sum of movement segments; net displacement is the straight-line distance from the start to the end of the session. They are intentionally reported separately.
 - Movement distance bands are calculated from overlapping rolling time windows. Their counts are window observations, not independent gestures or a model of hand anatomy or comfort.
 - The overlay is a standard topmost window. Some exclusive-fullscreen games may cover it; borderless mode is recommended for initial validation.
-- Velocity, acceleration, and jerk are estimates derived from packet arrival times.
+- Velocity, acceleration, and jerk are estimates derived from Raw Input packet arrival timestamps, not the driver's exact internal speed processor timebase. The first packet and first packet after a long idle gap remain in path totals but are excluded from timing-derived metrics.
+- The movement-only high-frequency velocity residual is a low-pass residual proxy. It is not crosshair jitter, target-relative error, or a direct measure of aim quality.
+- Overshoot, undershoot, endpoint error, hit rate, tracking error/lag, time-on-target, and recoil-control quality are deliberately unavailable until timestamped game/environment target and hit events are integrated. The current analyzer does not invent these values or recommend an optimal profile from hand motion alone.
 
 ## Download the Windows package
 
@@ -71,18 +83,21 @@ Double-click run_windows.bat, or run manually in PowerShell:
 1. Launch the recorder.
 2. Confirm that Raw Input capture reports READY.
 3. Enter the mouse DPI and select a polling-rate label if known.
-4. Confirm the Current Settings panel found the expected settings.json and selected the intended file profile. If auto-discovery fails, use Browse settings.json or set RAWACCEL_SETTINGS_PATH.
-5. Bring the application you want to monitor to the foreground.
-6. Press RECORD, then return to the game.
-7. Press STOP to finalize the session.
+4. Enter the physical mousepad width and height. Before pressing RECORD, place the mouse at the chosen start point and enter its approximate X/Y coordinates (measured from the left and top edges). These dimensions and the start point are remembered between launches.
+5. Confirm the Current Settings panel found the expected settings.json and selected the intended file profile. If auto-discovery fails, use Browse settings.json or set RAWACCEL_SETTINGS_PATH.
+6. In Raw Accel, enable setExtraInfo in the matching mouse device configuration (or default device configuration), click Apply, then enable the explicit confirmation checkbox in AccelCalibrator. The app checks the settings snapshot and the matching Raw Input device path; it does not claim it can independently prove the driver's in-memory setting.
+7. Bring the application you want to monitor to the foreground.
+8. Press RECORD, then return to the application.
+9. Press STOP to finalize the dual-channel movement analysis and, when verified physical input is available, calculate the mousepad ranges / heatmap.
 
 Sessions are written to data/sessions/<timestamp>_<session-id>/ and include:
 - session.json
 - telemetry.jsonl.gz — all raw packet records, compressed with gzip without dropping fields.
 - motion_aggregates.jsonl — one record every 50 ms when recent movement exists, with 50/100/250/500 ms rolling-window metrics.
-- summary.json — session totals and windowed distance histograms.
+- summary.json — session totals, data-quality status, dual-channel movement summary, windowed distance histograms, and optional mousepad heatmap/ranges.
+- movement_analysis.json — movement-only diagnostics for physical hand input and post-driver output; explicitly marks target-relative aim metrics unavailable until environment events exist.
 
-Use **Export Analysis Bundle** to create a compact ZIP with session.json, summary.json, and motion_aggregates.jsonl. The high-volume telemetry.jsonl.gz is excluded by design. The compressed raw stream remains available separately when detailed inspection is needed.
+Use **Export Analysis Bundle** to create a compact ZIP with session.json, summary.json, movement_analysis.json, and motion_aggregates.jsonl. The high-volume telemetry.jsonl.gz is excluded by design. The compressed raw stream remains available separately when detailed inspection is needed.
 
 ## Development and tests
 
@@ -106,7 +121,7 @@ See docs/ARCHITECTURE.md, docs/DATA_DICTIONARY.md, and docs/CALIBRATION_PLAN.md.
 
 ## Privacy
 
-All recordings are stored locally. The application does not upload data. Session files may contain application names, executable paths, process IDs, device handles, and precise mouse-movement timing. Review and anonymize data before sharing it.
+All recordings are stored locally. The application does not upload data. Session files may contain application names, executable paths, process IDs, device handles, hardware/device interface identifiers (which can include device-specific identifiers), and precise mouse-movement timing. Review and anonymize data before sharing it.
 
 ## License
 
