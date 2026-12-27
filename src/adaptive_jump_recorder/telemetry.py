@@ -12,14 +12,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .calibration_math import mouse_counts_to_cm
+from .calibration_math import calculate_base_cm360, mouse_counts_to_cm
 from .environment_bridge import (
     DEFAULT_ENVIRONMENT_BRIDGE_HOST,
     DEFAULT_ENVIRONMENT_BRIDGE_PORT,
 )
-from .input_channels import decode_rawaccel_extra_information
+from .input_channels import (
+    decode_rawaccel_extra_information,
+    resolve_rawaccel_device_configuration,
+)
 from .mousepad_analysis import accumulate_segment, create_heatmap_grid, summarize_mousepad_usage
 from .motion_analysis import analyze_telemetry_file
+from .distance_analysis import analyze_distance_condition_files
 
 
 AGGREGATE_WINDOWS_MS = (50, 100, 250, 500)
@@ -126,6 +130,11 @@ class SessionMetadata:
     mousepad_start_x_cm: float | None = None
     mousepad_start_y_cm: float | None = None
     rawaccel_extra_info_user_confirmed: bool = False
+    game_sensitivity: float | None = None
+    game_yaw_deg_per_count: float | None = 0.022
+    target_distance_min_m: int = 1
+    target_distance_max_m: int = 100
+    target_distance_step_m: int = 1
 
 
 def calculate_sample_metrics(
@@ -213,6 +222,7 @@ class SessionRecorder:
         self._pad_position_x_cm: float | None = None
         self._pad_position_y_cm: float | None = None
         self._pad_mapped_path_distance_cm = 0.0
+        self._rawaccel_device_config_by_path: dict[str, dict[str, Any]] = {}
 
     @property
     def recording(self) -> bool:
@@ -326,6 +336,7 @@ class SessionRecorder:
         self._pad_position_x_cm = None
         self._pad_position_y_cm = None
         self._pad_mapped_path_distance_cm = 0.0
+        self._rawaccel_device_config_by_path.clear()
         pad_width = metadata.mousepad_width_cm
         pad_height = metadata.mousepad_height_cm
         if (
@@ -380,6 +391,15 @@ class SessionRecorder:
         """
         if not self._recording:
             return None
+        if device_path and self.current_metadata is not None:
+            path_key = str(device_path)
+            if path_key not in self._rawaccel_device_config_by_path:
+                self._rawaccel_device_config_by_path[path_key] = (
+                    resolve_rawaccel_device_configuration(
+                        self.current_metadata.rawaccel_config_snapshot,
+                        path_key,
+                    )
+                )
         if dx == 0 and dy == 0 and (
             not physical_input_trusted or extra_information in (None, 0)
         ):
