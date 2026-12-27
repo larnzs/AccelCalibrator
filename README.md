@@ -26,13 +26,26 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - The overlay is a standard topmost window. Some exclusive-fullscreen games may cover it; borderless mode is recommended for initial validation.
 - Velocity, acceleration, and jerk are estimates derived from packet arrival times.
 
+## Download the Windows package
+
+**Latest build:** [Download AccelCalibrator for Windows x64](https://github.com/larnzs/AccelCalibrator/releases/download/continuous/AccelCalibrator-windows-x64.zip)
+
+Every successful push to the `main` branch runs the Windows test suite, builds a standalone application, and updates the rolling GitHub Release named **Latest Windows package**. The download URL stays the same; the ZIP is replaced with the newest successful build.
+
+The ZIP contains the application folder. Extract it, then run `AccelCalibrator.exe`. Python does not need to be installed on the test computer. Windows may show a SmartScreen warning because this MVP package is not code-signed.
+
+Each workflow run also stores a commit-specific ZIP artifact in GitHub Actions for 30 days. Use that when you need to compare or retrieve a particular build.
+
+The rolling package is a testing build, not a versioned stable release. Pushing a version tag matching `v*` continues to create a separate source-code release.
+
 ## Requirements
 
+For running from source:
 - Windows 10 or Windows 11
 - Python 3.11, 64-bit recommended
 - Dependencies in requirements.txt
 
-## Quick start
+## Run from source
 
 Double-click run_windows.bat, or run manually in PowerShell:
 
@@ -64,17 +77,6 @@ Sessions are written to data/sessions/<timestamp>_<session-id>/ and include sess
     pytest -q
 
 See docs/ARCHITECTURE.md and docs/DATA_DICTIONARY.md.
-
-## Releases
-
-A GitHub Actions workflow creates a GitHub Release and attaches a source ZIP whenever a version tag matching v* is pushed.
-
-To publish the first release after pushing the repository:
-
-    git tag v0.1.0
-    git push origin v0.1.0
-
-The workflow runs the test suite on Windows before publishing the release.
 
 ## Roadmap
 
