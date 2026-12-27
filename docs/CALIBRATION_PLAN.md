@@ -43,6 +43,21 @@ The heatmap adds the physical path distance travelled through each spatial cell,
 
 These measurements describe where movement was concentrated during the recording. They are not a direct measurement of hand comfort, and the axis ranges are not cm/360. Calculating cm/360 requires a game / sensitivity context and a validated mapping from mouse input to angular output.
 
+## Raw Accel Y-axis calculator
+
+The desktop UI includes a what-if calculator for the Jump acceleration style. It reads the selected `settings.json` profile and lets the user compare:
+
+- Whole mode with Range Y applied to the acceleration delta.
+- Whole mode with Y/X Ratio applied after the acceleration calculation.
+- By Component mode using a separately editable vertical Jump curve.
+- The current selected profile, with its stored Whole / By Component flag, Range Y, and Y/X Ratio.
+
+For pure vertical input, Whole mode evaluates the horizontal curve at `abs(input_y) × DomainY`, then uses Range Y as the directional range weight. By Component evaluates the vertical curve on its own Y speed. The output DPI multiplier is `Output DPI / 1000`; Y/X Ratio is multiplied into the Y result after the acceleration calculation.
+
+Raw Accel's Range callback is `1 + (acceleration_curve - 1) × range_weight`. It does not multiply the complete sensitivity. The Y/X Ratio is a separate post-calculation multiplier on the Y component. The calculator currently implements the upstream Jump curve and a pure vertical input; it deliberately labels unsupported modes and ignored time / device options rather than implying those effects are simulated.
+
+Implementation references: [Raw Accel guide — Horizontal and Vertical](https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md#horizontal-and-vertical), [driver output pipeline](https://github.com/RawAccelOfficial/rawaccel/blob/master/common/rawaccel.hpp), and [Jump curve implementation](https://github.com/RawAccelOfficial/rawaccel/blob/master/common/accel-jump.hpp).
+
 ## What "fits the hand" means
 
 The application cannot infer a person's hand mechanics or comfort from mouse velocity alone. It needs repeated, controlled pointer tasks and outcome measurements. A faster movement is not necessarily a better movement: it may arrive sooner but overshoot, require more corrections, or become less repeatable.

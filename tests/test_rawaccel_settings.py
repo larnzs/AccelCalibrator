@@ -36,6 +36,8 @@ def _settings_document():
                     "Cap / Jump": {"x": 5.0, "y": 2.0},
                     "Cap mode": "output",
                 },
+                "Stretches domain for horizontal vs vertical inputs": {"x": 1.0, "y": 1.0},
+                "Stretches accel range for horizontal vs vertical inputs": {"x": 1.0, "y": 2.0},
                 "Input speed calculation parameters": {
                     "Whole/combined accel (set false for 'by component' mode)": True,
                     "lpNorm": 2.0,
@@ -86,6 +88,8 @@ def test_reads_core_jump_profile_values(tmp_path):
     assert snapshot["vertical"]["mode"] == "jump"
     assert snapshot["output_dpi"] == 750.0
     assert snapshot["yx_output_dpi_ratio"] == 2.0
+    assert snapshot["domain_xy"] == {"x": 1.0, "y": 1.0}
+    assert snapshot["range_xy"] == {"x": 1.0, "y": 2.0}
     assert snapshot["rotation_degrees"] == 0.0
     assert snapshot["angle_snapping_degrees"] == 0.0
     assert snapshot["default_device_config"]["dpi"] == 0

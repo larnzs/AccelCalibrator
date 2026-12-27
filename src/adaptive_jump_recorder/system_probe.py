@@ -249,12 +249,26 @@ def _summarize_profile(profile: Any) -> dict[str, Any]:
     speed = profile.get("Input speed calculation parameters")
     if not isinstance(speed, dict):
         speed = {}
+    domain_xy = profile.get("Stretches domain for horizontal vs vertical inputs")
+    if not isinstance(domain_xy, dict):
+        domain_xy = {}
+    range_xy = profile.get("Stretches accel range for horizontal vs vertical inputs")
+    if not isinstance(range_xy, dict):
+        range_xy = {}
     return {
         "profile_name": profile.get("name") or "(unnamed profile)",
         "horizontal": horizontal,
         "vertical": vertical,
         "output_dpi": profile.get("Output DPI"),
         "yx_output_dpi_ratio": profile.get("Y/X output DPI ratio (vertical sens multiplier)"),
+        "domain_xy": {
+            "x": domain_xy.get("x", 1.0),
+            "y": domain_xy.get("y", 1.0),
+        },
+        "range_xy": {
+            "x": range_xy.get("x", 1.0),
+            "y": range_xy.get("y", 1.0),
+        },
         "lr_output_dpi_ratio": profile.get("L/R output DPI ratio (left sens multiplier)"),
         "ud_output_dpi_ratio": profile.get("U/D output DPI ratio (up sens multiplier)"),
         "rotation_degrees": profile.get("Degrees of rotation"),

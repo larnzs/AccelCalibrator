@@ -42,6 +42,7 @@ from .system_probe import (
     select_rawaccel_profile,
 )
 from .session_export import export_analysis_bundle
+from .rawaccel_calculator_dialog import RawAccelCalculatorDialog
 from .telemetry import SessionMetadata, SessionRecorder
 from .windows_capture import IS_WINDOWS, RawMouseInputFilter
 
@@ -241,6 +242,10 @@ class MainWindow(QMainWindow):
         settings_header.addWidget(self.settings_status_label, 1)
         settings_header.addWidget(QLabel("File profile:"))
         settings_header.addWidget(self.settings_profile_combo)
+        self.y_axis_calculator_button = QPushButton("Y-Axis Calculator")
+        self.y_axis_calculator_button.setEnabled(False)
+        self.y_axis_calculator_button.clicked.connect(self._open_y_axis_calculator)
+        settings_header.addWidget(self.y_axis_calculator_button)
         current_settings_layout.addLayout(settings_header)
 
         self.current_setting_labels: dict[str, QLabel] = {}
@@ -264,6 +269,10 @@ class MainWindow(QMainWindow):
             ("V output offset", "vertical.output_offset"),
             ("Output DPI", "output_dpi"),
             ("Y/X ratio", "yx_output_dpi_ratio"),
+            ("Domain X", "domain_xy.x"),
+            ("Domain Y", "domain_xy.y"),
+            ("Range X", "range_xy.x"),
+            ("Range Y", "range_xy.y"),
             ("L/R ratio", "lr_output_dpi_ratio"),
             ("U/D ratio", "ud_output_dpi_ratio"),
             ("Rotation", "rotation_degrees"),
@@ -295,6 +304,10 @@ class MainWindow(QMainWindow):
             "vertical.smooth",
             "output_dpi",
             "yx_output_dpi_ratio",
+            "domain_xy.x",
+            "domain_xy.y",
+            "range_xy.x",
+            "range_xy.y",
         }
         self.basic_setting_fields = [
             field for field in self.current_setting_fields if field[1] in basic_keys
@@ -634,9 +647,23 @@ class MainWindow(QMainWindow):
         if not self.settings_document or index < 0:
             self.current_rawaccel_snapshot = None
             self._show_current_settings(None)
+            self.y_axis_calculator_button.setEnabled(False)
             return
         self.current_rawaccel_snapshot = select_rawaccel_profile(self.settings_document, index)
         self._show_current_settings(self.current_rawaccel_snapshot)
+        self.y_axis_calculator_button.setEnabled(self.current_rawaccel_snapshot is not None)
+
+    def _open_y_axis_calculator(self) -> None:
+        snapshot = self.current_rawaccel_snapshot
+        if not snapshot or snapshot.get("parse_status") not in {"valid", "valid_json_no_profiles"}:
+            QMessageBox.information(
+                self,
+                "Raw Accel profile unavailable",
+                "Select a readable Raw Accel settings.json profile before opening the Y-axis calculator.",
+            )
+            return
+        dialog = RawAccelCalculatorDialog(snapshot, self)
+        dialog.exec()
 
     def _refresh_rawaccel_settings(self, force: bool = False) -> None:
         now = time.monotonic()
@@ -665,6 +692,7 @@ class MainWindow(QMainWindow):
             combo.setEnabled(False)
             combo.blockSignals(False)
             self._show_current_settings(None)
+            self.y_axis_calculator_button.setEnabled(False)
             return
 
         path = Path(self.settings_path)
@@ -702,11 +730,13 @@ class MainWindow(QMainWindow):
             self.settings_status_label.setText("settings.json read, but no profiles were found")
             self.current_rawaccel_snapshot = self.settings_document
             self._show_current_settings(self.current_rawaccel_snapshot)
+            self.y_axis_calculator_button.setEnabled(False)
         else:
             error = self.settings_document.get("error") or parse_status or "unknown error"
             self.settings_status_label.setText(f"Could not parse settings.json: {error}")
             self.current_rawaccel_snapshot = self.settings_document
             self._show_current_settings(None)
+            self.y_axis_calculator_button.setEnabled(False)
 
     def _open_overlay_settings(self) -> None:
         dialog = QDialog(self)

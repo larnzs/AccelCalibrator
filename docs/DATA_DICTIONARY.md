@@ -20,6 +20,8 @@
 | \`mousepad_width_cm\`, \`mousepad_height_cm\` | User-entered physical pad dimensions used for coordinate reconstruction |
 | \`mousepad_start_x_cm\`, \`mousepad_start_y_cm\` | User-entered initial mouse position, measured from the left / top pad edges |
 
+The selected Raw Accel profile snapshot also normalizes the anisotropy vectors to `domain_xy.x/y` and `range_xy.x/y` for the Y-axis calculator.
+
 ## \`telemetry.jsonl.gz\`
 
 Losslessly compressed JSON Lines stream. One row per relative mouse movement packet. Decompress with standard gzip tools or Python's \`gzip.open(path, "rt", encoding="utf-8")\`.
