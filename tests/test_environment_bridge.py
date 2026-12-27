@@ -121,6 +121,31 @@ def test_loopback_udp_bridge_receives_valid_event_and_stops_cleanly():
     assert bridge.bound_address is None
 
 
+def test_recorder_queue_rejection_is_not_counted_as_accepted():
+    bridge = EnvironmentEventBridge(lambda _event: False, port=0)
+    ok, message = bridge.start()
+    assert ok, message
+    sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        payload = {
+            "schema_version": 1,
+            "event_type": "trial_start",
+            "timestamp_ns": time.perf_counter_ns(),
+            "trial_id": "trial-queue-full",
+        }
+        sender.sendto(json.dumps(payload).encode("utf-8"), bridge.bound_address)
+        deadline = time.monotonic() + 1.0
+        while bridge.invalid_count < 1 and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert bridge.accepted_count == 0
+        assert bridge.invalid_count == 1
+        assert "queue was full" in bridge.last_error
+        assert bridge.running
+    finally:
+        sender.close()
+        bridge.stop()
+
+
 def test_rejects_oversized_datagram_without_stopping_receiver():
     bridge = EnvironmentEventBridge(lambda _event: None, port=0)
     ok, message = bridge.start()
