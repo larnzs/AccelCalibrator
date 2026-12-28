@@ -20,10 +20,7 @@ from PySide6.QtWidgets import (
 
 from .rawaccel_calculator import (
     calculate_axis_comparison,
-    calculate_synchronous_limits,
     calculate_xy_response,
-    solve_synchronous_motivity_for_minimum,
-    synchronous_effective_multiplier,
     solve_synchronous_parameters_for_limits,
 )
 
@@ -405,307 +402,96 @@ class RawAccelCalculatorDialog(QDialog):
                 "is neutral and the separate X/Y Jump curves determine the axis-specific acceleration."
             )
 
-    def _synchronous_axis_profile(self, axis: str) -> tuple[dict, str]:
-        combined = bool((self.profile.get("input_speed") or {}).get("combined", True))
-        if axis == "y" and not combined:
-            return self.vertical, "By Component · independent Y curve"
-        if axis == "y" and combined:
-            return self.horizontal, "Whole · shared X curve on vertical movement"
-        return self.horizontal, "Horizontal / X curve"
-
     def _build_synchronous_tab(self) -> None:
         layout = QVBoxLayout(self.synchronous_tab)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(8)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(12)
 
         intro = QLabel(
-            "Set Base Sensitivity and Motivity to see the theoretical low/high sensitivity range. "
-            "Or enter a desired minimum and maximum to solve those same two values. "
-            "Sync Speed, Gamma, Smooth, Domain and Gain/Velocity stay as human-feel tuning controls."
+            "Enter the sensitivity range you want. The calculator automatically finds "
+            "the matching Base Sensitivity and Motivity."
         )
         intro.setWordWrap(True)
         intro.setObjectName("muted")
         layout.addWidget(intro)
 
-        parameters = QGroupBox("SYNCHRONOUS PARAMETERS · RANGE USES ONLY BASE + MOTIVITY")
-        grid = QGridLayout(parameters)
-        self.sync_axis_combo = QComboBox()
-        self.sync_axis_combo.addItem("Horizontal / X", "x")
-        self.sync_axis_combo.addItem("Vertical / Y", "y")
-        self.sync_base_sensitivity = self._spin(
-            0.001, 1000.0, self._value(self.profile, "output_dpi", 1000.0) / 1000.0,
-            5, 0.01
-        )
-        self.sync_motivity = self._spin(
-            1.0, 1000.0, 1.5, 5, 0.05
-        )
+        inputs_group = QGroupBox("TARGET SENSITIVITY RANGE")
+        inputs = QGridLayout(inputs_group)
         self.sync_target_minimum = self._spin(
-            0.001, 1000.0, 0.75, 5, 0.01
+            0.000001, 100000.0, 0.75, 6, 0.05
         )
         self.sync_target_maximum = self._spin(
-            0.001, 1000.0, 1.5, 5, 0.01
+            0.000001, 100000.0, 1.5, 6, 0.05
         )
-        self.sync_domain = self._spin(0.001, 1000.0, 1.0, 4, 0.05)
-        self.sync_speed = self._spin(0.001, 10000.0, 5.0, 4, 0.1)
-        self.sync_gamma = self._spin(0.0, 1000.0, 1.0, 4, 0.05)
-        self.sync_smooth = self._spin(0.0, 1.0, 0.5, 4, 0.05)
-        self.sync_test_speed = self._spin(0.0, 1000.0, 5.0, 3, 0.5, " counts/ms")
-        self.sync_gain = QCheckBox("Gain / Velocity mode (integrate the gain curve)")
-        self.sync_curve_source = QLabel("—")
-        self.sync_curve_source.setWordWrap(True)
-        self.sync_curve_source.setObjectName("muted")
+        inputs.addWidget(QLabel("<b>Minimum (Min)</b>"), 0, 0)
+        inputs.addWidget(self.sync_target_minimum, 0, 1)
+        inputs.addWidget(QLabel("<b>Maximum (Max)</b>"), 0, 2)
+        inputs.addWidget(self.sync_target_maximum, 0, 3)
+        layout.addWidget(inputs_group)
 
-        grid.addWidget(QLabel("Axis profile"), 0, 0)
-        grid.addWidget(self.sync_axis_combo, 0, 1)
-        grid.addWidget(QLabel("Profile status"), 0, 2)
-        grid.addWidget(self.sync_curve_source, 0, 3)
-        grid.addWidget(QLabel("Base sensitivity · Output DPI / 1000"), 1, 0)
-        grid.addWidget(self.sync_base_sensitivity, 1, 1)
-        grid.addWidget(QLabel("Motivity"), 1, 2)
-        grid.addWidget(self.sync_motivity, 1, 3)
-        grid.addWidget(QLabel("Target minimum sensitivity"), 2, 0)
-        grid.addWidget(self.sync_target_minimum, 2, 1)
-        grid.addWidget(QLabel("Target maximum sensitivity"), 2, 2)
-        grid.addWidget(self.sync_target_maximum, 2, 3)
-        grid.addWidget(QLabel("Domain · human feel"), 3, 0)
-        grid.addWidget(self.sync_domain, 3, 1)
-        grid.addWidget(QLabel("Sync Speed · human feel"), 3, 2)
-        grid.addWidget(self.sync_speed, 3, 3)
-        grid.addWidget(QLabel("Gamma · human feel"), 4, 0)
-        grid.addWidget(self.sync_gamma, 4, 1)
-        grid.addWidget(QLabel("Smooth · human feel"), 4, 2)
-        grid.addWidget(self.sync_smooth, 4, 3)
-        grid.addWidget(QLabel("Test hand speed"), 5, 0)
-        grid.addWidget(self.sync_test_speed, 5, 1)
-        grid.addWidget(self.sync_gain, 5, 2, 1, 2)
-        layout.addWidget(parameters)
-
-        results_group = QGroupBox("RANGE FROM BASE SENSITIVITY + MOTIVITY")
+        results_group = QGroupBox("CALCULATED SETTINGS")
         results = QGridLayout(results_group)
-        self.sync_min_curve_label = QLabel("—")
-        self.sync_max_curve_label = QLabel("—")
-        self.sync_min_final_label = QLabel("—")
-        self.sync_max_final_label = QLabel("—")
-        self.sync_required_motivity_label = QLabel("—")
-        self.sync_test_result_label = QLabel("—")
-        self.sync_formula_label = QLabel("—")
+        self.sync_result_base_label = QLabel("—")
+        self.sync_result_motivity_label = QLabel("—")
+        self.sync_result_dpi_label = QLabel("—")
         for label in (
-            self.sync_min_curve_label, self.sync_max_curve_label,
-            self.sync_min_final_label, self.sync_max_final_label,
-            self.sync_required_motivity_label, self.sync_test_result_label,
-            self.sync_formula_label,
+            self.sync_result_base_label,
+            self.sync_result_motivity_label,
+            self.sync_result_dpi_label,
         ):
-            label.setWordWrap(True)
+            label.setObjectName("sessionStats")
             label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.sync_min_final_label.setObjectName("sessionStats")
-        self.sync_max_final_label.setObjectName("sessionStats")
-        results.addWidget(QLabel("<b>Minimum multiplier · 1 / Motivity</b>"), 0, 0)
-        results.addWidget(self.sync_min_curve_label, 0, 1)
-        results.addWidget(QLabel("<b>Maximum multiplier · Motivity</b>"), 0, 2)
-        results.addWidget(self.sync_max_curve_label, 0, 3)
-        results.addWidget(QLabel("<b>Minimum sensitivity</b>"), 1, 0)
-        results.addWidget(self.sync_min_final_label, 1, 1)
-        results.addWidget(QLabel("<b>Maximum sensitivity</b>"), 1, 2)
-        results.addWidget(self.sync_max_final_label, 1, 3)
-        results.addWidget(QLabel("<b>Motivity for target minimum only</b>"), 2, 0)
-        results.addWidget(self.sync_required_motivity_label, 2, 1, 1, 3)
-        results.addWidget(QLabel("<b>Curve at test speed</b>"), 3, 0)
-        results.addWidget(self.sync_test_result_label, 3, 1, 1, 3)
-        results.addWidget(self.sync_formula_label, 4, 0, 1, 4)
+
+        results.addWidget(QLabel("<b>Base Sensitivity</b>"), 0, 0)
+        results.addWidget(self.sync_result_base_label, 0, 1)
+        results.addWidget(QLabel("<b>Motivity</b>"), 1, 0)
+        results.addWidget(self.sync_result_motivity_label, 1, 1)
+        results.addWidget(QLabel("<b>Output DPI</b>"), 2, 0)
+        results.addWidget(self.sync_result_dpi_label, 2, 1)
         layout.addWidget(results_group)
 
-        band_group = QGroupBox("SOLVE A REQUESTED SENSITIVITY RANGE")
-        band_grid = QGridLayout(band_group)
-        self.sync_band_motivity_label = QLabel("—")
-        self.sync_band_base_label = QLabel("—")
-        self.sync_band_dpi_label = QLabel("—")
-        self.sync_band_verified_label = QLabel("—")
-        self.sync_band_shape_label = QLabel("—")
-        self.sync_band_formula_label = QLabel(
-            "Enter a target minimum and maximum to solve Base Sensitivity and Motivity."
-        )
-        for label in (
-            self.sync_band_motivity_label,
-            self.sync_band_base_label,
-            self.sync_band_dpi_label,
-            self.sync_band_verified_label,
-            self.sync_band_shape_label,
-            self.sync_band_formula_label,
-        ):
-            label.setWordWrap(True)
-            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.sync_band_motivity_label.setObjectName("sessionStats")
-        self.sync_band_dpi_label.setObjectName("sessionStats")
-        self.sync_use_fit_button = QPushButton("Use fitted Base Sensitivity + Motivity")
-        self.sync_use_fit_button.clicked.connect(self._apply_synchronous_band_solution)
-        band_grid.addWidget(QLabel("<b>Required Motivity</b>"), 0, 0)
-        band_grid.addWidget(self.sync_band_motivity_label, 0, 1)
-        band_grid.addWidget(QLabel("<b>Required Base sensitivity</b>"), 0, 2)
-        band_grid.addWidget(self.sync_band_base_label, 0, 3)
-        band_grid.addWidget(QLabel("<b>Required Output DPI</b>"), 1, 0)
-        band_grid.addWidget(self.sync_band_dpi_label, 1, 1)
-        band_grid.addWidget(QLabel("<b>Verified output range</b>"), 1, 2)
-        band_grid.addWidget(self.sync_band_verified_label, 1, 3)
-        band_grid.addWidget(self.sync_band_formula_label, 2, 0, 1, 4)
-        band_grid.addWidget(
-            QLabel("<b>Keep human-feel parameters as entered</b>"), 3, 0
-        )
-        band_grid.addWidget(self.sync_band_shape_label, 3, 1, 1, 3)
-        band_grid.addWidget(self.sync_use_fit_button, 4, 0, 1, 4)
-        layout.addWidget(band_group)
-
         note = QLabel(
-            "Range formula: Minimum = Base / Motivity; Maximum = Base × Motivity. "
-            "The inverse solver uses only the requested minimum and maximum to calculate "
-            "Base = sqrt(Minimum × Maximum) and Motivity = sqrt(Maximum / Minimum). "
-            "Sync Speed, Gamma, Smooth, Domain and Gain/Velocity are not changed by the solver. "
-            "In Gain/Velocity mode, the live effective sensitivity is integrated over speed, "
-            "so the displayed reciprocal values describe the underlying Synchronous curve limits."
+            "The results update automatically when Min or Max changes. "
+            "Only Base Sensitivity and Motivity are calculated. Sync Speed, Gamma, "
+            "Smooth, Domain and Gain/Velocity are separate Human Feel settings."
         )
         note.setWordWrap(True)
         note.setObjectName("muted")
         layout.addWidget(note)
         layout.addStretch(1)
 
-        self.sync_axis_combo.currentIndexChanged.connect(self._load_synchronous_axis_defaults)
-        for control in (
-            self.sync_base_sensitivity, self.sync_motivity,
-            self.sync_target_minimum, self.sync_target_maximum,
-            self.sync_domain, self.sync_speed, self.sync_gamma,
-            self.sync_smooth, self.sync_test_speed,
-        ):
-            control.valueChanged.connect(self._refresh_synchronous)
-        self.sync_gain.toggled.connect(self._refresh_synchronous)
-        self._load_synchronous_axis_defaults()
+        self.sync_target_minimum.valueChanged.connect(self._refresh_synchronous_range)
+        self.sync_target_maximum.valueChanged.connect(self._refresh_synchronous_range)
+        self._refresh_synchronous_range()
 
-    def _load_synchronous_axis_defaults(self, *_args) -> None:
-        axis = str(self.sync_axis_combo.currentData() or "x")
-        curve, source = self._synchronous_axis_profile(axis)
-        stored_mode = str(curve.get("mode") or "unknown").lower()
-        mode_status = (
-            "Synchronous is active in this profile."
-            if stored_mode == "synchronous"
-            else f"Stored mode is {stored_mode}; this is a Synchronous preview only."
-        )
-        self.sync_curve_source.setText(f"{source} · {mode_status}")
-        self.sync_motivity.setValue(max(1.0, self._value(curve, "motivity", 1.5)))
-        self.sync_gamma.setValue(max(0.0, self._value(curve, "gamma", 1.0)))
-        self.sync_speed.setValue(max(0.001, self._value(curve, "sync_speed", 5.0)))
-        self.sync_smooth.setValue(min(1.0, max(0.0, self._value(curve, "smooth", 0.5))))
-        domain_xy = self.profile.get("domain_xy") or {}
-        key = "x" if axis == "x" else "y"
-        self.sync_domain.setValue(max(0.001, float(domain_xy.get(key, 1.0) or 1.0)))
-        self.sync_gain.setChecked(bool(curve.get("gain_enabled", True)))
-        self._refresh_synchronous()
-
-    def _apply_synchronous_band_solution(self) -> None:
-        solution = getattr(self, "_synchronous_band_solution", None)
-        if not solution:
-            return
-        self.sync_motivity.setValue(solution["motivity"])
-        self.sync_base_sensitivity.setValue(solution["base_sensitivity"])
-        self._refresh_synchronous()
-
-    def _refresh_synchronous(self, *_args) -> None:
-        base = self.sync_base_sensitivity.value()
-        motivity = self.sync_motivity.value()
-
+    def _refresh_synchronous_range(self, *_args) -> None:
         try:
-            limits = calculate_synchronous_limits(base, motivity)
-            required = solve_synchronous_motivity_for_minimum(
-                base, self.sync_target_minimum.value()
-            )
-            curve_speed = self.sync_test_speed.value() * self.sync_domain.value()
-            curve_multiplier = synchronous_effective_multiplier(
-                curve_speed,
-                self.sync_speed.value(),
-                motivity,
-                self.sync_gamma.value(),
-                self.sync_smooth.value(),
-                self.sync_gain.isChecked(),
-            )
-            final_at_speed = base * curve_multiplier
-
-            self.sync_min_curve_label.setText(
-                f"{limits['curve_minimum_multiplier']:.5f}×"
-            )
-            self.sync_max_curve_label.setText(
-                f"{limits['curve_maximum_multiplier']:.5f}×"
-            )
-            self.sync_min_final_label.setText(
-                f"{limits['minimum_sensitivity']:.5f}"
-            )
-            self.sync_max_final_label.setText(
-                f"{limits['maximum_sensitivity']:.5f}"
-            )
-            self.sync_required_motivity_label.setText(
-                f"{required:.5f}  ·  Motivity for minimum "
-                f"{self.sync_target_minimum.value():.5f}"
-            )
-            mode_text = "Gain-integrated" if self.sync_gain.isChecked() else "Sensitivity"
-            self.sync_test_result_label.setText(
-                f"{mode_text} multiplier = {curve_multiplier:.5f}×  ·  "
-                f"Domain-adjusted speed = {curve_speed:.3f} counts/ms  ·  "
-                f"Base × curve = {final_at_speed:.5f}"
-            )
-            self.sync_formula_label.setText(
-                "Minimum = Base / Motivity · Maximum = Base × Motivity · "
-                "Motivity for a chosen minimum = Base / Target. "
-                "Only Base Sensitivity and Motivity define the theoretical range."
-            )
-        except (ValueError, TypeError, OverflowError) as exc:
-            for label in (
-                self.sync_min_curve_label, self.sync_max_curve_label,
-                self.sync_min_final_label, self.sync_max_final_label,
-                self.sync_required_motivity_label, self.sync_test_result_label,
-            ):
-                label.setText("—")
-            self.sync_formula_label.setText(
-                f"Cannot calculate this Synchronous profile: {exc}"
-            )
-
-        try:
-            band = solve_synchronous_parameters_for_limits(
+            solution = solve_synchronous_parameters_for_limits(
                 self.sync_target_minimum.value(),
                 self.sync_target_maximum.value(),
             )
-            self._synchronous_band_solution = band
-            self.sync_band_motivity_label.setText(f"{band['motivity']:.6f}")
-            self.sync_band_base_label.setText(f"{band['base_sensitivity']:.6f}")
-            self.sync_band_dpi_label.setText(
-                f"{band['output_dpi']:.2f}  (nearest whole DPI: "
-                f"{band['nearest_integer_output_dpi']:.0f})"
-            )
-            self.sync_band_verified_label.setText(
-                f"Exact: {band['calculated_minimum_sensitivity']:.5f} → "
-                f"{band['calculated_maximum_sensitivity']:.5f} · "
-                f"Rounded DPI: {band['nearest_integer_minimum_sensitivity']:.5f} → "
-                f"{band['nearest_integer_maximum_sensitivity']:.5f}"
-            )
-            self.sync_band_shape_label.setText(
-                f"Sync Speed={self.sync_speed.value():.4f} · "
-                f"Gamma={self.sync_gamma.value():.4f} · "
-                f"Smooth={self.sync_smooth.value():.4f} · "
-                f"Domain={self.sync_domain.value():.4f} · "
-                f"Gain/Velocity={'ON' if self.sync_gain.isChecked() else 'OFF'}"
-            )
-            self.sync_band_formula_label.setText(
-                "Base = sqrt(Target Min × Target Max); "
-                "Motivity = sqrt(Target Max / Target Min). "
-                "No other Raw Accel settings are modified."
-            )
-            self.sync_use_fit_button.setEnabled(True)
         except (ValueError, TypeError, OverflowError) as exc:
-            self._synchronous_band_solution = None
-            self.sync_band_motivity_label.setText("—")
-            self.sync_band_base_label.setText("—")
-            self.sync_band_dpi_label.setText("—")
-            self.sync_band_verified_label.setText("—")
-            self.sync_band_shape_label.setText("—")
-            self.sync_band_formula_label.setText(
-                f"Cannot fit this sensitivity range: {exc}"
-            )
-            self.sync_use_fit_button.setEnabled(False)
+            self.sync_result_base_label.setText("—")
+            self.sync_result_motivity_label.setText("—")
+            self.sync_result_dpi_label.setText("—")
+            self.sync_result_base_label.setToolTip(str(exc))
+            self.sync_result_motivity_label.setToolTip(str(exc))
+            self.sync_result_dpi_label.setToolTip(str(exc))
+            return
+
+        self.sync_result_base_label.setToolTip("")
+        self.sync_result_motivity_label.setToolTip("")
+        self.sync_result_dpi_label.setToolTip("")
+        self.sync_result_base_label.setText(
+            f"{solution['base_sensitivity']:.6f}"
+        )
+        self.sync_result_motivity_label.setText(
+            f"{solution['motivity']:.6f}"
+        )
+        self.sync_result_dpi_label.setText(
+            f"{solution['output_dpi']:.2f}  ·  nearest whole DPI: "
+            f"{solution['nearest_integer_output_dpi']:.0f}"
+        )
 
     @staticmethod
     def _xy_guide_html() -> str:
@@ -867,9 +653,9 @@ class RawAccelCalculatorDialog(QDialog):
         <code>T_max</code>, the inverse is:
         <code>Base = sqrt(T_min × T_max)</code> and
         <code>Motivity = sqrt(T_max / T_min)</code>.
-        The app converts Base to <code>Output DPI = Base × 1000</code>, shows the
-        nearest whole-number DPI, and verifies the rounded endpoints. No other Raw Accel
-        setting is used by this solver or changed when applying the fitted values.</p>
+        The app converts Base to <code>Output DPI = Base × 1000</code> and shows
+        the nearest whole-number DPI. No other Raw Accel setting is used by the solver
+        or changed by the calculator.</p>
         <p>Sync Speed, Gamma, Smooth, Domain and Gain/Velocity shape the feel between
         the limits; they are intentionally kept as human-tuned parameters. In Gain/Velocity
         mode, the effective sensitivity is the integrated gain divided by speed, so actual
