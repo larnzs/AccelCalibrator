@@ -185,6 +185,7 @@ jobs:
               os.environ["VENDOR_UPSTREAM_SHA"],
           )
           path.write_text(content, encoding="utf-8")
+          PY
 
           # The full source snapshot must be present as normal files, not a gitlink.
           file_count="$(find external/ValTrainer -type f | wc -l | tr -d ' ')"
