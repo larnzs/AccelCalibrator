@@ -189,26 +189,16 @@ def test_synchronous_solver_finds_motivity_for_target_minimum():
     assert required == pytest.approx(1.5)
 
 
-def test_synchronous_solver_accounts_for_range_and_post_multiplier():
+def test_synchronous_minimum_solver_uses_only_base_and_target():
     from adaptive_jump_recorder.rawaccel_calculator import (
-        calculate_synchronous_limits,
         solve_synchronous_motivity_for_minimum,
     )
 
-    limits = calculate_synchronous_limits(
-        base_sensitivity=0.75,
-        motivity=2.0,
-        range_weight=0.5,
-        post_multiplier=2.0,
+    assert solve_synchronous_motivity_for_minimum(1.0606601718, 0.75) == pytest.approx(
+        2.0**0.5
     )
-    assert limits["minimum_sensitivity"] == pytest.approx(1.125)
-    required = solve_synchronous_motivity_for_minimum(
-        base_sensitivity=0.75,
-        target_minimum_sensitivity=1.125,
-        range_weight=0.5,
-        post_multiplier=2.0,
-    )
-    assert required == pytest.approx(2.0)
+    with pytest.raises(ValueError, match="cannot exceed Base"):
+        solve_synchronous_motivity_for_minimum(0.75, 1.0)
 
 
 def test_synchronous_curve_is_one_at_sync_speed_and_reciprocal_at_limits():
@@ -279,8 +269,6 @@ def test_synchronous_pair_solver_fits_point_75_to_1_point_5():
     result = solve_synchronous_parameters_for_limits(
         target_minimum_sensitivity=0.75,
         target_maximum_sensitivity=1.5,
-        range_weight=1.0,
-        post_multiplier=1.0,
     )
 
     assert result["motivity"] == pytest.approx(2.0**0.5)
@@ -295,40 +283,27 @@ def test_synchronous_pair_solver_fits_point_75_to_1_point_5():
     verify = calculate_synchronous_limits(
         result["base_sensitivity"],
         result["motivity"],
-        result["range_weight"],
-        result["post_multiplier"],
     )
     assert verify["minimum_sensitivity"] == pytest.approx(0.75)
     assert verify["maximum_sensitivity"] == pytest.approx(1.5)
 
 
-def test_synchronous_pair_solver_accounts_for_range_and_yx_post_multiplier():
+def test_synchronous_pair_solver_uses_only_the_requested_endpoints():
     from adaptive_jump_recorder.rawaccel_calculator import (
         solve_synchronous_parameters_for_limits,
     )
 
-    result = solve_synchronous_parameters_for_limits(
-        target_minimum_sensitivity=0.75,
-        target_maximum_sensitivity=1.5,
-        range_weight=0.75,
-        post_multiplier=2.0,
-    )
-
-    assert result["motivity"] > 1.0
-    assert result["base_sensitivity"] > 0.0
+    result = solve_synchronous_parameters_for_limits(0.75, 1.5)
+    assert result["base_sensitivity"] == pytest.approx((0.75 * 1.5) ** 0.5)
+    assert result["motivity"] == pytest.approx((1.5 / 0.75) ** 0.5)
     assert result["calculated_minimum_sensitivity"] == pytest.approx(0.75)
     assert result["calculated_maximum_sensitivity"] == pytest.approx(1.5)
-    assert result["output_dpi"] == pytest.approx(result["base_sensitivity"] * 1000.0)
 
 
-def test_synchronous_pair_solver_rejects_different_limits_when_range_is_zero():
+def test_synchronous_pair_solver_rejects_invalid_sensitivity_ranges():
     from adaptive_jump_recorder.rawaccel_calculator import (
         solve_synchronous_parameters_for_limits,
     )
 
-    with pytest.raises(ValueError, match="Range is 0"):
-        solve_synchronous_parameters_for_limits(
-            target_minimum_sensitivity=0.75,
-            target_maximum_sensitivity=1.5,
-            range_weight=0.0,
-        )
+    with pytest.raises(ValueError, match="greater than or equal"):
+        solve_synchronous_parameters_for_limits(1.5, 0.75)
