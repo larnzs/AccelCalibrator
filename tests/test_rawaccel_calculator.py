@@ -286,6 +286,9 @@ def test_synchronous_pair_solver_fits_point_75_to_1_point_5():
     assert result["motivity"] == pytest.approx(2.0**0.5)
     assert result["base_sensitivity"] == pytest.approx((0.75 * 1.5) ** 0.5)
     assert result["output_dpi"] == pytest.approx((0.75 * 1.5) ** 0.5 * 1000.0)
+    assert result["nearest_integer_output_dpi"] == 1061.0
+    assert result["nearest_integer_minimum_sensitivity"] == pytest.approx(0.75024, abs=0.0001)
+    assert result["nearest_integer_maximum_sensitivity"] == pytest.approx(1.50048, abs=0.0001)
     assert result["calculated_minimum_sensitivity"] == pytest.approx(0.75)
     assert result["calculated_maximum_sensitivity"] == pytest.approx(1.5)
 
