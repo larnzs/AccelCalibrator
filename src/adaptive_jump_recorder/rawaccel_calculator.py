@@ -673,8 +673,12 @@ def solve_synchronous_parameters_for_limits(
 
     base_sensitivity = effective_base / post
     output_dpi = base_sensitivity * 1000.0
+    nearest_integer_output_dpi = int(round(output_dpi))
+    integer_base_sensitivity = nearest_integer_output_dpi / 1000.0
     calculated_minimum = effective_base * minimum_factor
     calculated_maximum = effective_base * maximum_factor
+    integer_dpi_minimum = integer_base_sensitivity * post * minimum_factor
+    integer_dpi_maximum = integer_base_sensitivity * post * maximum_factor
 
     if not (
         math.isclose(calculated_minimum, target_min, rel_tol=1e-8, abs_tol=1e-10)
@@ -691,6 +695,9 @@ def solve_synchronous_parameters_for_limits(
         "base_sensitivity": base_sensitivity,
         "effective_base_sensitivity": effective_base,
         "output_dpi": output_dpi,
+        "nearest_integer_output_dpi": float(nearest_integer_output_dpi),
+        "nearest_integer_minimum_sensitivity": integer_dpi_minimum,
+        "nearest_integer_maximum_sensitivity": integer_dpi_maximum,
         "curve_minimum_multiplier": 1.0 / motivity,
         "curve_maximum_multiplier": motivity,
         "range_adjusted_minimum_multiplier": minimum_factor,
