@@ -25,7 +25,8 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - Original-input-derived physical hand-travel estimates in centimeters and millimeters when Raw Accel setExtraInfo is configured and confirmed, with path length separated from net displacement; post-driver output travel is reported independently.
 - Persistent mousepad width / height settings and a user-defined starting position to anchor relative Raw Input movement to physical pad coordinates.
 - Mousepad movement heatmap weighted by physical path distance, plus the densest movement area and shortest X/Y ranges containing 80% of mapped movement.
-- Raw Accel X/Y calculator and in-app guide for Jump curves: independently models horizontal and vertical profiles, Whole vs By Component, Domain / Range anisotropy, Y/X Ratio, directional output ratios, vector input, and high-speed sensitivity plateaus.
+- Raw Accel X/Y calculator and in-app guide for Jump curves: independently models horizontal, vertical, and vector inputs, Whole vs By Component, Domain / Range anisotropy, Y/X Ratio, directional output ratios, and high-speed sensitivity plateaus.
+- Synchronous sensitivity range calculator: enter only the desired minimum and maximum sensitivity; the app calculates Base Sensitivity and Motivity. Sync Speed, Gamma, Smooth, Domain and Gain/Velocity remain separate Human Feel settings.
 - Time-window movement distributions at 50, 100, 250, and 500 ms, sampled every 50 ms; distance bands describe windowed travel, not individual hand gestures.
 - Separate per-axis X/Y movement analysis for signed travel, positive/negative packets, direction reversals, absolute speed percentiles, acceleration RMS, and jerk, independently for trusted physical input and post-driver output.
 - Loopback-only UDP environment event bridge on 127.0.0.1:47631 while recording, accepting timestamped trial, target, crosshair, shot, hit, and miss events for future controlled-environment correlation.
@@ -59,7 +60,7 @@ The ZIP contains the application folder. Extract it, then run `AccelCalibrator.e
 
 Each workflow run also stores a commit-specific ZIP artifact in GitHub Actions for 30 days. Use that when you need to compare or retrieve a particular build.
 
-The rolling package is a testing build, not a versioned stable release. Pushing a version tag matching `v*` continues to create a separate source-code release.
+The rolling package is a testing build, not a versioned stable release. Updating `VERSION` on `main` (together with the matching version in `pyproject.toml`) publishes a versioned GitHub Release containing both the Windows x64 application ZIP and a source ZIP. Pushing a matching `v*` tag does the same.
 
 ## Requirements
 
@@ -73,10 +74,10 @@ For running from source:
 Double-click run_windows.bat, or run manually in PowerShell:
 
     py -3.11 -m venv .venv
-    .venv\Scripts\Activate.ps1
+    .venv\\Scripts\\Activate.ps1
     python -m pip install --upgrade pip
     pip install -r requirements.txt
-    $env:PYTHONPATH = "$PWD\src"
+    $env:PYTHONPATH = "$PWD\\src"
     python -m adaptive_jump_recorder.app
 
 ## Recording
@@ -104,7 +105,7 @@ Use **Export Analysis Bundle** to create a compact ZIP with session.json, summar
 ## Development and tests
 
     py -3.11 -m venv .venv
-    .venv\Scripts\Activate.ps1
+    .venv\\Scripts\\Activate.ps1
     pip install -e .
     pip install pytest
     pytest -q
