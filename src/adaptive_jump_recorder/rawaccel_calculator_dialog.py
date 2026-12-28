@@ -526,12 +526,14 @@ class RawAccelCalculatorDialog(QDialog):
         self.sync_band_base_label = QLabel("—")
         self.sync_band_dpi_label = QLabel("—")
         self.sync_band_verified_label = QLabel("—")
+        self.sync_band_shape_label = QLabel("—")
         self.sync_band_formula_label = QLabel("Enter a minimum and maximum, then review the solved settings.")
         for label in (
             self.sync_band_motivity_label,
             self.sync_band_base_label,
             self.sync_band_dpi_label,
             self.sync_band_verified_label,
+            self.sync_band_shape_label,
             self.sync_band_formula_label,
         ):
             label.setWordWrap(True)
@@ -549,7 +551,9 @@ class RawAccelCalculatorDialog(QDialog):
         band_grid.addWidget(QLabel("<b>Verification</b>"), 1, 2)
         band_grid.addWidget(self.sync_band_verified_label, 1, 3)
         band_grid.addWidget(self.sync_band_formula_label, 2, 0, 1, 4)
-        band_grid.addWidget(self.sync_use_fit_button, 3, 0, 1, 4)
+        band_grid.addWidget(QLabel("<b>Transition shape settings (not derived from end limits)</b>"), 3, 0)
+        band_grid.addWidget(self.sync_band_shape_label, 3, 1, 1, 3)
+        band_grid.addWidget(self.sync_use_fit_button, 4, 0, 1, 4)
         layout.addWidget(band_group)
 
         note = QLabel(
@@ -687,10 +691,22 @@ class RawAccelCalculatorDialog(QDialog):
             self._synchronous_band_solution = band
             self.sync_band_motivity_label.setText(f"{band['motivity']:.6f}")
             self.sync_band_base_label.setText(f"{band['base_sensitivity']:.6f}")
-            self.sync_band_dpi_label.setText(f"{band['output_dpi']:.2f}")
+            self.sync_band_dpi_label.setText(
+                f"{band['output_dpi']:.2f}  (nearest whole DPI: "
+                f"{band['nearest_integer_output_dpi']:.0f})"
+            )
             self.sync_band_verified_label.setText(
-                f"{band['calculated_minimum_sensitivity']:.5f} → "
-                f"{band['calculated_maximum_sensitivity']:.5f}"
+                f"Exact: {band['calculated_minimum_sensitivity']:.5f} → "
+                f"{band['calculated_maximum_sensitivity']:.5f}  ·  "
+                f"Rounded DPI: {band['nearest_integer_minimum_sensitivity']:.5f} → "
+                f"{band['nearest_integer_maximum_sensitivity']:.5f}"
+            )
+            self.sync_band_shape_label.setText(
+                f"Sync Speed={self.sync_speed.value():.4f} counts/ms · "
+                f"Gamma={self.sync_gamma.value():.4f} · "
+                f"Smooth={self.sync_smooth.value():.4f} · "
+                f"Domain={self.sync_domain.value():.4f} · "
+                f"Gain/Velocity={'ON' if self.sync_gain.isChecked() else 'OFF'}"
             )
             self.sync_band_formula_label.setText(
                 "Both endpoints are matched together by solving Motivity and Output DPI. "
@@ -704,6 +720,7 @@ class RawAccelCalculatorDialog(QDialog):
             self.sync_band_base_label.setText("—")
             self.sync_band_dpi_label.setText("—")
             self.sync_band_verified_label.setText("—")
+            self.sync_band_shape_label.setText("—")
             self.sync_band_formula_label.setText(
                 f"Cannot fit this sensitivity band: {exc}"
             )
@@ -866,6 +883,19 @@ class RawAccelCalculatorDialog(QDialog):
         <code>S_gain(v) = (1/v) × ∫₀ᵛ S(u) du</code> for <code>v &gt; 0</code>.
         The tab evaluates this integral numerically. Raw Accel stores its result in a finite
         lookup table, so small numerical differences from the live driver are possible.</p>
+
+        <h2>Fit a requested sensitivity band</h2>
+        <p>To solve both a desired minimum <code>T_min</code> and maximum
+        <code>T_max</code>, define <code>q = T_min / T_max</code>. With a selected
+        Raw Accel Range <code>R</code>, the calculator solves the positive root of
+        <code>q R M² + (q − 1)(1 − R)M − R = 0</code> for Motivity <code>M</code>.
+        It then solves Base sensitivity from the minimum endpoint and converts it
+        to <code>Output DPI = Base × 1000</code>. A later axis multiplier such as
+        Y/X Ratio is included. The app also shows the nearest whole-number DPI
+        and verifies the resulting rounded endpoints.</p>
+        <p>Sync Speed, Gamma, Smooth, Domain and Gain/Velocity determine how the
+        curve behaves between its limits; they cannot be inferred from only two
+        endpoint values. Keep or tune those separately using the recorded hand-speed data.</p>
 
         <h2>What is not simulated</h2>
         <p>The X/Y tab models the Raw Accel Jump curve and static X/Y processing order. The
