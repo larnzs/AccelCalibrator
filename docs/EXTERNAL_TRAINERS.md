@@ -1,45 +1,43 @@
 # External aim-trainer research projects
 
 ValTrainer is vendored as a complete, editable source snapshot under
-. ABCurves Capture remains a pinned Git submodule.
+external/ValTrainer/. ABCurves Capture remains a pinned Git submodule.
 
 ## Pinned sources
 
 | Component | Upstream | Pinned commit | License | Purpose |
 |---|---|---|---|---|
-| ValTrainer | https://github.com/idoraz1/ValTrainer |  | GPL-3.0-or-later | Primary 3D FPS trainer and per-run aim telemetry |
-| ABCurves Capture | https://github.com/optima-manent/ABCurves-Capture |  | MIT | Independent hardware-level USB mouse capture and research-session export |
+| ValTrainer | https://github.com/idoraz1/ValTrainer | 9f7b6641c9b4586f66b0ccc3976e81e8580cf9d3 | GPL-3.0-or-later | Primary 3D FPS trainer and per-run aim telemetry |
+| ABCurves Capture | https://github.com/optima-manent/ABCurves-Capture | e61a58148f81b1b2fcc1b8230819791609578305 | MIT | Independent hardware-level USB mouse capture and research-session export |
 
 ValTrainer's complete upstream working tree is stored as ordinary files
 in this repository, including its project, assets, documentation, tools,
-workflows, license, credits, and third-party notices. Its upstream
- metadata is intentionally not nested inside the parent repo.
+workflows, license, credits, and third-party notices. Its upstream Git
+metadata is intentionally not nested inside the parent repo.
 
 ## Clone
 
-Submodule path 'external/ABCurves-Capture': checked out 'e61a58148f81b1b2fcc1b8230819791609578305'
-Submodule path 'external/ValTrainer': checked out '9f7b6641c9b4586f66b0ccc3976e81e8580cf9d3'
+Clone the AccelCalibrator integration branch with its ABCurves submodule:
+
+git clone --branch feature/aim-trainer-research-integration --recurse-submodules https://github.com/larnzs/AccelCalibrator.git
 
 For an existing clone:
 
-M	.gitmodules
-M	docs/EXTERNAL_TRAINERS.md
-D	external/ValTrainer
-Your branch is up to date with 'origin/feature/aim-trainer-research-integration'.
-Submodule path 'external/ABCurves-Capture': checked out 'e61a58148f81b1b2fcc1b8230819791609578305'
+git switch feature/aim-trainer-research-integration
+git submodule update --init --recursive
 
 The projects will be available at:
 
--  — full editable source snapshot.
--  — MIT-licensed Git submodule.
+- external/ValTrainer — full editable source snapshot.
+- external/ABCurves-Capture — MIT-licensed Git submodule.
 
 ## Updating ValTrainer
 
-Use the **Vendor ValTrainer source snapshot** GitHub Actions workflow on
-this branch. Supply an upstream branch, tag, or commit in
-. The workflow fetches that exact ref, replaces the
-vendored source tree, records the resolved commit here, and commits the
-complete snapshot to this branch.
+Use the Vendor ValTrainer source snapshot GitHub Actions workflow on
+this branch. Supply an upstream branch, tag, or commit in upstream_ref.
+The workflow fetches that exact ref, replaces the vendored source tree,
+records the resolved commit here, and commits the complete snapshot to
+this branch.
 
 ## Integration intent
 
