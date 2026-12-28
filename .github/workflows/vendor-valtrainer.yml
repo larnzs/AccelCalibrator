@@ -88,50 +88,49 @@ jobs:
           fi
           rm -rf external/ValTrainer/.git
 
-          # Refresh the integration notes for a vendored, editable source snapshot.
-          cat > docs/EXTERNAL_TRAINERS.md <<EOF
+          # Write documentation literally so Markdown syntax is never executed by the shell.
+          export VENDOR_UPSTREAM_SHA="$upstream_sha"
+          cat > docs/EXTERNAL_TRAINERS.md <<'EOF'
           # External aim-trainer research projects
 
           ValTrainer is vendored as a complete, editable source snapshot under
-          `external/ValTrainer/`. ABCurves Capture remains a pinned Git submodule.
+          external/ValTrainer/. ABCurves Capture remains a pinned Git submodule.
 
           ## Pinned sources
 
           | Component | Upstream | Pinned commit | License | Purpose |
           |---|---|---|---|---|
-          | ValTrainer | https://github.com/idoraz1/ValTrainer | `${upstream_sha}` | GPL-3.0-or-later | Primary 3D FPS trainer and per-run aim telemetry |
-          | ABCurves Capture | https://github.com/optima-manent/ABCurves-Capture | `e61a58148f81b1b2fcc1b8230819791609578305` | MIT | Independent hardware-level USB mouse capture and research-session export |
+          | ValTrainer | https://github.com/idoraz1/ValTrainer | __VALTRAINER_UPSTREAM_SHA__ | GPL-3.0-or-later | Primary 3D FPS trainer and per-run aim telemetry |
+          | ABCurves Capture | https://github.com/optima-manent/ABCurves-Capture | e61a58148f81b1b2fcc1b8230819791609578305 | MIT | Independent hardware-level USB mouse capture and research-session export |
 
           ValTrainer's complete upstream working tree is stored as ordinary files
           in this repository, including its project, assets, documentation, tools,
-          workflows, license, credits, and third-party notices. Its upstream
-          `.git` metadata is intentionally not nested inside the parent repo.
+          workflows, license, credits, and third-party notices. Its upstream Git
+          metadata is intentionally not nested inside the parent repo.
 
           ## Clone
 
-          ```powershell
+          Clone the AccelCalibrator integration branch with its ABCurves submodule:
+
           git clone --branch feature/aim-trainer-research-integration --recurse-submodules https://github.com/larnzs/AccelCalibrator.git
-          ```
 
           For an existing clone:
 
-          ```powershell
           git switch feature/aim-trainer-research-integration
           git submodule update --init --recursive
-          ```
 
           The projects will be available at:
 
-          - `external/ValTrainer` — full editable source snapshot.
-          - `external/ABCurves-Capture` — MIT-licensed Git submodule.
+          - external/ValTrainer — full editable source snapshot.
+          - external/ABCurves-Capture — MIT-licensed Git submodule.
 
           ## Updating ValTrainer
 
-          Use the **Vendor ValTrainer source snapshot** GitHub Actions workflow on
-          this branch. Supply an upstream branch, tag, or commit in
-          `upstream_ref`. The workflow fetches that exact ref, replaces the
-          vendored source tree, records the resolved commit here, and commits the
-          complete snapshot to this branch.
+          Use the Vendor ValTrainer source snapshot GitHub Actions workflow on
+          this branch. Supply an upstream branch, tag, or commit in upstream_ref.
+          The workflow fetches that exact ref, replaces the vendored source tree,
+          records the resolved commit here, and commits the complete snapshot to
+          this branch.
 
           ## Integration intent
 
@@ -170,13 +169,17 @@ jobs:
                 and drift, and per-axis mouse counts before the optimizer uses data.
           EOF
 
-          # Remove the heredoc's indentation while preserving Markdown/code blocks.
           python - <<'PY'
+          import os
           from pathlib import Path
+
           path = Path("docs/EXTERNAL_TRAINERS.md")
-          lines = path.read_text(encoding="utf-8").splitlines()
-          path.write_text("\n".join(line[10:] if line.startswith("          ") else line for line in lines) + "\n", encoding="utf-8")
-          PY
+          content = path.read_text(encoding="utf-8")
+          content = content.replace(
+              "__VALTRAINER_UPSTREAM_SHA__",
+              os.environ["VENDOR_UPSTREAM_SHA"],
+          )
+          path.write_text(content, encoding="utf-8")
 
           # The full source snapshot must be present as normal files, not a gitlink.
           file_count="$(find external/ValTrainer -type f | wc -l | tr -d ' ')"
