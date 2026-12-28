@@ -517,108 +517,65 @@ def synchronous_effective_multiplier(
 def calculate_synchronous_limits(
     base_sensitivity: float,
     motivity: float,
-    range_weight: float = 1.0,
-    post_multiplier: float = 1.0,
 ) -> dict[str, float]:
-    """Calculate Synchronous low/high limits after Raw Accel scaling.
+    """Calculate the theoretical Synchronous sensitivity range.
 
-    Base sensitivity is Output DPI / 1000. Range scales the curve delta
-    around 1, and post_multiplier represents a later axis multiplier such
-    as Y/X Ratio.
+    The two inputs alone determine the symmetric limits:
+      minimum = Base Sensitivity / Motivity
+      maximum = Base Sensitivity * Motivity
+
+    Other profile controls shape where and how the response transitions, but
+    are deliberately not included in this range calculation.
     """
     base = _number(base_sensitivity, "Base sensitivity")
     power = _number(motivity, "Motivity")
-    range_value = _number(range_weight, "Range")
-    post = _number(post_multiplier, "Post multiplier")
-
     if base <= 0:
         raise ValueError("Base sensitivity must be greater than zero.")
     if power < 1:
         raise ValueError("Motivity must be at least 1.")
-    if range_value < 0:
-        raise ValueError("Range cannot be negative.")
-    if post <= 0:
-        raise ValueError("Post multiplier must be greater than zero.")
 
-    curve_min = 1.0 / power
-    curve_max = power
-    ranged_min = 1.0 + (curve_min - 1.0) * range_value
-    ranged_max = 1.0 + (curve_max - 1.0) * range_value
-    effective_base = base * post
+    minimum = base / power
+    maximum = base * power
     return {
         "base_sensitivity": base,
-        "post_multiplier": post,
-        "effective_base_sensitivity": effective_base,
         "motivity": power,
-        "range_weight": range_value,
-        "curve_minimum_multiplier": curve_min,
-        "curve_maximum_multiplier": curve_max,
-        "range_adjusted_minimum_multiplier": ranged_min,
-        "range_adjusted_maximum_multiplier": ranged_max,
-        "minimum_sensitivity": effective_base * ranged_min,
-        "maximum_sensitivity": effective_base * ranged_max,
+        "curve_minimum_multiplier": 1.0 / power,
+        "curve_maximum_multiplier": power,
+        "minimum_sensitivity": minimum,
+        "maximum_sensitivity": maximum,
     }
 
 
 def solve_synchronous_motivity_for_minimum(
     base_sensitivity: float,
     target_minimum_sensitivity: float,
-    range_weight: float = 1.0,
-    post_multiplier: float = 1.0,
 ) -> float:
-    """Solve Motivity required to reach a requested final minimum sensitivity."""
+    """Solve Motivity from Base Sensitivity and a requested minimum."""
     base = _number(base_sensitivity, "Base sensitivity")
     target = _number(target_minimum_sensitivity, "Target minimum sensitivity")
-    range_value = _number(range_weight, "Range")
-    post = _number(post_multiplier, "Post multiplier")
-
     if base <= 0:
         raise ValueError("Base sensitivity must be greater than zero.")
     if target <= 0:
         raise ValueError("Target minimum sensitivity must be greater than zero.")
-    if range_value < 0:
-        raise ValueError("Range cannot be negative.")
-    if post <= 0:
-        raise ValueError("Post multiplier must be greater than zero.")
-
-    effective_base = base * post
-    if range_value == 0.0:
-        if math.isclose(target, effective_base, rel_tol=1e-9, abs_tol=1e-12):
-            return 1.0
+    if target > base:
         raise ValueError(
-            "Range is 0, so acceleration cannot change the base sensitivity."
+            "The requested minimum cannot exceed Base Sensitivity."
         )
-
-    normalized_target = target / effective_base
-    denominator = normalized_target - 1.0 + range_value
-    if denominator <= 0.0:
-        raise ValueError(
-            "The requested minimum is below the lowest value this Range can produce."
-        )
-
-    required = range_value / denominator
-    if required < 1.0 - 1e-9:
-        raise ValueError(
-            "The requested minimum is at or above the base sensitivity; "
-            "Synchronous Motivity >= 1 cannot produce that target."
-        )
-    return max(1.0, required)
-
+    return base / target
 
 
 def solve_synchronous_parameters_for_limits(
     target_minimum_sensitivity: float,
     target_maximum_sensitivity: float,
-    range_weight: float = 1.0,
-    post_multiplier: float = 1.0,
 ) -> dict[str, float]:
-    """Solve Motivity and Base/Output-DPI for a requested final sensitivity band.
+    """Solve only Base Sensitivity and Motivity for a requested range.
 
-    Raw Accel's Synchronous curve has reciprocal limits 1/M and M.
-    Range scales the curve delta around 1, while a post multiplier (such as
-    Y/X Ratio) is applied after the base sensitivity. Both requested endpoints
-    are matched simultaneously; Sync Speed, Gamma and Smooth do not change
-    these theoretical limits.
+    For Synchronous's reciprocal bounds:
+      min = Base / Motivity
+      max = Base * Motivity
+
+    Therefore Base is the geometric mean of the requested endpoints, and
+    Motivity is their square-root ratio. Output DPI is Base * 1000.
     """
     target_min = _number(
         target_minimum_sensitivity, "Target minimum sensitivity"
@@ -626,82 +583,36 @@ def solve_synchronous_parameters_for_limits(
     target_max = _number(
         target_maximum_sensitivity, "Target maximum sensitivity"
     )
-    range_value = _number(range_weight, "Range")
-    post = _number(post_multiplier, "Post multiplier")
-
     if target_min <= 0 or target_max <= 0:
         raise ValueError("Target minimum and maximum must be greater than zero.")
     if target_max < target_min:
         raise ValueError("Target maximum must be greater than or equal to minimum.")
-    if range_value < 0:
-        raise ValueError("Range cannot be negative.")
-    if post <= 0:
-        raise ValueError("Post multiplier must be greater than zero.")
 
-    if math.isclose(target_min, target_max, rel_tol=1e-10, abs_tol=1e-12):
-        motivity = 1.0
-        effective_base = target_min
-        minimum_factor = maximum_factor = 1.0
-    elif range_value == 0.0:
-        raise ValueError(
-            "Range is 0, so acceleration cannot create two different sensitivity limits."
-        )
-    else:
-        ratio = target_min / target_max
-        # Solve ratio = (1 - R + R/M) / (1 - R + R*M)
-        # => ratio*R*M^2 + (ratio - 1)*(1 - R)*M - R = 0.
-        quadratic_a = ratio * range_value
-        quadratic_b = (ratio - 1.0) * (1.0 - range_value)
-        discriminant = (
-            quadratic_b * quadratic_b
-            + 4.0 * quadratic_a * range_value
-        )
-        motivity = (
-            -quadratic_b + math.sqrt(discriminant)
-        ) / (2.0 * quadratic_a)
-
-        if not math.isfinite(motivity) or motivity < 1.0:
-            raise ValueError("The requested sensitivity band has no valid Motivity solution.")
-
-        minimum_factor = 1.0 - range_value + range_value / motivity
-        maximum_factor = 1.0 - range_value + range_value * motivity
-        if minimum_factor <= 0.0 or maximum_factor <= 0.0:
-            raise ValueError(
-                "The requested sensitivity band would require a non-positive sensitivity factor."
-            )
-        effective_base = target_min / minimum_factor
-
-    base_sensitivity = effective_base / post
+    base_sensitivity = math.sqrt(target_min * target_max)
+    motivity = math.sqrt(target_max / target_min)
     output_dpi = base_sensitivity * 1000.0
     nearest_integer_output_dpi = int(round(output_dpi))
-    integer_base_sensitivity = nearest_integer_output_dpi / 1000.0
-    calculated_minimum = effective_base * minimum_factor
-    calculated_maximum = effective_base * maximum_factor
-    integer_dpi_minimum = integer_base_sensitivity * post * minimum_factor
-    integer_dpi_maximum = integer_base_sensitivity * post * maximum_factor
+    rounded_base = nearest_integer_output_dpi / 1000.0
+    calculated_minimum = base_sensitivity / motivity
+    calculated_maximum = base_sensitivity * motivity
+    rounded_minimum = rounded_base / motivity
+    rounded_maximum = rounded_base * motivity
 
     if not (
-        math.isclose(calculated_minimum, target_min, rel_tol=1e-8, abs_tol=1e-10)
-        and math.isclose(calculated_maximum, target_max, rel_tol=1e-8, abs_tol=1e-10)
+        math.isclose(calculated_minimum, target_min, rel_tol=1e-10, abs_tol=1e-12)
+        and math.isclose(calculated_maximum, target_max, rel_tol=1e-10, abs_tol=1e-12)
     ):
-        raise ValueError("Could not numerically verify the requested sensitivity band.")
+        raise ValueError("Could not numerically verify the requested sensitivity range.")
 
     return {
         "target_minimum_sensitivity": target_min,
         "target_maximum_sensitivity": target_max,
         "motivity": motivity,
-        "range_weight": range_value,
-        "post_multiplier": post,
         "base_sensitivity": base_sensitivity,
-        "effective_base_sensitivity": effective_base,
         "output_dpi": output_dpi,
         "nearest_integer_output_dpi": float(nearest_integer_output_dpi),
-        "nearest_integer_minimum_sensitivity": integer_dpi_minimum,
-        "nearest_integer_maximum_sensitivity": integer_dpi_maximum,
-        "curve_minimum_multiplier": 1.0 / motivity,
-        "curve_maximum_multiplier": motivity,
-        "range_adjusted_minimum_multiplier": minimum_factor,
-        "range_adjusted_maximum_multiplier": maximum_factor,
+        "nearest_integer_minimum_sensitivity": rounded_minimum,
+        "nearest_integer_maximum_sensitivity": rounded_maximum,
         "calculated_minimum_sensitivity": calculated_minimum,
         "calculated_maximum_sensitivity": calculated_maximum,
     }
