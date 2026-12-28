@@ -609,11 +609,13 @@ class RawAccelCalculatorDialog(QDialog):
         self._refresh_synchronous()
 
     def _refresh_synchronous(self, *_args) -> None:
+        base = self.sync_base_sensitivity.value()
+        motivity = self.sync_motivity.value()
+        range_weight = self.sync_range.value()
+        post = self.sync_post_multiplier.value()
+
+        # Live profile calculator: current Base/Motivity -> theoretical limits.
         try:
-            base = self.sync_base_sensitivity.value()
-            motivity = self.sync_motivity.value()
-            range_weight = self.sync_range.value()
-            post = self.sync_post_multiplier.value()
             limits = calculate_synchronous_limits(
                 base, motivity, range_weight, post
             )
@@ -663,7 +665,19 @@ class RawAccelCalculatorDialog(QDialog):
                 "required Motivity = Range / (Target / (Base × Post) − 1 + Range). "
                 "Sync Speed, Gamma and Smooth shape the transition, not its theoretical limits."
             )
+        except (ValueError, TypeError, OverflowError) as exc:
+            for label in (
+                self.sync_min_curve_label, self.sync_max_curve_label,
+                self.sync_min_final_label, self.sync_max_final_label,
+                self.sync_required_motivity_label, self.sync_test_result_label,
+            ):
+                label.setText("—")
+            self.sync_formula_label.setText(
+                f"Cannot calculate this Synchronous profile: {exc}"
+            )
 
+        # Paired endpoint solver: fit Motivity and Output DPI together.
+        try:
             band = solve_synchronous_parameters_for_limits(
                 self.sync_target_minimum.value(),
                 self.sync_target_maximum.value(),
@@ -679,9 +693,9 @@ class RawAccelCalculatorDialog(QDialog):
                 f"{band['calculated_maximum_sensitivity']:.5f}"
             )
             self.sync_band_formula_label.setText(
-                "The solver matches both ends together by adjusting Motivity and Output DPI. "
-                "Sync Speed, Gamma and Smooth only shape the transition. Domain changes the speed "
-                "where it occurs; Range and the selected axis post-multiplier are included."
+                "Both endpoints are matched together by solving Motivity and Output DPI. "
+                "Sync Speed, Gamma and Smooth shape the transition; Domain changes its speed. "
+                "Range and the selected axis post-multiplier are included."
             )
             self.sync_use_fit_button.setEnabled(True)
         except (ValueError, TypeError, OverflowError) as exc:
@@ -690,25 +704,10 @@ class RawAccelCalculatorDialog(QDialog):
             self.sync_band_base_label.setText("—")
             self.sync_band_dpi_label.setText("—")
             self.sync_band_verified_label.setText("—")
-            self.sync_band_formula_label.setText(f"Cannot fit this sensitivity band: {exc}")
+            self.sync_band_formula_label.setText(
+                f"Cannot fit this sensitivity band: {exc}"
+            )
             self.sync_use_fit_button.setEnabled(False)
-        except Exception as exc:
-            self._synchronous_band_solution = None
-            self.sync_band_motivity_label.setText("—")
-            self.sync_band_base_label.setText("—")
-            self.sync_band_dpi_label.setText("—")
-            self.sync_band_verified_label.setText("—")
-            self.sync_band_formula_label.setText(f"Unexpected calculation error: {exc}")
-            self.sync_use_fit_button.setEnabled(False)
-
-        except (ValueError, TypeError, OverflowError) as exc:
-            for label in (
-                self.sync_min_curve_label, self.sync_max_curve_label,
-                self.sync_min_final_label, self.sync_max_final_label,
-                self.sync_required_motivity_label, self.sync_test_result_label,
-            ):
-                label.setText("—")
-            self.sync_formula_label.setText(f"Cannot calculate this Synchronous profile: {exc}")
 
     @staticmethod
     def _xy_guide_html() -> str:
