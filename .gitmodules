@@ -1,0 +1,7 @@
+[submodule "external/ValTrainer"]
+	path = external/ValTrainer
+	url = https://github.com/idoraz1/ValTrainer.git
+
+[submodule "external/ABCurves-Capture"]
+	path = external/ABCurves-Capture
+	url = https://github.com/optima-manent/ABCurves-Capture.git
