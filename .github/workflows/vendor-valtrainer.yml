@@ -39,8 +39,28 @@ jobs:
           set -Eeuo pipefail
 
           echo "Fetching ValTrainer ref: ${UPSTREAM_REF}"
+
+          # Remove the parent repository's gitlink before creating an ordinary directory here.
+          git rm --cached -f external/ValTrainer
+          rm -rf external/ValTrainer
+
+          # Remove only the ValTrainer section; keep ABCurves-Capture as a submodule.
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          path = Path(".gitmodules")
+          text = path.read_text(encoding="utf-8")
+          pattern = r'(?m)^\\[submodule "external/ValTrainer"\\]\\r?\\n(?:^[ \\t].*\\r?\\n)*'
+          updated, count = re.subn(pattern, "", text)
+          if count != 1:
+              raise SystemExit(f"Expected exactly one ValTrainer .gitmodules section, found {count}")
+          path.write_text(updated, encoding="utf-8")
+          PY
+
+          # Fetch only the requested upstream snapshot; do not import its Git history.
           mkdir -p external/ValTrainer
-          git init external/ValTrainer
+          git -C external/ValTrainer init
           git -C external/ValTrainer remote add origin https://github.com/idoraz1/ValTrainer.git
           git -C external/ValTrainer fetch --depth=1 origin "${UPSTREAM_REF}"
           git -C external/ValTrainer checkout --detach FETCH_HEAD
@@ -54,25 +74,7 @@ jobs:
             echo "::error::Pinned ValTrainer snapshot expected 3016 tracked files, got ${tracked_count}."
             exit 1
           fi
-
-          # Remove only the ValTrainer gitlink; keep ABCurves-Capture as a submodule.
-          git submodule deinit -f -- external/ValTrainer || true
-          git rm --cached -f external/ValTrainer
           rm -rf external/ValTrainer/.git
-
-          # Remove the ValTrainer submodule entry but preserve the ABCurves entry.
-          python - <<'PY'
-          from pathlib import Path
-          import re
-
-          path = Path(".gitmodules")
-          text = path.read_text(encoding="utf-8")
-          pattern = r'(?ms)^\\[submodule "external/ValTrainer"\\]\\n(?:^[ \\t].*\\n)*'
-          updated, count = re.subn(pattern, "", text)
-          if count != 1:
-              raise SystemExit(f"Expected exactly one ValTrainer .gitmodules section, found {count}")
-          path.write_text(updated, encoding="utf-8")
-          PY
 
           # Refresh the integration notes for a vendored, editable source snapshot.
           cat > docs/EXTERNAL_TRAINERS.md <<EOF
