@@ -41,6 +41,7 @@ def test_target_update_requires_position_identifier_and_coordinate_space():
                 "event_type": "target_update",
                 "trial_id": "trial-1",
                 "target_id": "target-1",
+                "target_distance_m": 1.0,
                 "coordinate_space": "screen_pixels",
             }
         )
@@ -97,6 +98,7 @@ def test_loopback_udp_bridge_receives_valid_event_and_stops_cleanly():
             "timestamp_ns": time.perf_counter_ns(),
             "trial_id": "trial-smoke",
             "target_id": "target-A",
+            "target_distance_m": 1.0,
             "coordinate_space": "normalized_screen",
             "target_position": {"x": 0.5, "y": 0.5},
             "target_velocity": {"x": -0.1, "y": 0.0},

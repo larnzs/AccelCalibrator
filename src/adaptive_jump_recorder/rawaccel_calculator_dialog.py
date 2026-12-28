@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
+    QPushButton,
     QGridLayout,
     QGroupBox,
     QLabel,
@@ -17,16 +18,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .rawaccel_calculator import calculate_axis_comparison, calculate_xy_response
+from .rawaccel_calculator import (
+    calculate_axis_comparison,
+    calculate_xy_response,
+    solve_synchronous_parameters_for_limits,
+)
 
 
 class RawAccelCalculatorDialog(QDialog):
-    """Interactive X/Y Raw Accel calculator and in-app guide for Jump profiles."""
+    """Interactive Raw Accel X/Y and Synchronous calculators with in-app guides."""
 
     def __init__(self, profile: dict, parent=None) -> None:
         super().__init__(parent)
         self.profile = profile
-        self.setWindowTitle("AccelCalibrator · Raw Accel X/Y Calculator & Guide")
+        self.setWindowTitle("AccelCalibrator · Raw Accel Curve Calculator & Guide")
         self.resize(1120, 900)
         self.setMinimumSize(900, 720)
 
@@ -42,6 +47,10 @@ class RawAccelCalculatorDialog(QDialog):
         self.calculator_tab = QWidget()
         self._build_calculator_tab()
         self.tabs.addTab(self.calculator_tab, "X/Y Calculator")
+
+        self.synchronous_tab = QWidget()
+        self._build_synchronous_tab()
+        self.tabs.addTab(self.synchronous_tab, "Synchronous Min/Max")
 
         self.xy_guide = QTextBrowser()
         self.xy_guide.setOpenExternalLinks(True)
@@ -259,8 +268,8 @@ class RawAccelCalculatorDialog(QDialog):
         layout.addWidget(self.formula_note)
 
         warning = QLabel(
-            "Calculator scope: Raw Accel Jump curves only. It models Domain, Range, Whole / By Component, "
-            "Output DPI, Y/X Ratio, and negative-direction L/R or U/D output ratios. It does not simulate "
+            "X/Y tab scope: Raw Accel Jump curves only. Use the Synchronous Min/Max tab for Synchronous formulas. "
+            "The Jump tab models Output DPI, Y/X Ratio, and negative-direction L/R or U/D output ratios. It does not simulate "
             "time-based EMA smoothing, rotation, angle snapping, input-speed caps, or device-specific DPI normalization."
         )
         warning.setWordWrap(True)
@@ -392,6 +401,97 @@ class RawAccelCalculatorDialog(QDialog):
                 "post-acceleration Y output. If Range X=Range Y=1 and Domain X=Domain Y=1, anisotropy "
                 "is neutral and the separate X/Y Jump curves determine the axis-specific acceleration."
             )
+
+    def _build_synchronous_tab(self) -> None:
+        layout = QVBoxLayout(self.synchronous_tab)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(12)
+
+        intro = QLabel(
+            "Enter the sensitivity range you want. The calculator automatically finds "
+            "the matching Base Sensitivity and Motivity."
+        )
+        intro.setWordWrap(True)
+        intro.setObjectName("muted")
+        layout.addWidget(intro)
+
+        inputs_group = QGroupBox("TARGET SENSITIVITY RANGE")
+        inputs = QGridLayout(inputs_group)
+        self.sync_target_minimum = self._spin(
+            0.000001, 100000.0, 0.75, 6, 0.05
+        )
+        self.sync_target_maximum = self._spin(
+            0.000001, 100000.0, 1.5, 6, 0.05
+        )
+        inputs.addWidget(QLabel("<b>Minimum (Min)</b>"), 0, 0)
+        inputs.addWidget(self.sync_target_minimum, 0, 1)
+        inputs.addWidget(QLabel("<b>Maximum (Max)</b>"), 0, 2)
+        inputs.addWidget(self.sync_target_maximum, 0, 3)
+        layout.addWidget(inputs_group)
+
+        results_group = QGroupBox("CALCULATED SETTINGS")
+        results = QGridLayout(results_group)
+        self.sync_result_base_label = QLabel("—")
+        self.sync_result_motivity_label = QLabel("—")
+        self.sync_result_dpi_label = QLabel("—")
+        for label in (
+            self.sync_result_base_label,
+            self.sync_result_motivity_label,
+            self.sync_result_dpi_label,
+        ):
+            label.setObjectName("sessionStats")
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+
+        results.addWidget(QLabel("<b>Base Sensitivity</b>"), 0, 0)
+        results.addWidget(self.sync_result_base_label, 0, 1)
+        results.addWidget(QLabel("<b>Motivity</b>"), 1, 0)
+        results.addWidget(self.sync_result_motivity_label, 1, 1)
+        results.addWidget(QLabel("<b>Output DPI</b>"), 2, 0)
+        results.addWidget(self.sync_result_dpi_label, 2, 1)
+        layout.addWidget(results_group)
+
+        note = QLabel(
+            "The results update automatically when Min or Max changes. "
+            "Only Base Sensitivity and Motivity are calculated. Sync Speed, Gamma, "
+            "Smooth, Domain and Gain/Velocity are separate Human Feel settings."
+        )
+        note.setWordWrap(True)
+        note.setObjectName("muted")
+        layout.addWidget(note)
+        layout.addStretch(1)
+
+        self.sync_target_minimum.valueChanged.connect(self._refresh_synchronous_range)
+        self.sync_target_maximum.valueChanged.connect(self._refresh_synchronous_range)
+        self._refresh_synchronous_range()
+
+    def _refresh_synchronous_range(self, *_args) -> None:
+        try:
+            solution = solve_synchronous_parameters_for_limits(
+                self.sync_target_minimum.value(),
+                self.sync_target_maximum.value(),
+            )
+        except (ValueError, TypeError, OverflowError) as exc:
+            self.sync_result_base_label.setText("—")
+            self.sync_result_motivity_label.setText("—")
+            self.sync_result_dpi_label.setText("—")
+            self.sync_result_base_label.setToolTip(str(exc))
+            self.sync_result_motivity_label.setToolTip(str(exc))
+            self.sync_result_dpi_label.setToolTip(str(exc))
+            return
+
+        self.sync_result_base_label.setToolTip("")
+        self.sync_result_motivity_label.setToolTip("")
+        self.sync_result_dpi_label.setToolTip("")
+        self.sync_result_base_label.setText(
+            f"{solution['base_sensitivity']:.6f}"
+        )
+        self.sync_result_motivity_label.setText(
+            f"{solution['motivity']:.6f}"
+        )
+        self.sync_result_dpi_label.setText(
+            f"{solution['output_dpi']:.2f}  ·  nearest whole DPI: "
+            f"{solution['nearest_integer_output_dpi']:.0f}"
+        )
 
     @staticmethod
     def _xy_guide_html() -> str:
@@ -525,20 +625,58 @@ class RawAccelCalculatorDialog(QDialog):
         When Gain is disabled, Jump Output directly defines the high-speed sensitivity plateau.
         Smooth shapes the transition in both cases.</p>
 
+        <h2>Synchronous</h2>
+        <p>Let <code>M = Motivity</code>, <code>v_s = Sync Speed</code>,
+        <code>g = Gamma</code>, and <code>v</code> be the domain-adjusted input speed.
+        The raw curve limits are <code>S_min = 1/M</code> and <code>S_max = M</code>,
+        and the curve is exactly <code>1</code> at <code>v = v_s</code>.</p>
+        <p>For <code>Smooth &gt; 0</code>, Raw Accel uses
+        <code>k = 0.5 / Smooth</code> and
+        <code>z = (g / ln(M)) × |ln(v / v_s)|</code>:
+        <code>S(v) = exp(sign(ln(v / v_s)) × ln(M) × tanh(z^k)^(1/k))</code>.
+        At <code>v = 0</code>, the value is <code>1/M</code>.</p>
+        <p>When <code>Smooth ≤ 0.03125</code> (equivalently <code>k ≥ 16</code>), Raw Accel
+        switches to a linear clamp in log-space:
+        <code>S(v) = exp(ln(M) × clamp((g / ln(M)) × ln(v / v_s), -1, 1))</code>.</p>
+        <p>The calculator's theoretical range uses only two values:
+        <code>Minimum = Base / M</code> and <code>Maximum = Base × M</code>,
+        where <code>Base = Output DPI / 1000</code>. This deliberately describes the
+        underlying Synchronous curve bounds, before any separate axis/output scaling. The
+        calculator does not alter Raw Accel Range, Y/X Ratio, or other profile controls.</p>
+        <p>In Gain mode, the sensitivity result is the integrated gain divided by input speed:
+        <code>S_gain(v) = (1/v) × ∫₀ᵛ S(u) du</code> for <code>v &gt; 0</code>.
+        The tab evaluates this integral numerically. Raw Accel stores its result in a finite
+        lookup table, so small numerical differences from the live driver are possible.</p>
+
+        <h2>Fit a requested sensitivity range</h2>
+        <p>Given only a desired minimum <code>T_min</code> and maximum
+        <code>T_max</code>, the inverse is:
+        <code>Base = sqrt(T_min × T_max)</code> and
+        <code>Motivity = sqrt(T_max / T_min)</code>.
+        The app converts Base to <code>Output DPI = Base × 1000</code> and shows
+        the nearest whole-number DPI. No other Raw Accel setting is used by the solver
+        or changed by the calculator.</p>
+        <p>Sync Speed, Gamma, Smooth, Domain and Gain/Velocity shape the feel between
+        the limits; they are intentionally kept as human-tuned parameters. In Gain/Velocity
+        mode, the effective sensitivity is the integrated gain divided by speed, so actual
+        sensitivity at a particular hand speed depends on those transition settings even
+        though the underlying activation curve retains reciprocal limits.</p>
+
         <h2>What is not simulated</h2>
-        <p>This calculator models the Raw Accel Jump curve from the upstream implementation and
-        the static X/Y processing order. It does not reproduce time-dependent EMA packet smoothing,
-        rotation, angle snapping, input-speed caps, or device-specific DPI normalization. The selected
-        settings.json profile is a file snapshot; it does not prove that the profile is currently
-        assigned to the physical mouse. For other acceleration styles (Classic, Natural, Power,
-        Synchronous or LUT), the calculator reports that the curve is unsupported rather than
-        showing a misleading approximation.</p>
+        <p>The X/Y tab models the Raw Accel Jump curve and static X/Y processing order. The
+        Synchronous tab models the mathematical Synchronous curve and Gain integration, but neither
+        tab reproduces time-dependent EMA packet smoothing, rotation, angle snapping, input-speed caps,
+        or device-specific DPI normalization. The selected settings.json profile is a file snapshot;
+        it does not prove that the profile is currently assigned to the physical mouse. Other
+        acceleration styles (Classic, Natural, Power and LUT) are not approximated.</p>
 
         <p>Reference: <a href="https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md#horizontal-and-vertical">
         Raw Accel Guide — Horizontal and Vertical</a> ·
         <a href="https://github.com/RawAccelOfficial/rawaccel/blob/master/common/rawaccel.hpp">
         Driver processing order</a> ·
         <a href="https://github.com/RawAccelOfficial/rawaccel/blob/master/common/accel-jump.hpp">
-        Jump curve source</a>.</p>
+        Jump curve source</a> ·
+        <a href="https://github.com/RawAccelOfficial/rawaccel/blob/master/common/accel-synchronous.hpp">
+        Synchronous curve source</a>.</p>
         </body></html>
         """

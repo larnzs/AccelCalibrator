@@ -377,3 +377,242 @@ def calculate_axis_comparison(
         yx_ratio=yx_ratio,
     )
     return {"horizontal": horizontal, "vertical": vertical}
+
+
+def synchronous_curve_multiplier(
+    input_speed: float,
+    sync_speed: float,
+    motivity: float,
+    gamma: float,
+    smooth: float,
+) -> float:
+    """Evaluate Raw Accel's Synchronous sensitivity curve.
+
+    This follows common/accel-synchronous.hpp's LEGACY activation framework.
+    The returned value is the curve multiplier before Output DPI, Range and
+    axis output ratios are applied.
+    """
+    speed = _number(input_speed, "Input speed")
+    midpoint = _number(sync_speed, "Sync speed")
+    power = _number(motivity, "Motivity")
+    growth = _number(gamma, "Gamma")
+    smoothing = _number(smooth, "Smooth")
+
+    if speed < 0:
+        raise ValueError("Input speed cannot be negative.")
+    if midpoint <= 0:
+        raise ValueError("Sync speed must be greater than zero.")
+    if power < 1:
+        raise ValueError("Motivity must be at least 1.")
+    if growth < 0:
+        raise ValueError("Gamma cannot be negative.")
+    if not 0.0 <= smoothing <= 1.0:
+        raise ValueError("Smooth must be between 0 and 1.")
+    if power == 1 or growth == 0:
+        return 1.0
+
+    log_motivity = math.log(power)
+    minimum = 1.0 / power
+    maximum = power
+    if speed == 0.0:
+        return minimum
+
+    gamma_const = growth / log_motivity
+    log_diff = math.log(speed) - math.log(midpoint)
+    sharpness = 16.0 if smoothing == 0.0 else 0.5 / smoothing
+
+    # Raw Accel switches to a linear clamp when sharpness >= 16.
+    if sharpness >= 16.0:
+        log_space = gamma_const * log_diff
+        if log_space <= -1.0:
+            return minimum
+        if log_space >= 1.0:
+            return maximum
+        return math.exp(log_space * log_motivity)
+
+    if log_diff == 0.0:
+        return 1.0
+
+    log_space = gamma_const * abs(log_diff)
+    if log_space >= 20.0:
+        shaped = 1.0
+    else:
+        powered = log_space ** sharpness
+        shaped = math.tanh(powered) ** (1.0 / sharpness)
+
+    exponent = shaped if log_diff > 0 else -shaped
+    return math.exp(exponent * log_motivity)
+
+
+def _adaptive_simpson(
+    function,
+    start: float,
+    end: float,
+    tolerance: float,
+    max_depth: int = 18,
+) -> float:
+    """Numerically integrate a smooth scalar curve over a finite interval."""
+    if end <= start:
+        return 0.0
+
+    middle = (start + end) / 2.0
+    f_start = function(start)
+    f_middle = function(middle)
+    f_end = function(end)
+    whole = (end - start) * (f_start + 4.0 * f_middle + f_end) / 6.0
+
+    def refine(a, b, fa, fm, fb, estimate, epsilon, depth):
+        midpoint = (a + b) / 2.0
+        left_midpoint = (a + midpoint) / 2.0
+        right_midpoint = (midpoint + b) / 2.0
+        f_left = function(left_midpoint)
+        f_right = function(right_midpoint)
+
+        left = (midpoint - a) * (fa + 4.0 * f_left + fm) / 6.0
+        right = (b - midpoint) * (fm + 4.0 * f_right + fb) / 6.0
+        delta = left + right - estimate
+        if depth <= 0 or abs(delta) <= 15.0 * epsilon:
+            return left + right + delta / 15.0
+        return (
+            refine(a, midpoint, fa, f_left, fm, left, epsilon / 2.0, depth - 1)
+            + refine(midpoint, b, fm, f_right, fb, right, epsilon / 2.0, depth - 1)
+        )
+
+    return refine(
+        start, end, f_start, f_middle, f_end, whole,
+        tolerance, max_depth
+    )
+
+
+def synchronous_effective_multiplier(
+    input_speed: float,
+    sync_speed: float,
+    motivity: float,
+    gamma: float,
+    smooth: float,
+    gain_enabled: bool = False,
+) -> float:
+    """Return Raw Accel's sensitivity multiplier at an input speed.
+
+    Sensitivity mode uses the Synchronous curve directly. In Gain mode the
+    gain curve is integrated to output velocity and divided by input speed,
+    matching the mathematical definition used by Raw Accel's gain LUT.
+    """
+    speed = _number(input_speed, "Input speed")
+    if speed < 0:
+        raise ValueError("Input speed cannot be negative.")
+
+    curve = lambda value: synchronous_curve_multiplier(
+        value, sync_speed, motivity, gamma, smooth
+    )
+    if not gain_enabled or speed == 0.0:
+        return curve(speed)
+
+    area = _adaptive_simpson(
+        curve, 0.0, speed, tolerance=max(1e-10, speed * 1e-9)
+    )
+    return area / speed
+
+
+def calculate_synchronous_limits(
+    base_sensitivity: float,
+    motivity: float,
+) -> dict[str, float]:
+    """Calculate the theoretical Synchronous sensitivity range.
+
+    The two inputs alone determine the symmetric limits:
+      minimum = Base Sensitivity / Motivity
+      maximum = Base Sensitivity * Motivity
+
+    Other profile controls shape where and how the response transitions, but
+    are deliberately not included in this range calculation.
+    """
+    base = _number(base_sensitivity, "Base sensitivity")
+    power = _number(motivity, "Motivity")
+    if base <= 0:
+        raise ValueError("Base sensitivity must be greater than zero.")
+    if power < 1:
+        raise ValueError("Motivity must be at least 1.")
+
+    minimum = base / power
+    maximum = base * power
+    return {
+        "base_sensitivity": base,
+        "motivity": power,
+        "curve_minimum_multiplier": 1.0 / power,
+        "curve_maximum_multiplier": power,
+        "minimum_sensitivity": minimum,
+        "maximum_sensitivity": maximum,
+    }
+
+
+def solve_synchronous_motivity_for_minimum(
+    base_sensitivity: float,
+    target_minimum_sensitivity: float,
+) -> float:
+    """Solve Motivity from Base Sensitivity and a requested minimum."""
+    base = _number(base_sensitivity, "Base sensitivity")
+    target = _number(target_minimum_sensitivity, "Target minimum sensitivity")
+    if base <= 0:
+        raise ValueError("Base sensitivity must be greater than zero.")
+    if target <= 0:
+        raise ValueError("Target minimum sensitivity must be greater than zero.")
+    if target > base:
+        raise ValueError(
+            "The requested minimum cannot exceed Base Sensitivity."
+        )
+    return base / target
+
+
+def solve_synchronous_parameters_for_limits(
+    target_minimum_sensitivity: float,
+    target_maximum_sensitivity: float,
+) -> dict[str, float]:
+    """Solve only Base Sensitivity and Motivity for a requested range.
+
+    For Synchronous's reciprocal bounds:
+      min = Base / Motivity
+      max = Base * Motivity
+
+    Therefore Base is the geometric mean of the requested endpoints, and
+    Motivity is their square-root ratio. Output DPI is Base * 1000.
+    """
+    target_min = _number(
+        target_minimum_sensitivity, "Target minimum sensitivity"
+    )
+    target_max = _number(
+        target_maximum_sensitivity, "Target maximum sensitivity"
+    )
+    if target_min <= 0 or target_max <= 0:
+        raise ValueError("Target minimum and maximum must be greater than zero.")
+    if target_max < target_min:
+        raise ValueError("Target maximum must be greater than or equal to minimum.")
+
+    base_sensitivity = math.sqrt(target_min * target_max)
+    motivity = math.sqrt(target_max / target_min)
+    output_dpi = base_sensitivity * 1000.0
+    nearest_integer_output_dpi = int(round(output_dpi))
+    rounded_base = nearest_integer_output_dpi / 1000.0
+    calculated_minimum = base_sensitivity / motivity
+    calculated_maximum = base_sensitivity * motivity
+    rounded_minimum = rounded_base / motivity
+    rounded_maximum = rounded_base * motivity
+
+    if not (
+        math.isclose(calculated_minimum, target_min, rel_tol=1e-10, abs_tol=1e-12)
+        and math.isclose(calculated_maximum, target_max, rel_tol=1e-10, abs_tol=1e-12)
+    ):
+        raise ValueError("Could not numerically verify the requested sensitivity range.")
+
+    return {
+        "target_minimum_sensitivity": target_min,
+        "target_maximum_sensitivity": target_max,
+        "motivity": motivity,
+        "base_sensitivity": base_sensitivity,
+        "output_dpi": output_dpi,
+        "nearest_integer_output_dpi": float(nearest_integer_output_dpi),
+        "nearest_integer_minimum_sensitivity": rounded_minimum,
+        "nearest_integer_maximum_sensitivity": rounded_maximum,
+        "calculated_minimum_sensitivity": calculated_minimum,
+        "calculated_maximum_sensitivity": calculated_maximum,
+    }

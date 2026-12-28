@@ -18,6 +18,7 @@ ALLOWED_EVENT_TYPES = {
     "target_spawn",
     "target_update",
     "target_despawn",
+    "target_focus",
     "crosshair_position",
     "shot",
     "hit",
@@ -104,6 +105,7 @@ def normalize_environment_event(
         "target_velocity",
         "crosshair_position",
         "target_radius",
+        "target_distance_m",
         "viewport",
         "metadata",
     }
@@ -131,7 +133,7 @@ def normalize_environment_event(
     target_id = _identifier(
         payload.get("target_id"),
         "target_id",
-        required=event_type in {"target_spawn", "target_update", "target_despawn", "hit", "miss"},
+        required=event_type in {"target_spawn", "target_update", "target_despawn", "target_focus", "hit", "miss"},
     )
     coordinate_space = payload.get("coordinate_space")
     if coordinate_space is not None and (
@@ -169,6 +171,13 @@ def normalize_environment_event(
     target_radius = payload.get("target_radius")
     if target_radius is not None:
         target_radius = _finite_number(target_radius, "target_radius", positive=True)
+    target_distance_m = payload.get("target_distance_m")
+    if target_distance_m is not None:
+        target_distance_m = _finite_number(target_distance_m, "target_distance_m", positive=True)
+        if not 1.0 <= target_distance_m <= 100.0:
+            raise EnvironmentEventValidationError("target_distance_m must be between 1 and 100 metres")
+    if event_type == "target_spawn" and target_distance_m is None:
+        raise EnvironmentEventValidationError("target_spawn requires target_distance_m between 1 and 100 metres")
     metadata = payload.get("metadata")
     if metadata is not None and not isinstance(metadata, dict):
         raise EnvironmentEventValidationError("metadata must be an object")
@@ -193,6 +202,7 @@ def normalize_environment_event(
         "target_velocity": target_velocity,
         "crosshair_position": crosshair_position,
         "target_radius": target_radius,
+        "target_distance_m": target_distance_m,
         "viewport": viewport,
         "metadata": metadata or {},
     }

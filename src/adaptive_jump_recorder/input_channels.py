@@ -132,3 +132,54 @@ def rawaccel_extra_info_device_status(
             else "Default setExtraInfo is disabled."
         ),
     }
+
+
+def resolve_rawaccel_device_configuration(
+    snapshot: dict[str, Any] | None,
+    device_path: str | None,
+) -> dict[str, Any]:
+    """Resolve the Raw Accel DPI normalizer and enable flags for a Raw Input device."""
+    if not isinstance(snapshot, dict):
+        return {
+            "resolved": False,
+            "source": "settings_unavailable",
+            "dpi": None,
+            "disable": None,
+        }
+    target = normalize_device_path(device_path)
+    devices = snapshot.get("devices") or []
+    if not target:
+        return {
+            "resolved": False,
+            "source": "device_path_unavailable",
+            "dpi": None,
+            "disable": None,
+        }
+    if isinstance(devices, list):
+        for device in devices:
+            if not isinstance(device, dict):
+                continue
+            candidate = device.get("id")
+            if candidate and raw_input_path_matches_rawaccel_device_id(target, str(candidate)):
+                config = device.get("config") or {}
+                return {
+                    "resolved": True,
+                    "source": "per_device",
+                    "device_id": str(candidate),
+                    "device_name": device.get("name"),
+                    "profile": device.get("profile"),
+                    "dpi": config.get("dpi", 0),
+                    "disable": bool(config.get("disable", False)),
+                    "set_extra_info": bool(config.get("set_extra_info", False)),
+                }
+    default_config = snapshot.get("default_device_config") or {}
+    return {
+        "resolved": True,
+        "source": "default_device_config",
+        "device_id": None,
+        "device_name": None,
+        "profile": None,
+        "dpi": default_config.get("dpi", 0),
+        "disable": bool(default_config.get("disable", False)),
+        "set_extra_info": bool(default_config.get("set_extra_info", False)),
+    }

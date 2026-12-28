@@ -12,14 +12,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .calibration_math import mouse_counts_to_cm
+from .calibration_math import calculate_base_cm360, mouse_counts_to_cm
 from .environment_bridge import (
     DEFAULT_ENVIRONMENT_BRIDGE_HOST,
     DEFAULT_ENVIRONMENT_BRIDGE_PORT,
 )
-from .input_channels import decode_rawaccel_extra_information
+from .input_channels import (
+    decode_rawaccel_extra_information,
+    resolve_rawaccel_device_configuration,
+)
 from .mousepad_analysis import accumulate_segment, create_heatmap_grid, summarize_mousepad_usage
 from .motion_analysis import analyze_telemetry_file
+from .distance_analysis import analyze_distance_condition_files
 
 
 AGGREGATE_WINDOWS_MS = (50, 100, 250, 500)
@@ -56,6 +60,90 @@ def _dominant_band(histogram: dict[str, int]) -> str | None:
     if not histogram or max(histogram.values(), default=0) == 0:
         return None
     return max(histogram, key=histogram.get)
+
+
+def _build_turn_calibration(
+    metadata: "SessionMetadata",
+    rawaccel_snapshot: dict[str, Any] | None,
+    device_configs_by_path: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Build a transparent unaccelerated cm/360 baseline or explain missing inputs."""
+    snapshot = rawaccel_snapshot if isinstance(rawaccel_snapshot, dict) else {}
+    output_dpi = snapshot.get("output_dpi")
+    device_dpi: float | None = None
+    normalization_source = "unresolved"
+
+    if len(device_configs_by_path) == 1:
+        resolved = next(iter(device_configs_by_path.values()))
+        if resolved.get("resolved"):
+            try:
+                device_dpi = float(resolved.get("dpi") or 0.0)
+                normalization_source = str(resolved.get("source") or "matched_device")
+            except (TypeError, ValueError):
+                device_dpi = None
+    elif len(device_configs_by_path) == 0 and not (snapshot.get("devices") or []):
+        default_config = snapshot.get("default_device_config") or {}
+        try:
+            device_dpi = float(default_config.get("dpi") or 0.0)
+            normalization_source = "default_device_config"
+        except (TypeError, ValueError):
+            device_dpi = None
+    elif len(device_configs_by_path) > 1:
+        normalization_source = "multiple_mouse_devices"
+    else:
+        normalization_source = "per_device_mapping_not_resolved"
+
+    game_sensitivity = metadata.game_sensitivity
+    game_yaw = metadata.game_yaw_deg_per_count
+    missing: list[str] = []
+    if game_sensitivity is None or float(game_sensitivity) <= 0:
+        missing.append("game sensitivity")
+    if game_yaw is None or float(game_yaw) <= 0:
+        missing.append("game yaw (degrees per count)")
+    if output_dpi is None or float(output_dpi) <= 0:
+        missing.append("Raw Accel Output DPI")
+    if device_dpi is None:
+        missing.append("matched Raw Accel device DPI normalization")
+    if not metadata.mouse_dpi or metadata.mouse_dpi <= 0:
+        missing.append("hardware mouse DPI")
+
+    baseline = None
+    if not missing:
+        try:
+            baseline = calculate_base_cm360(
+                metadata.mouse_dpi,
+                float(game_sensitivity),
+                float(game_yaw),
+                rawaccel_output_dpi=float(output_dpi),
+                rawaccel_device_dpi=device_dpi or 0.0,
+            )
+        except (TypeError, ValueError) as exc:
+            missing.append(str(exc))
+
+    return {
+        "available": baseline is not None,
+        "model": "unaccelerated_base_sensitivity",
+        "hardware_dpi": metadata.mouse_dpi,
+        "game_sensitivity": game_sensitivity,
+        "game_yaw_deg_per_count": game_yaw,
+        "rawaccel_output_dpi": output_dpi,
+        "rawaccel_device_dpi": device_dpi,
+        "rawaccel_device_dpi_source": normalization_source,
+        "base_cm360": baseline.get("cm_per_360") if baseline else None,
+        "base_mm360": baseline.get("mm_per_360") if baseline else None,
+        "effective_output_dpi": baseline.get("effective_output_dpi") if baseline else None,
+        "rawaccel_output_multiplier": baseline.get("rawaccel_output_multiplier") if baseline else None,
+        "rawaccel_device_normalization_factor": (
+            baseline.get("rawaccel_device_normalization_factor") if baseline else None
+        ),
+        "acceleration_multiplier_assumed": 1.0,
+        "missing_inputs": missing,
+        "note": (
+            "This is the no-acceleration baseline only. A Raw Accel Jump/LUT curve changes effective "
+            "cm/360 as input speed changes; use the per-distance empirical speed-band ratios for those values. "
+            "The game sensitivity, yaw, hardware DPI, profile Output DPI and matched device DPI setting must be correct."
+        ),
+    }
 
 
 @dataclass(slots=True)
@@ -126,6 +214,11 @@ class SessionMetadata:
     mousepad_start_x_cm: float | None = None
     mousepad_start_y_cm: float | None = None
     rawaccel_extra_info_user_confirmed: bool = False
+    game_sensitivity: float | None = None
+    game_yaw_deg_per_count: float | None = 0.022
+    target_distance_min_m: int = 1
+    target_distance_max_m: int = 100
+    target_distance_step_m: int = 1
 
 
 def calculate_sample_metrics(
@@ -213,6 +306,7 @@ class SessionRecorder:
         self._pad_position_x_cm: float | None = None
         self._pad_position_y_cm: float | None = None
         self._pad_mapped_path_distance_cm = 0.0
+        self._rawaccel_device_config_by_path: dict[str, dict[str, Any]] = {}
 
     @property
     def recording(self) -> bool:
@@ -326,6 +420,7 @@ class SessionRecorder:
         self._pad_position_x_cm = None
         self._pad_position_y_cm = None
         self._pad_mapped_path_distance_cm = 0.0
+        self._rawaccel_device_config_by_path.clear()
         pad_width = metadata.mousepad_width_cm
         pad_height = metadata.mousepad_height_cm
         if (
@@ -380,6 +475,15 @@ class SessionRecorder:
         """
         if not self._recording:
             return None
+        if device_path and self.current_metadata is not None:
+            path_key = str(device_path)
+            if path_key not in self._rawaccel_device_config_by_path:
+                self._rawaccel_device_config_by_path[path_key] = (
+                    resolve_rawaccel_device_configuration(
+                        self.current_metadata.rawaccel_config_snapshot,
+                        path_key,
+                    )
+                )
         if dx == 0 and dy == 0 and (
             not physical_input_trusted or extra_information in (None, 0)
         ):
@@ -793,6 +897,38 @@ class SessionRecorder:
                     "the vertical acceleration curve."
                 ),
             }
+            turn_calibration = _build_turn_calibration(
+                self.current_metadata,
+                axis_config,
+                self._rawaccel_device_config_by_path,
+            )
+            analysis["turn_calibration"] = turn_calibration
+            base_cm360_for_distance_bins = (
+                {"cm_per_360": float(turn_calibration["base_cm360"])}
+                if turn_calibration.get("available") else None
+            )
+            distance_analysis = analyze_distance_condition_files(
+                self._session_dir / "telemetry.jsonl.gz",
+                self._session_dir / "environment_events.jsonl",
+                dpi=self._dpi,
+                physical_input_user_confirmed=(
+                    self.current_metadata.rawaccel_extra_info_user_confirmed
+                ),
+                base_cm360=base_cm360_for_distance_bins,
+                yx_output_ratio=(
+                    float(yx_ratio) if yx_ratio is not None else None
+                ),
+            )
+            (self._session_dir / "distance_analysis.json").write_text(
+                json.dumps(distance_analysis, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            analysis["distance_condition_analysis"] = {
+                "file": "distance_analysis.json",
+                "coverage": distance_analysis["coverage"],
+                "distance_bins": 100,
+                "distance_is_a_context_label_not_a_driver_input": True,
+            }
             (self._session_dir / "movement_analysis.json").write_text(
                 json.dumps(analysis, indent=2, ensure_ascii=False), encoding="utf-8"
             )
@@ -849,6 +985,9 @@ class SessionRecorder:
                     "active_during_recording_only": True,
                 },
                 "movement_analysis_file": "movement_analysis.json",
+                "distance_analysis_file": "distance_analysis.json",
+                "distance_analysis_coverage": distance_analysis["coverage"],
+                "turn_calibration": turn_calibration,
                 "aggregate_interval_ms": 50,
                 "aggregate_windows_ms": list(AGGREGATE_WINDOWS_MS),
                 "aggregate_record_count": self._aggregate_record_count,
@@ -864,13 +1003,13 @@ class SessionRecorder:
                     "available": self._physical_input_sample_count > 0,
                     "verified_sample_count": self._physical_input_sample_count,
                     "dpi": self._dpi,
-                    "total_path_distance_cm": round(self._total_path_distance_cm, 4)
+                    "total_path_distance_cm": round(self._total_path_distance_cm, 2)
                     if self._physical_input_sample_count else None,
-                    "total_path_distance_mm": round(self._total_path_distance_cm * 10.0, 3)
+                    "total_path_distance_mm": round(self._total_path_distance_cm * 10.0, 2)
                     if self._physical_input_sample_count else None,
-                    "net_displacement_cm": round(self.net_displacement_cm, 4)
+                    "net_displacement_cm": round(self.net_displacement_cm, 2)
                     if self._physical_input_sample_count else None,
-                    "net_displacement_mm": round(self.net_displacement_cm * 10.0, 3)
+                    "net_displacement_mm": round(self.net_displacement_cm * 10.0, 2)
                     if self._physical_input_sample_count else None,
                     "window_distance_histograms": self._window_histograms,
                     "most_common_50ms_distance_band_cm": _dominant_band(
