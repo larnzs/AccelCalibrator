@@ -40,8 +40,13 @@ jobs:
 
           echo "Fetching ValTrainer ref: ${UPSTREAM_REF}"
 
-          # Remove the parent repository's gitlink before creating an ordinary directory here.
-          git rm --cached -f external/ValTrainer
+          # Remove either the original gitlink or an already-vendored recursive file tree.
+          index_mode="$(git ls-files --stage -- external/ValTrainer | awk 'NR == 1 { print $1 }')"
+          if [[ "$index_mode" == "160000" ]]; then
+            git rm --cached -f external/ValTrainer
+          elif [[ -n "$index_mode" ]]; then
+            git rm --cached -f -r -- external/ValTrainer
+          fi
           rm -rf external/ValTrainer
 
           # Remove only the ValTrainer section; keep ABCurves-Capture as a submodule.
