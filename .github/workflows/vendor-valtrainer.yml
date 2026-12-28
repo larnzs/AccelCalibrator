@@ -1,0 +1,184 @@
+name: Vendor ValTrainer source snapshot
+
+on:
+  push:
+    branches:
+      - feature/aim-trainer-research-integration
+    paths:
+      - .github/workflows/vendor-valtrainer.yml
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: ValTrainer branch, tag, or commit to vendor
+        required: false
+        default: 9f7b6641c9b4586f66b0ccc3976e81e8580cf9d3
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vendor-valtrainer-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  vendor:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out AccelCalibrator integration branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+
+      - name: Fetch and vendor the complete ValTrainer source tree
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_REF: ${{ github.event.inputs.upstream_ref || '9f7b6641c9b4586f66b0ccc3976e81e8580cf9d3' }}
+        run: |
+          set -Eeuo pipefail
+
+          echo "Fetching ValTrainer ref: ${UPSTREAM_REF}"
+          mkdir -p external/ValTrainer
+          git init external/ValTrainer
+          git -C external/ValTrainer remote add origin https://github.com/idoraz1/ValTrainer.git
+          git -C external/ValTrainer fetch --depth=1 origin "${UPSTREAM_REF}"
+          git -C external/ValTrainer checkout --detach FETCH_HEAD
+
+          upstream_sha="$(git -C external/ValTrainer rev-parse HEAD)"
+          tracked_count="$(git -C external/ValTrainer ls-files | wc -l | tr -d ' ')"
+          echo "Pinned upstream commit: ${upstream_sha}"
+          echo "Tracked source files: ${tracked_count}"
+
+          if [[ "${tracked_count}" != "3016" && "${UPSTREAM_REF}" == "9f7b6641c9b4586f66b0ccc3976e81e8580cf9d3" ]]; then
+            echo "::error::Pinned ValTrainer snapshot expected 3016 tracked files, got ${tracked_count}."
+            exit 1
+          fi
+
+          # Remove only the ValTrainer gitlink; keep ABCurves-Capture as a submodule.
+          git submodule deinit -f -- external/ValTrainer || true
+          git rm --cached -f external/ValTrainer
+          rm -rf external/ValTrainer/.git
+
+          # Remove the ValTrainer submodule entry but preserve the ABCurves entry.
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          path = Path(".gitmodules")
+          text = path.read_text(encoding="utf-8")
+          pattern = r'(?ms)^\\[submodule "external/ValTrainer"\\]\\n(?:^[ \\t].*\\n)*'
+          updated, count = re.subn(pattern, "", text)
+          if count != 1:
+              raise SystemExit(f"Expected exactly one ValTrainer .gitmodules section, found {count}")
+          path.write_text(updated, encoding="utf-8")
+          PY
+
+          # Refresh the integration notes for a vendored, editable source snapshot.
+          cat > docs/EXTERNAL_TRAINERS.md <<EOF
+          # External aim-trainer research projects
+
+          ValTrainer is vendored as a complete, editable source snapshot under
+          `external/ValTrainer/`. ABCurves Capture remains a pinned Git submodule.
+
+          ## Pinned sources
+
+          | Component | Upstream | Pinned commit | License | Purpose |
+          |---|---|---|---|---|
+          | ValTrainer | https://github.com/idoraz1/ValTrainer | `${upstream_sha}` | GPL-3.0-or-later | Primary 3D FPS trainer and per-run aim telemetry |
+          | ABCurves Capture | https://github.com/optima-manent/ABCurves-Capture | `e61a58148f81b1b2fcc1b8230819791609578305` | MIT | Independent hardware-level USB mouse capture and research-session export |
+
+          ValTrainer's complete upstream working tree is stored as ordinary files
+          in this repository, including its project, assets, documentation, tools,
+          workflows, license, credits, and third-party notices. Its upstream
+          `.git` metadata is intentionally not nested inside the parent repo.
+
+          ## Clone
+
+          ```powershell
+          git clone --branch feature/aim-trainer-research-integration --recurse-submodules https://github.com/larnzs/AccelCalibrator.git
+          ```
+
+          For an existing clone:
+
+          ```powershell
+          git switch feature/aim-trainer-research-integration
+          git submodule update --init --recursive
+          ```
+
+          The projects will be available at:
+
+          - `external/ValTrainer` — full editable source snapshot.
+          - `external/ABCurves-Capture` — MIT-licensed Git submodule.
+
+          ## Updating ValTrainer
+
+          Use the **Vendor ValTrainer source snapshot** GitHub Actions workflow on
+          this branch. Supply an upstream branch, tag, or commit in
+          `upstream_ref`. The workflow fetches that exact ref, replaces the
+          vendored source tree, records the resolved commit here, and commits the
+          complete snapshot to this branch.
+
+          ## Integration intent
+
+          ValTrainer is the primary environment because it already provides a
+          3D first-person trainer, target/camera telemetry, and per-run records.
+          The first engineering task is to inspect its telemetry schema and
+          validate whether its mouse deltas represent original physical input
+          or a post-driver stream on this Windows setup.
+
+          ABCurves Capture is the independent reference/validation path for raw
+          USB mouse reports and high-resolution capture. It should be used to
+          compare device counts, report timing, polling behaviour, and session
+          clock alignment. It is not the primary 3D environment.
+
+          ## Important boundaries
+
+          - ValTrainer is GPL-3.0-or-later. Keep its license, credits, asset
+            manifest, and third-party notices intact. Review GPL compliance
+            before distributing a modified or combined ValTrainer build.
+          - ABCurves Capture is MIT-licensed; retain its copyright and license
+            notice if its code is copied or redistributed.
+          - No raw-input, output-input, target, or crosshair channel should be
+            treated as equivalent until timebase and coordinate transforms
+            have been validated.
+
+          ## Initial acceptance checklist
+
+          - [ ] Vendored ValTrainer file count matches the upstream tracked tree.
+          - [ ] ValTrainer launches from source on Windows.
+          - [ ] A short drill produces timestamped mouse deltas, camera angles,
+                and target-relative measurements.
+          - [ ] AccelCalibrator records trusted physical input (when Raw Accel
+                ExtraInformation is available) and post-driver output.
+          - [ ] ABCurves Capture records a short session on the target mouse/USB path.
+          - [ ] A comparison report quantifies polling cadence, timestamp offset
+                and drift, and per-axis mouse counts before the optimizer uses data.
+          EOF
+
+          # Remove the heredoc's indentation while preserving Markdown/code blocks.
+          python - <<'PY'
+          from pathlib import Path
+          path = Path("docs/EXTERNAL_TRAINERS.md")
+          lines = path.read_text(encoding="utf-8").splitlines()
+          path.write_text("\\n".join(line[10:] if line.startswith("          ") else line for line in lines) + "\\n", encoding="utf-8")
+          PY
+
+          # The full source snapshot must be present as normal files, not a gitlink.
+          file_count="$(find external/ValTrainer -type f | wc -l | tr -d ' ')"
+          byte_count="$(du -sb external/ValTrainer | cut -f1)"
+          echo "Vendored files: ${file_count}"
+          echo "Vendored bytes: ${byte_count}"
+          if [[ "${file_count}" -lt 3000 || "${byte_count}" -lt 280000000 ]]; then
+            echo "::error::Vendored ValTrainer tree is incomplete."
+            exit 1
+          fi
+
+          git add .gitmodules docs/EXTERNAL_TRAINERS.md
+          git add -f external/ValTrainer
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Vendor complete ValTrainer source snapshot (${upstream_sha})"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+          echo "Successfully vendored ValTrainer at ${upstream_sha}."
