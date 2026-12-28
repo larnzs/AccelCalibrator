@@ -39,6 +39,10 @@ The workflow fetches that exact ref, replaces the vendored source tree,
 records the resolved commit here, and commits the complete snapshot to
 this branch.
 
+## Snapshot verification
+
+The imported ValTrainer snapshot at upstream commit 9f7b6641c9b4586f66b0ccc3976e81e8580cf9d3 contains exactly 3,016 Git-tracked files totaling 297,269,310 bytes. In this repository, external/ValTrainer is a normal Git tree rather than a submodule. The snapshot includes all files tracked by upstream at that commit; the upstream .git directory and untracked build/cache outputs are not copied.
+
 ## Integration intent
 
 ValTrainer is the primary environment because it already provides a
