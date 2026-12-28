@@ -852,31 +852,29 @@ class RawAccelCalculatorDialog(QDialog):
         <p>When <code>Smooth ≤ 0.03125</code> (equivalently <code>k ≥ 16</code>), Raw Accel
         switches to a linear clamp in log-space:
         <code>S(v) = exp(ln(M) × clamp((g / ln(M)) × ln(v / v_s), -1, 1))</code>.</p>
-        <p>After Raw Accel's Range and output scaling, the final sensitivity is
-        <code>Base × Post × [1 + (S(v) − 1) × Range]</code>, where
-        <code>Base = Output DPI / 1000</code> and <code>Post</code> is the axis multiplier
-        (for example Y/X Ratio on the Y axis). Therefore:
-        <code>Final minimum = Base × Post × [1 + (1/M − 1) × Range]</code> and
-        <code>Final maximum = Base × Post × [1 + (M − 1) × Range]</code>.
-        For a requested final minimum <code>T</code>, the calculator solves
-        <code>M = Range / (T / (Base × Post) − 1 + Range)</code>.</p>
+        <p>The calculator's theoretical range uses only two values:
+        <code>Minimum = Base / M</code> and <code>Maximum = Base × M</code>,
+        where <code>Base = Output DPI / 1000</code>. This deliberately describes the
+        underlying Synchronous curve bounds, before any separate axis/output scaling. The
+        calculator does not alter Raw Accel Range, Y/X Ratio, or other profile controls.</p>
         <p>In Gain mode, the sensitivity result is the integrated gain divided by input speed:
         <code>S_gain(v) = (1/v) × ∫₀ᵛ S(u) du</code> for <code>v &gt; 0</code>.
         The tab evaluates this integral numerically. Raw Accel stores its result in a finite
         lookup table, so small numerical differences from the live driver are possible.</p>
 
-        <h2>Fit a requested sensitivity band</h2>
-        <p>To solve both a desired minimum <code>T_min</code> and maximum
-        <code>T_max</code>, define <code>q = T_min / T_max</code>. With a selected
-        Raw Accel Range <code>R</code>, the calculator solves the positive root of
-        <code>q R M² + (q − 1)(1 − R)M − R = 0</code> for Motivity <code>M</code>.
-        It then solves Base sensitivity from the minimum endpoint and converts it
-        to <code>Output DPI = Base × 1000</code>. A later axis multiplier such as
-        Y/X Ratio is included. The app also shows the nearest whole-number DPI
-        and verifies the resulting rounded endpoints.</p>
-        <p>Sync Speed, Gamma, Smooth, Domain and Gain/Velocity determine how the
-        curve behaves between its limits; they cannot be inferred from only two
-        endpoint values. Keep or tune those separately using the recorded hand-speed data.</p>
+        <h2>Fit a requested sensitivity range</h2>
+        <p>Given only a desired minimum <code>T_min</code> and maximum
+        <code>T_max</code>, the inverse is:
+        <code>Base = sqrt(T_min × T_max)</code> and
+        <code>Motivity = sqrt(T_max / T_min)</code>.
+        The app converts Base to <code>Output DPI = Base × 1000</code>, shows the
+        nearest whole-number DPI, and verifies the rounded endpoints. No other Raw Accel
+        setting is used by this solver or changed when applying the fitted values.</p>
+        <p>Sync Speed, Gamma, Smooth, Domain and Gain/Velocity shape the feel between
+        the limits; they are intentionally kept as human-tuned parameters. In Gain/Velocity
+        mode, the effective sensitivity is the integrated gain divided by speed, so actual
+        sensitivity at a particular hand speed depends on those transition settings even
+        though the underlying activation curve retains reciprocal limits.</p>
 
         <h2>What is not simulated</h2>
         <p>The X/Y tab models the Raw Accel Jump curve and static X/Y processing order. The
