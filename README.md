@@ -74,10 +74,10 @@ For running from source:
 Double-click run_windows.bat, or run manually in PowerShell:
 
     py -3.11 -m venv .venv
-    .venv\\Scripts\\Activate.ps1
+    .venv\Scripts\Activate.ps1
     python -m pip install --upgrade pip
     pip install -r requirements.txt
-    $env:PYTHONPATH = "$PWD\\src"
+    $env:PYTHONPATH = "$PWD\src"
     python -m adaptive_jump_recorder.app
 
 ## Recording
@@ -105,7 +105,7 @@ Use **Export Analysis Bundle** to create a compact ZIP with session.json, summar
 ## Development and tests
 
     py -3.11 -m venv .venv
-    .venv\\Scripts\\Activate.ps1
+    .venv\Scripts\Activate.ps1
     pip install -e .
     pip install pytest
     pytest -q
