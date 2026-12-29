@@ -43,8 +43,12 @@ public sealed class SessionAnalysisTelemetry
     public string RawInputCaptureMessage { get; private set; } = "";
     public long? RawInputCaptureStartedAtTicks { get; private set; }
     public long? RawInputCaptureEndedAtTicks { get; private set; }
+    public int RawInputCaptureCallbackErrors { get; private set; }
+    public int RawInputCaptureReadErrors { get; private set; }
+    public int RawInputDistinctDeviceCount => rawInputDevicePaths.Count;
     public List<RawInputMouseSample> RawInputEvents { get; } = new(4096);
     public int DroppedRawInputEvents { get; private set; }
+    [JsonIgnore] readonly HashSet<string> rawInputDevicePaths = new(StringComparer.OrdinalIgnoreCase);
     public float StartingSensitivity { get; private set; }
     public int Dpi { get; init; }
     public int PollingRateHzConfigured { get; init; }
@@ -149,6 +153,14 @@ public sealed class SessionAnalysisTelemetry
             return;
         }
         RawInputEvents.Add(sample);
+        if (!string.IsNullOrWhiteSpace(sample.DevicePath))
+            rawInputDevicePaths.Add(sample.DevicePath);
+    }
+
+    public void SetRawInputCaptureDiagnostics(int callbackErrors, int readErrors)
+    {
+        RawInputCaptureCallbackErrors = Math.Max(0, callbackErrors);
+        RawInputCaptureReadErrors = Math.Max(0, readErrors);
     }
 
     public void AddAppliedInputEvent(
