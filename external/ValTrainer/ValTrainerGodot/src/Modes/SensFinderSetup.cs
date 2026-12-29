@@ -23,17 +23,18 @@ public sealed partial class SensFinderMode
     Vector3? cardEye;
     /// <summary>The pad cards (cm of usable width; 0 = not sure).</summary>
     static readonly int[] PadCards = { 0, 25, 32, 45, 90 };
-    const int CPad0 = 3, CMicro = 8, CStart = 9, CShort = 10, CCompare = 11, CardCount = 12;
+    const int CPad0 = 3, CMicro = 8, CShort = 9, CStart = 10, CCompare = 11, CRawAccel = 12, CardCount = 13;
 
     /// <summary>Card i as (x, y, w, h) in units of the distance (tan of the angle) from the starting view.</summary>
     static (float X, float Y, float W, float H) SetupLayout(int i) => i switch
     {
         < 3 => ((i - 1) * 0.50f, 0.09f, 0.46f, 0.40f),
         < CMicro => ((i - CPad0 - 2) * 0.30f, -0.30f, 0.28f, 0.30f),
-        CMicro => (-0.555f, -0.55f, 0.34f, 0.11f),
-        CShort => (-0.185f, -0.55f, 0.34f, 0.11f),
-        CStart => (0.185f, -0.55f, 0.34f, 0.11f),
-        _ => (0.555f, -0.55f, 0.34f, 0.11f),
+        CMicro => (-0.60f, -0.55f, 0.25f, 0.11f),
+        CShort => (-0.30f, -0.55f, 0.25f, 0.11f),
+        CStart => (0f, -0.55f, 0.25f, 0.11f),
+        CCompare => (0.30f, -0.55f, 0.25f, 0.11f),
+        _ => (0.60f, -0.55f, 0.25f, 0.11f),
     };
 
     (Vector3 C, Vector3 R, Vector3 U) SetupQuad(int i) => CardQuad(SetupLayout(i));
@@ -78,6 +79,13 @@ public sealed partial class SensFinderMode
         else if (i == CMicro) ToggleMicro();
         else if (i == CShort) ToggleShort();
         else if (i == CCompare) { G.Sound("head", 0.6f, 1.1f); OpenCompare(); return; }
+        else if (i == CRawAccel)
+        {
+            G.Sound("head", 0.6f, 1.1f);
+            G.Event("sensfinder_open_rawaccel");
+            Callable.From(() => Main.I.StartMode(() => new RawAccelSensFinderMode())).CallDeferred();
+            return;
+        }
         else { G.Sound("head", 0.8f); BeginStage(0); return; }
         G.Sound("head", 0.5f, 1.2f);
     }
@@ -144,6 +152,7 @@ public sealed partial class SensFinderMode
             else if (i < CMicro) DrawPadCard(c, r, k, PadCards[i - CPad0], range.PadCm == PadCards[i - CPad0], hov);
             else if (i == CStart) DrawButtonCard(c, r, k, "START", null, true, hov, UiTheme.Accent);
             else if (i == CCompare) DrawButtonCard(c, r, k, L.T("COMPARE 2 SENS"), L.F($"which of two sens suits you · about {Mathf.Max(1, Mathf.RoundToInt(cfg.CompareMinutes))} min"), true, hov, UiTheme.Teal);
+            else if (i == CRawAccel) DrawButtonCard(c, r, k, "RAW ACCEL", L.T("Synchronous profile · separate Base Sens test"), true, hov, UiTheme.Teal);
             else if (i == CMicro) DrawButtonCard(c, r, k, cfg.Micro ? L.T("MICRO TEST: ON") : L.T("MICRO TEST: OFF"), L.T("tiny heads next to your crosshair"), cfg.Micro, hov, UiTheme.Good);
             else DrawButtonCard(c, r, k, cfg.IsShort ? L.T("SHORT TEST: ON") : L.T("SHORT TEST: OFF"), L.T("about half the time"), cfg.IsShort, hov, UiTheme.Good);
         }

@@ -101,7 +101,7 @@ Raw Accel experiments are excluded from normal `.vtt` telemetry, Coach review, s
 
 ## Verification status
 
-This is a source-level port. No Godot import, .NET build, runtime session, or gameplay test is claimed for this commit. Build verification is intentionally deferred to the next check-up step.
+The source port has passed the Godot .NET compile workflow. Runtime gameplay validation and physical mouse / HID capture are still pending. The common per-session analysis output is documented in docs/SESSION_ANALYSIS_TELEMETRY.md.
 
 ## Game integration and Raw Accel data path
 

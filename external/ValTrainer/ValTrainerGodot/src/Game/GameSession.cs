@@ -58,6 +58,9 @@ public partial class GameSession : Node3D, IGame
     /// <summary>Everything recorded during the current run (frames, shots, events).</summary>
     public RunTelemetry Telemetry { get; private set; } = new();
     float frameDx, frameDy;
+    SessionAnalysisTelemetry? sessionAnalysis;
+    float currentSimulationDelta = 1f / 60f, currentRealFrameDelta = 1f / 60f;
+    bool analysisFirePressedThisFrame;
     /// <summary>Input delta received by GameSession since the last telemetry frame; system drivers may already have transformed it.</summary>
     public Vector2 AppliedMouseDelta => new(frameDx, frameDy);
     int lastStopCount;
@@ -264,6 +267,8 @@ public partial class GameSession : Node3D, IGame
 
     public void Restart()
     {
+        SaveAnalysisTelemetry("restarted_before_completion", isPractice: true, isRealRun: false,
+            exitReason: "Session restarted before its normal result screen.", background: false);
         long mark = System.Diagnostics.Stopwatch.GetTimestamp();
         void Mark(string part)
         {
@@ -342,8 +347,12 @@ public partial class GameSession : Node3D, IGame
             Weapon = Mode.ActiveWeapon.ToString(), Map = Mode.Map?.Key ?? "range", When = DateTime.Now,
             ZoomSensMult = ZoomSensMultFor(Weapons.Get(Mode.ActiveWeapon)),
         };
+        sessionAnalysis = Demo ? null : SessionAnalysisTelemetry.Create(Mode, Tier, Telemetry.Sens,
+            Main.I.Settings.Dpi, Main.I.Settings.PollingHz, Mode.ActiveWeapon.ToString(), Mode.Map?.Key ?? "range",
+            FreePlay, Main.I.Settings.UseSensOverride, Mode.UsesStandardRunHistory, PlayerView.HipHFov, Telemetry.ZoomSensMult);
         replay = Demo || FreePlay || !Mode.UsesStandardRunHistory ? null : StartReplay(extras); // calibration modes own their telemetry and do not build a standard Rewind
         Mode.Begin(this);
+        sessionAnalysis?.SetStartingSensitivity(CurrentSens);
         Mark("begin");
         if (Main.I.Dev && !Demo) DevAdsArgs(); // --force-ads (AdsSession.cs)
         if (Demo && Mode.Key == "counterstrafe") Mover.KeyOverride = DemoStrafeKey;
@@ -464,6 +473,12 @@ public partial class GameSession : Node3D, IGame
 
     public override void _ExitTree()
     {
+        if (!Demo)
+        {
+            string status = State == St.Results ? "closed_after_results" : State == St.Paused ? "abandoned" : "interrupted";
+            SaveAnalysisTelemetry(status, isPractice: FreePlay || State != St.Results, isRealRun: false,
+                exitReason: "The GameSession left the scene before normal completion.", background: false);
+        }
         // A results-screen "Practise" button starts the next session before this one is freed: leave its state alone.
         if (active != this) return;
         active = null;
@@ -489,6 +504,7 @@ public partial class GameSession : Node3D, IGame
 
     public override void _Process(double delta)
     {
+        currentRealFrameDelta = Math.Max(0.0001f, (float)delta);
         float dt = Mathf.Min((float)delta, 0.05f);
         if (BannerTime > 0) BannerTime -= dt;
         if (XhairToastTime > 0) XhairToastTime -= dt;
@@ -551,6 +567,7 @@ public partial class GameSession : Node3D, IGame
 
     void RunFrame(float dt)
     {
+        currentSimulationDelta = dt;
         Now += dt;
         TrackGunTime(dt);
         if (Main.I.Dev && !Demo && DevPauseAt is { } pauseAt && Now >= pauseAt && !devPaused) { devPaused = true; Pause(); return; }
@@ -645,6 +662,7 @@ public partial class GameSession : Node3D, IGame
         {
             Mode.OnBullet(View.Eye, View.Forward, true);
         }
+        analysisFirePressedThisFrame = firePressedEdge || fireTap || altFireEdge;
         firePressedEdge = false;
         fireTap = false;
         altFireEdge = false;
@@ -668,16 +686,9 @@ public partial class GameSession : Node3D, IGame
 
     void RecordFrame()
     {
-        // Calibration modes own their telemetry. Keep the applied delta available until this point, then reset
-        // the per-frame accumulator without creating normal .vtt samples or coach events.
-        if (!Mode.UsesStandardRunHistory)
-        {
-            frameDx = frameDy = 0;
-            return;
-        }
-
+        // Keep one detailed, shareable sample for every live mode, including Practice and calibration modes.
+        // The compact .vtt history remains limited to modes which participate in the standard Coach pipeline.
         var f = new FrameSample { T = Now, Yaw = View.ViewYaw, Pitch = View.ViewPitch, Dx = frameDx, Dy = frameDy, Speed = Mover.Speed };
-        frameDx = frameDy = 0;
         if (!Mode.Is2D && Mode.Focus is { } focus)
         {
             var (fy, fp) = OffsetFromCrosshair(focus.Point);
@@ -692,6 +703,12 @@ public partial class GameSession : Node3D, IGame
         if (!Player.Dead) flags |= (byte)FrameFlags.Alive;
         if (!Mover.Grounded) flags |= (byte)FrameFlags.Airborne;
         f.Flags = flags;
+        sessionAnalysis?.AddFrame(f, currentSimulationDelta, currentRealFrameDelta, CurrentSens, TrialSens,
+            fireHeld, analysisFirePressedThisFrame, adsHeld || Gun?.Scoped == true, Mover.Crouching,
+            Mover.Grounded, !Player.Dead, MoveSpeedScale, (float)Engine.TimeScale);
+        frameDx = frameDy = 0;
+        analysisFirePressedThisFrame = false;
+        if (!Mode.UsesStandardRunHistory) return;
         Telemetry.Frames.Add(f);
         replay?.Frame(this, Now, viewmodel != null && viewmodel.Visible); // 3D Rewind (60 Hz, never throws)
 
@@ -705,6 +722,7 @@ public partial class GameSession : Node3D, IGame
 
     public void Event(string kind, float a = 0, float b = 0)
     {
+        sessionAnalysis?.AddEvent(Now, kind, a, b, CurrentSens);
         if (Mode.UsesStandardRunHistory)
             Telemetry.Events.Add(new TelemetryEvent(Now, kind, a, b));
         SkinWatchEvent(kind); // read-only: round_won / round_lost / died drive the skin finishers (SkinSession.cs)
@@ -885,7 +903,14 @@ public partial class GameSession : Node3D, IGame
     void Finish()
     {
         if (Demo) { Restart(); return; } // the preview loops: no results, no stats, no telemetry
-        if (FreePlay) { freePlayLoop = true; Restart(); return; } // free play keeps going: no results, nothing saved
+        if (FreePlay)
+        {
+            SaveAnalysisTelemetry("practice_cycle_complete", isPractice: true, isRealRun: false,
+                exitReason: "Free Play automatically restarted at the end of this practice cycle.");
+            freePlayLoop = true;
+            Restart();
+            return;
+        }
         State = St.Results;
         if (ReloadCheck) GD.Print($"[reload-check] {Mode.Key}: {reloadSpawns} enemies, {reloadsSeen} reloads, {spawnsInReload} spawned during a reload");
         ResetTransientInput();
@@ -915,6 +940,7 @@ public partial class GameSession : Node3D, IGame
         bool adaptive = Mode.SupportsAdaptive && Adaptive != null;
         // a real run (stats.json, PBs, stars, score challenges): kept, fixed tier, the drill's own full length or completed // RealRun: unlimited ammo and other lengths are practice (no bests)
         bool real = Progression.XpRules.RealRun(KeepInStats && !UnlimitedAmmo && !OffLength, adaptive, Mode.Timed, Mode.Duration, RunDuration);
+        SaveAnalysisTelemetry(real ? "completed" : "practice_completed", isPractice: !real, isRealRun: real);
         if (adaptive)
         {
             // Lock-In calibration drills: the level held at the target hit rate (Threshold; the final level if too few trials).
@@ -950,6 +976,30 @@ public partial class GameSession : Node3D, IGame
             Progression.Progress.OnRunFinished(new Progression.RunFacts(Record, real, Progression.Progress.ActiveSeconds(Telemetry),
                 GunSkins.IdFor(Mode.ActiveWeapon), OnFinished != null, adaptive, Progression.XpRules.IsFinder(Mode.Key)));
         if (OnFinished is { } done) { OnFinished = null; done(this); } // routine: next step instead of the results screen
+    }
+
+    void SaveAnalysisTelemetry(string status, bool isPractice, bool isRealRun, string? exitReason = null, bool background = true)
+    {
+        var data = sessionAnalysis;
+        if (data == null || Demo || !Main.I.SavesData) return;
+        sessionAnalysis = null; // the snapshot is now immutable; Restart can immediately create the next run
+        try
+        {
+            data.AddShots(Telemetry.Shots);
+            IEnumerable<(string Label, string Value)> lines;
+            try { lines = Mode.ResultLines().ToList(); }
+            catch { lines = Array.Empty<(string, string)>(); }
+            data.Complete(status, exitReason, Now, isPractice, isRealRun, Mode.Score, Mode.Shots,
+                Mode.Hits, Mode.Kills, Mode.Deaths, lines);
+            void Write()
+            {
+                string? path = data.Save();
+                if (path != null) Log.Info($"[session-telemetry] saved {data.ModeKey}: {path} ({data.Frames.Count} frames, {data.Events.Count} events)");
+            }
+            if (background) Task.Run(Write);
+            else Write();
+        }
+        catch (Exception ex) { Log.Error($"[session-telemetry] snapshot failed for {Mode.Key}: {ex.Message}"); }
     }
 
     // ---- routine hooks (warm-up); set before the session enters the tree ----

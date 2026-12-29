@@ -136,6 +136,8 @@ public sealed partial class SensFinderMode : TrainingMode
         SetupCompare(dev);
         G.TrialSens = current;
         Event("sens_set", current, -1);
+        Event("sensfinder_seed", seed, dpi);
+        Event("sensfinder_config", cfg.Steps, cfg.Micro ? 1 : 0);
 
         // Both targets stay visible behind the intro panel so their material is compiled before the first block
         // (a first-show hitch inside a block would look like a pause and replay the block).
@@ -318,8 +320,10 @@ public sealed partial class SensFinderMode : TrainingMode
         float hw = cfg.HalfWidths[step];
         centre = range.StepCentre(centre, dpi, hw); // style / pad: both tested sens inside the range
         var st = new SfStage { Step = step, Centre = centre, HalfWidth = hw };
+        Event("sens_stage_start", step + 1, hw);
         st.Sens[0] = range.Tested(centre / hw, dpi);
         st.Sens[1] = range.Tested(centre * hw, dpi);
+        Event("sens_stage_candidates", st.Sens[0], st.Sens[1]);
         SetupStage(st);
     }
 
@@ -371,6 +375,7 @@ public sealed partial class SensFinderMode : TrainingMode
         block = new SfBlock { Cond = cond, Sens = st.Sens[cond], Label = st.Label[cond], Mirror = bi % 2 == 1 };
         G.TrialSens = block.Sens;
         Event("sens_set", block.Sens, cond);
+        Event("sens_block_start", bi + 1, cond);
         phase = Ph.Rest;
         phaseT = 0;
         trialLive = false;
@@ -404,6 +409,8 @@ public sealed partial class SensFinderMode : TrainingMode
         float medMt = b.FlickMt.Count > 0 ? Median(b.FlickMt) : 0;
         string micro = !cfg.Micro ? "" : $"  micro n={b.MicroZ.Count} zMean={SfStats.Mean(b.MicroZ):0.000} settle={(b.MicroSettle.Count > 0 ? Median(b.MicroSettle) * 1000 : 0):0}ms over={b.MicroOvers}/{b.MicroJudged} exits={b.MicroExits} err={(b.MicroErr.Count > 0 ? b.MicroErr.Average() : 0):0.00}r hits={b.MicroHits}/{b.MicroAttempts} timeouts={b.MicroTimeouts}";
         GD.Print($"[sf]   block {blockIdx + 1} {b.Label} sens={b.Sens:0.000} ({Cm(b.Sens):0.0}cm): flicks n={b.FlickZ.Count} zMean={SfStats.Mean(b.FlickZ):0.000} medMT'={medMt * 1000:0}ms acc={(b.Attempts > 0 ? 100f * b.Hits / b.Attempts : 0):0}% timeouts={b.Timeouts}{micro}  track on={(b.TrackTotal > 0 ? 100 * b.TrackOn / b.TrackTotal : 0):0}% windows={b.TrackLogit.Count}");
+        Event("sens_block_result", blockIdx + 1, b.Score);
+        Event("sens_block_accuracy", b.Attempts > 0 ? (float)b.Hits / b.Attempts : 0f, b.TrackTotal > 0 ? b.TrackOn / b.TrackTotal : 0f);
         if (blockIdx + 1 < st.Order.Length) StartRest(blockIdx + 1);
         else EndStage();
     }
@@ -413,6 +420,7 @@ public sealed partial class SensFinderMode : TrainingMode
         var st = stage!;
         var cmp = SfStats.Compare(st.Blocks);
         st.Result = cmp;
+        Event("sens_stage_result", st.Step, (float)cmp.T);
         foreach (var b in st.Blocks) Event("sens_trial", b.Sens, (float)b.Score);
         float acc = st.Accuracy;
         string stats = $"d={cmp.D:+0.000;-0.000} SE={cmp.Se:0.000} t={cmp.T:+0.00;-0.00} (flick d={cmp.DFlick:+0.00;-0.00}+/-{cmp.SeFlick:0.00} n={cmp.NFlick0}/{cmp.NFlick1}, micro d={cmp.DMicro:+0.00;-0.00}+/-{cmp.SeMicro:0.00} n={cmp.NMicro0}/{cmp.NMicro1}, track d={cmp.DTrack:+0.00;-0.00}+/-{cmp.SeTrack:0.00} n={cmp.NTrack0}/{cmp.NTrack1}) acc={acc * 100:0}%";
@@ -525,6 +533,8 @@ public sealed partial class SensFinderMode : TrainingMode
         motion.Clear();
         onsetFound = false;
         misses = 0;
+        Event("sf_flick_spawn", amp, rAng);
+        Event("sf_flick_identity", focusId, seq[flickIdx].Scored ? 1 : 0);
         trialLive = true;
     }
 
@@ -553,6 +563,9 @@ public sealed partial class SensFinderMode : TrainingMode
             b.FlickMt.Add(mt);
         }
         Event("sf_flick", amp, hit ? mt * 1000f : -1f);
+        Event("sf_flick_detail", focusId, misses);
+        Event("sf_flick_scored", focusId, scored ? 1 : 0);
+        Event("sf_flick_onset", focusId, onsetFound ? onsetAt : spawnAt);
         trialLive = false;
         if (!hit) flickT.Visible = false;
         flickIdx++;
@@ -569,6 +582,7 @@ public sealed partial class SensFinderMode : TrainingMode
         phase = Ph.TrackReady;
         phaseT = 0;
         focusId++;
+        Event("sf_tracking_start", cfg.TrackSec, cfg.TrackWarmup);
         flickT.Visible = false;
         microT.Visible = false;
         PlaceTrack(0f);
@@ -610,6 +624,8 @@ public sealed partial class SensFinderMode : TrainingMode
         mEnterAt = -1;
         var e = AimPlusMath.CrossMinus(G.View, microT.Position); // crosshair − head
         mDir = e.LengthSquared() > 1e-8f ? -e.Normalized() : Vector2.Zero;
+        Event("sf_micro_spawn", mAmp, mRAng);
+        Event("sf_micro_identity", focusId, mseq[microIdx].Scored ? 1 : 0);
         microLive = true;
     }
 
@@ -684,6 +700,10 @@ public sealed partial class SensFinderMode : TrainingMode
             b.MicroZ.Add(SfStats.MicroScore(mAmp, mRAng, mt, errR));
         }
         Event("sf_micro", mAmp, hit ? mt * 1000f : -1f);
+        Event("sf_micro_detail", focusId, errR);
+        Event("sf_micro_corrections", mMisses, mExits);
+        Event("sf_micro_overshoot", focusId, mOver ? 1 : 0);
+        Event("sf_micro_settle_ms", focusId, Math.Max(0f, ((mEnterAt >= 0 ? mEnterAt : Now) - start) * 1000f));
         microLive = false;
         if (!hit) microT.Visible = false;
         microIdx++;
@@ -776,6 +796,7 @@ public sealed partial class SensFinderMode : TrainingMode
         confidenceWhyUi = string.Join(" · ", whyUi);
 
         Event("sens_result", rec, confidence == "High" ? 2 : confidence == "Medium" ? 1 : 0);
+        Event("sens_result_change_percent", current > 0 ? (rec / current - 1f) * 100f : 0f, confirmed ? confirmT : -1f);
         GD.Print($"[sf] RESULT rec={rec:0.000} ({Cm(rec):0.0} cm/360, eDPI {rec * dpi:0}) current={current:0.000} ({Cm(current):0.0}cm) change={ChangePct:+0.0;-0.0}% confidence={confidence} ({confidenceWhy.Replace("·", "/").Replace("σ", "sd")}) aborted={aborted}");
         GD.Print($"[sf] SPLIT {SplitText().Replace("·", "/")}");
         if (microBest is { } mb)

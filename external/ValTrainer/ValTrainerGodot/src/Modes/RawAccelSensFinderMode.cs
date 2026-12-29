@@ -138,6 +138,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         lastRealUsec = Time.GetTicksUsec();
         G.TrialSens = currentBaseSens;
         RawEvent("rawaccel_profile_state", profiles.Count, profile == null ? 0 : 1);
+        RawEvent("rawaccel_sensfinder_config", cfg.Steps, cfg.Micro ? 1 : 0);
+        RawEvent("rawaccel_sensfinder_seed", seed, dpi);
         GD.Print($"[rawaccel-sf] ready base={currentBaseSens:0.000} cm360-base={Cm(currentBaseSens):0.0} dpi={dpi} profiles={profiles.Count} selected={profile?.Name ?? "none"} micro={cfg.Micro} short={cfg.IsShort}");
     }
 
@@ -474,6 +476,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         phase = Phase.Rest;
         phaseT = 0;
         RawEvent("rawaccel_sens_set", block.Sens, cond);
+        RawEvent("rawaccel_block_start", blockIdx + 1, cond);
     }
 
     void RestartInterruptedBlock()
@@ -555,6 +558,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         motion.Clear();
         onsetFound = false;
         misses = 0;
+        RawEvent("rawaccel_flick_spawn", amp, rAng);
+        RawEvent("rawaccel_flick_identity", focusId, seq[flickIdx].Scored ? 1 : 0);
         trialLive = true;
     }
 
@@ -590,6 +595,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             TargetRadiusDeg = rAng, MovementTimeSeconds = mt, Hit = hit, Scored = scored,
             MissesBeforeHit = misses,
         });
+        RawEvent("rawaccel_flick_detail", focusId, misses);
+        RawEvent("rawaccel_flick_scored", focusId, scored ? 1 : 0);
         trialLive = false;
         if (!hit) flickT.Visible = false;
         flickIdx++;
@@ -606,6 +613,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         phase = Phase.TrackReady;
         phaseT = 0;
         focusId++;
+        RawEvent("rawaccel_tracking_start", cfg.TrackSec, cfg.TrackWarmup);
         flickT.Visible = false;
         microT.Visible = false;
         PlaceTrack(0f);
@@ -645,6 +653,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         mEnterAt = -1;
         var e = AimPlusMath.CrossMinus(G.View, microT.Position);
         mDir = e.LengthSquared() > 1e-8f ? -e.Normalized() : Vector2.Zero;
+        RawEvent("rawaccel_micro_spawn", mAmp, mRAng);
+        RawEvent("rawaccel_micro_identity", focusId, mseq[microIdx].Scored ? 1 : 0);
         microLive = true;
     }
 
@@ -729,6 +739,9 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             Hit = hit, Scored = scored, MissesBeforeHit = mMisses,
             Overshot = mOver, Exits = mExits,
         });
+        RawEvent("rawaccel_micro_detail", focusId, errR);
+        RawEvent("rawaccel_micro_corrections", mMisses, mExits);
+        RawEvent("rawaccel_micro_overshoot", focusId, mOver ? 1 : 0);
         microLive = false;
         if (!hit) microT.Visible = false;
         microIdx++;
@@ -853,6 +866,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
                 Mirrored = b.Mirror,
             });
         }
+        RawEvent("rawaccel_block_result", onPct, meanMt * 1000f);
         GD.Print($"[rawaccel-sf] step={(stage.Confirm ? "confirm" : (stage.Step + 1).ToString())} block={blockIdx + 1}/{stage.Order.Length} label={b.Label} base={b.Sens:0.000} flick={b.FlickZ.Count} micro={b.MicroZ.Count} track={onPct:0.0}%");
         if (blockIdx + 1 < stage.Order.Length) StartRest(blockIdx + 1);
         else EndStage();
@@ -863,6 +877,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         var st = stage!;
         var cmp = RawAccelSfStats.Compare(st.Blocks);
         st.Result = cmp;
+        RawEvent("rawaccel_stage_result", st.Step, (float)cmp.T);
         if (capture != null)
         {
             foreach (var savedBlock in capture.Blocks.Where(x => x.StageIndex == st.Step))

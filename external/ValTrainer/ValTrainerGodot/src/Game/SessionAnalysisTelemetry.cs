@@ -1,0 +1,320 @@
+using System.IO.Compression;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using ValTrainer.Core;
+using ValTrainer.Modes;
+
+namespace ValTrainer.Game;
+
+/// <summary>
+/// Detailed, shareable per-session analysis data. Separate from compact .vtt Coach history.
+/// Records live frames for drills, Practice and calibration modes; writes compressed JSON.
+/// Mouse deltas come from Godot ScreenRelative and may already include an external driver transformation.
+/// </summary>
+public sealed class SessionAnalysisTelemetry
+{
+    const int KeepPerFolder = 200;
+    static readonly JsonSerializerOptions Json = new()
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        WriteIndented = false,
+    };
+
+    public int SchemaVersion { get; init; } = 1;
+    public string SessionId { get; init; } = Guid.NewGuid().ToString("N");
+    public string ModeKey { get; init; } = "";
+    public string ModeName { get; init; } = "";
+    public string ModeCategory { get; init; } = "";
+    public string SessionKind { get; init; } = "drill";
+    public DateTimeOffset StartedAtUtc { get; init; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? EndedAtUtc { get; private set; }
+    public string InputSource { get; init; } =
+        "Godot InputEventMouseMotion.ScreenRelative; may already be transformed by Windows mouse filters / Raw Accel; not raw HID counts.";
+    public float StartingSensitivity { get; private set; }
+    public int Dpi { get; init; }
+    public int PollingRateHzConfigured { get; init; }
+    public string SensitivitySource { get; init; } = "VALORANT/imported";
+    public string Weapon { get; init; } = "";
+    public string Map { get; init; } = "";
+    public int Tier { get; init; }
+    public float HorizontalFovDegrees { get; init; }
+    public float ZoomSensitivityMultiplier { get; init; } = 1f;
+    public bool UsesStandardRunHistory { get; init; }
+    public bool FreePlay { get; init; }
+    public bool IsPractice { get; private set; }
+    public bool IsRealRun { get; private set; }
+    public string Status { get; private set; } = "running";
+    public string? ExitReason { get; private set; }
+    public float DurationSeconds { get; private set; }
+    public List<SessionAnalysisFrame> Frames { get; } = new(16384);
+    public List<SessionAnalysisShot> Shots { get; } = new(512);
+    public List<SessionAnalysisEvent> Events { get; } = new(512);
+    public SessionAnalysisResult? Result { get; private set; }
+
+    [JsonIgnore] public bool IsSaved { get; private set; }
+    [JsonIgnore] public string? SavedFile { get; private set; }
+
+    public static SessionAnalysisTelemetry Create(
+        TrainingMode mode, int tier, float startingSensitivity, int dpi, int pollingHz,
+        string weapon, string map, bool freePlay, bool useCustomSensitivity,
+        bool usesStandardRunHistory, float horizontalFov, float zoomSensitivityMultiplier)
+    {
+        string kind = mode.Key switch
+        {
+            "sensfinder" => "sensfinder",
+            "rawaccel_sensfinder" => "rawaccel_sensfinder",
+            _ when freePlay => "practice",
+            _ => "drill",
+        };
+        return new SessionAnalysisTelemetry
+        {
+            ModeKey = mode.Key,
+            ModeName = mode.Name,
+            ModeCategory = mode.Category,
+            SessionKind = kind,
+            StartingSensitivity = startingSensitivity,
+            Dpi = dpi,
+            PollingRateHzConfigured = Math.Max(0, pollingHz),
+            SensitivitySource = mode.Key == "rawaccel_sensfinder"
+                ? "Raw Accel Base Sens"
+                : useCustomSensitivity ? "ValTrainer custom override" : "VALORANT imported sensitivity",
+            Weapon = weapon,
+            Map = map,
+            Tier = Math.Clamp(tier, 0, 4),
+            FreePlay = freePlay,
+            IsPractice = freePlay,
+            UsesStandardRunHistory = usesStandardRunHistory,
+            HorizontalFovDegrees = horizontalFov,
+            ZoomSensitivityMultiplier = zoomSensitivityMultiplier,
+        };
+    }
+
+    public void SetStartingSensitivity(float sensitivity)
+    {
+        if (float.IsFinite(sensitivity) && sensitivity > 0) StartingSensitivity = sensitivity;
+    }
+
+    public void AddFrame(
+        FrameSample frame, float simulationDeltaSeconds, float realFrameDeltaSeconds,
+        float currentSensitivity, float? trialSensitivity, bool triggerHeld, bool firePressed,
+        bool adsHeld, bool crouching, bool grounded, bool alive, float moveSpeedScale, float engineTimeScale)
+    {
+        float realDt = Math.Max(0.0001f, realFrameDeltaSeconds);
+        float magnitude = MathF.Sqrt(frame.Dx * frame.Dx + frame.Dy * frame.Dy);
+        Frames.Add(new SessionAnalysisFrame
+        {
+            Index = Frames.Count,
+            T = frame.T,
+            SimulationDeltaSeconds = Math.Max(0, simulationDeltaSeconds),
+            RealFrameDeltaSeconds = realDt,
+            ObservedFrameRateHz = 1f / realDt,
+            ViewYaw = frame.Yaw,
+            ViewPitch = frame.Pitch,
+            AppliedDx = frame.Dx,
+            AppliedDy = frame.Dy,
+            AppliedDeltaMagnitude = magnitude,
+            AppliedDeltaMagnitudePerSecond = magnitude / realDt,
+            CurrentSensitivity = currentSensitivity,
+            TrialSensitivity = trialSensitivity,
+            FocusId = frame.FocusId,
+            FocusYaw = frame.FocusYaw,
+            FocusPitch = frame.FocusPitch,
+            FocusRadiusDeg = frame.FocusRadius,
+            TargetErrorDeg = frame.FocusErr,
+            OnTarget = frame.FocusId != 0 && frame.FocusErr <= frame.FocusRadius,
+            PlayerGroundSpeed = frame.Speed,
+            Flags = frame.Flags,
+            TriggerHeld = triggerHeld,
+            FirePressedThisFrame = firePressed,
+            AdsHeld = adsHeld,
+            Crouching = crouching,
+            Grounded = grounded,
+            Alive = alive,
+            MoveSpeedScale = moveSpeedScale,
+            EngineTimeScale = engineTimeScale,
+        });
+    }
+
+    public void AddEvent(float t, string kind, float a, float b, float currentSensitivity)
+    {
+        Events.Add(new SessionAnalysisEvent
+        {
+            Index = Events.Count,
+            T = t,
+            Kind = kind,
+            A = float.IsFinite(a) ? a : null,
+            B = float.IsFinite(b) ? b : null,
+            CurrentSensitivity = currentSensitivity,
+        });
+    }
+
+    public void AddShots(IEnumerable<ShotSample> shots)
+    {
+        foreach (var shot in shots)
+            Shots.Add(new SessionAnalysisShot
+            {
+                Index = Shots.Count,
+                T = shot.T,
+                Yaw = shot.Yaw,
+                Pitch = shot.Pitch,
+                Zone = shot.Zone,
+                FocusId = shot.FocusId,
+                ErrorYaw = shot.ErrYaw,
+                ErrorPitch = shot.ErrPitch,
+                FocusRadiusDeg = shot.FocusRadius,
+                PlayerGroundSpeed = shot.Speed,
+                Accurate = shot.Accurate,
+            });
+    }
+
+    public void Complete(
+        string status, string? exitReason, float durationSeconds, bool isPractice, bool isRealRun,
+        int score, int shots, int hits, int kills, int deaths, IEnumerable<(string Label, string Value)> resultLines)
+    {
+        Status = status;
+        ExitReason = exitReason;
+        DurationSeconds = Math.Max(0, durationSeconds);
+        IsPractice = isPractice;
+        IsRealRun = isRealRun;
+        EndedAtUtc = DateTimeOffset.UtcNow;
+        Result = new SessionAnalysisResult
+        {
+            Score = score,
+            Shots = shots,
+            Hits = hits,
+            Kills = kills,
+            Deaths = deaths,
+            Accuracy = shots > 0 ? (float)hits / shots : 0,
+            IsPractice = isPractice,
+            IsRealRun = isRealRun,
+            Lines = resultLines.Select(x => new SessionAnalysisValue { Label = x.Label, Value = x.Value }).ToList(),
+        };
+    }
+
+    string Folder => ModeKey switch
+    {
+        "rawaccel_sensfinder" => "rawaccel/telemetry",
+        "sensfinder" => "telemetry/sensfinder",
+        _ when IsPractice || FreePlay => "telemetry/practice",
+        _ => "telemetry/drills",
+    };
+
+    public string? Save()
+    {
+        if (IsSaved) return SavedFile;
+        string dir = Paths.DataSubDir(Folder);
+        string safeMode = string.Concat(ModeKey.Select(c =>
+            char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '-'));
+        string stamp = StartedAtUtc.UtcDateTime.ToString("yyyyMMdd_HHmmss_fff",
+            System.Globalization.CultureInfo.InvariantCulture);
+        string file = Path.Combine(dir, $"{stamp}_{safeMode}_{SessionId[..8]}.json.gz");
+        string temp = file + ".tmp";
+        try
+        {
+            byte[] payload = JsonSerializer.SerializeToUtf8Bytes(this, Json);
+            using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var gzip = new GZipStream(stream, CompressionLevel.Fastest))
+                gzip.Write(payload, 0, payload.Length);
+            File.Move(temp, file, overwrite: true);
+            SavedFile = file;
+            IsSaved = true;
+            Prune(dir);
+            return file;
+        }
+        catch (Exception ex)
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            Log.Error($"[session-telemetry] save failed for {ModeKey}: {ex.Message}");
+            return null;
+        }
+    }
+
+    static void Prune(string dir)
+    {
+        try
+        {
+            foreach (var old in Directory.GetFiles(dir, "*.json.gz")
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .Skip(KeepPerFolder))
+                try { File.Delete(old); } catch { }
+        }
+        catch { }
+    }
+}
+
+public struct SessionAnalysisFrame
+{
+    public int Index { get; init; }
+    public float T { get; init; }
+    public float SimulationDeltaSeconds { get; init; }
+    public float RealFrameDeltaSeconds { get; init; }
+    public float ObservedFrameRateHz { get; init; }
+    public float ViewYaw { get; init; }
+    public float ViewPitch { get; init; }
+    public float AppliedDx { get; init; }
+    public float AppliedDy { get; init; }
+    public float AppliedDeltaMagnitude { get; init; }
+    public float AppliedDeltaMagnitudePerSecond { get; init; }
+    public float CurrentSensitivity { get; init; }
+    public float? TrialSensitivity { get; init; }
+    public int FocusId { get; init; }
+    public float FocusYaw { get; init; }
+    public float FocusPitch { get; init; }
+    public float FocusRadiusDeg { get; init; }
+    public float TargetErrorDeg { get; init; }
+    public bool OnTarget { get; init; }
+    public float PlayerGroundSpeed { get; init; }
+    public byte Flags { get; init; }
+    public bool TriggerHeld { get; init; }
+    public bool FirePressedThisFrame { get; init; }
+    public bool AdsHeld { get; init; }
+    public bool Crouching { get; init; }
+    public bool Grounded { get; init; }
+    public bool Alive { get; init; }
+    public float MoveSpeedScale { get; init; }
+    public float EngineTimeScale { get; init; }
+}
+
+public struct SessionAnalysisShot
+{
+    public int Index { get; init; }
+    public float T { get; init; }
+    public float Yaw { get; init; }
+    public float Pitch { get; init; }
+    public sbyte Zone { get; init; }
+    public int FocusId { get; init; }
+    public float ErrorYaw { get; init; }
+    public float ErrorPitch { get; init; }
+    public float FocusRadiusDeg { get; init; }
+    public float PlayerGroundSpeed { get; init; }
+    public bool Accurate { get; init; }
+}
+
+public sealed class SessionAnalysisEvent
+{
+    public int Index { get; init; }
+    public float T { get; init; }
+    public string Kind { get; init; } = "";
+    public float? A { get; init; }
+    public float? B { get; init; }
+    public float CurrentSensitivity { get; init; }
+}
+
+public sealed class SessionAnalysisResult
+{
+    public int Score { get; init; }
+    public int Shots { get; init; }
+    public int Hits { get; init; }
+    public int Kills { get; init; }
+    public int Deaths { get; init; }
+    public float Accuracy { get; init; }
+    public bool IsPractice { get; init; }
+    public bool IsRealRun { get; init; }
+    public List<SessionAnalysisValue> Lines { get; init; } = new();
+}
+
+public sealed class SessionAnalysisValue
+{
+    public string Label { get; init; } = "";
+    public string Value { get; init; } = "";
+}
