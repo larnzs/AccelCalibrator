@@ -40,7 +40,7 @@ def test_validates_and_normalizes_valtrainer_qpc_session_link():
         {
             "schema_version": 2,
             "event_type": "game_session_start",
-            "timestamp_ns": timestamp,
+            "timestamp_ns": (timestamp // 100) * 100,
             "game_session_id": "0123456789abcdef0123456789abcdef",
             "clock_domain": "windows_qpc",
             "clock_frequency_hz": 10_000_000,
