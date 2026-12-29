@@ -59,8 +59,10 @@ public partial class GameSession : Node3D, IGame
     public RunTelemetry Telemetry { get; private set; } = new();
     float frameDx, frameDy;
     SessionAnalysisTelemetry? sessionAnalysis;
+    GameSessionLink? sessionLink;
     float currentSimulationDelta = 1f / 60f, currentRealFrameDelta = 1f / 60f;
     long lastAnalysisFrameTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+    long currentFrameTimestampTicks = System.Diagnostics.Stopwatch.GetTimestamp();
     bool analysisFirePressedThisFrame;
     /// <summary>Input delta received by GameSession since the last telemetry frame; system drivers may already have transformed it.</summary>
     public Vector2 AppliedMouseDelta => new(frameDx, frameDy);
@@ -350,7 +352,16 @@ public partial class GameSession : Node3D, IGame
         };
         sessionAnalysis = Demo ? null : SessionAnalysisTelemetry.Create(Mode, Tier, Telemetry.Sens,
             Main.I.Settings.Dpi, Main.I.Settings.PollingHz, Mode.ActiveWeapon.ToString(), Mode.Map?.Key ?? "range",
-            FreePlay, Main.I.Settings.UseSensOverride, Mode.UsesStandardRunHistory, PlayerView.HipHFov, Telemetry.ZoomSensMult);
+            FreePlay, Main.I.Settings.UseSensOverride, Mode.UsesStandardRunHistory, PlayerView.HipHFov, Telemetry.ZoomSensMult,
+            Main.I.Settings.RawAccelSelectedProfile,
+            Main.I.Settings.RawAccelBaseSens > 0 ? Main.I.Settings.RawAccelBaseSens : null);
+        sessionLink?.Dispose();
+        sessionLink = null;
+        if (sessionAnalysis != null && Main.I.SavesData)
+        {
+            try { sessionLink = new GameSessionLink(sessionAnalysis); }
+            catch (Exception ex) { GD.PushWarning($"AccelCalibrator session link unavailable: {ex.Message}"); }
+        }
         replay = Demo || FreePlay || !Mode.UsesStandardRunHistory ? null : StartReplay(extras); // calibration modes own their telemetry and do not build a standard Rewind
         Mode.Begin(this);
         sessionAnalysis?.SetStartingSensitivity(CurrentSens);
@@ -395,7 +406,14 @@ public partial class GameSession : Node3D, IGame
             if (State is St.Countdown or St.Running && Input.MouseMode == Input.MouseModeEnum.Captured)
             {
                 // Raw counts (Godot uses Windows raw input while captured). ScreenRelative ignores stretch scaling.
-                View.Look(m.ScreenRelative, CurrentSens, ZoomSensMultFor(weaponDef));
+                long inputTimestampTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+                float zoomSensitivityMultiplier = ZoomSensMultFor(weaponDef);
+                View.Look(m.ScreenRelative, CurrentSens, zoomSensitivityMultiplier);
+                sessionAnalysis?.AddAppliedInputEvent(
+                    inputTimestampTicks, sessionAnalysis.Frames.Count, Now,
+                    State == St.Countdown ? (byte)1 : (byte)2,
+                    m.ScreenRelative.X, m.ScreenRelative.Y, CurrentSens,
+                    zoomSensitivityMultiplier, View.ViewYaw, View.ViewPitch);
                 frameDx += m.ScreenRelative.X;
                 frameDy += m.ScreenRelative.Y;
                 UpdateCamera();
@@ -506,6 +524,8 @@ public partial class GameSession : Node3D, IGame
     public override void _Process(double delta)
     {
         long frameTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        currentFrameTimestampTicks = frameTimestamp;
+        sessionLink?.Tick();
         currentRealFrameDelta = Math.Max(0.0001f,
             (float)System.Diagnostics.Stopwatch.GetElapsedTime(lastAnalysisFrameTimestamp, frameTimestamp).TotalSeconds);
         lastAnalysisFrameTimestamp = frameTimestamp;
@@ -709,7 +729,8 @@ public partial class GameSession : Node3D, IGame
         f.Flags = flags;
         sessionAnalysis?.AddFrame(f, currentSimulationDelta, currentRealFrameDelta, CurrentSens, TrialSens,
             fireHeld, analysisFirePressedThisFrame, adsHeld || Gun?.Scoped == true, Mover.Crouching,
-            Mover.Grounded, !Player.Dead, MoveSpeedScale, (float)Engine.TimeScale);
+            Mover.Grounded, !Player.Dead, MoveSpeedScale, (float)Engine.TimeScale,
+            currentFrameTimestampTicks);
         frameDx = frameDy = 0;
         analysisFirePressedThisFrame = false;
         if (!Mode.UsesStandardRunHistory) return;
@@ -987,6 +1008,8 @@ public partial class GameSession : Node3D, IGame
         var data = sessionAnalysis;
         if (data == null || Demo || !Main.I.SavesData) return;
         sessionAnalysis = null; // the snapshot is now immutable; Restart can immediately create the next run
+        sessionLink?.Finish(status, exitReason);
+        sessionLink = null;
         try
         {
             data.AddShots(Telemetry.Shots);
