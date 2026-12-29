@@ -70,11 +70,13 @@ The Raw Accel mode now uses the full standard **search** flow rather than the ea
 
 Full and Short configurations use the original protocol parameters. The Raw Accel mode's style/pad range is evaluated in **unaccelerated baseline cm/360 units** only; it is a bound/reference for the Base Sens search, not a claim that the external accelerated profile has one fixed effective cm/360 at every movement speed.
 
-The result button updates only `RawAccelBaseSens`. It never changes Valorant's imported sensitivity or the normal Sens Finder preferences.
+The search result button updates only `RawAccelBaseSens`. Compare settings are stored in `RawAccelSensCompare1/2`, and its result offers both the recommended value and the starting Base Sens. Neither flow changes Valorant's imported sensitivity or the normal Sens Finder preferences.
 
-### Not yet ported from the surrounding normal Sens Finder UI
+### Compare 2 Base Sens
 
-The separate **Compare 2 Sens** entry flow is implemented in the normal Sens Finder's other mode/UI files, not in `SensFinderCore.cs`. The Raw Accel mode currently uses the multi-step search and final confirmation; its independent Core already contains the copied compare data structures and statistical helpers, but the separate manual two-value entry screen has not been added yet.
+The separate comparison UI is implemented in `RawAccelSensFinderCompare.cs`, cloned from the normal Sens Finder's compare workflow but with isolated Raw Accel state. Press **V** on the Raw Accel intro screen to enter two Base Sens values. The test uses randomized blind A/B labels and balanced eight-round ABBA/BAAB ordering, the same flick/micro/tracking tasks, the same scoring and Welch comparison, per-task winners, confidence, and midpoint. The comparison values are saved only to `RawAccelSensCompare1/2`; its result action updates only `RawAccelBaseSens`, and the "Keep my starting Base Sens" action restores the value held when the mode began.
+
+For a headless developer placement check, run `--dev --rawaccel-sf-spawncheck`. This is a separate clone of the normal `--sf-spawncheck` and exercises the Raw Accel core's prefixed `RawAccelSfPlace` and target-set implementations.
 
 ## Telemetry boundaries
 
@@ -91,7 +93,7 @@ The following channels are not yet available:
 
 - Hardware-side USB/HID movement and its device identity.
 - A verified readout of which Raw Accel profile is active in the kernel driver.
-- Coach's complete diagnosis/decision output connected to this Raw Accel telemetry.
+- Coach's complete diagnosis/decision output connected to this Raw Accel telemetry. This is intentionally not routed through the standard Coach pipeline, which expects normal sensitivity and standard run metrics; a Raw Accel-specific Coach adapter remains future work.
 
 Until the capture bridge is connected and its clock/coordinate alignment is validated, the mode explicitly marks hardware movement unavailable and active-profile verification false.
 
@@ -103,7 +105,7 @@ This is a source-level port. No Godot import, .NET build, runtime session, or ga
 
 ## Game integration and Raw Accel data path
 
-The mode is registered in `Modes/ModeRegistry.cs` as `RawAccelSensFinderMode`. It enters the same
+The mode is registered in `Modes/ModeRegistry.cs` as `RawAccelSensFinderMode` and explicitly declares the measuring-drill/skin-effect policy, without changing shared `TrainingMode` behavior. It enters the same
 `Main → GameSession → TrainingMode` lifecycle as the standard Sens Finder: `Attach` / `Begin`,
 then `Update`, `Focus`, `Draw2D`, `ResultLines` and `ResultButtons`. The shared game loop,
 camera, targets, input events and Mover are reused; the Raw Accel code does not duplicate the game
@@ -114,7 +116,7 @@ progression and Coach aggregation assume ordinary VALORANT sensitivity. Feeding 
 Base Sens through those paths would mix incompatible units. Instead, Raw Accel writes an isolated
 `.ratt.json` stream: imported Synchronous profile snapshot and theoretical curve, profile
 confirmation status, configured DPI / polling rate, Raw Accel events, task-frame input samples,
-trial outcomes, block/stage statistics, and search / comparison results.
+trial outcomes, block/stage statistics, and search / comparison results. It also stores mode-specific events, frame timing, applied-delta rate, observed frame rate, and the game's player-movement speed metric.
 
 The task-frame sample is taken inside the mode's `Update`, before `GameSession.RecordFrame`
 clears the shared per-frame accumulator for calibration-only modes. It records

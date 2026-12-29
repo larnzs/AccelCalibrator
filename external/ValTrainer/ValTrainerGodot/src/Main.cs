@@ -209,6 +209,13 @@ public partial class Main : Node
             GetTree().Quit(failures == 0 ? 0 : 1);
             return;
         }
+        if (Dev && args.Contains("--rawaccel-sf-spawncheck"))
+        {
+            // Dev self-test (works with --headless): independent Raw Accel core flick / micro placement.
+            int failures = Modes.RawAccelSensFinderSpawnCheck.Run();
+            GetTree().Quit(failures == 0 ? 0 : 1);
+            return;
+        }
         if (Dev && args.Contains("--sf-spawncheck"))
         {
             // Dev self-test (works with --headless): every Sens Finder flick / micro head spawns fully above the floor.
