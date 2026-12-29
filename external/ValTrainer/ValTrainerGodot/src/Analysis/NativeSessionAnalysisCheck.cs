@@ -114,8 +114,8 @@ public static class NativeSessionAnalysisCheck
             Check("synthetic capture streams correlate and validate camera transform",
                 report.DataQuality.RawInputEventCount == dxValues.Length
                 && report.StreamCorrelation.Available
-                && report.StreamCorrelation.SharedBins.GetValueOrDefault() >= 5
-                && report.CameraResponse.TransformConsistent);
+                && report.StreamCorrelation.SharedBins >= 5
+                && report.CameraResponse.TransformConsistent == true);
             Check("native analyzer builds the Sens Finder near-best candidate band",
                 report.SensFinderPerformance is { Candidates.Count: 4, HasCompetitiveRange: true }
                 && Math.Abs(report.SensFinderPerformance.BestObservedSensitivity - 0.25f) < 0.0005f);
