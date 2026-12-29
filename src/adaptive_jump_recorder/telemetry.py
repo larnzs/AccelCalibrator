@@ -703,6 +703,25 @@ class SessionRecorder:
         received_ns = int(event.get("received_timestamp_ns") or time.perf_counter_ns())
         source_ns = event.get("source_timestamp_ns")
         event_record = dict(event)
+        source_clock = event_record.get("clock_domain")
+        source_frequency = event_record.get("clock_frequency_hz")
+        same_qpc = (
+            self.current_metadata.cross_process_clock_comparable
+            and self.current_metadata.clock_domain == "windows_qpc"
+            and source_clock == self.current_metadata.clock_domain
+            and source_frequency == self.current_metadata.clock_frequency_hz
+        )
+        transport_latency = (
+            received_ns - int(source_ns)
+            if same_qpc and source_ns is not None and received_ns >= int(source_ns)
+            else None
+        )
+        event_record.update(
+            {
+                "clock_comparison": "same_windows_qpc" if same_qpc else "not_comparable",
+                "transport_latency_ns": transport_latency,
+            }
+        )
         with self._environment_event_lock:
             sequence = self._environment_event_count + 1
             event_record.update(
@@ -724,7 +743,100 @@ class SessionRecorder:
                 self._dropped_environment_events += 1
                 return False
             self._environment_event_count += 1
+            if str(event_record.get("event_type", "")).startswith("game_session_"):
+                self._update_linked_game_session(event_record)
         return True
+
+    def _update_linked_game_session(self, event: dict[str, Any]) -> None:
+        game_session_id = event.get("game_session_id")
+        if not isinstance(game_session_id, str) or not game_session_id:
+            return
+        if game_session_id not in self._linked_game_sessions and len(self._linked_game_sessions) >= 64:
+            return
+        link = self._linked_game_sessions.setdefault(
+            game_session_id,
+            {
+                "game_session_id": game_session_id,
+                "mode_key": event.get("mode_key"),
+                "session_kind": event.get("session_kind"),
+                "process_id": event.get("process_id"),
+                "rawaccel_profile_name": event.get("rawaccel_profile_name"),
+                "rawaccel_base_sensitivity": event.get("rawaccel_base_sensitivity"),
+                "clock_domain": event.get("clock_domain"),
+                "clock_frequency_hz": event.get("clock_frequency_hz"),
+                "first_seen_timestamp_ns": event.get("timestamp_ns"),
+                "last_seen_timestamp_ns": event.get("timestamp_ns"),
+                "start_timestamp_ns": None,
+                "end_timestamp_ns": None,
+                "start_event_seen": False,
+                "end_event_seen": False,
+                "end_status": None,
+                "heartbeat_count": 0,
+                "link_event_count": 0,
+                "clock_comparable_event_count": 0,
+                "clock_mismatch_event_count": 0,
+                "transport_latency_samples_ns": [],
+            },
+        )
+        timestamp = event.get("timestamp_ns")
+        if isinstance(timestamp, int):
+            link["first_seen_timestamp_ns"] = min(
+                int(link["first_seen_timestamp_ns"] or timestamp), timestamp
+            )
+            link["last_seen_timestamp_ns"] = max(
+                int(link["last_seen_timestamp_ns"] or timestamp), timestamp
+            )
+        link["link_event_count"] += 1
+        if event.get("clock_comparison") == "same_windows_qpc":
+            link["clock_comparable_event_count"] += 1
+            latency = event.get("transport_latency_ns")
+            if isinstance(latency, int):
+                samples = link["transport_latency_samples_ns"]
+                samples.append(latency)
+                if len(samples) > 512:
+                    del samples[0]
+        else:
+            link["clock_mismatch_event_count"] += 1
+        event_type = event.get("event_type")
+        if event_type == "game_session_start":
+            link["start_event_seen"] = True
+            link["start_timestamp_ns"] = timestamp
+        elif event_type == "game_session_heartbeat":
+            link["heartbeat_count"] += 1
+        elif event_type == "game_session_end":
+            link["end_event_seen"] = True
+            link["end_timestamp_ns"] = timestamp
+            link["end_status"] = event.get("status")
+
+    def _build_linked_game_sessions(self) -> list[dict[str, Any]]:
+        links: list[dict[str, Any]] = []
+        for item in self._linked_game_sessions.values():
+            link = dict(item)
+            samples = sorted(link.pop("transport_latency_samples_ns", []))
+            count = len(samples)
+
+            def percentile(fraction: float) -> int | None:
+                if not samples:
+                    return None
+                index = min(count - 1, max(0, math.ceil(fraction * count) - 1))
+                return int(samples[index])
+
+            link["clock_comparable"] = (
+                link["link_event_count"] > 0
+                and link["clock_comparable_event_count"] == link["link_event_count"]
+            )
+            link["transport_latency_ns"] = {
+                "sample_count": count,
+                "min": min(samples) if samples else None,
+                "p50": percentile(0.50),
+                "p95": percentile(0.95),
+                "max": max(samples) if samples else None,
+            }
+            link["recorder_session_id"] = (
+                self.current_metadata.session_id if self.current_metadata else None
+            )
+            links.append(link)
+        return sorted(links, key=lambda item: int(item.get("first_seen_timestamp_ns") or 0))
 
     def flush_aggregates(self, timestamp_ns: int | None = None) -> None:
         """Write time windows with separate physical-input and post-driver channels."""
