@@ -23,6 +23,11 @@ public sealed class AppSettings
     public string? RawAccelSelectedProfile;
     /// <summary>Raw Accel-only Base Sens recommendation; 0 = start from the imported VALORANT sens.</summary>
     public float RawAccelBaseSens = 0f;
+    /// <summary>Raw Accel Sens Finder protocol preferences; intentionally separate from normal Sens Finder.</summary>
+    public bool RawAccelSensFinderShort = false;
+    public bool RawAccelSensFinderMicro = true;
+    public int RawAccelSensFinderStyle = 1;
+    public int RawAccelSensFinderPadCm = 0;
     public int EnemyColorOverride = -1;
     public int WindowModeOverride = -1;
     public int MonitorOverride = -1;   // -1 = same monitor as Valorant

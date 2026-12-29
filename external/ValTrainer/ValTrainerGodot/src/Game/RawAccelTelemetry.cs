@@ -30,6 +30,9 @@ public sealed class RawAccelSessionTelemetry
     public List<RawAccelCurvePoint> TheoreticalCurve { get; } = new();
     public List<RawAccelAppliedSample> AppliedMovement { get; } = new();
     public List<RawAccelBlockResult> Blocks { get; } = new();
+    public List<RawAccelTrialResult> Trials { get; } = new();
+    public List<RawAccelStageResult> Stages { get; } = new();
+    public RawAccelSensFinderResult? SearchResult { get; set; }
     public RawAccelComparisonResult? Comparison { get; set; }
     public string? SavedFile { get; private set; }
 
@@ -155,6 +158,12 @@ public sealed class RawAccelCurvePoint
 public sealed class RawAccelAppliedSample
 {
     public float T { get; init; }
+    public string Task { get; init; } = "";
+    public int StageIndex { get; init; }
+    public int BlockIndex { get; init; }
+    public float BaseSens { get; init; }
+    public int TargetId { get; init; }
+    public bool Clicked { get; init; }
     public float AppliedDx { get; init; }
     public float AppliedDy { get; init; }
     public float ViewYaw { get; init; }
@@ -169,10 +178,17 @@ public sealed class RawAccelAppliedSample
 public sealed class RawAccelBlockResult
 {
     public int BlockIndex { get; init; }
+    public int StageIndex { get; init; }
     public string BlindLabel { get; init; } = "";
     public float BaseSens { get; init; }
     public float TrackingOnPercent { get; init; }
     public float MeanErrorDeg { get; init; }
+    public float MeanFlickMovementTimeMs { get; init; }
+    public int FlickSamples { get; init; }
+    public int MicroSamples { get; init; }
+    public float MicroSettleMs { get; init; }
+    public int MicroOvershoots { get; init; }
+    public int MicroExits { get; init; }
     public double Score { get; init; }
     public bool Mirrored { get; init; }
 }
@@ -187,4 +203,67 @@ public sealed class RawAccelComparisonResult
     public double TStatistic { get; init; }
     public double Difference { get; init; }
     public double StandardError { get; init; }
+}
+
+
+public sealed class RawAccelTrialResult
+{
+    public string Task { get; init; } = "";
+    public int StageIndex { get; init; }
+    public int BlockIndex { get; init; }
+    public int Condition { get; init; }
+    public float BaseSens { get; init; }
+    public float TargetAmplitudeDeg { get; init; }
+    public float TargetRadiusDeg { get; init; }
+    public float MovementTimeSeconds { get; init; }
+    public float ErrorInTargetRadii { get; init; }
+    public bool Hit { get; init; }
+    public bool Scored { get; init; }
+    public int MissesBeforeHit { get; init; }
+    public bool Overshot { get; init; }
+    public int Exits { get; init; }
+}
+
+public sealed class RawAccelStageResult
+{
+    public int Step { get; init; }
+    public bool Confirm { get; init; }
+    public float Centre { get; init; }
+    public float HalfWidth { get; init; }
+    public float Sens0 { get; init; }
+    public float Sens1 { get; init; }
+    public int Winner { get; init; }
+    public double Difference { get; init; }
+    public double StandardError { get; init; }
+    public double TStatistic { get; init; }
+    public double FlickT { get; init; }
+    public double MicroT { get; init; }
+    public double TrackT { get; init; }
+    public float Accuracy { get; init; }
+    public int FlickN0 { get; init; }
+    public int FlickN1 { get; init; }
+    public int MicroN0 { get; init; }
+    public int MicroN1 { get; init; }
+    public int TrackN0 { get; init; }
+    public int TrackN1 { get; init; }
+}
+
+public sealed class RawAccelSensFinderResult
+{
+    public float StartingBaseSens { get; init; }
+    public float RecommendedBaseSens { get; init; }
+    public float ChangePercent { get; init; }
+    public string Confidence { get; init; } = "";
+    public bool Aborted { get; init; }
+    public string AbortReason { get; init; } = "";
+    public bool Confirmed { get; init; }
+    public float ConfirmationT { get; init; }
+    public int SearchSteps { get; init; }
+    public int DecisiveSteps { get; init; }
+    public int DirectionFlips { get; init; }
+    public bool AtSearchLimit { get; init; }
+    public bool MicroEnabled { get; init; }
+    public bool ShortProtocol { get; init; }
+    public float? FlickBestBaseSens { get; init; }
+    public float? MicroBestBaseSens { get; init; }
 }
