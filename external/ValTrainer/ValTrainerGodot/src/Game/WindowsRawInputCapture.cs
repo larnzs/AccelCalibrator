@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
-using ValTrainer.Core;
 
 namespace ValTrainer.Game;
 
@@ -29,7 +28,6 @@ public sealed class WindowsRawInputCapture : IDisposable
     IntPtr windowHandle;
     IntPtr rawInputBuffer;
     uint rawInputBufferCapacity;
-    RawAccelSettingsService.State? rawAccelSettings;
     bool attached;
     bool captureEnabled;
     bool disposed;
@@ -46,11 +44,9 @@ public sealed class WindowsRawInputCapture : IDisposable
 
     public WindowsRawInputCapture(
         IntPtr godotWindowHandle,
-        RawAccelSettingsService.State? settings,
         Action<RawInputMouseSample> onSample)
     {
         this.onSample = onSample ?? throw new ArgumentNullException(nameof(onSample));
-        rawAccelSettings = settings;
         subclassProcedure = WindowProcedure;
         subclassId = new UIntPtr(unchecked((uint)Guid.NewGuid().GetHashCode()));
 
@@ -91,10 +87,6 @@ public sealed class WindowsRawInputCapture : IDisposable
             ReleaseBuffer();
         }
     }
-
-    /// <summary>Refresh the read-only settings snapshot between runs; no driver or file writes occur.</summary>
-    public void SetRawAccelSettings(RawAccelSettingsService.State? settings) =>
-        rawAccelSettings = settings;
 
     /// <summary>
     /// Enable recording for one session. The callback is only reached for relative mouse WM_INPUT
@@ -188,14 +180,10 @@ public sealed class WindowsRawInputCapture : IDisposable
         RawMouse mouse = Marshal.PtrToStructure<RawMouse>(IntPtr.Add(rawInputBuffer, (int)headerSize));
         if ((mouse.Flags & MouseMoveAbsolute) != 0) return;
 
-        if (mouse.LastX == 0 && mouse.LastY == 0 && mouse.ExtraInformation == 0) return;
+        if (mouse.LastX == 0 && mouse.LastY == 0) return;
 
         long timestamp = Stopwatch.GetTimestamp();
         string? devicePath = GetDevicePath(header.Device);
-        var mapping = ResolveRawAccelDeviceConfiguration(rawAccelSettings, devicePath);
-        (int candidateX, int candidateY) = DecodeRawAccelOriginalInput(mouse.ExtraInformation);
-        bool hasExtraInformation = mouse.ExtraInformation != 0;
-
         double timeSeconds = sessionStartTicks > 0
             ? Math.Max(0, (timestamp - sessionStartTicks) / (double)Stopwatch.Frequency)
             : 0;
@@ -210,22 +198,7 @@ public sealed class WindowsRawInputCapture : IDisposable
             DevicePath = devicePath,
             OutputDx = mouse.LastX,
             OutputDy = mouse.LastY,
-            ExtraInformation = mouse.ExtraInformation,
             ForegroundProcessId = Environment.ProcessId,
-            RawAccelDeviceConfigSource = mapping.Source,
-            RawAccelDeviceIdMatched = mapping.DeviceMatched,
-            RawAccelDeviceName = mapping.DeviceName,
-            RawAccelProfileName = mapping.ProfileName,
-            RawAccelDeviceDisabled = mapping.Disabled,
-            RawAccelSetExtraInfoConfigured = mapping.SetExtraInfo,
-            DecodedOriginalInputCandidateX = hasExtraInformation ? candidateX : null,
-            DecodedOriginalInputCandidateY = hasExtraInformation ? candidateY : null,
-            OriginalInputTrusted = false,
-            OriginalInputTrustStatus = hasExtraInformation && mapping.SetExtraInfo == true && mapping.Disabled != true
-                ? "candidate_only_user_confirmation_required"
-                : hasExtraInformation
-                    ? "untrusted_extra_information_configuration_not_confirmed"
-                    : "no_extra_information_payload",
         });
     }
 
@@ -266,61 +239,6 @@ public sealed class WindowsRawInputCapture : IDisposable
         return checked(seconds * 1_000_000_000L + remainder * 1_000_000_000L / frequency);
     }
 
-    public static (int X, int Y) DecodeRawAccelOriginalInput(uint packed)
-    {
-        int x = unchecked((short)(packed & 0xFFFF));
-        int y = unchecked((short)((packed >> 16) & 0xFFFF));
-        return (x, y);
-    }
-
-    public sealed record DeviceConfiguration(
-        bool Resolved,
-        bool DeviceMatched,
-        string Source,
-        string? DeviceName,
-        string? ProfileName,
-        bool? Disabled,
-        bool? SetExtraInfo);
-
-    /// <summary>
-    /// Resolve Raw Accel's per-device setExtraInfo configuration using the same HID interface-path
-    /// prefix matching as the former recorder. The settings file is only a snapshot, not driver proof.
-    /// </summary>
-    public static DeviceConfiguration ResolveRawAccelDeviceConfiguration(
-        RawAccelSettingsService.State? snapshot, string? rawInputDevicePath)
-    {
-        if (snapshot == null || snapshot.ParseStatus is not ("valid" or "valid_json_no_profiles"))
-            return new(false, false, "settings_unavailable", null, null, null, null);
-
-        string? path = NormalizeRawInputDevicePath(rawInputDevicePath);
-        if (path == null)
-            return new(false, false, "device_path_unavailable", null, null, null, null);
-
-        foreach (var device in snapshot.Devices)
-        {
-            if (string.IsNullOrWhiteSpace(device.Id) || !RawInputPathMatchesDeviceId(path, device.Id))
-                continue;
-
-            return new(
-                true,
-                true,
-                "per_device",
-                device.Name,
-                device.ProfileName,
-                device.Disabled ?? snapshot.DefaultDeviceDisabled,
-                device.SetExtraInfo ?? snapshot.DefaultSetExtraInfo);
-        }
-
-        return new(
-            true,
-            false,
-            snapshot.Devices.Count > 0 ? "default_device_config_fallback" : "default_device_config",
-            null,
-            null,
-            snapshot.DefaultDeviceDisabled,
-            snapshot.DefaultSetExtraInfo);
-    }
-
     public static string? NormalizeRawInputDevicePath(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
@@ -328,18 +246,6 @@ public sealed class WindowsRawInputCapture : IDisposable
         if (normalized.StartsWith(@"\\?\", StringComparison.Ordinal))
             normalized = normalized[4..];
         return normalized;
-    }
-
-    public static bool RawInputPathMatchesDeviceId(string? rawInputPath, string? rawAccelDeviceId)
-    {
-        string? path = NormalizeRawInputDevicePath(rawInputPath);
-        if (path == null || string.IsNullOrWhiteSpace(rawAccelDeviceId)) return false;
-
-        string deviceId = rawAccelDeviceId.Trim().Replace('/', '\\').Replace('#', '\\')
-            .TrimEnd('\0', '\\').ToLowerInvariant();
-        string pathComponents = path.Replace('#', '\\').TrimEnd('\0', '\\');
-        return pathComponents.Equals(deviceId, StringComparison.OrdinalIgnoreCase)
-            || pathComponents.StartsWith(deviceId + "\\", StringComparison.OrdinalIgnoreCase);
     }
 
     public void Dispose()
@@ -436,17 +342,5 @@ public sealed class RawInputMouseSample
     /// <summary>Post-driver RAWMOUSE lLastX/lLastY; may already include Raw Accel processing.</summary>
     public int OutputDx { get; init; }
     public int OutputDy { get; init; }
-    public uint ExtraInformation { get; init; }
     public int ForegroundProcessId { get; init; }
-    public string RawAccelDeviceConfigSource { get; init; } = "settings_unavailable";
-    public bool RawAccelDeviceIdMatched { get; init; }
-    public string? RawAccelDeviceName { get; init; }
-    public string? RawAccelProfileName { get; init; }
-    public bool? RawAccelDeviceDisabled { get; init; }
-    public bool? RawAccelSetExtraInfoConfigured { get; init; }
-    /// <summary>Decoded signed-16-bit candidate only; never trusted without device/profile confirmation.</summary>
-    public int? DecodedOriginalInputCandidateX { get; init; }
-    public int? DecodedOriginalInputCandidateY { get; init; }
-    public bool OriginalInputTrusted { get; init; }
-    public string OriginalInputTrustStatus { get; init; } = "unverified";
 }

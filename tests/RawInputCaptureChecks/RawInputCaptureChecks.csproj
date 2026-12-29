@@ -6,7 +6,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../external/ValTrainer/ValTrainerGodot/src/Core/RawAccelSettingsService.cs" Link="RawAccelSettingsService.cs" />
     <Compile Include="../../external/ValTrainer/ValTrainerGodot/src/Game/WindowsRawInputCapture.cs" Link="WindowsRawInputCapture.cs" />
     <Compile Include="../../external/ValTrainer/ValTrainerGodot/src/Game/WindowsRawInputCaptureCheck.cs" Link="WindowsRawInputCaptureCheck.cs" />
   </ItemGroup>

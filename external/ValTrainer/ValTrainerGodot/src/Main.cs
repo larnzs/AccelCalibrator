@@ -218,7 +218,7 @@ public partial class Main : Node
         }
         if (Dev && args.Contains("--rawinput-capture-check"))
         {
-            // Dev self-test (works with --headless): Raw Input ExtraInformation decoding and per-device mapping.
+            // Dev self-test (works with --headless): stable Windows Raw Input device-path normalization.
             int failures = WindowsRawInputCaptureCheck.Run();
             GetTree().Quit(failures == 0 ? 0 : 1);
             return;
@@ -349,6 +349,7 @@ public partial class Main : Node
             case "about": SettingsScreen.StartPage = SettingsScreen.Page.About; Callable.From(ShowSettings).CallDeferred(); break;
             case "keybinds": SettingsScreen.StartPage = SettingsScreen.Page.Keybinds; Callable.From(ShowSettings).CallDeferred(); break;
             case "stats": Callable.From(ShowStats).CallDeferred(); break;
+            case "analysis": Callable.From(ShowSessionAnalysis).CallDeferred(); break;
             case "warmup" or "lockin": Callable.From(ShowLockIn).CallDeferred(); break;
             case "playlists": Callable.From(ShowPlaylists).CallDeferred(); break; // + --playlist-edit <id>|new, --playlist-import CODE (PlaylistsScreen)
             case "agents": Callable.From(ShowAgents).CallDeferred(); break; // + --agent jett, --agent-go routine|<drill> (AgentsScreen)
@@ -426,6 +427,7 @@ public partial class Main : Node
 
     public void ShowSettings() => SetScreen(new SettingsScreen());
     public void ShowStats() => SetScreen(new StatsScreen());
+    public void ShowSessionAnalysis() => SetScreen(new SessionAnalysisScreen());
     public void ShowProfile() => SetScreen(new ProfileScreen());
     /// <summary>Progress: level, stars, challenges, next unlocks, the level track (menu account strip).</summary>
     public void ShowProgress() => SetScreen(new ProgressScreen());

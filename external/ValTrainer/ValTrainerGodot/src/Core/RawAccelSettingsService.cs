@@ -72,7 +72,6 @@ public static class RawAccelSettingsService
         string? Id,
         string? ProfileName,
         bool? Disabled,
-        bool? SetExtraInfo,
         double? Dpi,
         double? PollingRateHz);
 
@@ -81,7 +80,6 @@ public static class RawAccelSettingsService
         string ParseStatus,
         string? FileVersion,
         bool? DefaultDeviceDisabled,
-        bool? DefaultSetExtraInfo,
         bool? DefaultConstantTimeInterval,
         double? DefaultDpi,
         double? DefaultPollingRateHz,
@@ -154,7 +152,6 @@ public static class RawAccelSettingsService
                 profiles.Count > 0 ? "valid" : "valid_json_no_profiles",
                 Text(Get(root, "version")),
                 NullableBool(Get(defaultConfig, "disable")),
-                NullableBool(Get(defaultConfig, "setExtraInfo")),
                 NullableBool(Get(defaultConfig, "Use constant time interval based on polling rate")),
                 Number(Get(defaultConfig, "DPI (normalizes input speed unit: counts/ms -> in/s)")),
                 Number(Get(defaultConfig, "Polling rate Hz (keep at 0 for automatic adjustment)")),
@@ -165,7 +162,7 @@ public static class RawAccelSettingsService
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException
                                    or InvalidDataException or ArgumentException or NotSupportedException)
         {
-            return new State(discovery, "error", null, null, null, null, null, null,
+            return new State(discovery, "error", null, null, null, null, null,
                 Array.Empty<Profile>(), Array.Empty<Device>(), e.Message);
         }
     }
@@ -427,13 +424,12 @@ public static class RawAccelSettingsService
             Text(Get(device, "id")),
             Text(Get(device, "profile")),
             NullableBool(Get(config, "disable")),
-            NullableBool(Get(config, "setExtraInfo")),
             Number(Get(config, "DPI (normalizes input speed unit: counts/ms -> in/s)")),
             Number(Get(config, "Polling rate Hz (keep at 0 for automatic adjustment)")));
     }
 
     static State Empty(Discovery discovery, string status) =>
-        new(discovery, status, null, null, null, null, null, null,
+        new(discovery, status, null, null, null, null, null,
             Array.Empty<Profile>(), Array.Empty<Device>(), null);
 
     static JsonElement Get(JsonElement value, string name) =>

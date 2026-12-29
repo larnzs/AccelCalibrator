@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ValTrainer.Analysis;
 using ValTrainer.Core;
 using ValTrainer.Modes;
 
@@ -71,6 +72,7 @@ public sealed class SessionAnalysisTelemetry
     public List<SessionAnalysisShot> Shots { get; } = new(512);
     public List<SessionAnalysisEvent> Events { get; } = new(512);
     public SessionAnalysisResult? Result { get; private set; }
+    public NativeSessionAnalysisReport? NativeAnalysis { get; private set; }
 
     [JsonIgnore] public bool IsSaved { get; private set; }
     [JsonIgnore] public string? SavedFile { get; private set; }
@@ -314,6 +316,8 @@ public sealed class SessionAnalysisTelemetry
             Lines = resultLines.Select(x => new SessionAnalysisValue { Label = x.Label, Value = x.Value }).ToList(),
         };
     }
+
+    public void SetNativeAnalysisReport(NativeSessionAnalysisReport report) => NativeAnalysis = report;
 
     string Folder => ModeKey switch
     {
