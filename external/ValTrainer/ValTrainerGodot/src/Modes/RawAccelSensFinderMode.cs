@@ -173,7 +173,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
 
     void ImportProfile()
     {
-        if (profileDialog != null && IsInstanceValid(profileDialog)) return;
+        if (profileDialog != null && GodotObject.IsInstanceValid(profileDialog)) return;
 
         var dialog = new FileDialog
         {
@@ -207,7 +207,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
 
     void CloseProfileDialog(FileDialog dialog)
     {
-        if (IsInstanceValid(dialog)) dialog.QueueFree();
+        if (GodotObject.IsInstanceValid(dialog)) dialog.QueueFree();
         profileDialog = null;
         if (!Main.I.Dev) Input.MouseMode = Input.MouseModeEnum.Captured;
     }
@@ -259,16 +259,16 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         bool pressed = G.FirePressed || (held && !prevHeld);
         prevHeld = held;
 
-        bool importDown = Input.IsKeyPressed(Key.I);
-        bool profileDown = Input.IsKeyPressed(Key.P);
-        bool confirmDown = Input.IsKeyPressed(Key.C);
-        bool startDown = Input.IsKeyPressed(Key.Enter) || Input.IsKeyPressed(Key.KpEnter) || Input.IsKeyPressed(Key.Space);
-        bool compareDown = Input.IsKeyPressed(Key.V);
-        bool microDown = Input.IsKeyPressed(Key.M);
-        bool shortDown = Input.IsKeyPressed(Key.Q);
-        bool styleDown = Input.IsKeyPressed(Key.T);
-        bool padLeftDown = Input.IsKeyPressed(Key.Bracketleft);
-        bool padRightDown = Input.IsKeyPressed(Key.Bracketright);
+        bool importDown = Input.IsKeyPressed(Godot.Key.I);
+        bool profileDown = Input.IsKeyPressed(Godot.Key.P);
+        bool confirmDown = Input.IsKeyPressed(Godot.Key.C);
+        bool startDown = Input.IsKeyPressed(Godot.Key.Enter) || Input.IsKeyPressed(Godot.Key.KpEnter) || Input.IsKeyPressed(Godot.Key.Space);
+        bool compareDown = Input.IsKeyPressed(Godot.Key.V);
+        bool microDown = Input.IsKeyPressed(Godot.Key.M);
+        bool shortDown = Input.IsKeyPressed(Godot.Key.Q);
+        bool styleDown = Input.IsKeyPressed(Godot.Key.T);
+        bool padLeftDown = Input.IsKeyPressed(Godot.Key.Bracketleft);
+        bool padRightDown = Input.IsKeyPressed(Godot.Key.Bracketright);
 
         bool importEdge = importDown && !prevImportKey;
         bool profileEdge = profileDown && !prevProfileKey;
@@ -896,7 +896,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
                 if (lastDir != 0 && dir != lastDir) flips++;
                 lastDir = dir;
             }
-            RawEvent("rawaccel_sens_step", st.Step + 1, cmp.T);
+            RawEvent("rawaccel_sens_step", st.Step + 1, (float)cmp.T);
         }
         else
         {

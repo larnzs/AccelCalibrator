@@ -132,7 +132,7 @@ public sealed partial class RawAccelSensFinderMode
         Gfx.TextC(c, UiTheme.Hud, $"{Mathf.CeilToInt(left)}", cx, by + 44 * k, UiTheme.Fs(28, k), UiTheme.Text);
         if (Now < noticeUntil) Gfx.TextC(c, UiTheme.Body, notice, cx, by + 84 * k, UiTheme.Fs(18, k), UiTheme.Warn);
     }
-    bool compareMode, cmpDev;
+    bool compareMode;
     readonly float[] cmpSens = new float[2];
     int cmpEdit = -1;          // the value being typed (-1 = none)
     string cmpBuf = "";
@@ -168,7 +168,7 @@ public sealed partial class RawAccelSensFinderMode
             var parts = v.Split(',', ';');
             if (parts.Length == 2 && SensInput.TryParse(parts[0], out var x) && SensInput.TryParse(parts[1], out var y))
             {
-                cmpSens[0] = x; cmpSens[1] = y; cmpDev = true;
+                cmpSens[0] = x; cmpSens[1] = y;
             }
             else GD.Print($"[rawaccel-sf] --rawaccel-sfcompare needs two Base Sens, e.g. 0.30,0.45 (got '{v}')");
         }
