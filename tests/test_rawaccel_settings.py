@@ -101,11 +101,18 @@ def test_reads_core_jump_profile_values(tmp_path):
     assert snapshot["rotation_degrees"] == 0.0
     assert snapshot["angle_snapping_degrees"] == 0.0
     assert snapshot["default_device_config"]["set_extra_info"] is False
+    assert snapshot["default_device_config"]["poll_time_lock"] is False
+    assert snapshot["default_device_config"]["minimum_time_ms"] == 0.0625
+    assert snapshot["default_device_config"]["maximum_time_ms"] == 100.0
     assert snapshot["default_device_config"]["dpi"] == 0
     assert snapshot["default_device_config"]["polling_rate_hz"] == 0
     assert snapshot["devices_count"] == 1
     assert snapshot["devices"][0]["config"]["set_extra_info"] is True
     assert snapshot["devices"][0]["profile"] == "default"
+    assert snapshot["devices"][0]["config"]["poll_time_lock"] is False
+    assert snapshot["devices"][0]["config"]["minimum_time_ms"] == 0.0625
+    assert snapshot["devices"][0]["config"]["maximum_time_ms"] == 100.0
+    assert snapshot["profile_catalog"][1]["profile_name"] == "alternate"
     assert snapshot["active_profile_verified"] is False
 
 
@@ -163,6 +170,7 @@ def test_reads_full_x_and_y_curves_and_treats_absent_extra_info_as_off(tmp_path)
     assert snapshot["horizontal"]["limit"] == 1.5
     assert snapshot["horizontal"]["sync_speed"] == 5.0
     assert snapshot["horizontal"]["lut_point_count"] == 0
+    assert snapshot["horizontal"]["lut_data"] == []
     assert snapshot["vertical"]["mode"] == "noaccel"
     assert snapshot["vertical"]["acceleration"] == 0.005
     assert snapshot["vertical"]["decay_rate"] == 0.1
@@ -184,6 +192,21 @@ def test_selects_another_file_profile_without_claiming_it_is_active(tmp_path):
     assert snapshot["profile_index"] == 1
     assert snapshot["devices"][0]["config"]["set_extra_info"] is True
     assert snapshot["active_profile_verified"] is False
+
+
+
+def test_trims_fixed_capacity_zero_padding_from_lut_data(tmp_path):
+    settings = _settings_document()
+    axis = settings["profiles"][0]["Whole or horizontal accel parameters"]
+    axis["mode"] = "lut"
+    axis["data"] = [1.0, 1.0, 10.0, 20.0] + [0.0] * 510
+    settings_path = tmp_path / "settings.json"
+    settings_path.write_text(json.dumps(settings), encoding="utf-8")
+
+    snapshot = summarize_rawaccel_settings(settings_path)
+
+    assert snapshot["horizontal"]["lut_point_count"] == 2
+    assert snapshot["horizontal"]["lut_data"] == [1.0, 1.0, 10.0, 20.0]
 
 
 def test_invalid_settings_json_returns_parse_error(tmp_path):

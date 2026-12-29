@@ -101,6 +101,16 @@ Contains session counts, dropped packet/aggregate/environment-event counts, mous
 
 Mousepad heatmap and Most Frequent X/Y ranges use only trusted physical-input deltas. If physical input cannot be verified, the app marks the mousepad usage result unavailable rather than drawing a hand heatmap from post-acceleration output.
 
+## End-to-end performance and model reports
+
+The end-to-end session entries under movement_analysis.json / end_to_end_input_analysis / sessions may include:
+
+- performance_evaluation: per-target-focus angular error, normalized tracking error, acquisition and settling, overshoot / undershoot proxies, per-axis applied-input direction reversals, shot hit rate and per-angular-range summaries.
+- empirical_response_shape: 10 ms original-input / post-driver path-gain windows grouped into observed-speed quantiles; available only with user-confirmed Original Input, timed samples and a single physical mouse device.
+- model_sufficiency_decision: conservative outcome-coverage gate and descriptive model-family comparison (constant, two-regime Jump-like, smooth log-speed trend). This is an experiment-selection aid, not a profile recommendation.
+
+Angular short / medium / long groups use initial target angular offset, not physical mouse travel or target world distance. Speed values use Raw Input interarrival estimates and are not calibrated physical IPS. The report never changes Raw Accel settings or proves the active in-memory driver profile.
+
 ## Compact Analysis Bundle
 
 The Export Analysis Bundle ZIP contains session.json, summary.json, movement_analysis.json, motion_aggregates.jsonl, environment_events.jsonl when present, and analysis_manifest.json. It excludes telemetry.jsonl.gz because the full packet stream can be much larger; the original session folder retains it for detailed re-analysis.

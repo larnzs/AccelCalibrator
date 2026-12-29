@@ -242,7 +242,11 @@ def _summarize_accel_axis(section: Any) -> dict[str, Any]:
     if not isinstance(jump, dict):
         jump = {}
     lut_data = section.get("data")
-    lut_point_count = len(lut_data) if isinstance(lut_data, list) else None
+    normalized_lut_data = list(lut_data[:514]) if isinstance(lut_data, list) else []
+    # The wrapper may serialize the fixed-capacity float buffer, including zero padding.
+    while len(normalized_lut_data) >= 2 and normalized_lut_data[-2] == 0 and normalized_lut_data[-1] == 0:
+        normalized_lut_data = normalized_lut_data[:-2]
+    lut_point_count = len(normalized_lut_data) // 2 if isinstance(lut_data, list) else None
     return {
         "mode": section.get("mode"),
         "gain_enabled": section.get("Gain / Velocity"),
@@ -262,6 +266,7 @@ def _summarize_accel_axis(section: Any) -> dict[str, Any]:
         "limit": section.get("limit"),
         "sync_speed": section.get("syncSpeed"),
         "lut_point_count": lut_point_count,
+        "lut_data": normalized_lut_data,
     }
 
 
@@ -280,6 +285,9 @@ def _summarize_device(device: Any) -> dict[str, Any]:
             "set_extra_info": bool(config.get("setExtraInfo", False)),
             "dpi": config.get("DPI (normalizes input speed unit: counts/ms -> in/s)", 0),
             "polling_rate_hz": config.get("Polling rate Hz (keep at 0 for automatic adjustment)", 0),
+            "poll_time_lock": bool(config.get("Use constant time interval based on polling rate", False)),
+            "minimum_time_ms": config.get("minimumTime", 0.0625),
+            "maximum_time_ms": config.get("maximumTime", 100.0),
         },
     }
 
@@ -318,11 +326,11 @@ def _summarize_profile(profile: Any) -> dict[str, Any]:
         "angle_snapping_degrees": profile.get("Degrees of angle snapping"),
         "input_speed_cap": profile.get("Input Speed Cap"),
         "input_speed": {
-            "combined": speed.get("Whole/combined accel (set false for 'by component' mode)"),
-            "lp_norm": speed.get("lpNorm"),
-            "input_half_life_ms": speed.get("Time in ms after which an input is weighted at half its original value."),
-            "scale_half_life_ms": speed.get("Time in ms after which scale is weighted at half its original value."),
-            "output_half_life_ms": speed.get("Time in ms after which an output is weighted at half its original value."),
+            "combined": speed.get("Whole/combined accel (set false for 'by component' mode)", True),
+            "lp_norm": speed.get("lpNorm", 2.0),
+            "input_half_life_ms": speed.get("Time in ms after which an input is weighted at half its original value.", 0.0),
+            "scale_half_life_ms": speed.get("Time in ms after which scale is weighted at half its original value.", 0.0),
+            "output_half_life_ms": speed.get("Time in ms after which an output is weighted at half its original value.", 0.0),
         },
     }
 
@@ -359,8 +367,12 @@ def read_rawaccel_settings(settings_path: str | Path | None) -> dict[str, Any] |
                 "disable": device_config.get("disable"),
                 "set_extra_info": bool(device_config.get("setExtraInfo", False)),
                 "constant_time_interval": device_config.get("Use constant time interval based on polling rate"),
+                "poll_time_lock": bool(device_config.get("Use constant time interval based on polling rate", False)),
                 "dpi": device_config.get("DPI (normalizes input speed unit: counts/ms -> in/s)"),
                 "polling_rate_hz": device_config.get("Polling rate Hz (keep at 0 for automatic adjustment)"),
+                "poll_time_lock": bool(device_config.get("Use constant time interval based on polling rate", False)),
+                "minimum_time_ms": device_config.get("minimumTime", 0.0625),
+                "maximum_time_ms": device_config.get("maximumTime", 100.0),
             },
             "devices_count": len(data.get("devices") or []) if isinstance(data.get("devices") or [], list) else None,
             "devices": [
@@ -399,6 +411,7 @@ def select_rawaccel_profile(document: dict[str, Any] | None, profile_index: int 
         "devices_count": document.get("devices_count"),
         "devices": document.get("devices") or [],
         "profile_count": len(profiles),
+        "profile_catalog": profiles,
         "profile_index": index,
         "active_profile_verified": False,
         **profiles[index],

@@ -409,12 +409,19 @@ public partial class GameSession : Node3D, IGame
                 // Raw counts (Godot uses Windows raw input while captured). ScreenRelative ignores stretch scaling.
                 long inputTimestampTicks = System.Diagnostics.Stopwatch.GetTimestamp();
                 float zoomSensitivityMultiplier = ZoomSensMultFor(weaponDef);
+                float viewYawBefore = View.ViewYaw;
+                float viewPitchBefore = View.ViewPitch;
+                float baseYawBefore = View.Yaw;
+                float basePitchBefore = View.Pitch;
+                float viewZoom = View.Zoom;
                 View.Look(m.ScreenRelative, CurrentSens, zoomSensitivityMultiplier);
                 sessionAnalysis?.AddAppliedInputEvent(
                     inputTimestampTicks, sessionAnalysis.Frames.Count, Now,
                     State == St.Countdown ? (byte)1 : (byte)2,
                     m.ScreenRelative.X, m.ScreenRelative.Y, CurrentSens,
-                    zoomSensitivityMultiplier, View.ViewYaw, View.ViewPitch);
+                    zoomSensitivityMultiplier, viewYawBefore, viewPitchBefore,
+                    View.ViewYaw, View.ViewPitch,
+                    baseYawBefore, basePitchBefore, View.Yaw, View.Pitch, viewZoom);
                 frameDx += m.ScreenRelative.X;
                 frameDy += m.ScreenRelative.Y;
                 UpdateCamera();

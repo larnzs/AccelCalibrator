@@ -1363,8 +1363,13 @@ class MainWindow(QMainWindow):
         except OSError:
             settings_file_sha256 = None
         try:
+            selected_profile_for_hash = (
+                {key: value for key, value in config_snapshot.items() if key != "profile_catalog"}
+                if config_snapshot is not None else None
+            )
             selected_profile_snapshot_sha256 = (
-                canonical_json_sha256(config_snapshot) if config_snapshot is not None else None
+                canonical_json_sha256(selected_profile_for_hash)
+                if selected_profile_for_hash is not None else None
             )
         except (TypeError, ValueError):
             selected_profile_snapshot_sha256 = None

@@ -143,3 +143,15 @@ The first version should recommend parameter changes for the user to review. It 
 4. **Aim Lab / richer environment adapter:** add only a supported data source for target and crosshair coordinates; do not infer them from mouse deltas or read protected game memory.
 5. **Offline evaluation:** correlate per-axis mouse output/input with target-relative motion, per-range tracking error, overshoot/undershoot, hit outcomes, and repeatability.
 6. **Model decision:** decide from evidence whether Jump is sufficient. If measured requirements genuinely need more than two regimes, evaluate a richer curve mode rather than forcing unsuitable settings into Jump.
+
+
+## Implementation status — offline evaluation and model decision
+
+The Phase 5 / Phase 6 analysis is now implemented in the ValTrainer session join:
+
+- Phase 5 consumes target-relative ValTrainer frame errors, shots and per-event applied-input telemetry. It groups focus episodes by the initial angular offset (<2°, 2–8°, and ≥8°), and reports normalized tracking error, acquisition / stable-settle time, conservative overshoot and undershoot proxies, per-axis input reversals, shot hit rate, and between-episode variation.
+- Phase 6 estimates output/input path gain in 10 ms windows using the user-confirmed Original Input channel and a single identified mouse. It compares constant, two-regime (Jump-like), and smooth log-speed descriptive models using weighted error and BIC.
+- A model candidate is surfaced only when there are at least 100 trusted timed packets, 30 active windows, six speed quantiles, and at least three target-focus episodes in each angular range. This is a conservative evidence gate, not a proof of optimality.
+- The model report never writes settings or changes the external driver. A richer curve is only a candidate for a randomized, repeated ValTrainer A/B test. The empirical smooth trend is not an exact replay of Raw Accel Synchronous.
+
+See docs/PERFORMANCE_EVALUATION_AND_MODEL_SUFFICIENCY.md for the report fields and interpretation boundaries.
