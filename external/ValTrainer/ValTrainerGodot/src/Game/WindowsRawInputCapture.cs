@@ -42,7 +42,7 @@ public sealed class WindowsRawInputCapture : IDisposable
     public bool CaptureEnabled => captureEnabled;
     public int CallbackErrors => callbackErrors;
     public int ReadErrors => readErrors;
-    public string StatusMessage { get; private set; }
+    public string StatusMessage { get; private set; } = "";
 
     public WindowsRawInputCapture(
         IntPtr godotWindowHandle,
