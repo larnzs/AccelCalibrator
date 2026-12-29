@@ -9,8 +9,8 @@ from adaptive_jump_recorder.game_performance import (
 )
 
 
-def _frame(index, focus_id, t, x, radius=0.5):
-    return {"Index": index, "FocusId": focus_id, "T": t, "FocusYaw": x, "FocusPitch": 0.0, "FocusRadiusDeg": radius}
+def _frame(index, focus_id, t, x, radius=0.5, y=0.0, dx=0.0, dy=0.0):
+    return {"Index": index, "FocusId": focus_id, "T": t, "FocusYaw": x, "FocusPitch": y, "FocusRadiusDeg": radius, "AppliedDx": dx, "AppliedDy": dy}
 
 
 def _performance_fixture():
@@ -128,3 +128,18 @@ def test_model_sufficiency_recommends_candidate_ab_test_only_with_coverage():
     assert result["status"] == "decision_ready"
     assert result["decision"] == "richer_smooth_curve_is_a_candidate_for_controlled_ab_test"
     assert "randomized" in result["recommendation"]
+
+
+def test_phase5_correlates_per_axis_input_with_target_relative_motion():
+    frames = [
+        _frame(0, 9, 1.00, 4.0, y=2.0, dx=0.0, dy=0.0),
+        _frame(1, 9, 1.02, 3.8, y=2.1, dx=2.0, dy=1.0),
+        _frame(2, 9, 1.04, 3.4, y=2.3, dx=4.0, dy=2.0),
+        _frame(3, 9, 1.06, 3.2, y=2.4, dx=2.0, dy=1.0),
+    ]
+    result = analyze_target_performance({"Frames": frames})
+    response = result["episodes"][0]["applied_input"]["target_relative_motion_response"]
+    assert response["horizontal"]["pearson_correlation"] == 1.0
+    assert response["vertical"]["pearson_correlation"] == 1.0
+    assert response["horizontal"]["target_motion_degrees_per_input_count"] > 0
+    assert response["vertical"]["target_motion_degrees_per_input_count"] > 0

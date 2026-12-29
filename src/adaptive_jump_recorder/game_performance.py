@@ -74,6 +74,31 @@ def _reversals(values: list[float]) -> int:
     return count
 
 
+def _pearson(left: list[float], right: list[float]) -> float | None:
+    if len(left) < 3 or len(left) != len(right):
+        return None
+    mean_left = sum(left) / len(left)
+    mean_right = sum(right) / len(right)
+    centered_left = [value - mean_left for value in left]
+    centered_right = [value - mean_right for value in right]
+    sum_left = sum(value * value for value in centered_left)
+    sum_right = sum(value * value for value in centered_right)
+    if sum_left <= 1e-12 or sum_right <= 1e-12:
+        return None
+    return sum(a * b for a, b in zip(centered_left, centered_right)) / math.sqrt(sum_left * sum_right)
+
+
+def _slope_per_count(inputs: list[float], response: list[float]) -> float | None:
+    if len(inputs) < 3 or len(inputs) != len(response):
+        return None
+    mean_x = sum(inputs) / len(inputs)
+    mean_y = sum(response) / len(response)
+    denominator = sum((value - mean_x) ** 2 for value in inputs)
+    if denominator <= 1e-12:
+        return None
+    return sum((x - mean_x) * (y - mean_y) for x, y in zip(inputs, response)) / denominator
+
+
 def _cv(values: list[float]) -> float | None:
     if len(values) < 3:
         return None
@@ -158,6 +183,33 @@ def _episode(
     dy = [_num(_pick(e, "Dy", "dy")) or 0.0 for e in episode_inputs]
     approach = [x * ux - y * uy for x, y in zip(dx, dy)]
 
+    # Frame deltas are the game-side input accumulated for each frame. Pair them
+    # with the change in target-relative error over that frame interval.
+    frame_dx = [_num(_pick(frame, "AppliedDx", "applied_dx")) or 0.0 for frame in frames]
+    frame_dy = [_num(_pick(frame, "AppliedDy", "applied_dy")) or 0.0 for frame in frames]
+    error_delta_x = [xs[index] - xs[index - 1] for index in range(1, len(frames))]
+    error_delta_y = [ys[index] - ys[index - 1] for index in range(1, len(frames))]
+    response_dx = [-value for value in error_delta_x]
+    response_dy = error_delta_y
+    interval_dx = frame_dx[1:]
+    interval_dy = frame_dy[1:]
+    target_motion_response = {
+        "matched_frame_intervals": max(0, len(frames) - 1),
+        "horizontal": {
+            "input_axis": "AppliedDx",
+            "toward_target_error_change": "-delta FocusYaw",
+            "pearson_correlation": _pearson(interval_dx, response_dx),
+            "target_motion_degrees_per_input_count": _slope_per_count(interval_dx, response_dx),
+        },
+        "vertical": {
+            "input_axis": "AppliedDy",
+            "toward_target_error_change": "delta FocusPitch",
+            "pearson_correlation": _pearson(interval_dy, response_dy),
+            "target_motion_degrees_per_input_count": _slope_per_count(interval_dy, response_dy),
+        },
+        "note": "The signs follow PlayerView.Look: positive X reduces positive target yaw error; positive Y increases positive target pitch offset. Target movement and other game camera effects can also change the error.",
+    }
+
     episode_shots = []
     for shot in shots:
         if not isinstance(shot, dict):
@@ -205,6 +257,7 @@ def _episode(
             "x_direction_reversals": _reversals(dx),
             "y_direction_reversals": _reversals(dy),
             "approach_direction_reversals": _reversals(approach),
+            "target_relative_motion_response": target_motion_response,
         },
         "shots": {
             "count": shot_count,
@@ -242,6 +295,10 @@ def _summarize(name: str, episodes: list[dict[str, Any]]) -> dict[str, Any]:
     shot_count = sum(int(e["shots"]["count"]) for e in episodes)
     hit_count = sum(int(e["shots"]["hits"]) for e in episodes)
     acquisition_cv, final_cv = _cv(acquisition), _cv(final_error)
+    corr_x = [v for e in episodes if (v := _num(e["applied_input"]["target_relative_motion_response"]["horizontal"]["pearson_correlation"])) is not None]
+    corr_y = [v for e in episodes if (v := _num(e["applied_input"]["target_relative_motion_response"]["vertical"]["pearson_correlation"])) is not None]
+    slope_x = [v for e in episodes if (v := _num(e["applied_input"]["target_relative_motion_response"]["horizontal"]["target_motion_degrees_per_input_count"])) is not None]
+    slope_y = [v for e in episodes if (v := _num(e["applied_input"]["target_relative_motion_response"]["vertical"]["target_motion_degrees_per_input_count"])) is not None]
     return {
         "range": name,
         "episode_count": count,
@@ -255,6 +312,14 @@ def _summarize(name: str, episodes: list[dict[str, Any]]) -> dict[str, Any]:
             "mean_acquisition_time_ms": round(sum(acquisition) / len(acquisition), 3) if acquisition else None,
             "mean_settling_time_ms": round(sum(settling) / len(settling), 3) if settling else None,
             "mean_final_error_radii": round(sum(final_error) / len(final_error), 5) if final_error else None,
+        },
+        "applied_input_to_target_motion": {
+            "mean_horizontal_correlation": round(sum(corr_x) / len(corr_x), 5) if corr_x else None,
+            "mean_vertical_correlation": round(sum(corr_y) / len(corr_y), 5) if corr_y else None,
+            "mean_horizontal_degrees_per_count": round(sum(slope_x) / len(slope_x), 7) if slope_x else None,
+            "mean_vertical_degrees_per_count": round(sum(slope_y) / len(slope_y), 7) if slope_y else None,
+            "episodes_with_horizontal_correlation": len(corr_x),
+            "episodes_with_vertical_correlation": len(corr_y),
         },
         "overshoot_percent": round(100.0 * sum(bool(e["acquisition"]["overshoot_observed"]) for e in episodes) / count, 3),
         "undershoot_percent": round(100.0 * sum(bool(e["acquisition"]["undershoot_observed"]) for e in episodes) / count, 3),

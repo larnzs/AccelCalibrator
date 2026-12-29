@@ -11,6 +11,7 @@ Target-focus episodes are contiguous sequences of the same nonzero FocusId; a fo
 - Acquisition time, whether a 50 ms stable settle was observed, and final residual error.
 - Conservative overshoot / undershoot geometry proxies based on projection onto the initial target-offset direction.
 - Per-axis applied input travel, direction reversals and approach-direction reversals.
+- Per-axis Pearson correlation and estimated target-relative angular motion per applied input count; target motion and other camera effects can confound these measures.
 - Shot count, hits, misses and hit rate where ValTrainer shot samples overlap the episode.
 
 Short, medium and long groups use the initial target angular offset: short under 2 degrees, medium 2–8 degrees, long 8 degrees or more. They are angular task groups, not physical mouse travel or target world-distance bins. Episode variation is reported as a repeatability proxy; it is not a controlled repeatability claim unless task and target conditions are repeated consistently.
