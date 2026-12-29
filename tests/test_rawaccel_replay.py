@@ -184,8 +184,8 @@ def test_device_assignment_uses_device_profile_not_selected_ui_profile():
 def test_auto_time_skips_first_sample_and_then_uses_interarrival_clamped_to_driver_limits():
     profile = _profile()
     state = _DeviceReplayState(profile, _config(poll_time_lock=False, polling_rate_hz=0))
-    first = state.time_for_sample(1_000_000_000, _config(poll_time_lock=False, polling_rate_hz=0))
-    second = state.time_for_sample(2_000_000_000, _config(poll_time_lock=False, polling_rate_hz=0))
+    first = state.time_for_sample(1_000_000, _config(poll_time_lock=False, polling_rate_hz=0))
+    second = state.time_for_sample(2_000_000, _config(poll_time_lock=False, polling_rate_hz=0))
     assert first == (None, "first_sample_interval_unavailable")
     assert second == (1.0, "raw_input_interarrival_estimate")
 
