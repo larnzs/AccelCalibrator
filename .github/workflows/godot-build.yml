@@ -1,0 +1,36 @@
+name: ValTrainer Godot C# Build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "external/ValTrainer/ValTrainerGodot/**"
+      - ".github/workflows/godot-build.yml"
+  pull_request:
+    paths:
+      - "external/ValTrainer/ValTrainerGodot/**"
+      - ".github/workflows/godot-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: godot-csharp-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  godot-csharp-build:
+    name: Godot .NET 4.7.2 / net8.0
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Restore and compile ValTrainer C#
+        run: dotnet build external/ValTrainer/ValTrainerGodot/ValTrainer.csproj --configuration Release --verbosity minimal
