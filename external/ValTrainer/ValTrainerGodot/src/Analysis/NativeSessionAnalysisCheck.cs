@@ -131,14 +131,24 @@ public static class NativeSessionAnalysisCheck
             float rawCentre = hybridRange.StepCentre(rawStart, 1.4f);
             float rawLow = hybridRange.Tested(rawCentre / 1.4f);
             float rawHigh = hybridRange.Tested(rawCentre * 1.4f);
+            float wristStart = wristRange.StartCentre(0.4f);
+            float wristCentre = wristRange.StepCentre(wristStart, 1.4f);
+            float wristLow = wristRange.Tested(wristCentre / 1.4f);
+            float wristHigh = wristRange.Tested(wristCentre * 1.4f);
             Check("Raw Accel search stays in the Base Sens domain and honours Wrist / Hybrid / Arm / pad bounds",
                 rawLow >= hybridRange.MinBaseSens - 0.00001f
                 && rawHigh <= hybridRange.MaxBaseSens + 0.00001f
                 && rawLow >= SensInput.Min && rawHigh <= SensInput.Max
+                && wristRange.Strict
+                && wristLow >= wristRange.MinBaseSens - 0.00001f
+                && wristHigh <= wristRange.MaxBaseSens + 0.00001f
+                && armRange.Strict
                 && wristRange.MinBaseSens > armRange.MinBaseSens
+                && padRange.Strict
                 && padRange.MinBaseSens > hybridRange.MinBaseSens
                 && padRange.PadCm == 25
-                && Math.Abs(rawLow * rawHigh - rawCentre * rawCentre) < 0.0001f);
+                && Math.Abs(rawLow * rawHigh - rawCentre * rawCentre) < 0.0001f
+                && Math.Abs(wristLow * wristHigh - wristCentre * wristCentre) < 0.0001f);
 
             var rawEvents = new List<SessionAnalysisEvent>();
             int rawIndex = 0;
