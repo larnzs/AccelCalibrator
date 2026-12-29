@@ -216,6 +216,13 @@ public partial class Main : Node
             GetTree().Quit(failures == 0 ? 0 : 1);
             return;
         }
+        if (Dev && args.Contains("--rawinput-capture-check"))
+        {
+            // Dev self-test (works with --headless): Raw Input ExtraInformation decoding and per-device mapping.
+            int failures = WindowsRawInputCaptureCheck.Run();
+            GetTree().Quit(failures == 0 ? 0 : 1);
+            return;
+        }
         if (Dev && args.Contains("--sf-spawncheck"))
         {
             // Dev self-test (works with --headless): every Sens Finder flick / micro head spawns fully above the floor.
