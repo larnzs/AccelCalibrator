@@ -123,13 +123,21 @@ public static class NativeSessionAnalysisCheck
                 report.SensFinderPerformance is { Candidates.Count: 4, HasCompetitiveRange: true }
                 && Math.Abs(report.SensFinderPerformance.BestObservedSensitivity - 0.25f) < 0.0005f);
 
-            float rawStart = RawAccelSfBaseSensRange.StartCentre(0.4f);
-            float rawCentre = RawAccelSfBaseSensRange.StepCentre(rawStart, 1.4f);
-            float rawLow = RawAccelSfBaseSensRange.Clamp(rawCentre / 1.4f);
-            float rawHigh = RawAccelSfBaseSensRange.Clamp(rawCentre * 1.4f);
-            Check("Raw Accel search stays in the Base Sens domain without cm/360 or mousepad limits",
-                Math.Abs(rawStart - 0.4f) < 0.00001f
+            var hybridRange = RawAccelSfBaseSensRange.For(RawAccelSfStyle.Hybrid, 0, 800);
+            var wristRange = RawAccelSfBaseSensRange.For(RawAccelSfStyle.Wrist, 0, 800);
+            var armRange = RawAccelSfBaseSensRange.For(RawAccelSfStyle.Arm, 0, 800);
+            var padRange = RawAccelSfBaseSensRange.For(RawAccelSfStyle.Hybrid, 25, 800);
+            float rawStart = hybridRange.StartCentre(0.4f);
+            float rawCentre = hybridRange.StepCentre(rawStart, 1.4f);
+            float rawLow = hybridRange.Tested(rawCentre / 1.4f);
+            float rawHigh = hybridRange.Tested(rawCentre * 1.4f);
+            Check("Raw Accel search stays in the Base Sens domain and honours Wrist / Hybrid / Arm / pad bounds",
+                rawLow >= hybridRange.MinBaseSens - 0.00001f
+                && rawHigh <= hybridRange.MaxBaseSens + 0.00001f
                 && rawLow >= SensInput.Min && rawHigh <= SensInput.Max
+                && wristRange.MinBaseSens > armRange.MinBaseSens
+                && padRange.MinBaseSens > hybridRange.MinBaseSens
+                && padRange.PadCm == 25
                 && Math.Abs(rawLow * rawHigh - rawCentre * rawCentre) < 0.0001f);
 
             var rawEvents = new List<SessionAnalysisEvent>();
