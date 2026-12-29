@@ -367,6 +367,7 @@ def read_rawaccel_settings(settings_path: str | Path | None) -> dict[str, Any] |
                 "disable": device_config.get("disable"),
                 "set_extra_info": bool(device_config.get("setExtraInfo", False)),
                 "constant_time_interval": device_config.get("Use constant time interval based on polling rate"),
+                "poll_time_lock": bool(device_config.get("Use constant time interval based on polling rate", False)),
                 "dpi": device_config.get("DPI (normalizes input speed unit: counts/ms -> in/s)"),
                 "polling_rate_hz": device_config.get("Polling rate Hz (keep at 0 for automatic adjustment)"),
                 "poll_time_lock": bool(device_config.get("Use constant time interval based on polling rate", False)),

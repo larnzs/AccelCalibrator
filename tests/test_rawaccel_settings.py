@@ -101,6 +101,9 @@ def test_reads_core_jump_profile_values(tmp_path):
     assert snapshot["rotation_degrees"] == 0.0
     assert snapshot["angle_snapping_degrees"] == 0.0
     assert snapshot["default_device_config"]["set_extra_info"] is False
+    assert snapshot["default_device_config"]["poll_time_lock"] is False
+    assert snapshot["default_device_config"]["minimum_time_ms"] == 0.0625
+    assert snapshot["default_device_config"]["maximum_time_ms"] == 100.0
     assert snapshot["default_device_config"]["dpi"] == 0
     assert snapshot["default_device_config"]["polling_rate_hz"] == 0
     assert snapshot["devices_count"] == 1
