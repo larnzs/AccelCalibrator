@@ -8,7 +8,7 @@ The complete core model and algorithms have an independent, name-prefixed copy i
 
 - `external/ValTrainer/ValTrainerGodot/src/Modes/RawAccelSensFinderCore.cs`
 
-This is an isolated copy of the Sens Finder algorithm and task structures, including configuration, flick/micro target sets, floor-safe target placement, seeded strafe script, block/stage/result types, statistical scoring and component-best analysis. Raw Accel keeps its own Base Sens domain guard; it does not inherit the standard mode's cm/360 conversion or aiming-style / mousepad range. The original core remains unchanged.
+This is an isolated copy of the Sens Finder algorithm and task structures, including configuration, flick/micro target sets, floor-safe target placement, seeded strafe script, block/stage/result types, statistical scoring and component-best analysis. Raw Accel retains independent Wrist / Hybrid / Arm and usable-mousepad presets, but their limits are translated into Base Sens bounds at the configured DPI. The original core remains unchanged.
 
 Raw Accel remains the external Windows kernel-mode driver (`rawaccel.sys`). ValTrainer never installs, activates, configures, simulates, or reapplies the driver. The imported profile is read-only analysis context; the experiment changes only ValTrainer's tested Base Sens value.
 
@@ -20,8 +20,10 @@ The Raw Accel mode has its own settings:
 - `RawAccelBaseSens` — last Base Sens accepted for Raw Accel experiments.
 - `RawAccelSensFinderShort` — full or short protocol.
 - `RawAccelSensFinderMicro` — include or skip the micro-adjustment trial set.
+- `RawAccelSensFinderStyle` — Wrist / Hybrid / Arm Base Sens window.
+- `RawAccelSensFinderPadCm` — usable mousepad width; 0 means not set.
 
-Only the Raw Accel protocol's own Full / Short and Micro preferences are used. Standard Sens Finder aiming-style and mousepad-width preferences do not constrain this search.
+These are independent Raw Accel preferences and do not read or write the normal Sens Finder's style, pad, Micro or Short values.
 
 ## Synchronous profile import
 
@@ -44,6 +46,8 @@ On the mode intro screen:
 - **C** records manual confirmation after the user checks the active profile in the Raw Accel application.
 - **M** toggles the micro-adjustment component.
 - **Q** toggles Full / Short protocol.
+- **T** cycles Wrist / Hybrid / Arm Base Sens windows.
+- **[ / ]** adjusts usable mousepad width.
 - **Enter / click** starts the search.
 
 The experiment is blocked until manual profile confirmation is recorded. This version still cannot query or verify the active kernel-driver profile.
@@ -54,7 +58,7 @@ The displayed curve is the official instantaneous Synchronous activation curve. 
 
 The Raw Accel mode now uses the full standard **search** flow rather than the earlier eight-block tracking-only experiment:
 
-1. Each stage chooses two Base Sens candidates around a logarithmic centre, using the same multiplicative half-width schedule as normal Sens Finder. The centre is constrained only as needed to keep both candidates within the valid Base Sens input domain (0.001–10); no DPI-to-cm/360 or mousepad conversion is used.
+1. Each stage chooses two Base Sens candidates around a logarithmic centre, using the same multiplicative half-width schedule as normal Sens Finder. Wrist / Hybrid / Arm and usable pad width define an allowed Base Sens interval at the configured DPI. For strict windows, the centre is constrained so both tested candidates remain inside that interval; all candidate values remain inside the valid 0.001–10 input domain.
 2. Candidate labels A/B are randomized and each stage uses a balanced ABBA or BAAB four-block order.
 3. Every block contains the same stage-specific seeded flick set, optional micro-adjustment set, and the same seeded strafe trajectory. Alternating blocks mirror the tracking direction.
 4. Flick scoring uses the original Fitts index-of-difficulty / movement-time score.
@@ -64,7 +68,7 @@ The Raw Accel mode now uses the full standard **search** flow rather than the ea
 8. The search updates the centre in log space, applies the original tie / direction-flip and fatigue guardrails, and runs the final confirmation stage when needed.
 9. The result reports the search centre, the best observed tested Base Sens, the discrete one-standard-error band of near-best tested values, every tested candidate, and which Base Sens each available component preferred independently.
 
-Full and Short configurations use the original protocol parameters. Raw Accel has no cm/360 value or range in this mode. Base Sens is the scalar sensitivity supplied to the selected external profile; the resulting movement response varies with input speed and the profile's curve and stateful smoothing. DPI and the imported Synchronous profile (including its X/Y parameters, Domain/Range, output-DPI ratios and smoothing values) are held fixed and captured with the session. Do not interpret Raw Accel Base Sens as an effective cm/360 or compare it numerically with standard Sens Finder's cm/360 output.
+Full and Short configurations use the original protocol parameters. Raw Accel has no effective cm/360 value in this mode. The style and pad presets only bound the scalar Base Sens parameter; they do not claim a fixed accelerated turn distance. The selected Synchronous profile and DPI remain fixed during the run and are captured in telemetry along with the style, pad width and resulting Base Sens bounds.
 
 The best observed candidate and near-best band are descriptive, not a mandate to use one exact value or a guarantee of the global optimum. See docs/SENS_FINDER_PERFORMANCE_BANDS.md for the statistical rule and interpretation. The optional Try action updates only ValTrainer saved RawAccelBaseSens after the player clicks it. It does not edit settings.json, control the Raw Accel GUI, activate a profile, or modify the external driver. Compare settings are stored in RawAccelSensCompare1/2; neither flow changes Valorant imported sensitivity or normal Sens Finder preferences.
 ### Compare 2 Base Sens

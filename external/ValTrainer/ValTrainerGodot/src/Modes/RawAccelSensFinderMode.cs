@@ -23,7 +23,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
     float phaseT;
     bool done, prevHeld;
     bool prevImportKey, prevProfileKey, prevConfirmKey, prevStartKey, prevCompareKey;
-    bool prevMicroKey, prevShortKey;
+    bool prevMicroKey, prevShortKey, prevStyleKey, prevPadLeftKey, prevPadRightKey;
     bool profileConfirmedManually;
     ulong lastRealUsec;
     float lastRealFrameDelta = 1f / 60f;
@@ -38,6 +38,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
     FileDialog? profileDialog;
 
     RawAccelSensFinderConfig cfg = null!;
+    RawAccelSfBaseSensRange range;
+    RawAccelSfStyle style;
     Random rng = null!;
     int seed, dpi;
     float currentBaseSens, centre;
@@ -105,6 +107,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             : RawAccelSensFinderConfig.Full();
         cfg.Micro = Main.I.Settings.RawAccelSensFinderMicro && !(dev && args.Contains("--sfnomicro"));
 
+        style = (RawAccelSfStyle)Math.Clamp(Main.I.Settings.RawAccelSensFinderStyle, 0, 2);
+        int padCm = Math.Clamp(Main.I.Settings.RawAccelSensFinderPadCm, 0, RawAccelSfBaseSensRange.PadMax);
         dpi = Main.I.Settings.Dpi > 0 ? Main.I.Settings.Dpi : 800;
 
         rng = new Random(System.Environment.TickCount);
@@ -116,7 +120,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             currentBaseSens = 0.4f;
 
         SetupCompare(dev);
-        centre = RawAccelSfBaseSensRange.StartCentre(currentBaseSens);
+        SetRange(style, padCm);
         BuildCapture();
 
         flickT = G.SpawnTarget(RawAccelSensFinderConfig.FlickRadius);
@@ -137,7 +141,26 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         RawEvent("rawaccel_profile_state", profiles.Count, profile == null ? 0 : 1);
         RawEvent("rawaccel_sensfinder_config", cfg.Steps, cfg.Micro ? 1 : 0);
         RawEvent("rawaccel_sensfinder_seed", seed, dpi);
-        GD.Print($"[rawaccel-sf] ready base={currentBaseSens:0.000} dpi={dpi} profiles={profiles.Count} selected={profile?.Name ?? "none"} micro={cfg.Micro} short={cfg.IsShort}");
+        RawEvent("rawaccel_sensfinder_range", (float)style, range.PadCm);
+        GD.Print($"[rawaccel-sf] ready base={currentBaseSens:0.000} dpi={dpi} style={style} pad={range.PadCm} base-range={range.MinBaseSens:0.000}-{range.MaxBaseSens:0.000} profiles={profiles.Count} selected={profile?.Name ?? "none"} micro={cfg.Micro} short={cfg.IsShort}");
+    }
+
+    void SetRange(RawAccelSfStyle selectedStyle, int padCm)
+    {
+        style = selectedStyle;
+        range = RawAccelSfBaseSensRange.For(style, padCm, dpi);
+        centre = range.StartCentre(currentBaseSens);
+        GD.Print($"[rawaccel-sf] range style={style} pad={range.PadCm} dpi={dpi} base-sens={range.MinBaseSens:0.000}-{range.MaxBaseSens:0.000} start={range.StartMinBaseSens:0.000}-{range.StartMaxBaseSens:0.000} strict={range.Strict}");
+    }
+
+    void ChangeRange(RawAccelSfStyle selectedStyle, int padCm)
+    {
+        if (selectedStyle == range.Style && padCm == range.PadCm) return;
+        Main.I.Settings.RawAccelSensFinderStyle = (int)selectedStyle;
+        Main.I.Settings.RawAccelSensFinderPadCm = padCm;
+        Main.I.Settings.Save();
+        SetRange(selectedStyle, padCm);
+        G.Sound("tick", 0.3f, 1.2f);
     }
 
     float Rf(float a, float b) => a + (float)rng.NextDouble() * (b - a);
@@ -246,6 +269,9 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         bool compareDown = Input.IsKeyPressed(Godot.Key.V);
         bool microDown = Input.IsKeyPressed(Godot.Key.M);
         bool shortDown = Input.IsKeyPressed(Godot.Key.Q);
+        bool styleDown = Input.IsKeyPressed(Godot.Key.T);
+        bool padLeftDown = Input.IsKeyPressed(Godot.Key.Bracketleft);
+        bool padRightDown = Input.IsKeyPressed(Godot.Key.Bracketright);
 
         bool importEdge = importDown && !prevImportKey;
         bool profileEdge = profileDown && !prevProfileKey;
@@ -254,6 +280,9 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         bool compareEdge = compareDown && !prevCompareKey;
         bool microEdge = microDown && !prevMicroKey;
         bool shortEdge = shortDown && !prevShortKey;
+        bool styleEdge = styleDown && !prevStyleKey;
+        bool padLeftEdge = padLeftDown && !prevPadLeftKey;
+        bool padRightEdge = padRightDown && !prevPadRightKey;
 
         prevImportKey = importDown;
         prevProfileKey = profileDown;
@@ -262,6 +291,9 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         prevCompareKey = compareDown;
         prevMicroKey = microDown;
         prevShortKey = shortDown;
+        prevStyleKey = styleDown;
+        prevPadLeftKey = padLeftDown;
+        prevPadRightKey = padRightDown;
 
         ulong nowUsec = Time.GetTicksUsec();
         float realGap = (nowUsec - lastRealUsec) / 1e6f;
@@ -296,6 +328,14 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
                     Main.I.Settings.RawAccelSensFinderShort = cfg.IsShort;
                     Main.I.Settings.Save();
                     G.Sound("tick", 0.3f, 1.2f);
+                }
+                else if (styleEdge)
+                {
+                    ChangeRange((RawAccelSfStyle)(((int)style + 1) % 3), range.PadCm);
+                }
+                else if (padLeftEdge || padRightEdge)
+                {
+                    ChangeRange(style, RawAccelSfBaseSensRange.NudgePad(range.PadCm, padRightEdge ? +1 : -1));
                 }
                 else if ((startEdge || pressed) && phaseT > 0.25f) BeginStage(0);
                 break;
@@ -345,10 +385,10 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
     {
         if (!ProfileReady()) return;
         float hw = cfg.HalfWidths[step];
-        centre = RawAccelSfBaseSensRange.StepCentre(centre, hw);
+        centre = range.StepCentre(centre, hw);
         var st = new RawAccelSfStage { Step = step, Centre = centre, HalfWidth = hw };
-        st.Sens[0] = RawAccelSfBaseSensRange.Clamp(centre / hw);
-        st.Sens[1] = RawAccelSfBaseSensRange.Clamp(centre * hw);
+        st.Sens[0] = range.Tested(centre / hw);
+        st.Sens[1] = range.Tested(centre * hw);
         SetupStage(st);
     }
 
@@ -871,7 +911,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             float h = Mathf.Log(st.HalfWidth);
             if (win == 0) centre *= Mathf.Exp(-h / 2f);
             else if (win == 1) centre *= Mathf.Exp(h / 2f);
-            centre = RawAccelSfBaseSensRange.Clamp(centre);
+            centre = range.Run(centre);
             st.Winner = win;
             st.NewCentre = centre;
             ties = win < 0 ? ties + 1 : 0;
@@ -961,8 +1001,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         confirmed = confirmation?.Result != null;
         adoptCentre = !confirmed || confirmT >= -0.5f;
         float result = adoptCentre ? centre : RawAccelSfStats.Midpoint(centre, currentBaseSens);
-        result = RawAccelSfBaseSensRange.Clamp(result);
-        recommendedBaseSens = RawAccelSfBaseSensRange.Clamp(MathF.Round(result * 1000f) / 1000f);
+        result = range.Run(result);
+        recommendedBaseSens = range.Run(MathF.Round(result * 1000f) / 1000f);
         if (Mathf.Abs(recommendedBaseSens / currentBaseSens - 1f) < 0.02f)
             recommendedBaseSens = currentBaseSens;
         recChangePct = currentBaseSens > 0 ? (recommendedBaseSens / currentBaseSens - 1f) * 100f : 0;
@@ -988,6 +1028,12 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             capture.SearchResult = new RawAccelSensFinderResult
             {
                 StartingBaseSens = currentBaseSens,
+                AimingStyle = style.ToString(),
+                MousepadWidthCm = range.PadCm,
+                MinimumBaseSens = range.MinBaseSens,
+                MaximumBaseSens = range.MaxBaseSens,
+                InitialMinimumBaseSens = range.StartMinBaseSens,
+                InitialMaximumBaseSens = range.StartMaxBaseSens,
                 RecommendedBaseSens = recommendedBaseSens,
                 BestObservedBaseSens = BestObservedBaseSens,
                 NearBestRangeMinBaseSens = performanceProfile is { HasCompetitiveRange: true } p ? p.RangeMinSensitivity : BestObservedBaseSens,
@@ -1120,7 +1166,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
                 x, y, UiTheme.Fs(15, k), UiTheme.Dim, right - x);
             y += 25 * k;
             Gfx.TextFit(c, UiTheme.Body,
-                L.F($"Starting Base Sens {currentBaseSens:0.000} · DPI {dpi} · selected Synchronous profile"),
+                L.F($"Starting Base Sens {currentBaseSens:0.000} · allowed Base Sens {range.MinBaseSens:0.000}–{range.MaxBaseSens:0.000} · initial window {range.StartMinBaseSens:0.000}–{range.StartMaxBaseSens:0.000} · {RawAccelSfBaseSensRange.StyleName(style)} · pad {(range.PadCm > 0 ? range.PadCm + " cm" : "not set")} · DPI {dpi}"),
                 x, y, UiTheme.Fs(16, k), UiTheme.Good, right - x);
             y += 32 * k;
 
@@ -1148,7 +1194,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
                 L.F($"Full Sens Finder protocol: {cfg.Steps} log-spaced search steps + optional final confirmation. Each setting uses {cfg.FlicksPerBlock} flicks, {(cfg.Micro ? cfg.MicroPerBlock + " micro-adjustments" : "no micro test")} and {cfg.TrackSec:0.#} s tracking in balanced blind ABBA/BAAB blocks. Only Raw Accel Base Sens changes; the external driver remains active."),
                 x, y, UiTheme.Fs(15, k), UiTheme.Dim, right - x);
             y += 28 * k;
-            Gfx.Text(c, UiTheme.HudWide, "I IMPORT · P PROFILE · C CONFIRM · V COMPARE 2 BASE SENS · M MICRO · Q SHORT/FULL · ENTER START", x, y, UiTheme.Fs(14, k), UiTheme.Accent);
+            Gfx.Text(c, UiTheme.HudWide, "I IMPORT · P PROFILE · C CONFIRM · V COMPARE 2 BASE SENS · M MICRO · Q SHORT/FULL · T STYLE · [ ] PAD WIDTH · ENTER START", x, y, UiTheme.Fs(14, k), UiTheme.Accent);
         }
 
         if (Now < noticeUntil)
@@ -1218,7 +1264,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             x, y, UiTheme.Fs(29, k), UiTheme.Text);
         y += 40 * k;
         Gfx.TextFit(c, UiTheme.Body,
-            L.F($"PROFILE · {profile?.Name ?? "—"} · DPI {dpi} · {(cfg.Micro ? "MICRO ON" : "MICRO OFF")} · {(cfg.IsShort ? "SHORT" : "FULL")}"),
+            L.F($"PROFILE · {profile?.Name ?? "—"} · DPI {dpi} · {RawAccelSfBaseSensRange.StyleName(style)} · PAD {(range.PadCm > 0 ? range.PadCm + " cm" : "not set")} · {(cfg.Micro ? "MICRO ON" : "MICRO OFF")} · {(cfg.IsShort ? "SHORT" : "FULL")}"),
             x, y, UiTheme.Fs(14, k), UiTheme.Teal, right - x);
         y += 36 * k;
 
@@ -1305,6 +1351,9 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         yield return (L.N("Raw Accel profile"), profile?.Name ?? "—");
         yield return (L.N("DPI"), dpi.ToString(Inv));
         yield return (L.N("Profile mode"), profile?.Combined == true ? "Combined" : "By Component");
+        yield return (L.N("Aiming style"), RawAccelSfBaseSensRange.StyleName(style));
+        yield return (L.N("Usable mousepad width"), range.PadCm > 0 ? $"{range.PadCm} cm" : L.N("not set"));
+        yield return (L.N("Allowed Base Sens range"), $"{range.MinBaseSens:0.000}–{range.MaxBaseSens:0.000}");
         yield return (L.N("Best observed Base Sens"), S3(BestObservedBaseSens));
         yield return (L.N("Near-best tested range"), PerformanceRangeText());
         yield return (L.N("All tested Base Sens values"), TestedValuesText());

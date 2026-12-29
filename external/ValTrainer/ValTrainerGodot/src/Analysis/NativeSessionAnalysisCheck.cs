@@ -123,14 +123,32 @@ public static class NativeSessionAnalysisCheck
                 report.SensFinderPerformance is { Candidates.Count: 4, HasCompetitiveRange: true }
                 && Math.Abs(report.SensFinderPerformance.BestObservedSensitivity - 0.25f) < 0.0005f);
 
-            float rawStart = RawAccelSfBaseSensRange.StartCentre(0.4f);
-            float rawCentre = RawAccelSfBaseSensRange.StepCentre(rawStart, 1.4f);
-            float rawLow = RawAccelSfBaseSensRange.Clamp(rawCentre / 1.4f);
-            float rawHigh = RawAccelSfBaseSensRange.Clamp(rawCentre * 1.4f);
-            Check("Raw Accel search stays in the Base Sens domain without cm/360 or mousepad limits",
-                Math.Abs(rawStart - 0.4f) < 0.00001f
+            var hybridRange = RawAccelSfBaseSensRange.For(RawAccelSfStyle.Hybrid, 0, 800);
+            var wristRange = RawAccelSfBaseSensRange.For(RawAccelSfStyle.Wrist, 0, 800);
+            var armRange = RawAccelSfBaseSensRange.For(RawAccelSfStyle.Arm, 0, 800);
+            var padRange = RawAccelSfBaseSensRange.For(RawAccelSfStyle.Hybrid, 25, 800);
+            float rawStart = hybridRange.StartCentre(0.4f);
+            float rawCentre = hybridRange.StepCentre(rawStart, 1.4f);
+            float rawLow = hybridRange.Tested(rawCentre / 1.4f);
+            float rawHigh = hybridRange.Tested(rawCentre * 1.4f);
+            float wristStart = wristRange.StartCentre(0.4f);
+            float wristCentre = wristRange.StepCentre(wristStart, 1.4f);
+            float wristLow = wristRange.Tested(wristCentre / 1.4f);
+            float wristHigh = wristRange.Tested(wristCentre * 1.4f);
+            Check("Raw Accel search stays in the Base Sens domain and honours Wrist / Hybrid / Arm / pad bounds",
+                rawLow >= hybridRange.MinBaseSens - 0.00001f
+                && rawHigh <= hybridRange.MaxBaseSens + 0.00001f
                 && rawLow >= SensInput.Min && rawHigh <= SensInput.Max
-                && Math.Abs(rawLow * rawHigh - rawCentre * rawCentre) < 0.0001f);
+                && wristRange.Strict
+                && wristLow >= wristRange.MinBaseSens - 0.00001f
+                && wristHigh <= wristRange.MaxBaseSens + 0.00001f
+                && armRange.Strict
+                && wristRange.MinBaseSens > armRange.MinBaseSens
+                && padRange.Strict
+                && padRange.MinBaseSens > hybridRange.MinBaseSens
+                && padRange.PadCm == 25
+                && Math.Abs(rawLow * rawHigh - rawCentre * rawCentre) < 0.0001f
+                && Math.Abs(wristLow * wristHigh - wristCentre * wristCentre) < 0.0001f);
 
             var rawEvents = new List<SessionAnalysisEvent>();
             int rawIndex = 0;
@@ -165,6 +183,20 @@ public static class NativeSessionAnalysisCheck
                 Y = new RawAccelSyncAxis { Enabled = true, Motivity = 1.4, Gamma = 1.1, SyncSpeed = 5.5, Smooth = 0.08, Gain = true },
             };
             var rawTelemetry = RawAccelSessionTelemetry.Create(profileForCheck, 0.425f, 1600, 1000);
+            rawTelemetry.SearchResult = new RawAccelSensFinderResult
+            {
+                AimingStyle = "Wrist",
+                MousepadWidthCm = 32,
+                MinimumBaseSens = 0.31f,
+                MaximumBaseSens = 0.78f,
+                InitialMinimumBaseSens = 0.36f,
+                InitialMaximumBaseSens = 0.62f,
+            };
+            Check("Raw Accel telemetry captures style and pad-derived Base Sens bounds",
+                rawTelemetry.SearchResult.AimingStyle == "Wrist"
+                && rawTelemetry.SearchResult.MousepadWidthCm == 32
+                && rawTelemetry.SearchResult.MinimumBaseSens == 0.31f
+                && rawTelemetry.SearchResult.MaximumBaseSens == 0.78f);
             Check("Raw Accel telemetry captures Base Sens, DPI and the selected Synchronous profile values",
                 Math.Abs(rawTelemetry.StartingBaseSens - 0.425f) < 0.00001f
                 && rawTelemetry.Dpi == 1600
