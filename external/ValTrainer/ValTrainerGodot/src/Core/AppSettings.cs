@@ -28,6 +28,9 @@ public sealed class AppSettings
     public bool RawAccelSensFinderMicro = true;
     public int RawAccelSensFinderStyle = 1;
     public int RawAccelSensFinderPadCm = 0;
+    /// <summary>Raw Accel-only Compare 2 Base Sens values; isolated from normal Sens Finder.</summary>
+    public float RawAccelSensCompare1 = 0f;
+    public float RawAccelSensCompare2 = 0f;
     public int EnemyColorOverride = -1;
     public int WindowModeOverride = -1;
     public int MonitorOverride = -1;   // -1 = same monitor as Valorant

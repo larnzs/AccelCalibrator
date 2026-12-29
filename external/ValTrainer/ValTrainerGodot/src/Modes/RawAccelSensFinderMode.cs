@@ -14,18 +14,19 @@ namespace ValTrainer.Modes;
 /// </summary>
 public sealed partial class RawAccelSensFinderMode : TrainingMode
 {
-    enum Phase { Intro, Rest, Flick, Micro, TrackReady, Track, Summary }
+    enum Phase { Intro, CompareSetup, Rest, Flick, Micro, TrackReady, Track, Summary }
 
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
     Phase phase;
     float phaseT;
     bool done, prevHeld;
-    bool prevImportKey, prevProfileKey, prevConfirmKey, prevStartKey;
+    bool prevImportKey, prevProfileKey, prevConfirmKey, prevStartKey, prevCompareKey;
     bool prevMicroKey, prevShortKey, prevStyleKey, prevPadLeftKey, prevPadRightKey;
     bool profileConfirmedManually;
     ulong lastRealUsec;
-    int blockTelemetryStart, blockTrialTelemetryStart;
+    float lastRealFrameDelta = 1f / 60f;
+    int blockTelemetryStart, blockTrialTelemetryStart, blockEventTelemetryStart;
     float trackErrorSum, trackRadiusSum, trackMetricTime;
     string notice = "";
     float noticeUntil;
@@ -117,6 +118,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         if (!(currentBaseSens >= SensInput.Min && currentBaseSens <= SensInput.Max))
             currentBaseSens = 0.4f;
 
+        SetupCompare(dev);
         SetRange(style, pad);
         BuildCapture();
 
@@ -135,7 +137,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         phaseT = 0;
         lastRealUsec = Time.GetTicksUsec();
         G.TrialSens = currentBaseSens;
-        Event("rawaccel_profile_state", profiles.Count, profile == null ? 0 : 1);
+        RawEvent("rawaccel_profile_state", profiles.Count, profile == null ? 0 : 1);
         GD.Print($"[rawaccel-sf] ready base={currentBaseSens:0.000} cm360-base={Cm(currentBaseSens):0.0} dpi={dpi} profiles={profiles.Count} selected={profile?.Name ?? "none"} micro={cfg.Micro} short={cfg.IsShort}");
     }
 
@@ -195,7 +197,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             {
                 BuildCapture();
                 Notice(L.F($"{message} Selected: {profile?.Name ?? "none"}"));
-                Event("rawaccel_profile_imported", profiles.Count, profileIndex);
+                RawEvent("rawaccel_profile_imported", profiles.Count, profileIndex);
             }
             else Notice(L.F($"Import failed: {message}"));
         };
@@ -235,7 +237,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
     void BuildCapture()
     {
         capture = profile == null ? null : RawAccelSessionTelemetry.Create(profile, currentBaseSens,
-            Math.Max(1, Main.I.Settings.Dpi));
+            Math.Max(1, Main.I.Settings.Dpi), Main.I.Settings.PollingHz);
         if (capture != null)
         {
             capture.ProfileManuallyConfirmed = profileConfirmedManually;
@@ -243,6 +245,12 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
                 ? "The user manually confirmed the selected profile in the Raw Accel application; the active kernel-driver state is not programmatically verified."
                 : "Not manually confirmed. The active kernel-driver profile is not programmatically verified.";
         }
+    }
+
+    void RawEvent(string kind, float a = 0, float b = 0)
+    {
+        capture?.Events.Add(new RawAccelEvent { T = Now, Kind = kind, A = a, B = b });
+        Event(kind, a, b); // retain the shared GameSession event/watch contract too
     }
 
     public override void Update(float dt)
@@ -255,6 +263,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         bool profileDown = Input.IsKeyPressed(Key.P);
         bool confirmDown = Input.IsKeyPressed(Key.C);
         bool startDown = Input.IsKeyPressed(Key.Enter) || Input.IsKeyPressed(Key.KpEnter) || Input.IsKeyPressed(Key.Space);
+        bool compareDown = Input.IsKeyPressed(Key.V);
         bool microDown = Input.IsKeyPressed(Key.M);
         bool shortDown = Input.IsKeyPressed(Key.Q);
         bool styleDown = Input.IsKeyPressed(Key.T);
@@ -265,6 +274,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         bool profileEdge = profileDown && !prevProfileKey;
         bool confirmEdge = confirmDown && !prevConfirmKey;
         bool startEdge = startDown && !prevStartKey;
+        bool compareEdge = compareDown && !prevCompareKey;
         bool microEdge = microDown && !prevMicroKey;
         bool shortEdge = shortDown && !prevShortKey;
         bool styleEdge = styleDown && !prevStyleKey;
@@ -275,6 +285,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         prevProfileKey = profileDown;
         prevConfirmKey = confirmDown;
         prevStartKey = startDown;
+        prevCompareKey = compareDown;
         prevMicroKey = microDown;
         prevShortKey = shortDown;
         prevStyleKey = styleDown;
@@ -284,6 +295,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         ulong nowUsec = Time.GetTicksUsec();
         float realGap = (nowUsec - lastRealUsec) / 1e6f;
         lastRealUsec = nowUsec;
+        lastRealFrameDelta = Math.Max(0.0001f, realGap);
         if (phase is Phase.Flick or Phase.Micro or Phase.TrackReady or Phase.Track && realGap > dt + 0.75f)
         {
             Notice(L.N("Round restarted after the pause"));
@@ -298,6 +310,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
                 if (importEdge) ImportProfile();
                 else if (profileEdge) CycleProfile();
                 else if (confirmEdge) ConfirmProfile();
+                else if (compareEdge) OpenCompare();
                 else if (microEdge)
                 {
                     cfg.Micro = !cfg.Micro;
@@ -324,6 +337,10 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
                 else if ((startEdge || pressed) && phaseT > 0.25f) BeginStage(0);
                 break;
 
+            case Phase.CompareSetup:
+                UpdateCompareSetup(pressed);
+                break;
+
             case Phase.Rest:
                 if (phaseT >= cfg.RestSec) StartBlock();
                 break;
@@ -338,7 +355,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
 
             case Phase.TrackReady:
                 PlaceTrack(0f);
-                CaptureAimFrame(trackTarget, "tracking-ready", false, false);
+                CaptureAimFrame(trackTarget, "tracking-ready", false, false, dt);
                 if (phaseT >= cfg.TrackReady)
                 {
                     phase = Phase.Track;
@@ -405,6 +422,13 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         int condA = aIs0 ? 0 : 1, condB = 1 - condA;
         bool abba = rng.Next(2) == 0;
         st.Order = abba ? new[] { condA, condB, condB, condA } : new[] { condB, condA, condA, condB };
+        if (st.Compare)
+        {
+            int[] half = st.Order;
+            int[] mirror = half.Select(c => 1 - c).ToArray();
+            st.Order = Enumerable.Range(0, Math.Max(1, cfg.CompareBlocks / 4))
+                .SelectMany(i => i % 2 == 0 ? half : mirror).ToArray();
+        }
 
         st.Flicks = RawAccelSfFlick.MakeSet(cfg, rng);
         st.Script = new RawAccelSfStrafeScript(RawAccelSensFinderConfig.TrackTier, cfg.TrackSec + 0.5f, rng.Next());
@@ -412,9 +436,11 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         stages.Add(st);
         stage = st;
         string order = string.Concat(st.Order.Select(c => st.Label[c]));
-        GD.Print(st.Confirm
-            ? $"[rawaccel-sf] confirm: new C={st.Sens[0]:0.000} vs current={st.Sens[1]:0.000} order={order}"
-            : $"[rawaccel-sf] step {st.Step + 1}/{cfg.Steps}: C={st.Centre:0.000} ±{(st.HalfWidth - 1) * 100:0}% L={st.Sens[0]:0.000} H={st.Sens[1]:0.000} order={order}");
+        GD.Print(st.Compare
+            ? $"[rawaccel-sf] compare: baseA={st.Sens[0]:0.000} baseB={st.Sens[1]:0.000} order={order}"
+            : st.Confirm
+                ? $"[rawaccel-sf] confirm: new C={st.Sens[0]:0.000} vs current={st.Sens[1]:0.000} order={order}"
+                : $"[rawaccel-sf] step {st.Step + 1}/{cfg.Steps}: C={st.Centre:0.000} ±{(st.HalfWidth - 1) * 100:0}% L={st.Sens[0]:0.000} H={st.Sens[1]:0.000} order={order}");
         StartRest(0);
     }
 
@@ -443,10 +469,11 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         winOn = winTot = tickAcc = 0;
         blockTelemetryStart = capture?.AppliedMovement.Count ?? 0;
         blockTrialTelemetryStart = capture?.Trials.Count ?? 0;
+        blockEventTelemetryStart = capture?.Events.Count ?? 0;
         trackErrorSum = trackRadiusSum = trackMetricTime = 0;
         phase = Phase.Rest;
         phaseT = 0;
-        Event("rawaccel_sens_set", block.Sens, cond);
+        RawEvent("rawaccel_sens_set", block.Sens, cond);
     }
 
     void RestartInterruptedBlock()
@@ -457,6 +484,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
                 capture.AppliedMovement.RemoveRange(blockTelemetryStart, capture.AppliedMovement.Count - blockTelemetryStart);
             if (capture.Trials.Count > blockTrialTelemetryStart)
                 capture.Trials.RemoveRange(blockTrialTelemetryStart, capture.Trials.Count - blockTrialTelemetryStart);
+            if (capture.Events.Count > blockEventTelemetryStart)
+                capture.Events.RemoveRange(blockEventTelemetryStart, capture.Events.Count - blockEventTelemetryStart);
         }
         StartRest(blockIdx);
     }
@@ -499,7 +528,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         }
 
         bool on = !float.IsPositiveInfinity(flickT.Ray(G.View.Eye, fwd));
-        CaptureAimFrame(flickT, "flick", on, pressed);
+        CaptureAimFrame(flickT, "flick", on, pressed, dt);
         if (pressed)
         {
             if (on) { EndTrial(true); return; }
@@ -553,7 +582,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             b.FlickZ.Add(Math.Log(RawAccelSfStats.Id(amp, rAng) / mt));
             b.FlickMt.Add(mt);
         }
-        Event("rawaccel_flick", amp, hit ? mt * 1000f : -1f);
+        RawEvent("rawaccel_flick", amp, hit ? mt * 1000f : -1f);
         if (capture != null) capture.Trials.Add(new RawAccelTrialResult
         {
             Task = "flick", StageIndex = stage!.Step, BlockIndex = blockIdx,
@@ -647,7 +676,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         if (!mOver && mDir != Vector2.Zero && AimPlusMath.CrossMinus(G.View, microT.Position).Dot(mDir) > mRAng + 0.05f)
             mOver = true;
 
-        CaptureAimFrame(microT, "micro", on, pressed);
+        CaptureAimFrame(microT, "micro", on, pressed, dt);
         if (pressed)
         {
             if (on) { EndMicro(true); return; }
@@ -691,7 +720,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             b.MicroExits += mExits;
             b.MicroZ.Add(RawAccelSfStats.MicroScore(mAmp, mRAng, mt, errR));
         }
-        Event("rawaccel_micro", mAmp, hit ? mt * 1000f : -1f);
+        RawEvent("rawaccel_micro", mAmp, hit ? mt * 1000f : -1f);
         if (capture != null) capture.Trials.Add(new RawAccelTrialResult
         {
             Task = "micro", StageIndex = stage!.Step, BlockIndex = blockIdx,
@@ -721,7 +750,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         PlaceTrack(phaseT);
         bool on = !float.IsPositiveInfinity(trackTarget.Ray(G.View.Eye, G.View.Forward));
         trackTarget.SetHot(on);
-        CaptureAimFrame(trackTarget, "tracking", on, false);
+        CaptureAimFrame(trackTarget, "tracking", on, false, dt);
 
         if (on)
         {
@@ -754,9 +783,12 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         }
     }
 
-    void CaptureAimFrame(Target target, string task, bool on, bool clicked)
+    void CaptureAimFrame(Target target, string task, bool on, bool clicked, float dt)
     {
         if (capture == null) return;
+        Vector2 applied = G.AppliedMouseDelta;
+        float appliedMagnitude = applied.Length();
+        float realFrame = Math.Max(0.0001f, lastRealFrameDelta);
         Vector3 toTarget = target.GlobalPosition - G.View.Eye;
         float distance = Math.Max(0.1f, toTarget.Length());
         float yaw = Mathf.RadToDeg(Mathf.Atan2(toTarget.X, -toTarget.Z));
@@ -770,8 +802,14 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             BlockIndex = blockIdx,
             BaseSens = G.TrialSens ?? currentBaseSens,
             TargetId = focusId,
-            AppliedDx = G.AppliedMouseDelta.X,
-            AppliedDy = G.AppliedMouseDelta.Y,
+            AppliedDx = applied.X,
+            AppliedDy = applied.Y,
+            SimulationDeltaSeconds = dt,
+            RealFrameDeltaSeconds = realFrame,
+            AppliedDeltaMagnitude = appliedMagnitude,
+            AppliedDeltaMagnitudePerSecond = appliedMagnitude / realFrame,
+            ObservedFrameRateHz = 1f / realFrame,
+            PlayerMovementSpeed = G.Mover.Speed,
             ViewYaw = G.View.ViewYaw,
             ViewPitch = G.View.ViewPitch,
             FocusYaw = Mathf.Wrap(yaw - G.View.ViewYaw, -180f, 180f),
@@ -838,7 +876,12 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         GD.Print($"[rawaccel-sf] stage={(st.Confirm ? "confirm" : st.Step + 1)} d={cmp.D:+0.000;-0.000} se={cmp.Se:0.000} t={cmp.T:+0.00;-0.00} flick={cmp.TFlick:+0.00;-0.00} micro={cmp.TMicro:+0.00;-0.00} track={cmp.TTrack:+0.00;-0.00} accuracy={accuracy:P0}");
 
 
-        if (!st.Confirm)
+        if (st.Compare)
+        {
+            st.Winner = cmp.T > 1 ? 0 : cmp.T < -1 ? 1 : -1;
+            RawEvent("rawaccel_compare", st.Winner >= 0 ? st.Sens[st.Winner] : 0f, (float)cmp.T);
+        }
+        else if (!st.Confirm)
         {
             int win = cmp.T > 1 ? 0 : cmp.T < -1 ? 1 : -1;
             float h = Mathf.Log(st.HalfWidth);
@@ -854,12 +897,12 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
                 if (lastDir != 0 && dir != lastDir) flips++;
                 lastDir = dir;
             }
-            Event("rawaccel_sens_step", st.Step + 1, cmp.T);
+            RawEvent("rawaccel_sens_step", st.Step + 1, cmp.T);
         }
         else
         {
             confirmT = (float)cmp.T;
-            Event("rawaccel_sens_confirm", centre, confirmT);
+            RawEvent("rawaccel_sens_confirm", centre, confirmT);
         }
 
         if (capture != null)
@@ -868,6 +911,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             {
                 Step = st.Step,
                 Confirm = st.Confirm,
+                Compare = st.Compare,
                 Centre = st.Centre,
                 HalfWidth = st.HalfWidth,
                 Sens0 = st.Sens[0],
@@ -887,6 +931,17 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
                 TrackN0 = cmp.NTrack0,
                 TrackN1 = cmp.NTrack1,
             });
+        }
+
+        if (st.Compare)
+        {
+            if (accuracy < cfg.MinAccuracy)
+            {
+                aborted = true;
+                abortWhy = L.F($"Accuracy fell to {accuracy * 100:0}% (below {cfg.MinAccuracy * 100:0}%). Take a break and run it again later.");
+            }
+            FinishCompare(st);
+            return;
         }
 
         if (accuracy < cfg.MinAccuracy)
@@ -996,6 +1051,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         Phase.Intro when profile == null => L.N("Import a Raw Accel Synchronous settings.json · press I"),
         Phase.Intro when !profileConfirmedManually => L.N("Check the active profile in Raw Accel and press C to confirm it"),
         Phase.Intro => L.N("Flick, micro-adjust and track; press Enter to begin the full Base Sens search"),
+        Phase.CompareSetup => L.N("Compare two Base Sens values: enter both values and start the blind test"),
         Phase.Flick => L.N("Flick to the head and click it"),
         Phase.Micro => L.N("Settle on the tiny head, then click"),
         Phase.TrackReady => L.N("Tracking next: keep your crosshair on the target"),
@@ -1007,7 +1063,15 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
     {
         float k = UiTheme.S(size);
         if (phase == Phase.Intro) DrawIntro(c, size, k);
-        else if (phase == Phase.Summary) DrawSummary(c, size, k);
+        else if (phase == Phase.CompareSetup) DrawCompareSetup(c, size, k);
+        else if (phase == Phase.Rest) DrawRest(c, size, k);
+        else if (phase == Phase.Summary)
+        {
+            if (compareMode) DrawCompareSummary(c, size, k);
+            else DrawSummary(c, size, k);
+        }
+        if (phase is Phase.Rest or Phase.Flick or Phase.Micro or Phase.TrackReady or Phase.Track)
+            DrawProgress(c, size, k);
     }
 
     void DrawIntro(CanvasItem c, Vector2 size, float k)
@@ -1089,7 +1153,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
                 L.F($"Full Sens Finder protocol: {cfg.Steps} log-spaced search steps + optional final confirmation. Each setting uses {cfg.FlicksPerBlock} flicks, {(cfg.Micro ? cfg.MicroPerBlock + " micro-adjustments" : "no micro test")} and {cfg.TrackSec:0.#} s tracking in balanced blind ABBA/BAAB blocks. Only Raw Accel Base Sens changes; the external driver remains active."),
                 x, y, UiTheme.Fs(15, k), UiTheme.Dim, right - x);
             y += 28 * k;
-            Gfx.Text(c, UiTheme.HudWide, "I IMPORT · P PROFILE · C CONFIRM · M MICRO · Q SHORT/FULL · T STYLE · [ ] PAD WIDTH · ENTER START", x, y, UiTheme.Fs(14, k), UiTheme.Accent);
+            Gfx.Text(c, UiTheme.HudWide, "I IMPORT · P PROFILE · C CONFIRM · V COMPARE 2 BASE SENS · M MICRO · Q SHORT/FULL · T STYLE · [ ] PAD WIDTH · ENTER START", x, y, UiTheme.Fs(14, k), UiTheme.Accent);
         }
 
         if (Now < noticeUntil)
@@ -1197,6 +1261,11 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
     public override IEnumerable<(string Label, string Value)> ResultLines()
     {
         if (phase != Phase.Summary) yield break;
+        if (compareMode)
+        {
+            foreach (var line in CompareResultLines()) yield return line;
+            yield break;
+        }
         yield return (L.N("Raw Accel profile"), profile?.Name ?? "—");
         yield return (L.N("Starting Base Sens"), S3(currentBaseSens));
         yield return (L.N("Recommended Base Sens"), S3(recommendedBaseSens));
@@ -1213,6 +1282,11 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
     public override IEnumerable<(string Label, Action Act)> ResultButtons()
     {
         if (phase != Phase.Summary || aborted) yield break;
+        if (compareMode)
+        {
+            foreach (var button in CompareUseButtons()) yield return button;
+            yield break;
+        }
         float recommendation = recommendedBaseSens;
         yield return (L.F($"Use {S3(recommendation)} as Raw Accel Base Sens"), () =>
         {

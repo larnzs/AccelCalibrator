@@ -100,3 +100,37 @@ Raw Accel experiments are excluded from normal `.vtt` telemetry, Coach review, s
 ## Verification status
 
 This is a source-level port. No Godot import, .NET build, runtime session, or gameplay test is claimed for this commit. Build verification is intentionally deferred to the next check-up step.
+
+## Game integration and Raw Accel data path
+
+The mode is registered in `Modes/ModeRegistry.cs` as `RawAccelSensFinderMode`. It enters the same
+`Main → GameSession → TrainingMode` lifecycle as the standard Sens Finder: `Attach` / `Begin`,
+then `Update`, `Focus`, `Draw2D`, `ResultLines` and `ResultButtons`. The shared game loop,
+camera, targets, input events and Mover are reused; the Raw Accel code does not duplicate the game
+engine.
+
+Raw Accel keeps `UsesStandardRunHistory = false` intentionally. Standard `.vtt`, `StatsStore`,
+progression and Coach aggregation assume ordinary VALORANT sensitivity. Feeding an accelerated
+Base Sens through those paths would mix incompatible units. Instead, Raw Accel writes an isolated
+`.ratt.json` stream: imported Synchronous profile snapshot and theoretical curve, profile
+confirmation status, configured DPI / polling rate, Raw Accel events, task-frame input samples,
+trial outcomes, block/stage statistics, and search / comparison results.
+
+The task-frame sample is taken inside the mode's `Update`, before `GameSession.RecordFrame`
+clears the shared per-frame accumulator for calibration-only modes. It records
+`IGame.AppliedMouseDelta`, view angles, target-relative angle/radius/error, on-target/click state,
+simulation and wall-clock frame intervals, applied-delta magnitude/rate, and in-game movement
+speed. These are **Godot-applied input values**; the Raw Accel kernel driver may already have
+transformed them. Raw HID / USB counts are not yet available. DPI and polling rate are values
+entered in ValTrainer settings, not device-probed values.
+
+Raw Accel also has an isolated `Compare 2 Base Sens` flow (press `V` on its intro screen). It
+uses the same randomized blind ABBA / BAAB order, shared flick/micro/tracking task sets, task
+scoring, comparison statistics, confidence and per-task result split as the standard comparison.
+Its values and result action use only `RawAccelSensCompare1/2` and `RawAccelBaseSens`; the normal
+Sens Finder preferences and VALORANT sensitivity override are not modified.
+
+The external driver stays independent and read-only from ValTrainer. Importing and displaying a
+profile does not activate, edit or emulate `rawaccel.sys`. The user must verify and confirm the
+selected profile in the Raw Accel application; its active kernel-driver state is not
+programmatically verified.

@@ -11,14 +11,20 @@ namespace ValTrainer.Game;
 /// </summary>
 public sealed class RawAccelSessionTelemetry
 {
-    public int SchemaVersion { get; init; } = 1;
+    public int SchemaVersion { get; init; } = 2;
     public string Mode { get; init; } = "rawaccel_sensfinder";
     public DateTimeOffset StartedUtc { get; init; } = DateTimeOffset.UtcNow;
     public string ProfileName { get; init; } = "";
     public string AccelMode { get; init; } = "synchronous";
     public string InputMode { get; init; } = "";
     public float StartingBaseSens { get; init; }
+    /// <summary>DPI entered in ValTrainer settings; not hardware-probed.</summary>
     public int Dpi { get; init; }
+    /// <summary>Polling rate entered in ValTrainer settings; not read from the mouse.</summary>
+    public int PollingHzConfigured { get; init; }
+    /// <summary>Godot ScreenRelative values may already have been transformed by Raw Accel; not raw HID counts.</summary>
+    public string AppliedInputSource { get; init; } =
+        "GameSession InputEventMouseMotion.ScreenRelative; may be driver-transformed; not raw HID counts.";
     public bool ActiveDriverProfileVerified { get; init; }
     public bool ProfileManuallyConfirmed { get; set; }
     public string ProfileSelectionStatus { get; set; } =
@@ -29,6 +35,7 @@ public sealed class RawAccelSessionTelemetry
     public RawAccelProfileSnapshot Profile { get; init; } = new();
     public List<RawAccelCurvePoint> TheoreticalCurve { get; } = new();
     public List<RawAccelAppliedSample> AppliedMovement { get; } = new();
+    public List<RawAccelEvent> Events { get; } = new();
     public List<RawAccelBlockResult> Blocks { get; } = new();
     public List<RawAccelTrialResult> Trials { get; } = new();
     public List<RawAccelStageResult> Stages { get; } = new();
@@ -56,7 +63,7 @@ public sealed class RawAccelSessionTelemetry
         }
     }
 
-    public static RawAccelSessionTelemetry Create(RawAccelSyncProfile profile, float baseSens, int dpi)
+    public static RawAccelSessionTelemetry Create(RawAccelSyncProfile profile, float baseSens, int dpi, int pollingHz)
     {
         var t = new RawAccelSessionTelemetry
         {
@@ -64,6 +71,7 @@ public sealed class RawAccelSessionTelemetry
             InputMode = profile.Combined ? "Combined" : "By Component",
             StartingBaseSens = baseSens,
             Dpi = dpi,
+            PollingHzConfigured = Math.Max(0, pollingHz),
             Profile = RawAccelProfileSnapshot.From(profile),
         };
 
@@ -166,6 +174,17 @@ public sealed class RawAccelAppliedSample
     public bool Clicked { get; init; }
     public float AppliedDx { get; init; }
     public float AppliedDy { get; init; }
+    /// <summary>GameSession's simulation delta (clamped to at most 50 ms).</summary>
+    public float SimulationDeltaSeconds { get; init; }
+    /// <summary>Wall-clock frame interval measured with Time.GetTicksUsec.</summary>
+    public float RealFrameDeltaSeconds { get; init; }
+    /// <summary>Magnitude of this frame's ScreenRelative delta; not raw HID counts.</summary>
+    public float AppliedDeltaMagnitude { get; init; }
+    /// <summary>Applied delta magnitude divided by wall-clock interval; not physical mouse speed.</summary>
+    public float AppliedDeltaMagnitudePerSecond { get; init; }
+    public float ObservedFrameRateHz { get; init; }
+    /// <summary>In-game movement speed from IGame.Mover; zero in stationary drills.</summary>
+    public float PlayerMovementSpeed { get; init; }
     public float ViewYaw { get; init; }
     public float ViewPitch { get; init; }
     public float FocusYaw { get; init; }
@@ -204,6 +223,20 @@ public sealed class RawAccelComparisonResult
     public double TStatistic { get; init; }
     public double Difference { get; init; }
     public double StandardError { get; init; }
+    public double FlickT { get; init; }
+    public double MicroT { get; init; }
+    public double TrackT { get; init; }
+    public bool HasMicro { get; init; }
+    public float FlickMedianMsA { get; init; }
+    public float FlickMedianMsB { get; init; }
+    public float FlickHitPercentA { get; init; }
+    public float FlickHitPercentB { get; init; }
+    public float MicroSettleMsA { get; init; }
+    public float MicroSettleMsB { get; init; }
+    public float MicroHitPercentA { get; init; }
+    public float MicroHitPercentB { get; init; }
+    public float TrackingOnPercentA { get; init; }
+    public float TrackingOnPercentB { get; init; }
 }
 
 
@@ -229,6 +262,7 @@ public sealed class RawAccelStageResult
 {
     public int Step { get; init; }
     public bool Confirm { get; init; }
+    public bool Compare { get; init; }
     public float Centre { get; init; }
     public float HalfWidth { get; init; }
     public float Sens0 { get; init; }
@@ -267,4 +301,13 @@ public sealed class RawAccelSensFinderResult
     public bool ShortProtocol { get; init; }
     public float? FlickBestBaseSens { get; init; }
     public float? MicroBestBaseSens { get; init; }
+}
+
+/// <summary>Raw Accel-only events; normal GameSession .vtt event storage is intentionally bypassed.</summary>
+public sealed class RawAccelEvent
+{
+    public float T { get; init; }
+    public string Kind { get; init; } = "";
+    public float A { get; init; }
+    public float B { get; init; }
 }
