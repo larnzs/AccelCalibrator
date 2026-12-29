@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -51,6 +52,7 @@ from .input_channels import rawaccel_extra_info_device_status
 from .session_export import export_analysis_bundle
 from .rawaccel_calculator_dialog import RawAccelCalculatorDialog
 from .telemetry import SessionMetadata, SessionRecorder
+from .clock_sync import canonical_json_sha256
 from .windows_capture import IS_WINDOWS, RawMouseInputFilter
 
 
@@ -1340,6 +1342,19 @@ class MainWindow(QMainWindow):
         raw_status = self.probe.rawaccel_status()
         self.rawaccel_driver_available = raw_status.detected
         config_snapshot = dict(self.current_rawaccel_snapshot) if self.current_rawaccel_snapshot else None
+        try:
+            settings_file_sha256 = (
+                hashlib.sha256(Path(self.settings_path).read_bytes()).hexdigest()
+                if self.settings_path and Path(self.settings_path).is_file() else None
+            )
+        except OSError:
+            settings_file_sha256 = None
+        try:
+            selected_profile_snapshot_sha256 = (
+                canonical_json_sha256(config_snapshot) if config_snapshot is not None else None
+            )
+        except (TypeError, ValueError):
+            selected_profile_snapshot_sha256 = None
         app = self.foreground
         if self._raw_input_hwnd is None:
             QMessageBox.warning(self, "Raw Input unavailable", "The application window handle is not ready.")
@@ -1360,6 +1375,8 @@ class MainWindow(QMainWindow):
             rawaccel_driver_version=raw_status.version,
             rawaccel_config_path=self.settings_path,
             rawaccel_config_snapshot=config_snapshot,
+            rawaccel_settings_file_sha256=settings_file_sha256,
+            rawaccel_selected_profile_snapshot_sha256=selected_profile_snapshot_sha256,
             rawaccel_extra_info_user_confirmed=self.rawaccel_extra_info_checkbox.isChecked(),
             mousepad_width_cm=self.mousepad_width_spin.value(),
             mousepad_height_cm=self.mousepad_height_spin.value(),
