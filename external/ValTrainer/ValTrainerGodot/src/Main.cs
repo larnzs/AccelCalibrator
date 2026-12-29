@@ -75,9 +75,35 @@ public partial class Main : Node
     {
         I = this;
         Boot.InstallCrashHandlers();
+        var startArgs = OS.GetCmdlineUserArgs().Concat(OS.GetCmdlineArgs()).ToArray();
+
+        // These deterministic headless checks need only the engine, file paths and pure game math.
+        // Run them before settings imports, VALORANT discovery and 3D preload so CI does not depend on
+        // a complete interactive application startup.
+        if (startArgs.Contains("--dev") && startArgs.Contains("--native-session-analysis-check"))
+        {
+            Dev = true;
+            int failures = Analysis.NativeSessionAnalysisCheck.Run();
+            GetTree().Quit(failures == 0 ? 0 : 1);
+            return;
+        }
+        if (startArgs.Contains("--dev") && startArgs.Contains("--sf-spawncheck"))
+        {
+            Dev = true;
+            int failures = Modes.SensFinderSpawnCheck.Run();
+            GetTree().Quit(failures == 0 ? 0 : 1);
+            return;
+        }
+        if (startArgs.Contains("--dev") && startArgs.Contains("--rawaccel-sf-spawncheck"))
+        {
+            Dev = true;
+            int failures = Modes.RawAccelSensFinderSpawnCheck.Run();
+            GetTree().Quit(failures == 0 ? 0 : 1);
+            return;
+        }
+
         // One ValTrainer at a time (dev / automated runs excepted; dev: --single-instance tests it): a second launch brings
         // this one to the front and quits.
-        var startArgs = OS.GetCmdlineUserArgs().Concat(OS.GetCmdlineArgs()).ToArray();
         // Graphics-driver crash recovery / Settings → Renderer: may restart ValTrainer once with another renderer (before
         // the single-instance claim, so the new copy can claim it).
         if (RendererGuard.CheckAtStartup(Settings, startArgs)) { singleInstanceExit = true; GetTree().Quit(); return; }
