@@ -1107,8 +1107,7 @@ public partial class SettingsScreen : ScreenBase
                 ? L.N("Read-only Raw Accel settings.json snapshot")
                 : L.F($"{rawAccelState.Profiles.Count} profile(s) found in the file · selecting one here does not change the driver"));
 
-        var details = Lbl("", UiTheme.Body, 13, UiTheme.Text);
-        details.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        var details = VBox(8 * k);
         details.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         panel.AddChild(profileRow);
         panel.AddChild(details);
@@ -1134,7 +1133,7 @@ public partial class SettingsScreen : ScreenBase
                 status.Text = L.N("Raw Accel settings.json not detected");
                 status.LabelSettings.FontColor = UiTheme.Warn;
                 path.Text = state?.Discovery.Detail ?? L.N("Start the Raw Accel UI or import settings.json manually.");
-                details.Text = "";
+                ClearRawAccelDetails(details);
                 profileRow.Visible = false;
                 return;
             }
@@ -1157,7 +1156,7 @@ public partial class SettingsScreen : ScreenBase
             path.Text = discovery.SettingsPath ?? "";
             profileRow.Visible = state.Profiles.Count > 0;
             profileRow.Refresh();
-            details.Text = FormatRawAccelDetails(state);
+            BuildRawAccelDetails(details, state, k);
         }
 
         refreshRawAccelUi = Render;
@@ -1199,62 +1198,183 @@ public partial class SettingsScreen : ScreenBase
 
     static string RawNumber(double? value) => value?.ToString("0.###", Inv) ?? "—";
 
-    static string RawAxisSummary(string label, RawAccelSettingsService.Axis axis)
+
+
+    static string RawAccelModeName(string? mode)
     {
-        string mode = string.IsNullOrWhiteSpace(axis.Mode) ? "unknown" : axis.Mode;
-        var parts = new List<string> { $"{label}: {mode}" };
-        if (axis.GainEnabled is { } gain) parts.Add(gain ? "gain" : "velocity");
-        if (mode.Contains("jump", StringComparison.OrdinalIgnoreCase))
-            parts.Add($"Jump {RawNumber(axis.JumpInput)} → {RawNumber(axis.JumpOutput)}");
-        if (mode.Contains("sync", StringComparison.OrdinalIgnoreCase))
-            parts.Add($"Sync {RawNumber(axis.SyncSpeed)} · Motivity {RawNumber(axis.Motivity)} · Gamma {RawNumber(axis.Gamma)}");
-        if (axis.Smooth is { } smooth) parts.Add($"Smooth {RawNumber(smooth)}");
-        if (axis.CapMode is { } cap) parts.Add($"Cap {cap}");
-        if (axis.InputOffset is { } inputOffset) parts.Add($"Input offset {RawNumber(inputOffset)}");
-        if (axis.OutputOffset is { } outputOffset) parts.Add($"Output offset {RawNumber(outputOffset)}");
-        if (axis.Acceleration is { } acceleration) parts.Add($"Acceleration {RawNumber(acceleration)}");
-        if (axis.DecayRate is { } decayRate) parts.Add($"Decay {RawNumber(decayRate)}");
-        if (axis.ExponentClassic is { } exponentClassic) parts.Add($"Exponent {RawNumber(exponentClassic)}");
-        if (axis.Scale is { } scale) parts.Add($"Scale {RawNumber(scale)}");
-        if (axis.ExponentPower is { } exponentPower) parts.Add($"Power {RawNumber(exponentPower)}");
-        if (axis.Limit is { } limit) parts.Add($"Limit {RawNumber(limit)}");
-        if (axis.LutPointCount is { } points) parts.Add($"LUT points {points}");
-        return string.Join(" · ", parts);
+        if (string.IsNullOrWhiteSpace(mode)) return L.N("Unknown");
+        if (mode.Contains("sync", StringComparison.OrdinalIgnoreCase)) return L.N("Synchronous");
+        if (mode.Contains("jump", StringComparison.OrdinalIgnoreCase)) return L.N("Jump");
+        return mode;
     }
 
-    static string FormatRawAccelDetails(RawAccelSettingsService.State state)
+    static string RawAccelBool(bool? value, string enabled, string disabled) =>
+        value == true ? L.N(enabled) : value == false ? L.N(disabled) : L.N("Not set");
+
+    static void ClearRawAccelDetails(VBoxContainer details)
     {
-        if (state.ParseStatus == "error") return state.Error ?? "Unknown JSON read error";
-        if (state.Profiles.Count == 0) return L.N("The JSON file is valid, but it contains no profiles.");
-
-        var profile = state.Profiles[Math.Clamp(
-            !string.IsNullOrWhiteSpace(St.RawAccelSelectedProfile)
-                ? state.Profiles.ToList().FindIndex(p => p.Name == St.RawAccelSelectedProfile)
-                : 0,
-            0, state.Profiles.Count - 1)];
-
-        var lines = new List<string>
+        foreach (Node child in details.GetChildren().ToArray())
         {
-            $"Profile: {profile.Name}",
-            $"Output DPI: {RawNumber(profile.OutputDpi)} · Y/X: {RawNumber(profile.YxOutputDpiRatio)} · L/R: {RawNumber(profile.LrOutputDpiRatio)} · U/D: {RawNumber(profile.UdOutputDpiRatio)}",
-            $"Domain X/Y: {RawNumber(profile.DomainX)} / {RawNumber(profile.DomainY)} · Range X/Y: {RawNumber(profile.RangeX)} / {RawNumber(profile.RangeY)}",
-            $"Input: {(profile.CombinedInput == true ? "Whole / combined" : profile.CombinedInput == false ? "By component" : "Unknown")} · Lp: {RawNumber(profile.LpNorm)} · Speed cap: {RawNumber(profile.InputSpeedCap)}",
-            $"Input / scale / output half-life: {RawNumber(profile.InputHalfLifeMs)} / {RawNumber(profile.ScaleHalfLifeMs)} / {RawNumber(profile.OutputHalfLifeMs)} ms",
-            RawAxisSummary("X", profile.Horizontal),
-            RawAxisSummary("Y", profile.Vertical),
-            $"Rotation: {RawNumber(profile.RotationDegrees)}° · Angle snapping: {RawNumber(profile.AngleSnappingDegrees)}°",
-            $"Default device config · Disabled: {RawNumber(state.DefaultDeviceDisabled == true ? 1 : state.DefaultDeviceDisabled == false ? 0 : null)} · Constant interval: {(state.DefaultConstantTimeInterval == true ? "ON" : state.DefaultConstantTimeInterval == false ? "OFF" : "not set")} · DPI: {RawNumber(state.DefaultDpi)} · Polling: {RawNumber(state.DefaultPollingRateHz)} Hz",
+            details.RemoveChild(child);
+            child.QueueFree();
+        }
+    }
+
+    VBoxContainer AddRawAccelSection(VBoxContainer parent, string title, float k)
+    {
+        var card = new VPanel
+        {
+            Title = L.N(title),
+            K = k,
+            Pad = 14,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
+        var rows = VBox(0);
+        rows.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        card.AddChild(rows);
+        parent.AddChild(card);
+        return rows;
+    }
+
+    static void AddRawAccelField(VBoxContainer rows, string label, string value, float k, Color valueColor)
+    {
+        rows.AddChild(new InfoRow
+        {
+            Label = L.N(label),
+            Value = () => value,
+            ValueColor = () => valueColor,
+            K = k,
+            H = 34,
+            Stripe = rows.GetChildCount() % 2 == 1,
+        });
+    }
+
+    static void AddRawAccelOptionalField(VBoxContainer rows, string label, double? value, float k, Color valueColor)
+    {
+        if (value is { } v)
+            AddRawAccelField(rows, label, RawNumber(v), k, valueColor);
+    }
+
+    void AddRawAccelAxisDetails(VBoxContainer details, string title,
+        RawAccelSettingsService.Axis axis, float k, Color tint)
+    {
+        var rows = AddRawAccelSection(details, title, k);
+        string mode = axis.Mode ?? "";
+        AddRawAccelField(rows, "Mode", RawAccelModeName(axis.Mode), k, tint);
+
+        if (axis.GainEnabled is { } gain)
+            AddRawAccelField(rows, "Processing", gain ? L.N("Gain") : L.N("Velocity"), k, tint);
+
+        if (mode.Contains("sync", StringComparison.OrdinalIgnoreCase))
+        {
+            AddRawAccelField(rows, "Sync Speed", RawNumber(axis.SyncSpeed), k, tint);
+            AddRawAccelField(rows, "Motivity", RawNumber(axis.Motivity), k, tint);
+            AddRawAccelField(rows, "Gamma", RawNumber(axis.Gamma), k, tint);
+        }
+        else if (mode.Contains("jump", StringComparison.OrdinalIgnoreCase))
+        {
+            AddRawAccelField(rows, "Jump input", RawNumber(axis.JumpInput), k, tint);
+            AddRawAccelField(rows, "Jump output", RawNumber(axis.JumpOutput), k, tint);
+        }
+
+        AddRawAccelOptionalField(rows, "Smooth", axis.Smooth, k, tint);
+        if (!string.IsNullOrWhiteSpace(axis.CapMode))
+            AddRawAccelField(rows, "Cap mode", axis.CapMode!, k, tint);
+        AddRawAccelOptionalField(rows, "Input offset", axis.InputOffset, k, tint);
+        AddRawAccelOptionalField(rows, "Output offset", axis.OutputOffset, k, tint);
+        AddRawAccelOptionalField(rows, "Acceleration", axis.Acceleration, k, tint);
+        AddRawAccelOptionalField(rows, "Decay rate", axis.DecayRate, k, tint);
+        AddRawAccelOptionalField(rows, "Classic exponent", axis.ExponentClassic, k, tint);
+        AddRawAccelOptionalField(rows, "Scale", axis.Scale, k, tint);
+        AddRawAccelOptionalField(rows, "Power exponent", axis.ExponentPower, k, tint);
+        AddRawAccelOptionalField(rows, "Limit", axis.Limit, k, tint);
+        if (axis.LutPointCount is { } points)
+            AddRawAccelField(rows, "LUT points", points.ToString(Inv), k, tint);
+    }
+
+    void BuildRawAccelDetails(VBoxContainer details, RawAccelSettingsService.State state, float k)
+    {
+        ClearRawAccelDetails(details);
+
+        if (state.ParseStatus == "error")
+        {
+            var error = Lbl(L.F($"Could not read settings.json: {state.Error ?? "Unknown JSON error"}"),
+                UiTheme.Body, 13, UiTheme.Warn);
+            error.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+            details.AddChild(error);
+            return;
+        }
+
+        if (state.Profiles.Count == 0)
+        {
+            details.AddChild(Lbl(L.N("The JSON file is valid, but it contains no profiles."),
+                UiTheme.Body, 13, UiTheme.Warn));
+            return;
+        }
+
+        int selected = !string.IsNullOrWhiteSpace(St.RawAccelSelectedProfile)
+            ? state.Profiles.ToList().FindIndex(p => p.Name == St.RawAccelSelectedProfile)
+            : 0;
+        var profile = state.Profiles[Math.Clamp(selected, 0, state.Profiles.Count - 1)];
+
+        var profileRows = AddRawAccelSection(details, "PROFILE & OUTPUT", k);
+        AddRawAccelField(profileRows, "Profile name", profile.Name, k, UiTheme.Text);
+        AddRawAccelField(profileRows, "Output DPI", RawNumber(profile.OutputDpi), k, UiTheme.Teal);
+        AddRawAccelField(profileRows, "Y / X output ratio", RawNumber(profile.YxOutputDpiRatio), k, UiTheme.Teal);
+        AddRawAccelField(profileRows, "Left / right ratio", RawNumber(profile.LrOutputDpiRatio), k, UiTheme.Teal);
+        AddRawAccelField(profileRows, "Up / down ratio", RawNumber(profile.UdOutputDpiRatio), k, UiTheme.Teal);
+
+        var inputRows = AddRawAccelSection(details, "INPUT DOMAIN", k);
+        AddRawAccelField(inputRows, "Input processing",
+            profile.CombinedInput == true ? L.N("Whole / combined")
+                : profile.CombinedInput == false ? L.N("By component") : L.N("Unknown"),
+            k, Color.Color8(130, 180, 245));
+        AddRawAccelField(inputRows, "Domain X", RawNumber(profile.DomainX), k, Color.Color8(130, 180, 245));
+        AddRawAccelField(inputRows, "Domain Y", RawNumber(profile.DomainY), k, Color.Color8(130, 180, 245));
+        AddRawAccelField(inputRows, "Range X", RawNumber(profile.RangeX), k, Color.Color8(130, 180, 245));
+        AddRawAccelField(inputRows, "Range Y", RawNumber(profile.RangeY), k, Color.Color8(130, 180, 245));
+        AddRawAccelOptionalField(inputRows, "Lp norm", profile.LpNorm, k, Color.Color8(130, 180, 245));
+        AddRawAccelOptionalField(inputRows, "Input speed cap", profile.InputSpeedCap, k, Color.Color8(130, 180, 245));
+
+        AddRawAccelAxisDetails(details, "X AXIS", profile.Horizontal, k, UiTheme.Teal);
+        AddRawAccelAxisDetails(details, "Y AXIS", profile.Vertical, k, UiTheme.Warn);
+
+        var advancedRows = AddRawAccelSection(details, "FILTERING & DEFAULT DEVICE", k);
+        AddRawAccelField(advancedRows, "Input half-life", $"{RawNumber(profile.InputHalfLifeMs)} ms", k, UiTheme.Text);
+        AddRawAccelField(advancedRows, "Scale half-life", $"{RawNumber(profile.ScaleHalfLifeMs)} ms", k, UiTheme.Text);
+        AddRawAccelField(advancedRows, "Output half-life", $"{RawNumber(profile.OutputHalfLifeMs)} ms", k, UiTheme.Text);
+        AddRawAccelField(advancedRows, "Rotation", $"{RawNumber(profile.RotationDegrees)}°", k, UiTheme.Text);
+        AddRawAccelField(advancedRows, "Angle snapping", $"{RawNumber(profile.AngleSnappingDegrees)}°", k, UiTheme.Text);
+        AddRawAccelField(advancedRows, "Default device status",
+            RawAccelBool(state.DefaultDeviceDisabled, "Disabled", "Enabled"), k,
+            state.DefaultDeviceDisabled == true ? UiTheme.Warn : UiTheme.Text);
+        AddRawAccelField(advancedRows, "Constant time interval",
+            RawAccelBool(state.DefaultConstantTimeInterval, "On", "Off"), k, UiTheme.Text);
+        AddRawAccelField(advancedRows, "Default device DPI", RawNumber(state.DefaultDpi), k, UiTheme.Text);
+        AddRawAccelField(advancedRows, "Default polling rate", $"{RawNumber(state.DefaultPollingRateHz)} Hz", k, UiTheme.Text);
 
         if (state.Devices.Count > 0)
         {
-            lines.Add($"Devices listed in file: {state.Devices.Count} (file mapping only; runtime assignment is not verified)");
-            foreach (var device in state.Devices.Take(4))
-                lines.Add($"• {device.Name ?? "Unnamed device"} → {device.ProfileName ?? "no profile"} · Disabled: {(device.Disabled == true ? "yes" : device.Disabled == false ? "no" : "default")} · DPI: {RawNumber(device.Dpi)} · Polling: {RawNumber(device.PollingRateHz)} Hz");
-            if (state.Devices.Count > 4) lines.Add($"…and {state.Devices.Count - 4} more device(s)");
+            var deviceRows = AddRawAccelSection(details, "DEVICE MAPPINGS", k);
+            for (int i = 0; i < Math.Min(4, state.Devices.Count); i++)
+            {
+                var device = state.Devices[i];
+                AddRawAccelField(deviceRows, $"Device {i + 1}", device.Name ?? L.N("Unnamed device"), k, UiTheme.Text);
+                AddRawAccelField(deviceRows, "Assigned profile", device.ProfileName ?? L.N("No profile"), k, UiTheme.Teal);
+                AddRawAccelField(deviceRows, "Disabled",
+                    RawAccelBool(device.Disabled, "Yes", "No"), k,
+                    device.Disabled == true ? UiTheme.Warn : UiTheme.Text);
+                AddRawAccelField(deviceRows, "DPI", RawNumber(device.Dpi), k, UiTheme.Text);
+                AddRawAccelField(deviceRows, "Polling rate", $"{RawNumber(device.PollingRateHz)} Hz", k, UiTheme.Text);
+            }
+            if (state.Devices.Count > 4)
+                AddRawAccelField(deviceRows, "Additional devices", (state.Devices.Count - 4).ToString(Inv), k, UiTheme.Dim);
         }
-        lines.Add("Read-only file snapshot · this does not prove which profile the driver currently has assigned.");
-        return string.Join("\n", lines);
+
+        var note = Lbl(L.N("Read-only file snapshot. This does not verify which profile the Raw Accel driver currently has assigned."),
+            UiTheme.Body, 12, UiTheme.Warn);
+        note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        details.AddChild(note);
     }
 
     void RefreshRawAccelData()
