@@ -57,7 +57,12 @@ public partial class SessionAnalysisScreen : ScreenBase
 
             string when = report.StartedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", Inv);
             string mode = string.IsNullOrWhiteSpace(report.ModeName) ? report.ModeKey : report.ModeName;
-            content.AddChild(Heading(mode.ToUpperInvariant(), $"{when} · {report.SessionKind} · {report.Status}"));
+            var reportHead = HBox(10 * k);
+            var reportTitle = Heading(mode.ToUpperInvariant(), $"{when} · {report.SessionKind} · {report.Status}");
+            reportTitle.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            reportHead.AddChild(reportTitle);
+            reportHead.AddChild(Btn("EXPORT ZIP", VButton.Look.Secondary, () => ExportReport(report), 124, 40, 14));
+            content.AddChild(reportHead);
 
             AddSection(content, "DATA QUALITY");
             AddRow(content, "Frames / applied input",
@@ -109,6 +114,31 @@ public partial class SessionAnalysisScreen : ScreenBase
 
             body.AddChild(card);
         }
+    }
+
+    void ExportReport(NativeSessionAnalysisReport report)
+    {
+        if (string.IsNullOrWhiteSpace(report.ReportFilePath)) return;
+        var picker = new FileDialog
+        {
+            Title = L.T("Export ValTrainer analysis bundle"),
+            FileMode = FileDialog.FileModeEnum.SaveFile,
+            Access = FileDialog.AccessEnum.Filesystem,
+            UseNativeDialog = true,
+            CurrentFile = $"ValTrainer-{report.StartedAtUtc:yyyyMMdd-HHmmss}.zip",
+        };
+        picker.AddFilter("*.zip", L.T("ZIP bundle"));
+        picker.FileSelected += destination =>
+        {
+            if (NativeSessionAnalyzer.ExportBundle(report.ReportFilePath, destination))
+                Log.Info($"[native-analysis] exported session bundle to {destination}");
+            else
+                GD.PushWarning("Could not export this session analysis bundle.");
+            picker.QueueFree();
+        };
+        picker.Canceled += () => picker.QueueFree();
+        AddChild(picker);
+        picker.PopupCenteredRatio(0.72f);
     }
 
     void AddSection(VBoxContainer parent, string title) =>

@@ -90,6 +90,39 @@ public static class NativeSessionAnalyzer
         }
     }
 
+    /// <summary>Exports a self-contained ZIP with this report and its original compressed session telemetry.</summary>
+    public static bool ExportBundle(string reportFilePath, string destinationPath)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(reportFilePath) || !File.Exists(reportFilePath))
+                return false;
+
+            string telemetryPath = reportFilePath.EndsWith(".analysis.json", StringComparison.OrdinalIgnoreCase)
+                ? reportFilePath[..^".analysis.json".Length] + ".json.gz"
+                : "";
+            using var output = new FileStream(destinationPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+            using var archive = new ZipArchive(output, ZipArchiveMode.Create);
+            var reportEntry = archive.CreateEntry("analysis.json", CompressionLevel.Optimal);
+            using (var writer = new StreamWriter(reportEntry.Open()))
+                writer.Write(File.ReadAllText(reportFilePath));
+
+            if (!string.IsNullOrEmpty(telemetryPath) && File.Exists(telemetryPath))
+            {
+                var telemetryEntry = archive.CreateEntry("session.json.gz", CompressionLevel.Optimal);
+                using var source = File.OpenRead(telemetryPath);
+                using var target = telemetryEntry.Open();
+                source.CopyTo(target);
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"[native-analysis] export failed: {ex.Message}");
+            return false;
+        }
+    }
+
     /// <summary>Loads recent compact reports without decompressing the high-volume session telemetry.</summary>
     public static IReadOnlyList<NativeSessionAnalysisReport> LoadRecent(int maximum = 20)
     {
@@ -115,7 +148,11 @@ public static class NativeSessionAnalyzer
             try
             {
                 var report = JsonSerializer.Deserialize<NativeSessionAnalysisReport>(File.ReadAllText(file));
-                if (report != null) reports.Add(report);
+                if (report != null)
+                {
+                    report.ReportFilePath = file;
+                    reports.Add(report);
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {
@@ -552,6 +589,7 @@ public static class NativeSessionAnalyzer
 
 public sealed class NativeSessionAnalysisReport
 {
+    [JsonIgnore] public string? ReportFilePath { get; set; }
     public int SchemaVersion { get; init; } = 1;
     public string SessionId { get; init; } = "";
     public string ModeKey { get; init; } = "";
