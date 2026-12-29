@@ -197,9 +197,12 @@ public sealed class SessionAnalysisTelemetry
 
     public void AddEvent(float t, string kind, float a, float b, float currentSensitivity)
     {
+        long timestampTicks = Stopwatch.GetTimestamp();
         Events.Add(new SessionAnalysisEvent
         {
             Index = Events.Count,
+            MonotonicTimestampTicks = timestampTicks,
+            MonotonicTimestampNs = QpcToNanoseconds(timestampTicks),
             T = t,
             Kind = kind,
             A = float.IsFinite(a) ? a : null,
@@ -208,12 +211,19 @@ public sealed class SessionAnalysisTelemetry
         });
     }
 
-    public void AddShots(IEnumerable<ShotSample> shots)
+    public void AddShots(IEnumerable<ShotSample> shots, IReadOnlyList<long>? timestampTicks = null)
     {
+        int index = 0;
         foreach (var shot in shots)
+        {
+            long ticks = timestampTicks != null && index < timestampTicks.Count
+                ? timestampTicks[index]
+                : 0;
             Shots.Add(new SessionAnalysisShot
             {
                 Index = Shots.Count,
+                MonotonicTimestampTicks = ticks,
+                MonotonicTimestampNs = ticks > 0 ? QpcToNanoseconds(ticks) : 0,
                 T = shot.T,
                 Yaw = shot.Yaw,
                 Pitch = shot.Pitch,
@@ -225,6 +235,8 @@ public sealed class SessionAnalysisTelemetry
                 PlayerGroundSpeed = shot.Speed,
                 Accurate = shot.Accurate,
             });
+            index++;
+        }
     }
 
     public void Complete(
@@ -359,6 +371,8 @@ public struct SessionAnalysisAppliedInputEvent
 public struct SessionAnalysisShot
 {
     public int Index { get; init; }
+    public long MonotonicTimestampTicks { get; init; }
+    public long MonotonicTimestampNs { get; init; }
     public float T { get; init; }
     public float Yaw { get; init; }
     public float Pitch { get; init; }
@@ -374,6 +388,8 @@ public struct SessionAnalysisShot
 public sealed class SessionAnalysisEvent
 {
     public int Index { get; init; }
+    public long MonotonicTimestampTicks { get; init; }
+    public long MonotonicTimestampNs { get; init; }
     public float T { get; init; }
     public string Kind { get; init; } = "";
     public float? A { get; init; }
