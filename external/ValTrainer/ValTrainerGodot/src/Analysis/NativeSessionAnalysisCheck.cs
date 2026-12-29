@@ -173,6 +173,20 @@ public static class NativeSessionAnalysisCheck
                 Y = new RawAccelSyncAxis { Enabled = true, Motivity = 1.4, Gamma = 1.1, SyncSpeed = 5.5, Smooth = 0.08, Gain = true },
             };
             var rawTelemetry = RawAccelSessionTelemetry.Create(profileForCheck, 0.425f, 1600, 1000);
+            rawTelemetry.SearchResult = new RawAccelSensFinderResult
+            {
+                AimingStyle = "Wrist",
+                MousepadWidthCm = 32,
+                MinimumBaseSens = 0.31f,
+                MaximumBaseSens = 0.78f,
+                InitialMinimumBaseSens = 0.36f,
+                InitialMaximumBaseSens = 0.62f,
+            };
+            Check("Raw Accel telemetry captures style and pad-derived Base Sens bounds",
+                rawTelemetry.SearchResult.AimingStyle == "Wrist"
+                && rawTelemetry.SearchResult.MousepadWidthCm == 32
+                && rawTelemetry.SearchResult.MinimumBaseSens == 0.31f
+                && rawTelemetry.SearchResult.MaximumBaseSens == 0.78f);
             Check("Raw Accel telemetry captures Base Sens, DPI and the selected Synchronous profile values",
                 Math.Abs(rawTelemetry.StartingBaseSens - 0.425f) < 0.00001f
                 && rawTelemetry.Dpi == 1600
