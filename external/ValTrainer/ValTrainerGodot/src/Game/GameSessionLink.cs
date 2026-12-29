@@ -66,8 +66,9 @@ internal sealed class GameSessionLink : IDisposable
             ["session_kind"] = telemetry.SessionKind,
             ["rawaccel_profile_name"] = telemetry.UserSelectedRawAccelProfile,
             ["rawaccel_base_sensitivity"] =
-                telemetry.UserConfiguredRawAccelBaseSensitivity is > 0
-                    ? telemetry.UserConfiguredRawAccelBaseSensitivity
+                telemetry.UserConfiguredRawAccelBaseSensitivity is { } baseSensitivity &&
+                float.IsFinite(baseSensitivity) && baseSensitivity > 0
+                    ? baseSensitivity
                     : null,
             ["status"] = status,
             ["exit_reason"] = exitReason is null
@@ -86,6 +87,8 @@ internal sealed class GameSessionLink : IDisposable
         }
         catch (ObjectDisposedException) { }
         catch (InvalidOperationException) { }
+        catch (System.Text.Json.JsonException) { }
+        catch (ArgumentException) { }
     }
 
     public void Dispose()
