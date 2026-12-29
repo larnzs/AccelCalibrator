@@ -26,6 +26,7 @@ from .mousepad_analysis import accumulate_segment, create_heatmap_grid, summariz
 from .motion_analysis import analyze_telemetry_file
 from .distance_analysis import analyze_distance_condition_files
 from .rawaccel_replay import analyze_rawaccel_replay_file
+from .game_input_analysis import analyze_end_to_end_input
 
 
 AGGREGATE_WINDOWS_MS = (50, 100, 250, 500)
@@ -998,6 +999,25 @@ class SessionRecorder:
                     "message": f"Raw Accel replay validation could not complete: {exc}",
                     "active_driver_profile_verified": False,
                     "samples_compared": 0,
+                }
+            try:
+                analysis["end_to_end_input_analysis"] = analyze_end_to_end_input(
+                    self._session_dir / "telemetry.jsonl.gz",
+                    self._build_linked_game_sessions(),
+                    recorder_clock_domain=self.current_metadata.clock_domain,
+                    recorder_clock_frequency_hz=self.current_metadata.clock_frequency_hz,
+                    recorder_clock_comparable=self.current_metadata.cross_process_clock_comparable,
+                    physical_input_user_confirmed=(
+                        self.current_metadata.rawaccel_extra_info_user_confirmed
+                    ),
+                )
+            except Exception as exc:
+                # Cross-process correlation is diagnostic only and never blocks session export.
+                analysis["end_to_end_input_analysis"] = {
+                    "schema_version": 1,
+                    "status": "analysis_error",
+                    "message": f"End-to-end input analysis could not complete: {exc}",
+                    "sessions": [],
                 }
             analysis["recorder_integrity"] = {
                 "dropped_samples": self._dropped_samples,

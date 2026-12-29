@@ -22,7 +22,7 @@ public sealed class SessionAnalysisTelemetry
         WriteIndented = false,
     };
 
-    public int SchemaVersion { get; init; } = 1;
+    public int SchemaVersion { get; init; } = 2;
     public string SessionId { get; init; } = Guid.NewGuid().ToString("N");
     public string ModeKey { get; init; } = "";
     public string ModeName { get; init; } = "";
@@ -126,7 +126,10 @@ public sealed class SessionAnalysisTelemetry
     public void AddAppliedInputEvent(
         long timestampTicks, int frameIndex, float sessionTime, byte gameState,
         float dx, float dy, float currentSensitivity, float zoomSensitivityMultiplier,
-        float viewYaw, float viewPitch)
+        float viewYawBefore, float viewPitchBefore,
+        float viewYaw, float viewPitch,
+        float baseYawBefore, float basePitchBefore,
+        float baseYawAfter, float basePitchAfter, float viewZoom)
     {
         if (AppliedInputEvents.Count >= MaximumAppliedInputEvents)
         {
@@ -146,8 +149,15 @@ public sealed class SessionAnalysisTelemetry
             DeltaMagnitude = MathF.Sqrt(dx * dx + dy * dy),
             CurrentSensitivity = currentSensitivity,
             ZoomSensitivityMultiplier = zoomSensitivityMultiplier,
+            ViewYawBefore = viewYawBefore,
+            ViewPitchBefore = viewPitchBefore,
             ViewYaw = viewYaw,
             ViewPitch = viewPitch,
+            BaseYawBefore = baseYawBefore,
+            BasePitchBefore = basePitchBefore,
+            BaseYawAfter = baseYawAfter,
+            BasePitchAfter = basePitchAfter,
+            ViewZoom = viewZoom,
         });
     }
 
@@ -364,8 +374,16 @@ public struct SessionAnalysisAppliedInputEvent
     public float DeltaMagnitude { get; init; }
     public float CurrentSensitivity { get; init; }
     public float ZoomSensitivityMultiplier { get; init; }
+    public float ViewYawBefore { get; init; }
+    public float ViewPitchBefore { get; init; }
     public float ViewYaw { get; init; }
     public float ViewPitch { get; init; }
+    /// <summary>Base PlayerView angles before/after Look, excluding recoil offsets.</summary>
+    public float BaseYawBefore { get; init; }
+    public float BasePitchBefore { get; init; }
+    public float BaseYawAfter { get; init; }
+    public float BasePitchAfter { get; init; }
+    public float ViewZoom { get; init; }
 }
 
 public struct SessionAnalysisShot
