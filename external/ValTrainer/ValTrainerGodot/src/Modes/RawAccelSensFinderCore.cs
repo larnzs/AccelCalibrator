@@ -460,27 +460,107 @@ public static class RawAccelSfStats
     }
 }
 
+/// <summary>Raw Accel search style. The presets constrain the Base Sens parameter, not effective accelerated turn distance.</summary>
+public enum RawAccelSfStyle { Wrist = 0, Hybrid = 1, Arm = 2 }
+
 /// <summary>
-/// Raw Accel searches the unaccelerated Base Sens parameter itself. It deliberately has no cm/360,
-/// mousepad-width, or aiming-style conversion; the external profile and configured DPI stay fixed for a run.
+/// A run-local Base Sens window derived from the player's aiming style and usable mousepad width.
+/// The old ergonomic presets are preserved, but all values exposed to the Raw Accel search are Base Sens values.
+/// DPI is used only to translate the preset's nominal unaccelerated reference scale into Base Sens bounds;
+/// this is never presented as the effective cm/360 of an accelerated profile.
 /// </summary>
-public static class RawAccelSfBaseSensRange
+public readonly record struct RawAccelSfBaseSensRange(
+    RawAccelSfStyle Style,
+    int PadCm,
+    float StartMinBaseSens,
+    float StartMaxBaseSens,
+    float MinBaseSens,
+    float MaxBaseSens,
+    bool Strict)
 {
+    public static readonly int[] PadPresets = { 0, 25, 32, 40, 45, 90 };
+    public const int PadMin = 15, PadMax = 120;
+    public const float PadFactor = 1.6f;
+    public const float MinRatio = 2f;
+
+    // Translate a nominal, unaccelerated turn-distance boundary to the Base Sens parameter at the configured DPI.
+    // This is a range-construction helper only; it is not an estimate of the accelerated profile's effective sensitivity.
+    static float BaseSensAtReferenceDistance(float distanceCm, int dpi)
+    {
+        if (!(distanceCm > 0) || dpi <= 0) return SensInput.Min;
+        double value = 360.0 / PlayerView.DegPerCount / dpi * 2.54 / distanceCm;
+        return Clamp(float.IsFinite((float)value) ? (float)value : SensInput.Max);
+    }
+
+    static float ClampTo(float value, float min, float max) =>
+        Mathf.Clamp(Clamp(value), Math.Min(min, max), Math.Max(min, max));
+
+    public static RawAccelSfBaseSensRange For(RawAccelSfStyle style, int padCm, int dpi)
+    {
+        var (startLowDistance, startHighDistance, lowDistance, highDistance) = style switch
+        {
+            RawAccelSfStyle.Wrist => (20f, 35f, 15f, 40f),
+            RawAccelSfStyle.Arm => (40f, 80f, 30f, 100f),
+            _ => (20f, 80f, 15f, 100f),
+        };
+
+        bool hasPad = padCm > 0;
+        if (hasPad) highDistance = Math.Min(highDistance, PadFactor * padCm);
+        if (highDistance / lowDistance < MinRatio) lowDistance = highDistance / MinRatio;
+        startHighDistance = Math.Min(startHighDistance, highDistance);
+        startLowDistance = Math.Min(Math.Max(startLowDistance, lowDistance), startHighDistance);
+
+        float minBase = BaseSensAtReferenceDistance(highDistance, dpi);
+        float maxBase = BaseSensAtReferenceDistance(lowDistance, dpi);
+        float startMinBase = BaseSensAtReferenceDistance(startHighDistance, dpi);
+        float startMaxBase = BaseSensAtReferenceDistance(startLowDistance, dpi);
+
+        minBase = Clamp(minBase);
+        maxBase = Clamp(maxBase);
+        startMinBase = ClampTo(startMinBase, minBase, maxBase);
+        startMaxBase = ClampTo(startMaxBase, minBase, maxBase);
+        if (startMinBase > startMaxBase) (startMinBase, startMaxBase) = (startMaxBase, startMinBase);
+
+        return new RawAccelSfBaseSensRange(
+            style, hasPad ? Math.Clamp(padCm, PadMin, PadMax) : 0,
+            startMinBase, startMaxBase, minBase, maxBase,
+            style != RawAccelSfStyle.Hybrid || hasPad);
+    }
+
+    public float StartCentre(float sens) => ClampTo(sens, StartMinBaseSens, StartMaxBaseSens);
+
+    /// <summary>For strict windows, keep both logarithmic candidates inside the allowed Base Sens interval.</summary>
+    public float StepCentre(float sens, float halfWidth)
+    {
+        if (!Strict || !float.IsFinite(halfWidth) || halfWidth < 1f) return Clamp(sens);
+        float minCentre = MinBaseSens * halfWidth;
+        float maxCentre = MaxBaseSens / halfWidth;
+        if (minCentre > maxCentre) return ClampTo(sens, MinBaseSens, MaxBaseSens);
+        return ClampTo(sens, minCentre, maxCentre);
+    }
+
+    public float Tested(float sens) =>
+        Strict ? ClampTo(sens, MinBaseSens, MaxBaseSens) : Clamp(sens);
+
+    public float Run(float sens) => ClampTo(sens, MinBaseSens, MaxBaseSens);
+
     public static float Clamp(float sens) =>
         Mathf.Clamp(float.IsFinite(sens) ? sens : 0.4f, SensInput.Min, SensInput.Max);
 
-    public static float StartCentre(float sens) => Clamp(sens);
+    public static int NudgePad(int padCm, int delta) =>
+        padCm <= 0 ? (delta > 0 ? 40 : 0) : Math.Clamp(padCm + delta, PadMin, PadMax);
 
-    /// <summary>
-    /// Keep both logarithmic candidates inside the valid Base Sens domain:
-    /// centre / halfWidth >= Min and centre * halfWidth <= Max.
-    /// </summary>
-    public static float StepCentre(float sens, float halfWidth)
+    public static string StyleName(RawAccelSfStyle style) => style switch
     {
-        if (!float.IsFinite(halfWidth) || halfWidth < 1f) return Clamp(sens);
-        float minCentre = SensInput.Min * halfWidth;
-        float maxCentre = SensInput.Max / halfWidth;
-        if (minCentre > maxCentre) return Clamp(sens);
-        return Mathf.Clamp(Clamp(sens), minCentre, maxCentre);
-    }
+        RawAccelSfStyle.Wrist => L.N("Wrist"),
+        RawAccelSfStyle.Arm => L.N("Arm"),
+        _ => L.N("Hybrid"),
+    };
+
+    public static string AimerName(RawAccelSfStyle style) => style switch
+    {
+        RawAccelSfStyle.Wrist => L.N("Wrist aimer"),
+        RawAccelSfStyle.Arm => L.N("Arm aimer"),
+        _ => L.N("Hybrid aimer"),
+    };
 }
