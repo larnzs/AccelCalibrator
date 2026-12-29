@@ -56,6 +56,9 @@ public partial class SettingsScreen : ScreenBase
     readonly List<Action> refreshers = new();
     float reimportFlash;
     DrawBox? reimportNote;
+    RawAccelSettingsService.State? rawAccelState;
+    Action? refreshRawAccelUi;
+    float rawAccelPollSeconds;
 
     static Main App => Main.I;
     static AppSettings St => Main.I.Settings;
@@ -136,6 +139,11 @@ public partial class SettingsScreen : ScreenBase
         if (copyFlash > 0) { copyFlash -= dt; RefreshAll(); }
         if (updateRev != UpdateCheck.Revision) { updateRev = UpdateCheck.Revision; RefreshAll(); }
         TickKeybinds(dt);
+        if (page == Page.General)
+        {
+            rawAccelPollSeconds += dt;
+            if (rawAccelPollSeconds >= 5f) { rawAccelPollSeconds = 0; RefreshRawAccelData(); }
+        }
     }
 
     VBoxContainer Column(HBoxContainer cols, string title, string? caption, float ratio)
@@ -206,6 +214,9 @@ public partial class SettingsScreen : ScreenBase
         v.AddChild(DpiRow());
         v.AddChild(PollingRow());
         v.AddChild(SensSummary());
+        v.AddChild(Spacer(0, 6 * k));
+        v.AddChild(new SectionLabel { Text = "RAW ACCEL", K = k });
+        v.AddChild(RawAccelSettingsPanel());
 
         v.AddChild(Spacer(0, 6 * k));
         v.AddChild(new SectionLabel { Text = "ENEMIES", K = k });
@@ -1065,6 +1076,224 @@ public partial class SettingsScreen : ScreenBase
         shown: () => MouseSetup.PollingText(St.PollingHz), typing: () => St.PollingHz > 0 ? St.PollingHz.ToString(Inv) : "",
         typed: t => { if (MouseSetup.TryParsePolling(t, out int hz)) St.PollingHz = hz; },
         step: d => St.PollingHz = MouseSetup.StepPolling(St.PollingHz, d));
+
+
+    /// <summary>
+    /// Raw Accel is external to ValTrainer. We only discover and read its settings.json; profile selection
+    /// here changes the displayed file snapshot, never the driver's live device/profile assignment.
+    /// </summary>
+    VBoxContainer RawAccelSettingsPanel()
+    {
+        float k = K;
+        var panel = VBox(5 * k);
+        panel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+
+        var status = Lbl("", UiTheme.Body, 14, UiTheme.Good);
+        status.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        status.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        panel.AddChild(status);
+
+        var path = Lbl("", UiTheme.Body, 12, UiTheme.Faint);
+        path.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        path.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        panel.AddChild(path);
+
+        var profileRow = Selector(
+            L.N("Settings profile"),
+            SelectedRawAccelProfile,
+            StepRawAccelProfile,
+            enabled: () => (rawAccelState?.Profiles.Count ?? 0) > 1,
+            note: () => rawAccelState == null
+                ? L.N("Read-only Raw Accel settings.json snapshot")
+                : L.F($"{rawAccelState.Profiles.Count} profile(s) found in the file · selecting one here does not change the driver"));
+
+        var details = Lbl("", UiTheme.Body, 13, UiTheme.Text);
+        details.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        details.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        panel.AddChild(profileRow);
+        panel.AddChild(details);
+
+        var buttons = HBox(6 * k);
+        buttons.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        var refresh = Btn("REFRESH", VButton.Look.Secondary, RefreshRawAccelData, 96, 36, 15);
+        var import = Btn("IMPORT FILE", VButton.Look.Secondary, OpenRawAccelImportDialog, 116, 36, 15);
+        var automatic = Btn("AUTO DETECT", VButton.Look.Secondary, UseRawAccelAutoDetect, 116, 36, 15);
+        refresh.TooltipText = L.T("Re-scan Raw Accel and reload its read-only settings file");
+        import.TooltipText = L.T("Choose a Raw Accel settings.json file manually");
+        automatic.TooltipText = L.T("Clear the imported path and return to automatic PID/path discovery");
+        buttons.AddChild(refresh);
+        buttons.AddChild(import);
+        buttons.AddChild(automatic);
+        panel.AddChild(buttons);
+
+        void Render()
+        {
+            var state = rawAccelState;
+            if (state == null || !state.Discovery.Found)
+            {
+                status.Text = L.N("Raw Accel settings.json not detected");
+                status.LabelSettings.FontColor = UiTheme.Warn;
+                path.Text = state?.Discovery.Detail ?? L.N("Start the Raw Accel UI or import settings.json manually.");
+                details.Text = "";
+                profileRow.Visible = false;
+                return;
+            }
+
+            var discovery = state.Discovery;
+            if (state.ParseStatus == "error")
+            {
+                status.Text = L.F($"Found settings.json, but it could not be read: {state.Error}");
+                status.LabelSettings.FontColor = UiTheme.Warn;
+            }
+            else
+            {
+                string process = discovery.ProcessId is { } pid
+                    ? L.F($" · UI process {discovery.ProcessName} · PID {pid}")
+                    : "";
+                status.Text = L.F($"Read-only snapshot · Raw Accel {state.FileVersion ?? "version unknown"} · {discovery.Source}{process}");
+                status.LabelSettings.FontColor = UiTheme.Good;
+            }
+
+            path.Text = discovery.SettingsPath ?? "";
+            profileRow.Visible = state.Profiles.Count > 0;
+            profileRow.Refresh();
+            details.Text = FormatRawAccelDetails(state);
+        }
+
+        refreshRawAccelUi = Render;
+        refreshers.Add(Render);
+        RefreshRawAccelData();
+        return panel;
+    }
+
+    string SelectedRawAccelProfile()
+    {
+        var profiles = rawAccelState?.Profiles;
+        if (profiles == null || profiles.Count == 0) return "—";
+        int index = SelectedRawAccelProfileIndex();
+        return profiles[index].Name;
+    }
+
+    int SelectedRawAccelProfileIndex()
+    {
+        var profiles = rawAccelState?.Profiles;
+        if (profiles == null || profiles.Count == 0) return 0;
+        if (!string.IsNullOrWhiteSpace(St.RawAccelSelectedProfile))
+        {
+            int found = -1;
+            for (int i = 0; i < profiles.Count; i++)
+                if (string.Equals(profiles[i].Name, St.RawAccelSelectedProfile, StringComparison.Ordinal))
+                { found = i; break; }
+            if (found >= 0) return found;
+        }
+        return 0;
+    }
+
+    void StepRawAccelProfile(int direction)
+    {
+        var profiles = rawAccelState?.Profiles;
+        if (profiles == null || profiles.Count == 0) return;
+        int next = (SelectedRawAccelProfileIndex() + direction + profiles.Count) % profiles.Count;
+        St.RawAccelSelectedProfile = profiles[next].Name;
+    }
+
+    static string RawNumber(double? value) => value?.ToString("0.###", Inv) ?? "—";
+
+    static string RawAxisSummary(string label, RawAccelSettingsService.Axis axis)
+    {
+        string mode = string.IsNullOrWhiteSpace(axis.Mode) ? "unknown" : axis.Mode;
+        var parts = new List<string> { $"{label}: {mode}" };
+        if (axis.GainEnabled is { } gain) parts.Add(gain ? "gain" : "velocity");
+        if (mode.Contains("jump", StringComparison.OrdinalIgnoreCase))
+            parts.Add($"Jump {RawNumber(axis.JumpInput)} → {RawNumber(axis.JumpOutput)}");
+        if (mode.Contains("sync", StringComparison.OrdinalIgnoreCase))
+            parts.Add($"Sync {RawNumber(axis.SyncSpeed)} · Motivity {RawNumber(axis.Motivity)} · Gamma {RawNumber(axis.Gamma)}");
+        if (axis.Smooth is { } smooth) parts.Add($"Smooth {RawNumber(smooth)}");
+        if (axis.CapMode is { } cap) parts.Add($"Cap {cap}");
+        if (axis.InputOffset is { } inputOffset) parts.Add($"Input offset {RawNumber(inputOffset)}");
+        if (axis.OutputOffset is { } outputOffset) parts.Add($"Output offset {RawNumber(outputOffset)}");
+        if (axis.Acceleration is { } acceleration) parts.Add($"Acceleration {RawNumber(acceleration)}");
+        if (axis.DecayRate is { } decayRate) parts.Add($"Decay {RawNumber(decayRate)}");
+        if (axis.ExponentClassic is { } exponentClassic) parts.Add($"Exponent {RawNumber(exponentClassic)}");
+        if (axis.Scale is { } scale) parts.Add($"Scale {RawNumber(scale)}");
+        if (axis.ExponentPower is { } exponentPower) parts.Add($"Power {RawNumber(exponentPower)}");
+        if (axis.Limit is { } limit) parts.Add($"Limit {RawNumber(limit)}");
+        if (axis.LutPointCount is { } points) parts.Add($"LUT points {points}");
+        return string.Join(" · ", parts);
+    }
+
+    static string FormatRawAccelDetails(RawAccelSettingsService.State state)
+    {
+        if (state.ParseStatus == "error") return state.Error ?? "Unknown JSON read error";
+        if (state.Profiles.Count == 0) return L.N("The JSON file is valid, but it contains no profiles.");
+
+        var profile = state.Profiles[Math.Clamp(
+            !string.IsNullOrWhiteSpace(St.RawAccelSelectedProfile)
+                ? state.Profiles.ToList().FindIndex(p => p.Name == St.RawAccelSelectedProfile)
+                : 0,
+            0, state.Profiles.Count - 1)];
+
+        var lines = new List<string>
+        {
+            $"Profile: {profile.Name}",
+            $"Output DPI: {RawNumber(profile.OutputDpi)} · Y/X: {RawNumber(profile.YxOutputDpiRatio)} · L/R: {RawNumber(profile.LrOutputDpiRatio)} · U/D: {RawNumber(profile.UdOutputDpiRatio)}",
+            $"Domain X/Y: {RawNumber(profile.DomainX)} / {RawNumber(profile.DomainY)} · Range X/Y: {RawNumber(profile.RangeX)} / {RawNumber(profile.RangeY)}",
+            $"Input: {(profile.CombinedInput == true ? "Whole / combined" : profile.CombinedInput == false ? "By component" : "Unknown")} · Lp: {RawNumber(profile.LpNorm)} · Speed cap: {RawNumber(profile.InputSpeedCap)}",
+            $"Input / scale / output half-life: {RawNumber(profile.InputHalfLifeMs)} / {RawNumber(profile.ScaleHalfLifeMs)} / {RawNumber(profile.OutputHalfLifeMs)} ms",
+            RawAxisSummary("X", profile.Horizontal),
+            RawAxisSummary("Y", profile.Vertical),
+            $"Rotation: {RawNumber(profile.RotationDegrees)}° · Angle snapping: {RawNumber(profile.AngleSnappingDegrees)}°",
+            $"Default device config · Disabled: {RawNumber(state.DefaultDeviceDisabled == true ? 1 : state.DefaultDeviceDisabled == false ? 0 : null)} · ExtraInfo: {(state.DefaultSetExtraInfo == true ? "ON" : state.DefaultSetExtraInfo == false ? "OFF" : "not set")} · Constant interval: {(state.DefaultConstantTimeInterval == true ? "ON" : state.DefaultConstantTimeInterval == false ? "OFF" : "not set")} · DPI: {RawNumber(state.DefaultDpi)} · Polling: {RawNumber(state.DefaultPollingRateHz)} Hz",
+        };
+
+        if (state.Devices.Count > 0)
+        {
+            lines.Add($"Devices listed in file: {state.Devices.Count} (file mapping only; runtime assignment is not verified)");
+            foreach (var device in state.Devices.Take(4))
+                lines.Add($"• {device.Name ?? "Unnamed device"} → {device.ProfileName ?? "no profile"} · Disabled: {(device.Disabled == true ? "yes" : device.Disabled == false ? "no" : "default")} · ExtraInfo: {(device.SetExtraInfo == true ? "ON" : device.SetExtraInfo == false ? "OFF" : "default")} · DPI: {RawNumber(device.Dpi)} · Polling: {RawNumber(device.PollingRateHz)} Hz");
+            if (state.Devices.Count > 4) lines.Add($"…and {state.Devices.Count - 4} more device(s)");
+        }
+        lines.Add("Read-only file snapshot · this does not prove which profile the driver currently has assigned.");
+        return string.Join("\n", lines);
+    }
+
+    void RefreshRawAccelData()
+    {
+        rawAccelState = RawAccelSettingsService.Load(St.RawAccelSettingsPath);
+        refreshRawAccelUi?.Invoke();
+    }
+
+    void UseRawAccelAutoDetect()
+    {
+        St.RawAccelSettingsPath = null;
+        St.RawAccelSelectedProfile = null;
+        St.Save();
+        RefreshRawAccelData();
+    }
+
+    void OpenRawAccelImportDialog()
+    {
+        var picker = new FileDialog
+        {
+            Title = L.T("Import Raw Accel settings.json"),
+            FileMode = FileDialog.FileModeEnum.OpenFile,
+            Access = FileDialog.AccessEnum.Filesystem,
+            UseNativeDialog = true,
+        };
+        picker.AddFilter("*.json", L.T("JSON files"));
+        picker.FileSelected += selectedPath =>
+        {
+            St.RawAccelSettingsPath = selectedPath;
+            St.RawAccelSelectedProfile = null;
+            St.Save();
+            rawAccelPollSeconds = 0;
+            RefreshRawAccelData();
+            picker.QueueFree();
+        };
+        picker.Canceled += () => picker.QueueFree();
+        AddChild(picker);
+        picker.PopupCenteredRatio(0.72f);
+    }
 
     /// <summary>A setting with arrows around a box you click and type a value into (Enter or clicking away applies it; anything
     /// invalid goes back to the current value). <paramref name="shown"/> is the text at rest, <paramref name="typing"/> the bare

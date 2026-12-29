@@ -34,3 +34,6 @@ jobs:
 
       - name: Restore and compile ValTrainer C#
         run: dotnet build external/ValTrainer/ValTrainerGodot/ValTrainer.csproj --configuration Release --verbosity minimal
+
+      - name: Run native Raw Input helper checks
+        run: dotnet run --project tests/RawInputCaptureChecks/RawInputCaptureChecks.csproj --configuration Release

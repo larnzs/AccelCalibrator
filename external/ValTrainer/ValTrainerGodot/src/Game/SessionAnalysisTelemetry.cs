@@ -16,6 +16,7 @@ public sealed class SessionAnalysisTelemetry
 {
     const int KeepPerFolder = 200;
     const int MaximumAppliedInputEvents = 1_000_000;
+    const int MaximumRawInputEvents = 2_000_000;
     static readonly JsonSerializerOptions Json = new()
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -36,6 +37,18 @@ public sealed class SessionAnalysisTelemetry
     public long StartedAtMonotonicTimestampNs { get; init; }
     public string InputSource { get; init; } =
         "Godot InputEventMouseMotion.ScreenRelative; may already be transformed by Windows mouse filters / Raw Accel; not raw HID counts.";
+    public string RawInputCaptureMethod { get; init; } =
+        "Passive WM_INPUT observation by subclassing Godot's existing Windows window procedure; no separate Raw Input registration; raw messages are always forwarded.";
+    public string RawInputCaptureStatus { get; private set; } = "not_started";
+    public string RawInputCaptureMessage { get; private set; } = "";
+    public long? RawInputCaptureStartedAtTicks { get; private set; }
+    public long? RawInputCaptureEndedAtTicks { get; private set; }
+    public int RawInputCaptureCallbackErrors { get; private set; }
+    public int RawInputCaptureReadErrors { get; private set; }
+    public int RawInputDistinctDeviceCount => rawInputDevicePaths.Count;
+    public List<RawInputMouseSample> RawInputEvents { get; } = new(4096);
+    public int DroppedRawInputEvents { get; private set; }
+    [JsonIgnore] readonly HashSet<string> rawInputDevicePaths = new(StringComparer.OrdinalIgnoreCase);
     public float StartingSensitivity { get; private set; }
     public int Dpi { get; init; }
     public int PollingRateHzConfigured { get; init; }
@@ -121,6 +134,33 @@ public sealed class SessionAnalysisTelemetry
     public void SetStartingSensitivity(float sensitivity)
     {
         if (float.IsFinite(sensitivity) && sensitivity > 0) StartingSensitivity = sensitivity;
+    }
+
+    public void SetRawInputCaptureState(
+        string status, string message, long? startedAtTicks = null, long? endedAtTicks = null)
+    {
+        RawInputCaptureStatus = status;
+        RawInputCaptureMessage = message;
+        if (startedAtTicks is > 0) RawInputCaptureStartedAtTicks ??= startedAtTicks;
+        if (endedAtTicks is > 0) RawInputCaptureEndedAtTicks = endedAtTicks;
+    }
+
+    public void AddRawInputSample(RawInputMouseSample sample)
+    {
+        if (RawInputEvents.Count >= MaximumRawInputEvents)
+        {
+            DroppedRawInputEvents++;
+            return;
+        }
+        RawInputEvents.Add(sample);
+        if (!string.IsNullOrWhiteSpace(sample.DevicePath))
+            rawInputDevicePaths.Add(sample.DevicePath);
+    }
+
+    public void SetRawInputCaptureDiagnostics(int callbackErrors, int readErrors)
+    {
+        RawInputCaptureCallbackErrors = Math.Max(0, callbackErrors);
+        RawInputCaptureReadErrors = Math.Max(0, readErrors);
     }
 
     public void AddAppliedInputEvent(
