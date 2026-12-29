@@ -113,7 +113,11 @@ public sealed class WindowsRawInputCapture : IDisposable
             if (!captureEnabled || (currentSessionStartTicks > 0 && currentSessionStartTicks != sessionStartTicks))
             {
                 if (currentSessionStartTicks > 0 && currentSessionStartTicks != sessionStartTicks)
+                {
                     sampleIndex = 0;
+                    callbackErrors = 0;
+                    readErrors = 0;
+                }
                 sessionStartTicks = currentSessionStartTicks > 0
                     ? currentSessionStartTicks
                     : Stopwatch.GetTimestamp();
@@ -200,7 +204,7 @@ public sealed class WindowsRawInputCapture : IDisposable
         {
             Index = sampleIndex++,
             MonotonicTimestampTicks = timestamp,
-            MonotonicTimestampNs = SessionAnalysisTelemetry.QpcToNanoseconds(timestamp),
+            MonotonicTimestampNs = QpcToNanoseconds(timestamp),
             TSeconds = timeSeconds,
             DeviceHandle = unchecked((ulong)header.Device.ToInt64()),
             DevicePath = devicePath,
@@ -251,6 +255,15 @@ public sealed class WindowsRawInputCapture : IDisposable
         string? value = result == ErrorMarker ? null : path.ToString();
         devicePathCache[deviceHandle] = string.IsNullOrWhiteSpace(value) ? null : value;
         return devicePathCache[deviceHandle];
+    }
+
+    static long QpcToNanoseconds(long qpcTicks)
+    {
+        long frequency = Stopwatch.Frequency;
+        if (qpcTicks <= 0 || frequency <= 0) return 0;
+        long seconds = qpcTicks / frequency;
+        long remainder = qpcTicks % frequency;
+        return checked(seconds * 1_000_000_000L + remainder * 1_000_000_000L / frequency);
     }
 
     public static (int X, int Y) DecodeRawAccelOriginalInput(uint packed)
