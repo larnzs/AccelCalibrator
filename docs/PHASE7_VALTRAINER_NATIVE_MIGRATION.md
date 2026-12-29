@@ -27,6 +27,21 @@ The Settings → General → Aim & Account → Sensitivity area now includes a R
 - The file snapshot is not proof of the profile/device currently active in the driver. UI process PID is discovery context, not driver-state verification.
 - Automatic refresh runs while the Settings → General page is open.
 
+## Current implementation — native Windows Raw Input capture
+
+ValTrainer now has a passive Windows Raw Input observer in the native GameSession pipeline:
+
+- The observer subclasses Godot's existing native window procedure and listens for the WM_INPUT messages already delivered there. It does not call RegisterRawInputDevices, create a second registration target, install a low-level mouse hook, or consume native messages.
+- Every observed message is passed through DefSubclassProc so Godot's existing mouse handling remains intact.
+- Capture is enabled only while a non-preview, save-enabled GameSession is in Countdown/Running and the mouse is captured. It is disabled on pause/focus loss, buying/results states, restart completion, and scene exit.
+- It stores QPC timestamp, post-driver RAWMOUSE lLastX/lLastY, hDevice, device interface path, foreground PID, and the raw ulExtraInformation value. Device paths are matched against Raw Accel's per-device BusQueryDeviceID prefix, with default-device configuration fallback.
+- The ExtraInformation word is decoded as two signed 16-bit values into *candidate* original-input deltas. They are never marked trusted in this phase: the data still requires matched-device configuration and explicit user confirmation before physical-input analysis can use it.
+- Packets are stored inside the same compressed SessionAnalysisTelemetry file as game-applied ScreenRelative events. The two streams remain distinct and share the Windows QPC clock domain.
+- A per-session cap prevents unbounded telemetry growth; excess packets are counted as dropped.
+- A headless dev self-test is available with `--dev --rawinput-capture-check` for signed-pair decoding, HID path matching, and device/default configuration resolution.
+
+Important implementation boundary: this observer depends on Godot delivering WM_INPUT to its window while the game is captured. A successful C# build does not prove that a particular Windows/Godot/display-driver combination emits packets to the subclass. Real-device runtime validation is still required. If no packets arrive, telemetry reports the capture status/counts rather than substituting ScreenRelative values and pretending they are raw device data.
+
 ## Migration order
 
 ### 7.1 — Inventory and compatibility contract
