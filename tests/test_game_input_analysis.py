@@ -148,7 +148,7 @@ def test_game_input_comparison_does_not_depend_on_original_input_confirmation(tm
 def test_reports_when_matching_valtrainer_session_file_is_missing(tmp_path):
     game_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     raw_path = tmp_path / "telemetry.jsonl.gz"
-    raw_path.parent.mkdir(parents=True)
+    raw_path.parent.mkdir(parents=True, exist_ok=True)
     with gzip.open(raw_path, "wt", encoding="utf-8"):
         pass
     result = analyze_end_to_end_input(
