@@ -1,250 +1,810 @@
+using System.IO.Compression;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using ValTrainer.Core;
 using ValTrainer.Game;
 
 namespace ValTrainer.Analysis;
 
-/// <summary>Per-sensitivity task metrics extracted from Sens Finder's saved, scored trials.</summary>
-public sealed class NativeSensFinderCandidateSummary
-{
-    public float Sensitivity { get; init; }
-    public double? BaselineCm360 { get; init; }
-    public double MeanBlockScore { get; init; }
-    public double BlockScoreStandardError { get; init; }
-    public int Blocks { get; init; }
-    public int Stages { get; init; }
-    public bool WithinOneStandardError { get; init; }
-    public int FlickTrials { get; init; }
-    public int FlickHits { get; init; }
-    public double? FlickHitRatePercent { get; init; }
-    public double? MedianFlickMovementMilliseconds { get; init; }
-    public int MicroTrials { get; init; }
-    public int MicroHits { get; init; }
-    public double? MicroHitRatePercent { get; init; }
-    public double? MedianMicroMovementMilliseconds { get; init; }
-    public double? MedianMicroSettleMilliseconds { get; init; }
-    public double? MeanMicroClickErrorRadii { get; init; }
-    public int MicroOvershoots { get; init; }
-    public int TrackingFrames { get; init; }
-    public double? TrackingOnTargetPercent { get; init; }
-    public double? MeanTrackingAngularErrorDegrees { get; init; }
-}
-
-public sealed class NativeSensFinderPerformanceSummary
-{
-    public bool IsRawAccel { get; init; }
-    public bool UsesBaselineCm360 { get; init; }
-    public int Dpi { get; init; }
-    public float BestObservedSensitivity { get; init; }
-    public float RangeMinSensitivity { get; init; }
-    public float RangeMaxSensitivity { get; init; }
-    public bool HasCompetitiveRange { get; init; }
-    public int CompetitiveCandidateCount { get; init; }
-    public int TotalBlocks { get; init; }
-    public List<float> TestedSensitivities { get; init; } = new();
-    public List<float> CompetitiveSensitivities { get; init; } = new();
-    public List<NativeSensFinderCandidateSummary> Candidates { get; init; } = new();
-    public string Status { get; init; } = "";
-}
-
 /// <summary>
-/// Builds the mode-specific report for standard Sens Finder and Raw Accel Sens Finder.
-/// Composite scores are aggregated from repeated blocks, not treated as independent individual trials.
+/// Native analyzer for observable ValTrainer telemetry only.
+/// Windows Raw Input is post-driver. No pre-driver/ExtraInformation signal is assumed or decoded.
 /// </summary>
-public static class NativeSensFinderAnalyzer
+public static class NativeSessionAnalyzer
 {
-    sealed class Trial
+    const double BinSeconds = 0.010;
+    const int MaximumLagBins = 5;
+    const double MaximumEpisodeGapSeconds = 0.250;
+
+    static readonly JsonSerializerOptions ReportJson = new()
     {
-        public int SensitivityKey { get; init; }
-        public int FocusId { get; init; }
-        public bool Scored { get; init; }
-        public string Task { get; init; } = "";
-        public double? MovementMilliseconds { get; set; }
-        public bool Hit { get; set; }
-        public double? ClickErrorRadii { get; set; }
-        public double? SettleMilliseconds { get; set; }
-        public bool Overshot { get; set; }
-    }
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
 
-    public static NativeSensFinderPerformanceSummary? Analyze(
-        IReadOnlyList<SessionAnalysisEvent> events,
-        IReadOnlyList<SessionAnalysisFrame> frames,
-        int dpi,
-        bool rawAccelMode)
+    readonly record struct VectorSum(double X, double Y);
+    sealed record Episode(
+        int FocusId, float Start, float End, float InitialError, int Frames, int OnTargetFrames,
+        double? AcquisitionMs, bool StableSettle, bool OvershootProxy, bool UndershootProxy,
+        int Shots, int Hits, int Misses, double FinalResidualError,
+        double MeanAngularError, double RmsAngularError, double P95AngularError,
+        double MeanNormalizedError, double[] AngularErrors, double[] NormalizedErrors,
+        int ApproachDirectionReversals);
+
+    public static NativeSessionAnalysisReport Analyze(SessionAnalysisTelemetry session)
     {
-        ArgumentNullException.ThrowIfNull(events);
-        ArgumentNullException.ThrowIfNull(frames);
+        ArgumentNullException.ThrowIfNull(session);
 
-        string prefix = rawAccelMode ? "rawaccel_" : "sf_";
-        string stageEvent = rawAccelMode ? "rawaccel_sens_stage_start" : "sens_stage_start";
-        string blockPerformanceEvent = rawAccelMode ? "rawaccel_block_performance" : "sens_block_performance";
+        int devices = session.RawInputEvents
+            .Select(x => x.DevicePath)
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Count();
 
-        var blockScores = new List<SensitivityBlockScore>();
-        int currentStage = -1;
-        foreach (var e in events.OrderBy(x => x.Index))
+        var episodes = AnalyzeEpisodes(session.Frames, session.Shots);
+        return new NativeSessionAnalysisReport
         {
-            if (e.Kind == stageEvent && e.A is > 0)
-                currentStage = (int)e.A.Value - 1;
-            else if (e.Kind == blockPerformanceEvent && e.A is > 0 && e.B.HasValue
-                     && float.IsFinite(e.A.Value) && float.IsFinite(e.B.Value))
-                blockScores.Add(new SensitivityBlockScore(e.A.Value, e.B.Value, currentStage));
-        }
-
-        var profile = SensitivityPerformanceProfileBuilder.Build(blockScores);
-        if (!profile.Available) return null;
-
-        var trials = new Dictionary<(int Sensitivity, int FocusId), Trial>();
-        Trial? pendingFlick = null;
-        Trial? pendingMicro = null;
-
-        int SensitivityKey(float value) =>
-            (int)Math.Round(value * 1000.0, MidpointRounding.AwayFromZero);
-
-        Trial? FindTrial(float sensitivity, float? focusId, string task)
-        {
-            if (!focusId.HasValue || !float.IsFinite(focusId.Value)) return null;
-            var key = (SensitivityKey(sensitivity), (int)focusId.Value);
-            return trials.TryGetValue(key, out var trial) && trial.Task == task ? trial : null;
-        }
-
-        foreach (var e in events.OrderBy(x => x.Index))
-        {
-            if (e.Kind == prefix + "flick_identity" && e.A is { } flickId && e.B is { } flickScored)
+            SessionId = session.SessionId,
+            ModeKey = session.ModeKey,
+            ModeName = session.ModeName,
+            SessionKind = session.SessionKind,
+            StartedAtUtc = session.StartedAtUtc,
+            Status = session.Status,
+            DurationSeconds = session.DurationSeconds,
+            DataQuality = new NativeDataQualitySummary
             {
-                pendingFlick = new Trial
-                {
-                    SensitivityKey = SensitivityKey(e.CurrentSensitivity),
-                    FocusId = (int)flickId,
-                    Scored = flickScored > 0,
-                    Task = "flick",
-                };
-                trials[(pendingFlick.SensitivityKey, pendingFlick.FocusId)] = pendingFlick;
-            }
-            else if (e.Kind == prefix + "flick" && e.B.HasValue)
-            {
-                if (pendingFlick != null && pendingFlick.SensitivityKey == SensitivityKey(e.CurrentSensitivity))
-                {
-                    pendingFlick.MovementMilliseconds = Math.Abs(e.B.Value);
-                    pendingFlick.Hit = e.B.Value >= 0;
-                    pendingFlick = null;
-                }
-            }
-            else if (e.Kind == prefix + "micro_identity" && e.A is { } microId && e.B is { } microScored)
-            {
-                pendingMicro = new Trial
-                {
-                    SensitivityKey = SensitivityKey(e.CurrentSensitivity),
-                    FocusId = (int)microId,
-                    Scored = microScored > 0,
-                    Task = "micro",
-                };
-                trials[(pendingMicro.SensitivityKey, pendingMicro.FocusId)] = pendingMicro;
-            }
-            else if (e.Kind == prefix + "micro" && e.B.HasValue)
-            {
-                if (pendingMicro != null && pendingMicro.SensitivityKey == SensitivityKey(e.CurrentSensitivity))
-                {
-                    pendingMicro.MovementMilliseconds = Math.Abs(e.B.Value);
-                    pendingMicro.Hit = e.B.Value >= 0;
-                    pendingMicro = null;
-                }
-            }
-            else if (e.Kind == prefix + "micro_detail" && e.A is { } detailId && e.B is { } error)
-            {
-                var trial = FindTrial(e.CurrentSensitivity, detailId, "micro");
-                if (trial != null) trial.ClickErrorRadii = error;
-            }
-            else if (e.Kind == prefix + "micro_overshoot" && e.A is { } overshootId && e.B is { } overshot)
-            {
-                var trial = FindTrial(e.CurrentSensitivity, overshootId, "micro");
-                if (trial != null) trial.Overshot = overshot > 0;
-            }
-            else if (e.Kind == prefix + "micro_settle_ms" && e.A is { } settleId && e.B is { } settle)
-            {
-                var trial = FindTrial(e.CurrentSensitivity, settleId, "micro");
-                if (trial != null) trial.SettleMilliseconds = settle;
-            }
-        }
-
-        var trialIds = trials.Keys.Select(x => x.FocusId).ToHashSet();
-        var summaryCandidates = new List<NativeSensFinderCandidateSummary>();
-        foreach (var candidate in profile.Candidates.OrderBy(x => x.Sensitivity))
-        {
-            int key = SensitivityKey(candidate.Sensitivity);
-            var candidateTrials = trials.Values.Where(x => x.SensitivityKey == key && x.Scored).ToList();
-            var flicks = candidateTrials.Where(x => x.Task == "flick").ToList();
-            var micros = candidateTrials.Where(x => x.Task == "micro").ToList();
-            var trackFrames = frames.Where(x => x.TrialSensitivity.HasValue
-                && SensitivityKey(x.TrialSensitivity.Value) == key
-                && x.FocusId != 0 && !trialIds.Contains(x.FocusId)
-                && float.IsFinite(x.TargetErrorDeg)).ToList();
-
-            int flickHits = flicks.Count(x => x.Hit);
-            int microHits = micros.Count(x => x.Hit);
-            summaryCandidates.Add(new NativeSensFinderCandidateSummary
-            {
-                Sensitivity = candidate.Sensitivity,
-                BaselineCm360 = dpi > 0
-                    ? 360.0 / (0.07 * candidate.Sensitivity) / dpi * 2.54
-                    : null,
-                MeanBlockScore = candidate.MeanScore,
-                BlockScoreStandardError = candidate.StandardError,
-                Blocks = candidate.BlockCount,
-                Stages = candidate.StageCount,
-                WithinOneStandardError = candidate.WithinOneStandardError,
-                FlickTrials = flicks.Count,
-                FlickHits = flickHits,
-                FlickHitRatePercent = flicks.Count > 0 ? 100.0 * flickHits / flicks.Count : null,
-                MedianFlickMovementMilliseconds = Median(flicks.Where(x => x.Hit)
-                    .Select(x => x.MovementMilliseconds).Where(x => x.HasValue).Select(x => x!.Value)),
-                MicroTrials = micros.Count,
-                MicroHits = microHits,
-                MicroHitRatePercent = micros.Count > 0 ? 100.0 * microHits / micros.Count : null,
-                MedianMicroMovementMilliseconds = Median(micros.Where(x => x.Hit)
-                    .Select(x => x.MovementMilliseconds).Where(x => x.HasValue).Select(x => x!.Value)),
-                MedianMicroSettleMilliseconds = Median(micros.Where(x => x.Hit && x.SettleMilliseconds.HasValue)
-                    .Select(x => x.SettleMilliseconds!.Value)),
-                MeanMicroClickErrorRadii = Mean(micros.Where(x => x.Hit && x.ClickErrorRadii.HasValue)
-                    .Select(x => x.ClickErrorRadii!.Value)),
-                MicroOvershoots = micros.Count(x => x.Overshot),
-                TrackingFrames = trackFrames.Count,
-                TrackingOnTargetPercent = trackFrames.Count > 0
-                    ? 100.0 * trackFrames.Count(x => x.OnTarget) / trackFrames.Count
-                    : null,
-                MeanTrackingAngularErrorDegrees = Mean(trackFrames.Select(x => (double)x.TargetErrorDeg)),
-            });
-        }
-
-        var competitive = profile.CompetitiveCandidates.Select(x => x.Sensitivity).OrderBy(x => x).ToList();
-        return new NativeSensFinderPerformanceSummary
-        {
-            IsRawAccel = rawAccelMode,
-            UsesBaselineCm360 = rawAccelMode,
-            Dpi = dpi,
-            BestObservedSensitivity = profile.BestSensitivity,
-            RangeMinSensitivity = profile.RangeMinSensitivity,
-            RangeMaxSensitivity = profile.RangeMaxSensitivity,
-            HasCompetitiveRange = profile.HasCompetitiveRange,
-            CompetitiveCandidateCount = profile.CompetitiveCandidates.Count,
-            TotalBlocks = profile.TotalBlocks,
-            TestedSensitivities = profile.Candidates.Select(x => x.Sensitivity).OrderBy(x => x).ToList(),
-            CompetitiveSensitivities = competitive,
-            Candidates = summaryCandidates,
-            Status = rawAccelMode
-                ? "Base Sens candidates are ranked using per-block composite scores. The range is the tested one-standard-error band and cm/360 values refer to unaccelerated baseline sensitivity; effective movement sensitivity varies with the external profile."
-                : "Sensitivity candidates are ranked using per-block composite scores. The range contains only tested values within one standard error of the highest observed mean; it is descriptive, not a guaranteed optimum.",
+                FrameCount = session.Frames.Count,
+                AppliedInputEventCount = session.AppliedInputEvents.Count,
+                RawInputEventCount = session.RawInputEvents.Count,
+                DroppedAppliedInputEvents = session.DroppedAppliedInputEvents,
+                DroppedRawInputEvents = session.DroppedRawInputEvents,
+                DistinctRawInputDevices = devices,
+                RawInputCaptureStatus = session.RawInputCaptureStatus,
+                RawInputCaptureMessage = session.RawInputCaptureMessage,
+                RawInputCallbackErrors = session.RawInputCaptureCallbackErrors,
+                RawInputReadErrors = session.RawInputCaptureReadErrors,
+                HasCameraSamples = session.AppliedInputEvents.Count > 0,
+                HasTargetPerformanceSamples = session.Frames.Count > 0,
+                HasPostDriverRawInput = session.RawInputEvents.Count > 0,
+                PreDriverPhysicalInputAvailable = false,
+                RawAccelDriverCurveReplayAvailable = false,
+            },
+            StreamCorrelation = AnalyzeStreamCorrelation(session),
+            CameraResponse = AnalyzeCameraResponse(session),
+            TargetPerformance = SummarizeEpisodes(episodes),
+            InputMovement = AnalyzeInputMovement(session),
+            CameraPathModels = AnalyzeCameraPathModels(session),
+            SensFinderPerformance = session.ModeKey is "sensfinder" or "rawaccel_sensfinder"
+                ? NativeSensFinderAnalyzer.Analyze(session.Events, session.Frames, session.Dpi,
+                    session.ModeKey == "rawaccel_sensfinder")
+                : null,
+            Limitations = BuildLimitations(session, devices),
         };
     }
 
+    public static bool SaveSidecar(string telemetryPath, NativeSessionAnalysisReport report)
+    {
+        try
+        {
+            string path = telemetryPath.EndsWith(".json.gz", StringComparison.OrdinalIgnoreCase)
+                ? telemetryPath[..^8] + ".analysis.json"
+                : telemetryPath + ".analysis.json";
+            return NativeSessionArtifactStore.SaveReport(path, JsonSerializer.Serialize(report, ReportJson));
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"[native-analysis] could not save report sidecar: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>Exports a self-contained ZIP with this report and its original compressed session telemetry.</summary>
+    public static bool ExportBundle(string reportFilePath, string destinationPath)
+    {
+        bool exported = NativeSessionArtifactStore.ExportBundle(reportFilePath, destinationPath);
+        if (!exported)
+            Log.Error($"[native-analysis] export failed or original session telemetry is missing for {Path.GetFileName(reportFilePath)}");
+        return exported;
+    }
+
+    /// <summary>Loads recent compact reports without decompressing the high-volume session telemetry.</summary>
+    public static IReadOnlyList<NativeSessionAnalysisReport> LoadRecent(int maximum = 20)
+    {
+        string[] folders =
+        {
+            "telemetry/drills",
+            "telemetry/practice",
+            "telemetry/sensfinder",
+            "rawaccel/telemetry",
+        };
+        var files = new List<string>();
+        foreach (string folder in folders)
+        {
+            string dir = Path.Combine(Paths.DataDir, folder);
+            if (!Directory.Exists(dir)) continue;
+            try { files.AddRange(Directory.GetFiles(dir, "*.analysis.json", SearchOption.TopDirectoryOnly)); }
+            catch (Exception ex) { Log.Error($"[native-analysis] report listing failed: {ex.Message}"); }
+        }
+
+        var reports = new List<NativeSessionAnalysisReport>();
+        foreach (string file in files.OrderByDescending(File.GetLastWriteTimeUtc).Take(Math.Clamp(maximum, 1, 100)))
+        {
+            try
+            {
+                if (!NativeSessionArtifactStore.HasCompletePair(file)) continue;
+                var report = JsonSerializer.Deserialize<NativeSessionAnalysisReport>(File.ReadAllText(file));
+                if (report != null)
+                {
+                    report.ReportFilePath = file;
+                    reports.Add(report);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                Log.Error($"[native-analysis] skipped unreadable report {Path.GetFileName(file)}: {ex.Message}");
+            }
+        }
+        return reports.OrderByDescending(x => x.StartedAtUtc).ToList();
+    }
+
+    static NativeStreamCorrelationSummary AnalyzeStreamCorrelation(SessionAnalysisTelemetry session)
+    {
+        var result = new NativeStreamCorrelationSummary();
+        long frequency = session.ClockFrequencyHz;
+        if (frequency <= 0)
+        {
+            result.Status = "Unavailable: invalid Windows QPC frequency.";
+            return result;
+        }
+
+        long binTicks = Math.Max(1, (long)Math.Round(frequency * BinSeconds));
+        var rawBins = new Dictionary<long, VectorSum>();
+        var gameBins = new Dictionary<long, VectorSum>();
+
+        foreach (var sample in session.RawInputEvents)
+        {
+            if (sample.MonotonicTimestampTicks <= 0) continue;
+            long bin = sample.MonotonicTimestampTicks / binTicks;
+            Add(rawBins, bin, sample.OutputDx, sample.OutputDy);
+        }
+
+        foreach (var sample in session.AppliedInputEvents)
+        {
+            if (sample.MonotonicTimestampTicks <= 0 || sample.GameState is not (1 or 2)) continue;
+            if (!float.IsFinite(sample.Dx) || !float.IsFinite(sample.Dy)) continue;
+            long bin = sample.MonotonicTimestampTicks / binTicks;
+            Add(gameBins, bin, sample.Dx, sample.Dy);
+        }
+
+        result.RawInputBins = rawBins.Count;
+        result.AppliedInputBins = gameBins.Count;
+        result.MultiplePhysicalDevices = session.RawInputEvents
+            .Select(x => x.DevicePath)
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Skip(1).Any();
+
+        if (rawBins.Count < 5 || gameBins.Count < 5)
+        {
+            result.Status = "Unavailable: not enough post-driver Raw Input and game-applied movement.";
+            return result;
+        }
+
+        double bestScore = double.NegativeInfinity;
+        double? bestX = null, bestY = null;
+        int bestLag = 0, bestCount = 0;
+        for (int lag = -MaximumLagBins; lag <= MaximumLagBins; lag++)
+        {
+            var rawX = new List<double>();
+            var rawY = new List<double>();
+            var gameX = new List<double>();
+            var gameY = new List<double>();
+
+            foreach (var item in rawBins)
+            {
+                if (!gameBins.TryGetValue(item.Key + lag, out var game)) continue;
+                rawX.Add(item.Value.X);
+                rawY.Add(item.Value.Y);
+                gameX.Add(game.X);
+                gameY.Add(game.Y);
+            }
+
+            var corrX = NativeSessionAnalysisMath.Pearson(rawX, gameX);
+            var corrY = NativeSessionAnalysisMath.Pearson(rawY, gameY);
+            double score = (corrX.HasValue ? Math.Abs(corrX.Value) : 0)
+                         + (corrY.HasValue ? Math.Abs(corrY.Value) : 0);
+            if (rawX.Count >= 5 && score > bestScore)
+            {
+                bestScore = score;
+                bestX = corrX;
+                bestY = corrY;
+                bestLag = lag;
+                bestCount = rawX.Count;
+            }
+        }
+
+        if (bestCount < 5)
+        {
+            result.Status = "Unavailable: fewer than five shared 10 ms QPC bins within the lag window.";
+            return result;
+        }
+
+        result.Available = true;
+        result.SharedBins = bestCount;
+        result.BestLagMilliseconds = bestLag * 10;
+        result.HorizontalPearson = bestX;
+        result.VerticalPearson = bestY;
+        result.Status = result.MultiplePhysicalDevices
+            ? "Diagnostic only: multiple mice contributed to Raw Input; the game stream cannot be assigned to one device."
+            : "Diagnostic temporal/vector correlation; 10 ms bins are not one-to-one packet matches.";
+        return result;
+    }
+
+    static void Add(Dictionary<long, VectorSum> bins, long key, double x, double y)
+    {
+        bins.TryGetValue(key, out var previous);
+        bins[key] = new VectorSum(previous.X + x, previous.Y + y);
+    }
+
+    static NativeCameraResponseSummary AnalyzeCameraResponse(SessionAnalysisTelemetry session)
+    {
+        var yawErrors = new List<double>();
+        var pitchErrors = new List<double>();
+        var yawGains = new List<double>();
+        var pitchGains = new List<double>();
+        var expected = new List<double>();
+
+        foreach (var e in session.AppliedInputEvents)
+        {
+            if (e.GameState != 2 || !Finite(e.Dx, e.Dy, e.CurrentSensitivity,
+                    e.ZoomSensitivityMultiplier, e.ViewZoom, e.BaseYawBefore, e.BaseYawAfter,
+                    e.BasePitchBefore, e.BasePitchAfter))
+                continue;
+
+            double scale = NativeSessionAnalysisMath.ExpectedDegreesPerCount(
+                e.CurrentSensitivity, e.ZoomSensitivityMultiplier, e.ViewZoom);
+            if (scale <= 0) continue;
+            expected.Add(scale);
+
+            if (Math.Abs(e.Dx) > 1e-4)
+            {
+                double actual = NativeSessionAnalysisMath.WrapDegrees(e.BaseYawAfter - e.BaseYawBefore);
+                double wanted = e.Dx * scale;
+                yawErrors.Add(actual - wanted);
+                yawGains.Add(actual / e.Dx);
+            }
+
+            // VALORANT clamps pitch at ±89°; samples touching the clamp are excluded.
+            if (Math.Abs(e.Dy) > 1e-4 && Math.Abs(e.BasePitchBefore) < 88.5
+                && Math.Abs(e.BasePitchAfter) < 88.5)
+            {
+                double actual = e.BasePitchAfter - e.BasePitchBefore;
+                double wanted = -e.Dy * scale;
+                pitchErrors.Add(actual - wanted);
+                pitchGains.Add(-actual / e.Dy);
+            }
+        }
+
+        if (yawErrors.Count == 0 && pitchErrors.Count == 0)
+            return new NativeCameraResponseSummary
+            {
+                Status = "Unavailable: no valid running-state camera input events."
+            };
+
+        double? yawMae = Mean(yawErrors.Select(Math.Abs));
+        double? pitchMae = Mean(pitchErrors.Select(Math.Abs));
+        double? combinedMae = Mean(new[] { yawMae, pitchMae }.Where(x => x.HasValue).Select(x => x!.Value));
+        return new NativeCameraResponseSummary
+        {
+            Available = true,
+            HorizontalSamples = yawErrors.Count,
+            VerticalSamples = pitchErrors.Count,
+            ExpectedDegreesPerCount = Mean(expected),
+            ObservedYawDegreesPerCount = Mean(yawGains),
+            ObservedPitchDegreesPerCount = Mean(pitchGains),
+            HorizontalMeanAbsoluteErrorDegrees = yawMae,
+            VerticalMeanAbsoluteErrorDegrees = pitchMae,
+            HorizontalRootMeanSquareErrorDegrees = Rmse(yawErrors),
+            VerticalRootMeanSquareErrorDegrees = Rmse(pitchErrors),
+            TransformConsistent = combinedMae is <= 0.01,
+            Status = combinedMae is <= 0.01
+                ? "Observed camera deltas match the VALORANT-style mouse-to-view transform within 0.01° mean absolute error."
+                : "Camera transform deviations were measured; check zoom, pitch clamp and event timing before interpreting them.",
+        };
+    }
+
+    static NativeTargetPerformanceSummary SummarizeEpisodes(List<Episode> episodes)
+    {
+        if (episodes.Count == 0)
+            return new NativeTargetPerformanceSummary
+            {
+                Status = "Unavailable: no valid target-focus episodes were recorded."
+            };
+
+        int totalFrames = episodes.Sum(x => x.Frames);
+        int onTarget = episodes.Sum(x => x.OnTargetFrames);
+        int shots = episodes.Sum(x => x.Shots);
+        int hits = episodes.Sum(x => x.Hits);
+        int misses = episodes.Sum(x => x.Misses);
+        double[] angularErrors = episodes.SelectMany(x => x.AngularErrors).ToArray();
+        double[] normalizedErrors = episodes.SelectMany(x => x.NormalizedErrors).ToArray();
+
+        return new NativeTargetPerformanceSummary
+        {
+            Available = true,
+            EpisodeCount = episodes.Count,
+            FocusFrames = totalFrames,
+            OnTargetPercentage = totalFrames > 0 ? 100.0 * onTarget / totalFrames : null,
+            MeanAngularErrorDegrees = Mean(angularErrors),
+            RootMeanSquareAngularErrorDegrees = Rmse(angularErrors),
+            P95AngularErrorDegrees = Percentile(angularErrors, 0.95),
+            MeanNormalizedAngularError = Mean(normalizedErrors),
+            MedianFinalResidualErrorDegrees = Median(episodes.Select(x => x.FinalResidualError)),
+            MedianAcquisitionMilliseconds = Median(episodes.Where(x => x.AcquisitionMs.HasValue).Select(x => x.AcquisitionMs!.Value)),
+            StableSettleEpisodes = episodes.Count(x => x.StableSettle),
+            OvershootProxyEpisodes = episodes.Count(x => x.OvershootProxy),
+            UndershootProxyEpisodes = episodes.Count(x => x.UndershootProxy),
+            ApproachDirectionReversals = episodes.Sum(x => x.ApproachDirectionReversals),
+            Shots = shots,
+            Hits = hits,
+            Misses = misses,
+            HitRatePercentage = hits + misses > 0 ? 100.0 * hits / (hits + misses) : null,
+            Short = SummarizeRange(episodes.Where(x => x.InitialError < 2.0), "short (<2°)"),
+            Medium = SummarizeRange(episodes.Where(x => x.InitialError >= 2.0 && x.InitialError < 8.0), "medium (2–8°)"),
+            Long = SummarizeRange(episodes.Where(x => x.InitialError >= 8.0), "long (≥8°)"),
+            Status = "Angular error is measured in degrees and normalized by target angular radius. Range labels are initial angular offsets, not mouse travel or world distance.",
+        };
+    }
+
+    static NativeTargetRangeSummary SummarizeRange(IEnumerable<Episode> source, string label)
+    {
+        var episodes = source.ToList();
+        int frames = episodes.Sum(x => x.Frames);
+        int onTarget = episodes.Sum(x => x.OnTargetFrames);
+        int hits = episodes.Sum(x => x.Hits);
+        int misses = episodes.Sum(x => x.Misses);
+        double[] angularErrors = episodes.SelectMany(x => x.AngularErrors).ToArray();
+        double[] normalizedErrors = episodes.SelectMany(x => x.NormalizedErrors).ToArray();
+        return new NativeTargetRangeSummary
+        {
+            Label = label,
+            Episodes = episodes.Count,
+            OnTargetPercentage = frames > 0 ? 100.0 * onTarget / frames : null,
+            MeanAngularErrorDegrees = Mean(angularErrors),
+            RootMeanSquareAngularErrorDegrees = Rmse(angularErrors),
+            P95AngularErrorDegrees = Percentile(angularErrors, 0.95),
+            MeanNormalizedAngularError = Mean(normalizedErrors),
+            MedianFinalResidualErrorDegrees = Median(episodes.Select(x => x.FinalResidualError)),
+            MedianAcquisitionMilliseconds = Median(episodes.Where(x => x.AcquisitionMs.HasValue).Select(x => x.AcquisitionMs!.Value)),
+            StableSettleEpisodes = episodes.Count(x => x.StableSettle),
+            OvershootProxyEpisodes = episodes.Count(x => x.OvershootProxy),
+            UndershootProxyEpisodes = episodes.Count(x => x.UndershootProxy),
+            ApproachDirectionReversals = episodes.Sum(x => x.ApproachDirectionReversals),
+            Shots = episodes.Sum(x => x.Shots),
+            Hits = hits,
+            Misses = misses,
+            HitRatePercentage = hits + misses > 0 ? 100.0 * hits / (hits + misses) : null,
+        };
+    }
+
+    static List<Episode> AnalyzeEpisodes(
+        IReadOnlyList<SessionAnalysisFrame> frames,
+        IReadOnlyList<SessionAnalysisShot> shots)
+    {
+        var episodes = new List<Episode>();
+        int i = 0;
+        while (i < frames.Count)
+        {
+            var first = frames[i];
+            if (first.FocusId == 0 || !float.IsFinite(first.T) || !float.IsFinite(first.TargetErrorDeg))
+            {
+                i++;
+                continue;
+            }
+
+            int focusId = first.FocusId;
+            int j = i;
+            while (j + 1 < frames.Count)
+            {
+                var previous = frames[j];
+                var next = frames[j + 1];
+                if (next.FocusId != focusId || !float.IsFinite(next.T)
+                    || next.T - previous.T > MaximumEpisodeGapSeconds)
+                    break;
+                j++;
+            }
+
+            var span = frames.Skip(i).Take(j - i + 1)
+                .Where(x => float.IsFinite(x.T) && float.IsFinite(x.TargetErrorDeg))
+                .ToList();
+
+            if (span.Count > 0) episodes.Add(AnalyzeEpisode(span, shots));
+            i = j + 1;
+        }
+        return episodes;
+    }
+
+    static Episode AnalyzeEpisode(List<SessionAnalysisFrame> frames, IReadOnlyList<SessionAnalysisShot> allShots)
+    {
+        var first = frames[0];
+        var last = frames[^1];
+        double initialError = Math.Max(0, first.TargetErrorDeg);
+        int onTarget = frames.Count(x => x.OnTarget);
+        double? acquisition = frames.Where(x => x.OnTarget)
+            .Select(x => (double?)(x.T - first.T) * 1000.0).FirstOrDefault();
+
+        bool stable = false;
+        float? settleStart = null;
+        for (int i = 0; i < frames.Count; i++)
+        {
+            var frame = frames[i];
+            if (!frame.OnTarget) { settleStart = null; continue; }
+            settleStart ??= frame.T;
+            if (frame.T - settleStart.Value >= 0.05f) { stable = true; break; }
+            if (i + 1 < frames.Count && frames[i + 1].T - frame.T > MaximumEpisodeGapSeconds)
+                settleStart = null;
+        }
+
+        bool overshoot = false, undershoot = false;
+        int approachReversals = 0;
+        double initialYaw = first.FocusYaw, initialPitch = first.FocusPitch;
+        double initialLength = Math.Sqrt(initialYaw * initialYaw + initialPitch * initialPitch);
+        double radius = double.IsFinite(first.FocusRadiusDeg) ? Math.Max(0.05, first.FocusRadiusDeg) : 0.05;
+        if (initialLength > 1e-5)
+        {
+            double ux = initialYaw / initialLength;
+            double uy = initialPitch / initialLength;
+            double[] projections = frames.Select(f => f.FocusYaw * ux + f.FocusPitch * uy).ToArray();
+            double minimumProjection = projections.Min();
+            double finalProjection = projections[^1];
+            overshoot = minimumProjection < -radius;
+            undershoot = acquisition == null && !overshoot && finalProjection > radius;
+            int previousDirection = 0;
+            for (int i = 1; i < projections.Length; i++)
+            {
+                double delta = projections[i] - projections[i - 1];
+                int direction = Math.Abs(delta) < 1e-4 ? 0 : Math.Sign(delta);
+                if (direction != 0 && previousDirection != 0 && direction != previousDirection)
+                    approachReversals++;
+                if (direction != 0) previousDirection = direction;
+            }
+        }
+
+        double[] angularErrors = frames.Select(f => Math.Max(0.0, f.TargetErrorDeg)).ToArray();
+        double[] normalizedErrors = frames.Select((f, index) =>
+        {
+            double radiusForFrame = double.IsFinite(f.FocusRadiusDeg) ? Math.Max(0.05, f.FocusRadiusDeg) : 0.05;
+            return angularErrors[index] / radiusForFrame;
+        }).ToArray();
+        double meanError = angularErrors.Average();
+        double rmsError = Math.Sqrt(angularErrors.Average(x => x * x));
+        double p95Error = Percentile(angularErrors, 0.95) ?? meanError;
+
+        var matchingShots = allShots.Where(s => s.FocusId == first.FocusId
+            && float.IsFinite(s.T) && s.T >= first.T && s.T <= last.T).ToList();
+        int hits = matchingShots.Count(s => s.Zone > 0);
+        int misses = matchingShots.Count(s => s.Zone < 0);
+
+        return new Episode(first.FocusId, first.T, last.T, (float)initialError, frames.Count, onTarget,
+            acquisition, stable, overshoot, undershoot, hits + misses, hits, misses,
+            angularErrors[^1], meanError, rmsError, p95Error, normalizedErrors.Average(),
+            angularErrors, normalizedErrors, approachReversals);
+    }
+
+    static NativeInputMovementSummary AnalyzeInputMovement(SessionAnalysisTelemetry session)
+    {
+        var events = session.AppliedInputEvents
+            .Where(x => x.GameState == 2 && double.IsFinite(x.Dx) && double.IsFinite(x.Dy))
+            .OrderBy(x => x.MonotonicTimestampTicks)
+            .ToList();
+
+        double travelX = 0, travelY = 0, vectorPath = 0;
+        int reversalsX = 0, reversalsY = 0;
+        int previousX = 0, previousY = 0;
+        foreach (var e in events)
+        {
+            travelX += Math.Abs(e.Dx);
+            travelY += Math.Abs(e.Dy);
+            vectorPath += Math.Sqrt(e.Dx * e.Dx + e.Dy * e.Dy);
+            int signX = Math.Abs(e.Dx) < 1e-4 ? 0 : Math.Sign(e.Dx);
+            int signY = Math.Abs(e.Dy) < 1e-4 ? 0 : Math.Sign(e.Dy);
+            if (signX != 0 && previousX != 0 && signX != previousX) reversalsX++;
+            if (signY != 0 && previousY != 0 && signY != previousY) reversalsY++;
+            if (signX != 0) previousX = signX;
+            if (signY != 0) previousY = signY;
+        }
+
+        return new NativeInputMovementSummary
+        {
+            Samples = events.Count,
+            HorizontalTravelCounts = travelX,
+            VerticalTravelCounts = travelY,
+            VectorPathCounts = vectorPath,
+            HorizontalDirectionReversals = reversalsX,
+            VerticalDirectionReversals = reversalsY,
+            Status = "Game-applied ScreenRelative movement in counts; this is not physical hand travel or pre-driver HID input.",
+        };
+    }
+
+    static NativeCameraPathModelsSummary AnalyzeCameraPathModels(SessionAnalysisTelemetry session)
+    {
+        var events = session.AppliedInputEvents
+            .Where(x => x.GameState == 2 && x.MonotonicTimestampTicks > 0)
+            .OrderBy(x => x.MonotonicTimestampTicks)
+            .ToList();
+
+        var horizontal = new List<NativeResponseObservation>();
+        var vertical = new List<NativeResponseObservation>();
+        long frequency = session.ClockFrequencyHz;
+        if (frequency <= 0)
+            return new NativeCameraPathModelsSummary
+            {
+                Status = "Unavailable: invalid QPC frequency.",
+                DriverCurveIdentifiable = false,
+            };
+
+        for (int i = 1; i < events.Count; i++)
+        {
+            var previous = events[i - 1];
+            var current = events[i];
+            double dt = (current.MonotonicTimestampTicks - previous.MonotonicTimestampTicks) / (double)frequency;
+            if (!double.IsFinite(dt) || dt <= 0 || dt > MaximumEpisodeGapSeconds) continue;
+
+            double scale = NativeSessionAnalysisMath.ExpectedDegreesPerCount(
+                current.CurrentSensitivity, current.ZoomSensitivityMultiplier, current.ViewZoom);
+            if (scale <= 0) continue;
+
+            if (Math.Abs(current.Dx) > 1e-4)
+            {
+                double actualYaw = NativeSessionAnalysisMath.WrapDegrees(current.BaseYawAfter - current.BaseYawBefore);
+                double gain = Math.Abs(actualYaw / current.Dx) / scale;
+                double speed = Math.Abs(current.Dx) / dt;
+                horizontal.Add(new NativeResponseObservation(speed, gain));
+            }
+
+            if (Math.Abs(current.Dy) > 1e-4 && Math.Abs(current.BasePitchBefore) < 88.5
+                && Math.Abs(current.BasePitchAfter) < 88.5)
+            {
+                double actualPitch = current.BasePitchAfter - current.BasePitchBefore;
+                double gain = Math.Abs(actualPitch / current.Dy) / scale;
+                double speed = Math.Abs(current.Dy) / dt;
+                vertical.Add(new NativeResponseObservation(speed, gain));
+            }
+        }
+
+        return new NativeCameraPathModelsSummary
+        {
+            Horizontal = ToAxisModel(horizontal),
+            Vertical = ToAxisModel(vertical),
+            DriverCurveIdentifiable = false,
+            Status = "These models describe the already-applied game-input-to-camera path. They do not identify or replay Raw Accel's internal curve.",
+        };
+    }
+
+    static NativeResponseAxisSummary ToAxisModel(List<NativeResponseObservation> observations)
+    {
+        var model = NativeSessionAnalysisMath.FitResponse(observations);
+        return new NativeResponseAxisSummary
+        {
+            Samples = model.Samples,
+            MinimumSpeedCountsPerSecond = model.MinimumSpeed,
+            MaximumSpeedCountsPerSecond = model.MaximumSpeed,
+            DistinctLogSpeedBands = model.DistinctLogSpeedBands,
+            MeanNormalizedGain = model.MeanGain,
+            PreferredModel = model.PreferredModel,
+            ConstantBic = model.ConstantBic,
+            SmoothLogSpeedBic = model.SmoothLogSpeedBic,
+            SlopePerLogSpeed = model.SlopePerLogSpeed,
+            Sufficient = model.Sufficient,
+            DriverCurveIdentifiable = false,
+            Status = model.Sufficient
+                ? "Sufficient observations for a descriptive camera-path comparison only."
+                : "More varied valid in-game movement is required; target-performance metrics remain available independently.",
+        };
+    }
+
+    static List<string> BuildLimitations(SessionAnalysisTelemetry session, int devices)
+    {
+        var notes = new List<string>
+        {
+            "Windows WM_INPUT values are observed after the filter/driver stack; they are not original physical hand deltas.",
+            "No pre-driver physical-input channel is collected. Exact Raw Accel replay and internal driver-curve identification are unavailable.",
+            "The settings.json file is a read-only snapshot and does not prove which profile is active in the kernel driver.",
+            "Stream correlation uses 10 ms QPC bins; event coalescing means bins are not one-to-one packet matches.",
+            "X/Y models describe the game-input-to-camera path, not Raw Accel's internal acceleration curve.",
+            "Overshoot and undershoot are conservative target-relative geometry proxies, not physical-hand classifications.",
+        };
+        if (session.RawInputEvents.Count == 0)
+            notes.Add($"No post-driver WM_INPUT packets were saved (capture status: {session.RawInputCaptureStatus}).");
+        if (devices > 1)
+            notes.Add("Multiple physical mouse devices were seen; the logical game-input stream cannot be attributed to one device.");
+        if (session.DroppedAppliedInputEvents > 0 || session.DroppedRawInputEvents > 0)
+            notes.Add("One or more telemetry streams reached their safety cap; reported totals include dropped-event counters.");
+        return notes;
+    }
+
+    static bool Finite(params double[] values) => values.All(double.IsFinite);
+
     static double? Mean(IEnumerable<double> values)
     {
-        var items = values.Where(double.IsFinite).ToArray();
-        return items.Length == 0 ? null : items.Average();
+        var array = values.Where(double.IsFinite).ToArray();
+        return array.Length == 0 ? null : array.Average();
+    }
+
+    static double? Rmse(IEnumerable<double> values)
+    {
+        var array = values.Where(double.IsFinite).ToArray();
+        return array.Length == 0 ? null : Math.Sqrt(array.Average(x => x * x));
     }
 
     static double? Median(IEnumerable<double> values)
     {
-        var items = values.Where(double.IsFinite).OrderBy(x => x).ToArray();
-        if (items.Length == 0) return null;
-        int middle = items.Length / 2;
-        return items.Length % 2 == 0 ? (items[middle - 1] + items[middle]) / 2.0 : items[middle];
+        var array = values.Where(double.IsFinite).OrderBy(x => x).ToArray();
+        if (array.Length == 0) return null;
+        int middle = array.Length / 2;
+        return array.Length % 2 == 0 ? (array[middle - 1] + array[middle]) / 2.0 : array[middle];
     }
+
+    static double? Percentile(IEnumerable<double> values, double percentile)
+    {
+        var array = values.Where(double.IsFinite).OrderBy(x => x).ToArray();
+        if (array.Length == 0) return null;
+        double position = Math.Clamp(percentile, 0, 1) * (array.Length - 1);
+        int lower = (int)Math.Floor(position);
+        int upper = (int)Math.Ceiling(position);
+        if (lower == upper) return array[lower];
+        double weight = position - lower;
+        return array[lower] * (1 - weight) + array[upper] * weight;
+    }
+}
+
+public sealed class NativeSessionAnalysisReport
+{
+    [JsonIgnore] public string? ReportFilePath { get; set; }
+    public int SchemaVersion { get; init; } = 1;
+    public string SessionId { get; init; } = "";
+    public string ModeKey { get; init; } = "";
+    public string ModeName { get; init; } = "";
+    public string SessionKind { get; init; } = "";
+    public DateTimeOffset StartedAtUtc { get; init; }
+    public string Status { get; init; } = "";
+    public float DurationSeconds { get; init; }
+    public NativeDataQualitySummary DataQuality { get; init; } = new();
+    public NativeStreamCorrelationSummary StreamCorrelation { get; init; } = new();
+    public NativeCameraResponseSummary CameraResponse { get; init; } = new();
+    public NativeTargetPerformanceSummary TargetPerformance { get; init; } = new();
+    public NativeInputMovementSummary InputMovement { get; init; } = new();
+    public NativeCameraPathModelsSummary CameraPathModels { get; init; } = new();
+    public NativeSensFinderPerformanceSummary? SensFinderPerformance { get; init; }
+    public List<string> Limitations { get; init; } = new();
+}
+
+public sealed class NativeDataQualitySummary
+{
+    public int FrameCount { get; init; }
+    public int AppliedInputEventCount { get; init; }
+    public int RawInputEventCount { get; init; }
+    public int DroppedAppliedInputEvents { get; init; }
+    public int DroppedRawInputEvents { get; init; }
+    public int DistinctRawInputDevices { get; init; }
+    public string RawInputCaptureStatus { get; init; } = "";
+    public string RawInputCaptureMessage { get; init; } = "";
+    public int RawInputCallbackErrors { get; init; }
+    public int RawInputReadErrors { get; init; }
+    public bool HasCameraSamples { get; init; }
+    public bool HasTargetPerformanceSamples { get; init; }
+    public bool HasPostDriverRawInput { get; init; }
+    public bool PreDriverPhysicalInputAvailable { get; init; }
+    public bool RawAccelDriverCurveReplayAvailable { get; init; }
+}
+
+public sealed class NativeStreamCorrelationSummary
+{
+    public bool Available { get; set; }
+    public int RawInputBins { get; set; }
+    public int AppliedInputBins { get; set; }
+    public int SharedBins { get; set; }
+    public int? BestLagMilliseconds { get; set; }
+    public double? HorizontalPearson { get; set; }
+    public double? VerticalPearson { get; set; }
+    public bool MultiplePhysicalDevices { get; set; }
+    public string Status { get; set; } = "";
+}
+
+public sealed class NativeCameraResponseSummary
+{
+    public bool Available { get; init; }
+    public int HorizontalSamples { get; init; }
+    public int VerticalSamples { get; init; }
+    public double? ExpectedDegreesPerCount { get; init; }
+    public double? ObservedYawDegreesPerCount { get; init; }
+    public double? ObservedPitchDegreesPerCount { get; init; }
+    public double? HorizontalMeanAbsoluteErrorDegrees { get; init; }
+    public double? VerticalMeanAbsoluteErrorDegrees { get; init; }
+    public double? HorizontalRootMeanSquareErrorDegrees { get; init; }
+    public double? VerticalRootMeanSquareErrorDegrees { get; init; }
+    public bool? TransformConsistent { get; init; }
+    public string Status { get; init; } = "";
+}
+
+public sealed class NativeTargetPerformanceSummary
+{
+    public bool Available { get; init; }
+    public int EpisodeCount { get; init; }
+    public int FocusFrames { get; init; }
+    public double? OnTargetPercentage { get; init; }
+    public double? MeanAngularErrorDegrees { get; init; }
+    public double? RootMeanSquareAngularErrorDegrees { get; init; }
+    public double? P95AngularErrorDegrees { get; init; }
+    public double? MeanNormalizedAngularError { get; init; }
+    public double? MedianFinalResidualErrorDegrees { get; init; }
+    public double? MedianAcquisitionMilliseconds { get; init; }
+    public int ApproachDirectionReversals { get; init; }
+    public int StableSettleEpisodes { get; init; }
+    public int OvershootProxyEpisodes { get; init; }
+    public int UndershootProxyEpisodes { get; init; }
+    public int Shots { get; init; }
+    public int Hits { get; init; }
+    public int Misses { get; init; }
+    public double? HitRatePercentage { get; init; }
+    public NativeTargetRangeSummary Short { get; init; } = new();
+    public NativeTargetRangeSummary Medium { get; init; } = new();
+    public NativeTargetRangeSummary Long { get; init; } = new();
+    public string Status { get; init; } = "";
+}
+
+public sealed class NativeTargetRangeSummary
+{
+    public string Label { get; init; } = "";
+    public int Episodes { get; init; }
+    public double? OnTargetPercentage { get; init; }
+    public double? MeanAngularErrorDegrees { get; init; }
+    public double? RootMeanSquareAngularErrorDegrees { get; init; }
+    public double? P95AngularErrorDegrees { get; init; }
+    public double? MeanNormalizedAngularError { get; init; }
+    public double? MedianFinalResidualErrorDegrees { get; init; }
+    public double? MedianAcquisitionMilliseconds { get; init; }
+    public int ApproachDirectionReversals { get; init; }
+    public int StableSettleEpisodes { get; init; }
+    public int OvershootProxyEpisodes { get; init; }
+    public int UndershootProxyEpisodes { get; init; }
+    public int Shots { get; init; }
+    public int Hits { get; init; }
+    public int Misses { get; init; }
+    public double? HitRatePercentage { get; init; }
+}
+
+public sealed class NativeInputMovementSummary
+{
+    public int Samples { get; init; }
+    public double HorizontalTravelCounts { get; init; }
+    public double VerticalTravelCounts { get; init; }
+    public double VectorPathCounts { get; init; }
+    public int HorizontalDirectionReversals { get; init; }
+    public int VerticalDirectionReversals { get; init; }
+    public string Status { get; init; } = "";
+}
+
+public sealed class NativeCameraPathModelsSummary
+{
+    public NativeResponseAxisSummary Horizontal { get; init; } = new();
+    public NativeResponseAxisSummary Vertical { get; init; } = new();
+    public bool DriverCurveIdentifiable { get; init; }
+    public string Status { get; init; } = "";
+}
+
+public sealed class NativeResponseAxisSummary
+{
+    public int Samples { get; init; }
+    public double? MinimumSpeedCountsPerSecond { get; init; }
+    public double? MaximumSpeedCountsPerSecond { get; init; }
+    public int DistinctLogSpeedBands { get; init; }
+    public double? MeanNormalizedGain { get; init; }
+    public string PreferredModel { get; init; } = "insufficient_data";
+    public double? ConstantBic { get; init; }
+    public double? SmoothLogSpeedBic { get; init; }
+    public double? SlopePerLogSpeed { get; init; }
+    public bool Sufficient { get; init; }
+    public bool DriverCurveIdentifiable { get; init; }
+    public string Status { get; init; } = "";
 }

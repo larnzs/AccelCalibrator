@@ -200,9 +200,9 @@ public static class NativeSensFinderAnalyzer
                 MicroHitRatePercent = micros.Count > 0 ? 100.0 * microHits / micros.Count : null,
                 MedianMicroMovementMilliseconds = Median(micros.Where(x => x.Hit)
                     .Select(x => x.MovementMilliseconds).Where(x => x.HasValue).Select(x => x!.Value)),
-                MedianMicroSettleMilliseconds = Median(micros.Where(x => x.Hit)
-                    .Select(x => x.SettleMilliseconds).Where(x => x.HasValue).Select(x => x!.Value)),
-                MeanMicroClickErrorRadii = Mean(micros.Where(x => x.ClickErrorRadii.HasValue)
+                MedianMicroSettleMilliseconds = Median(micros.Where(x => x.Hit && x.SettleMilliseconds.HasValue)
+                    .Select(x => x.SettleMilliseconds!.Value)),
+                MeanMicroClickErrorRadii = Mean(micros.Where(x => x.Hit && x.ClickErrorRadii.HasValue)
                     .Select(x => x.ClickErrorRadii!.Value)),
                 MicroOvershoots = micros.Count(x => x.Overshot),
                 TrackingFrames = trackFrames.Count,
