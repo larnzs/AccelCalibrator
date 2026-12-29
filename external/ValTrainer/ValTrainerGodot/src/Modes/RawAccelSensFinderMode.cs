@@ -1220,3 +1220,4 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             Main.I.Settings.Save();
         });
     }
+}
