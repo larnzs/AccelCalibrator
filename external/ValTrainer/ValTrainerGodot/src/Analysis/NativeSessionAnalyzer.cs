@@ -489,7 +489,7 @@ public static class NativeSessionAnalyzer
             }
         }
 
-        double[] angularErrors = frames.Select(f => Math.Max(0, f.TargetErrorDeg)).ToArray();
+        double[] angularErrors = frames.Select(f => Math.Max(0.0, f.TargetErrorDeg)).ToArray();
         double[] normalizedErrors = frames.Select((f, index) =>
         {
             double radiusForFrame = double.IsFinite(f.FocusRadiusDeg) ? Math.Max(0.05, f.FocusRadiusDeg) : 0.05;
