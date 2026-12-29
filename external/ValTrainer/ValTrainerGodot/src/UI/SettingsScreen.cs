@@ -1198,7 +1198,7 @@ public partial class SettingsScreen : ScreenBase
 
     static string RawNumber(double? value) => value?.ToString("0.###", Inv) ?? "—";
 
-    static string RawNumber(double? value) => value?.ToString("0.###", Inv) ?? "—";
+
 
     static string RawAccelModeName(string? mode)
     {
