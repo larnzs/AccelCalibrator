@@ -6,7 +6,7 @@ using ValTrainer.UI;
 namespace ValTrainer.Modes;
 
 /// <summary>
-/// "Compare 2 sens" (suggested on Discord): the player enters two VALORANT sens they like (shoot a value to type it, or
+/// "Compare 2 Base Sens" (suggested on Discord): the player enters two Raw Accel Base Sens values they want to compare (shoot a value to type it, or
 /// shoot − / +), then plays the Raw Accel Sens Finder's blind rounds between just those two: 8 rounds ABBA BAAB (or BAAB ABBA),
 /// the labels A / B drawn at random, the same flick, micro-adjustment and strafe sets for both. Scored exactly like a
 /// search step (<see cref="RawAccelSfStats.Compare"/>); the verdict is <see cref="RawAccelSfStats.CompareVerdict"/>: |t| ≥ 2 a clear
@@ -155,7 +155,7 @@ public sealed partial class RawAccelSensFinderMode
     static float R3(float s) => MathF.Round(s * 1000f) / 1000f;
     static string Sig(double t) => t.ToString("+0.0;-0.0", Inv) + "σ";
 
-    /// <summary>The last two values (or the currentBaseSens sens and +20%); dev: --sfcompare A,B and --rawaccel-sfcompare-type TEXT.</summary>
+    /// <summary>The last two values (or current Base Sens and +20%); dev: --rawaccel-sfcompare A,B and --rawaccel-sfcompare-type TEXT.</summary>
     void SetupCompare(bool dev)
     {
         var s = Main.I.Settings;
@@ -297,7 +297,7 @@ public sealed partial class RawAccelSensFinderMode
         {
             float cm = Cm(CmpVal(f));
             if (!(cm >= CmpMinCm && cm <= CmpMaxCm))
-                return L.F($"Sens {f + 1} is {cm:0.0} baseline cm/360 at {dpi} DPI: pick a sens between {CmpMinCm:0} and {CmpMaxCm:0} cm/360 (or check your DPI in Settings).");
+                return L.F($"Base Sens {f + 1} is {cm:0.0} baseline cm/360 at {dpi} DPI: pick a Base Sens between {CmpMinCm:0} and {CmpMaxCm:0} cm/360 (or check your DPI in Settings).");
         }
         if (Mathf.Abs(CmpVal(0) - CmpVal(1)) < 0.0005f) return L.N("The two sens are the same: pick two different values.");
         return null;
@@ -309,7 +309,7 @@ public sealed partial class RawAccelSensFinderMode
         float a = CmpVal(0), b = CmpVal(1);
         float ratio = Mathf.Max(a, b) / Mathf.Max(1e-6f, Mathf.Min(a, b)), pct = (ratio - 1f) * 100f;
         if (ratio < CmpCloseRatio) return L.F($"Only {pct:0.0}% apart: values this close often come out as no clear difference.");
-        if (ratio >= CmpFarRatio) return L.F($"{pct:0}% apart, very far: the test still picks one, but your best sens may be in between. The full Base Sens search searches that range.");
+        if (ratio >= CmpFarRatio) return L.F($"{pct:0}% apart, very far: the test still picks one, but your best Base Sens may be in between. The full Base Sens search covers that range.");
         return null;
     }
 
@@ -345,6 +345,7 @@ public sealed partial class RawAccelSensFinderMode
         confidence = aborted ? (cmpStrength > 0 ? "Low" : "") : RawAccelSfStats.CompareConfidence(cmpT);
         cmpMid = RawAccelSfStats.Midpoint(st.Sens[0], st.Sens[1]);
         float suggested = cmpStrength == 2 ? st.Sens[cmpWin] : cmpMid;
+        RawEvent("rawaccel_compare_result", cmpWin >= 0 ? st.Sens[cmpWin] : 0f, (float)cmpT);
         if (capture != null)
         {
             var f0 = FlickNums(0); var f1 = FlickNums(1);
@@ -354,6 +355,7 @@ public sealed partial class RawAccelSensFinderMode
                 SensA = st.Sens[0], SensB = st.Sens[1], SuggestedBaseSens = suggested,
                 Winner = cmpWin, Strength = cmpStrength, TStatistic = cmpT, Difference = r.D, StandardError = r.Se,
                 FlickT = r.TFlick, MicroT = r.TMicro, TrackT = r.TTrack, HasMicro = r.HasMicro,
+                Confidence = confidence, Aborted = aborted,
                 FlickMedianMsA = f0.MtMs, FlickMedianMsB = f1.MtMs,
                 FlickHitPercentA = f0.HitPct, FlickHitPercentB = f1.HitPct,
                 MicroSettleMsA = m0.SettleMs, MicroSettleMsB = m1.SettleMs,
@@ -362,8 +364,7 @@ public sealed partial class RawAccelSensFinderMode
             };
             telemetryFile = capture.Save();
         }
-        // Comparison evidence is stored only in Raw Accel telemetry.
-        RawEvent("rawaccel_compare", cmpWin >= 0 ? st.Sens[cmpWin] : 0f, (float)cmpT);
+        // Comparison evidence and its final event are stored only in Raw Accel telemetry.
         string verdict = cmpStrength == 2 ? "clear" : cmpStrength == 1 ? "edge" : "none";
         string micro = r.HasMicro ? $"{r.TMicro:+0.00;-0.00}" : "n/a";
         GD.Print($"[rawaccel-sf] COMPARE RESULT sens1={st.Sens[0]:0.000} ({Cm(st.Sens[0]):0.0}cm) sens2={st.Sens[1]:0.000} ({Cm(st.Sens[1]):0.0}cm) "
@@ -419,7 +420,7 @@ public sealed partial class RawAccelSensFinderMode
         if (r.HasMicro) yield return (L.N("Micro-adjust"), Task(r.TMicro));
         yield return (L.N("Tracking"), Task(r.TTrack));
         yield return (L.N("Run again"), L.N("another day"));
-        yield return (L.N("In VALORANT"), L.N("apply it yourself in Raw Accel"));
+        yield return (L.N("Raw Accel Base Sens"), L.N("apply the recommendation in your Raw Accel profile"));
     }
 
     /// <summary>The winner after a clear win; otherwise the midpoint. ("Keep my sens" follows in ResultButtons.)</summary>
@@ -431,6 +432,11 @@ public sealed partial class RawAccelSensFinderMode
         yield return (label, () =>
         {
             Main.I.Settings.RawAccelBaseSens = v;
+            Main.I.Settings.Save();
+        });
+        yield return (L.N("Keep my starting Base Sens"), () =>
+        {
+            Main.I.Settings.RawAccelBaseSens = currentBaseSens;
             Main.I.Settings.Save();
         });
     }
@@ -447,13 +453,13 @@ public sealed partial class RawAccelSensFinderMode
         Gfx.Plate(c, top, 20 * k, new Color(0.06f, 0.1f, 0.14f, 0.96f), new Color(UiTheme.Text, 0.14f));
         c.DrawRect(new Rect2(top.Position, new Vector2(60 * k, 3 * k)), UiTheme.Teal);
         float y = top.Position.Y + 52 * k;
-        Gfx.Text(c, UiTheme.Display, "COMPARE 2 SENS", x, y, UiTheme.Fs(44, k), UiTheme.Text);
+        Gfx.Text(c, UiTheme.Display, "COMPARE 2 BASE SENS", x, y, UiTheme.Fs(44, k), UiTheme.Text);
         Gfx.TextR(c, UiTheme.HudWide, L.F($"BLIND A/B TEST · ABOUT {Mathf.Max(1, Mathf.RoundToInt(cfg.CompareMinutes))} MINUTES"), top.End.X - 36 * k, y - 8 * k, UiTheme.Fs(14, k), UiTheme.Dim);
         y += 32 * k;
         Gfx.TextFit(c, UiTheme.Body, L.N("Enter two Raw Accel Base Sens values to compare. You play both blind as A and B with the selected external Synchronous profile."),
             x, y, UiTheme.Fs(18, k), UiTheme.Text, w);
         y += 28 * k;
-        Gfx.TextFit(c, UiTheme.Body, L.F($"Your currentBaseSens sens is {S3(currentBaseSens)} ({Cm(currentBaseSens):0.0} baseline cm/360 at {dpi} DPI)."), x, y, UiTheme.Fs(16, k), UiTheme.Dim, w);
+        Gfx.TextFit(c, UiTheme.Body, L.F($"Your current Base Sens is {S3(currentBaseSens)} ({Cm(currentBaseSens):0.0} baseline cm/360 at {dpi} DPI)."), x, y, UiTheme.Fs(16, k), UiTheme.Dim, w);
         y += 26 * k;
         string? err = CmpError(), warn = CmpWarning();
         float a = CmpVal(0), b = CmpVal(1);
@@ -461,7 +467,7 @@ public sealed partial class RawAccelSensFinderMode
         string status = Now < noticeUntil ? notice : err ?? warn ?? L.F($"Ready: {pct:0.0}% apart. {cfg.CompareBlocks} rounds, half with each sens, in a random order.");
         Gfx.TextFit(c, UiTheme.Body, status, x, y, UiTheme.Fs(16, k), Now < noticeUntil || err != null ? UiTheme.Accent : warn != null ? UiTheme.Warn : UiTheme.Good, w);
         y += 30 * k;
-        Gfx.Text(c, UiTheme.HudWide, "SHOOT A SENS TO TYPE IT, OR SHOOT − / + · THEN SHOOT START", x, y, UiTheme.Fs(15, k), UiTheme.Teal);
+        Gfx.Text(c, UiTheme.HudWide, "SHOOT A BASE SENS TO TYPE IT, OR SHOOT − / + · THEN SHOOT START", x, y, UiTheme.Fs(15, k), UiTheme.Teal);
 
         var cam = c.GetViewport().GetCamera3D();
         if (cam == null) return;
@@ -536,9 +542,9 @@ public sealed partial class RawAccelSensFinderMode
             : cmpStrength == 2 ? L.F($"Your aim was clearly better at {S3(st.Sens[cmpWin])}. The midpoint {S3(cmpMid)} ({Cm(cmpMid):0.0} baseline cm/360) is only worth trying if {S3(st.Sens[cmpWin])} feels uncomfortable.")
             : L.F($"If both feel fine and neither wins clearly, the midpoint {S3(cmpMid)} ({Cm(cmpMid):0.0} baseline cm/360) is a reasonable middle.");
         Gfx.TextFit(c, UiTheme.Body, n1, x0, ny, ns, aborted ? UiTheme.Warn : UiTheme.Text, x1 - x0);
-        Gfx.TextFit(c, UiTheme.Body, L.N("Run the comparison again on another day. If both runs pick the same sens, go with it; if they disagree, use the midpoint."),
+        Gfx.TextFit(c, UiTheme.Body, L.N("Run the comparison again on another day. If both runs pick the same Base Sens, go with it; if they disagree, use the midpoint."),
             x0, ny + 30 * k, ns, UiTheme.Dim, x1 - x0);
-        Gfx.TextFit(c, UiTheme.Body, L.N("The external Raw Accel driver isn't changed automatically: apply it yourself in Raw Accel in Raw Accel Base Sens (ValTrainer does not change the external driver)."),
+        Gfx.TextFit(c, UiTheme.Body, L.N("ValTrainer never writes to rawaccel.sys. Apply the recommended Base Sens in the Raw Accel profile workflow yourself."),
             x0, ny + 60 * k, UiTheme.Fs(16, k), UiTheme.Faint, x1 - x0);
         if (phaseT > 3f)
         {
@@ -562,7 +568,7 @@ public sealed partial class RawAccelSensFinderMode
             Gfx.Text(c, UiTheme.HudWide, L.F($"BASE SENS {f + 1}"), px, cr.Position.Y + 28 * k, UiTheme.Fs(13, k), UiTheme.Dim);
             if (win) Gfx.TextR(c, UiTheme.HudWide, cmpStrength == 2 ? L.T("WINNER") : L.T("SLIGHT EDGE"), cr.End.X - 18 * k, cr.Position.Y + 28 * k, UiTheme.Fs(13, k), wc);
             Gfx.TextRaw(c, UiTheme.Display, S3(st.Sens[f]), px, cr.Position.Y + 82 * k, UiTheme.Fs(50, k), win ? UiTheme.Text : UiTheme.Dim);
-            Gfx.TextFit(c, UiTheme.Body, L.F($"Base eDPI {st.Sens[f] * dpi:0} · {Cm(st.Sens[f]):0.0} cm/360"), px, cr.Position.Y + 112 * k, UiTheme.Fs(17, k), UiTheme.Text, cr.Size.X - 36 * k);
+            Gfx.TextFit(c, UiTheme.Body, L.F($"Base eDPI {st.Sens[f] * dpi:0} · {Cm(st.Sens[f]):0.0} baseline cm/360"), px, cr.Position.Y + 112 * k, UiTheme.Fs(17, k), UiTheme.Text, cr.Size.X - 36 * k);
         }
 
         // per task: what was measured at each sens, and which one it favoured
@@ -620,8 +626,8 @@ public sealed partial class RawAccelSensFinderMode
         }
         string margin = cmpStrength > 0 ? L.F($"{Math.Abs(res.D):0.00} SD · {Sig(cmpT)}") : L.F($"WITHIN NOISE · {Sig(cmpT)}");
         string marginSub = cmpStrength > 0
-            ? L.F($"sens {cmpWin + 1} scored higher over all tasks") + "\n" + L.N("SD: the spread of your own rounds; σ: the margin over its noise")
-            : L.N("both sens scored the same within noise") + "\n" + L.N("SD: the spread of your own rounds; σ: the margin over its noise");
+            ? L.F($"Base Sens {cmpWin + 1} scored higher over all tasks") + "\n" + L.N("SD: the spread of your own rounds; σ: the margin over its noise")
+            : L.N("both Base Sens values scored the same within noise") + "\n" + L.N("SD: the spread of your own rounds; σ: the margin over its noise");
         Row("MARGIN", L.Raw(margin), marginSub, cmpStrength == 2 ? UiTheme.Good : UiTheme.Text);
         string conf = confidence == "" ? L.T("NO CLEAR WINNER") : L.Upper(L.C("confidence", confidence));
         string confSub = confidence switch

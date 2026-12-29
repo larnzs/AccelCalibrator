@@ -879,7 +879,6 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         if (st.Compare)
         {
             st.Winner = cmp.T > 1 ? 0 : cmp.T < -1 ? 1 : -1;
-            RawEvent("rawaccel_compare", st.Winner >= 0 ? st.Sens[st.Winner] : 0f, (float)cmp.T);
         }
         else if (!st.Confirm)
         {
@@ -1034,9 +1033,12 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
     public override IEnumerable<string> HudLines()
     {
         if (phase is Phase.Intro or Phase.Summary || stage == null) yield break;
-        yield return stage.Confirm
-            ? L.F($"Final confirmation · round {blockIdx + 1}/{stage.Order.Length}")
-            : L.F($"Search step {stage.Step + 1}/{cfg.Steps} · round {blockIdx + 1}/{stage.Order.Length}");
+        if (stage.Compare)
+            yield return L.F($"Base Sens comparison · round {blockIdx + 1}/{stage.Order.Length}");
+        else
+            yield return stage.Confirm
+                ? L.F($"Final confirmation · round {blockIdx + 1}/{stage.Order.Length}")
+                : L.F($"Search step {stage.Step + 1}/{cfg.Steps} · round {blockIdx + 1}/{stage.Order.Length}");
         yield return L.F($"Setting {block?.Label}");
         if (phase == Phase.Flick) yield return L.F($"Flick {Math.Min(flickIdx + 1, seq.Count)}/{seq.Count}");
         else if (phase == Phase.Micro) yield return L.F($"Micro-adjustment {Math.Min(microIdx + 1, mseq.Count)}/{mseq.Count}");

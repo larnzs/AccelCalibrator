@@ -134,3 +134,7 @@ The external driver stays independent and read-only from ValTrainer. Importing a
 profile does not activate, edit or emulate `rawaccel.sys`. The user must verify and confirm the
 selected profile in the Raw Accel application; its active kernel-driver state is not
 programmatically verified.
+
+The comparison HUD reports its own round counter, offers both "Use recommended Base Sens" and
+"Keep my starting Base Sens", and stores the final comparison event before serializing the
+`.ratt.json` evidence.

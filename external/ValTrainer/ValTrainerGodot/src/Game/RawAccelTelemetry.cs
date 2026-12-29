@@ -227,6 +227,8 @@ public sealed class RawAccelComparisonResult
     public double MicroT { get; init; }
     public double TrackT { get; init; }
     public bool HasMicro { get; init; }
+    public string Confidence { get; init; } = "";
+    public bool Aborted { get; init; }
     public float FlickMedianMsA { get; init; }
     public float FlickMedianMsB { get; init; }
     public float FlickHitPercentA { get; init; }
