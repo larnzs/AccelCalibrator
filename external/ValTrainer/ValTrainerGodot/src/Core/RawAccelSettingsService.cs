@@ -236,26 +236,24 @@ public static class RawAccelSettingsService
         catch { return path.Trim().Trim('"'); }
     }
 
-    static IEnumerable<Candidate> RunningProcessCandidates()
+    static List<Candidate> RunningProcessCandidates()
     {
+        var candidates = new List<Candidate>();
         Process[] processes;
         try { processes = Process.GetProcesses(); }
-        catch { yield break; }
+        catch { return candidates; }
 
         foreach (var process in processes)
         {
-            string? processName = null;
-            string? executable = null;
-            int pid = 0;
             try
             {
-                pid = process.Id;
-                processName = process.ProcessName;
-                if (processName.Contains("rawaccel", StringComparison.OrdinalIgnoreCase))
-                {
-                    try { executable = process.MainModule?.FileName; }
-                    catch { /* PID is still useful diagnostic context if the executable path is protected. */ }
-                }
+                string processName = process.ProcessName;
+                if (!processName.Contains("rawaccel", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                string? executable = null;
+                try { executable = process.MainModule?.FileName; }
+                catch { /* PID is still useful diagnostic context if the executable path is protected. */ }
                 if (string.IsNullOrWhiteSpace(executable))
                     continue;
 
@@ -263,12 +261,12 @@ public static class RawAccelSettingsService
                 if (string.IsNullOrWhiteSpace(directory))
                     continue;
 
-                yield return new Candidate(
+                candidates.Add(new Candidate(
                     Path.Combine(directory, SettingsFileName),
                     "running Raw Accel process",
-                    pid,
+                    process.Id,
                     processName,
-                    executable);
+                    executable));
             }
             catch
             {
@@ -279,10 +277,12 @@ public static class RawAccelSettingsService
                 process.Dispose();
             }
         }
+        return candidates;
     }
 
-    static IEnumerable<Candidate> RegistryCandidates()
+    static List<Candidate> RegistryCandidates()
     {
+        var candidates = new List<Candidate>();
         string[] uninstallPaths =
         {
             @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
@@ -315,7 +315,7 @@ public static class RawAccelSettingsService
 
                     string? install = app.GetValue("InstallLocation") as string;
                     if (!string.IsNullOrWhiteSpace(install))
-                        yield return new Candidate(Path.Combine(install, SettingsFileName), "Windows uninstall registry");
+                        candidates.Add(new Candidate(Path.Combine(install, SettingsFileName), "Windows uninstall registry"));
 
                     string? icon = app.GetValue("DisplayIcon") as string;
                     if (!string.IsNullOrWhiteSpace(icon))
@@ -325,7 +325,7 @@ public static class RawAccelSettingsService
                         if (comma > 0 && int.TryParse(icon[(comma + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
                             icon = icon[..comma];
                         if (Path.HasExtension(icon))
-                            yield return new Candidate(Path.Combine(Path.GetDirectoryName(icon) ?? "", SettingsFileName), "Windows uninstall registry");
+                            candidates.Add(new Candidate(Path.Combine(Path.GetDirectoryName(icon) ?? "", SettingsFileName), "Windows uninstall registry"));
                     }
                 }
             }
@@ -339,6 +339,7 @@ public static class RawAccelSettingsService
                 baseKey?.Dispose();
             }
         }
+        return candidates;
     }
 
     static IEnumerable<Candidate> CommonFolderCandidates()
