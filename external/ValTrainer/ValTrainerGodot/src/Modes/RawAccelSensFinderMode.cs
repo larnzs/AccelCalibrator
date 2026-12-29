@@ -1028,7 +1028,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             capture.SearchResult = new RawAccelSensFinderResult
             {
                 StartingBaseSens = currentBaseSens,
-                AimingStyle = RawAccelSfBaseSensRange.StyleName(style),
+                AimingStyle = style.ToString(),
                 MousepadWidthCm = range.PadCm,
                 MinimumBaseSens = range.MinBaseSens,
                 MaximumBaseSens = range.MaxBaseSens,
