@@ -125,7 +125,7 @@ def test_model_sufficiency_waits_for_short_medium_long_outcomes():
 def test_model_sufficiency_recommends_candidate_ab_test_only_with_coverage():
     response = analyze_empirical_response_shape(_response_rows("smooth"), physical_input_user_confirmed=True)
     ranges = {label: {"episode_count": 3} for label in ("short", "medium", "long")}
-    result = evaluate_model_sufficiency(response, {"by_range": ranges}, {"status": "comparison_complete", "samples_compared": 120, "exact_pair_match_rate": 0.94})
+    result = evaluate_model_sufficiency(response, {"status": "available", "by_range": ranges}, {"status": "comparison_complete", "samples_compared": 120, "exact_pair_match_rate": 0.94})
     assert result["status"] == "decision_ready"
     assert result["decision"] == "richer_smooth_curve_is_a_candidate_for_controlled_ab_test"
     assert "randomized" in result["recommendation"]
@@ -174,8 +174,17 @@ def test_model_sufficiency_identifies_different_x_and_y_shapes():
         row["output_dy"] = round(row["physical_dy"] * 1.5)
     response = analyze_empirical_response_shape(rows, physical_input_user_confirmed=True)
     ranges = {label: {"episode_count": 3} for label in ("short", "medium", "long")}
-    result = evaluate_model_sufficiency(response, {"by_range": ranges}, {"status": "comparison_complete"})
+    result = evaluate_model_sufficiency(response, {"status": "available", "by_range": ranges}, {"status": "comparison_complete"})
     assert result["status"] == "decision_ready"
     assert result["axis_response_shape_classifications"]["x"] == "smooth_speed_dependent_response_supported"
     assert result["axis_response_shape_classifications"]["y"] == "single_regime_sufficient"
     assert result["decision"] == "x_y_response_shapes_differ_candidate_for_controlled_ab_test"
+
+
+def test_model_sufficiency_requires_available_target_performance_report():
+    response = analyze_empirical_response_shape(_response_rows("smooth"), physical_input_user_confirmed=True)
+    ranges = {label: {"episode_count": 3} for label in ("short", "medium", "long")}
+    result = evaluate_model_sufficiency(response, {"status": "limited_target_context", "by_range": ranges}, {"status": "comparison_complete"})
+    assert result["status"] == "collect_more_data"
+    assert result["decision"] == "insufficient_target_performance_quality"
+    assert result["outcome_coverage"]["performance_status"] == "limited_target_context"

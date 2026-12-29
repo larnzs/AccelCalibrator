@@ -673,7 +673,9 @@ def evaluate_model_sufficiency(response_shape: dict[str, Any], performance: dict
     ranges = performance.get("by_range") if isinstance(performance, dict) else {}
     ranges = ranges if isinstance(ranges, dict) else {}
     coverage = {label: int((ranges.get(label) or {}).get("episode_count") or 0) for label in ("short", "medium", "long")}
-    adequate = all(value >= 3 for value in coverage.values())
+    adequate_coverage = all(value >= 3 for value in coverage.values())
+    performance_status = str(performance.get("status") or "unavailable") if isinstance(performance, dict) else "unavailable"
+    adequate = adequate_coverage and performance_status == "available"
     combined_classification = ((response_shape.get("model_fits") or {}).get("classification")
                                 if isinstance(response_shape, dict) and isinstance(response_shape.get("model_fits"), dict) else None)
     axis_models = response_shape.get("axis_models") if isinstance(response_shape, dict) else {}
@@ -700,7 +702,9 @@ def evaluate_model_sufficiency(response_shape: dict[str, Any], performance: dict
         decision = "insufficient_physical_input_response_data"
     elif not axes_available:
         decision = "insufficient_x_y_axis_response_data"
-    elif not adequate:
+    elif performance_status != "available":
+        decision = "insufficient_target_performance_quality"
+    elif not adequate_coverage:
         decision = "insufficient_short_medium_long_outcome_coverage"
     elif classification == "single_regime_sufficient":
         decision = "no_evidence_that_a_richer_acceleration_curve_is_needed"
@@ -736,6 +740,7 @@ def evaluate_model_sufficiency(response_shape: dict[str, Any], performance: dict
         "outcome_coverage": {
             "episodes_by_initial_angular_range": coverage,
             "minimum_episodes_per_range": 3,
+            "performance_status": performance_status,
             "adequate_for_initial_decision": adequate,
         },
         "profile_replay_consistency": {
