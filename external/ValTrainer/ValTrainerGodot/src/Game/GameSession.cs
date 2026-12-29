@@ -60,6 +60,8 @@ public partial class GameSession : Node3D, IGame
     float frameDx, frameDy;
     SessionAnalysisTelemetry? sessionAnalysis;
     GameSessionLink? sessionLink;
+    WindowsRawInputCapture? rawInputCapture;
+    string rawInputCaptureInitMessage = "Raw Input capture has not been initialized.";
     readonly List<long> analysisShotTimestampTicks = new();
     float currentSimulationDelta = 1f / 60f, currentRealFrameDelta = 1f / 60f;
     long lastAnalysisFrameTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -245,6 +247,7 @@ public partial class GameSession : Node3D, IGame
         layer.AddChild(hud);
 
         if (Main.I.Dev && OnFinished == null && !Demo) DevRoutineArgs();
+        InitializeRawInputCapture();
         Restart();
     }
 
@@ -356,6 +359,21 @@ public partial class GameSession : Node3D, IGame
             FreePlay, Main.I.Settings.UseSensOverride, Mode.UsesStandardRunHistory, PlayerView.HipHFov, Telemetry.ZoomSensMult,
             Main.I.Settings.RawAccelSelectedProfile,
             Main.I.Settings.RawAccelBaseSens > 0 ? Main.I.Settings.RawAccelBaseSens : null);
+        if (sessionAnalysis != null && Main.I.SavesData)
+        {
+            try
+            {
+                var rawAccelSnapshot = RawAccelSettingsService.Load(Main.I.Settings.RawAccelSettingsPath);
+                rawInputCapture?.SetRawAccelSettings(rawAccelSnapshot);
+                sessionAnalysis.SetRawInputCaptureState(
+                    rawInputCapture?.Available == true ? "ready" : "unavailable",
+                    rawInputCapture?.StatusMessage ?? rawInputCaptureInitMessage);
+            }
+            catch (Exception ex)
+            {
+                sessionAnalysis.SetRawInputCaptureState("unavailable", $"Raw Accel device mapping is unavailable: {ex.Message}");
+            }
+        }
         sessionLink?.Dispose();
         sessionLink = null;
         if (sessionAnalysis != null && Main.I.SavesData)
@@ -377,6 +395,7 @@ public partial class GameSession : Node3D, IGame
         Countdown = straightIn ? 0f : 3f;
         State = straightIn ? St.Running : St.Countdown;
         LockMouse();
+        SetRawInputCaptureEnabled(State is St.Countdown or St.Running);
         UpdateCamera();
         Mark("rest");
     }
@@ -387,6 +406,61 @@ public partial class GameSession : Node3D, IGame
     {
         // Captured mode reads raw device counts on Windows; there is no warp spike to skip.
         if (!Main.I.Dev && !Demo) Input.MouseMode = Input.MouseModeEnum.Captured;
+    }
+
+    void InitializeRawInputCapture()
+    {
+        if (Demo || !OperatingSystem.IsWindows())
+        {
+            rawInputCaptureInitMessage = "Passive Windows WM_INPUT capture is unavailable on this platform or in preview mode.";
+            return;
+        }
+
+        try
+        {
+            long nativeHandle = DisplayServer.WindowGetNativeHandle(DisplayServer.HandleType.WindowHandle);
+            var handle = new IntPtr(nativeHandle);
+            var snapshot = RawAccelSettingsService.Load(Main.I.Settings.RawAccelSettingsPath);
+            rawInputCapture = new WindowsRawInputCapture(handle, snapshot,
+                sample => sessionAnalysis?.AddRawInputSample(sample));
+            rawInputCaptureInitMessage = rawInputCapture.StatusMessage;
+        }
+        catch (Exception ex)
+        {
+            rawInputCaptureInitMessage = $"Could not initialize passive Windows Raw Input capture: {ex.Message}";
+            GD.PushWarning($"[raw-input] {rawInputCaptureInitMessage}");
+        }
+    }
+
+    void SetRawInputCaptureEnabled(bool enabled, bool final = false)
+    {
+        var data = sessionAnalysis;
+        if (rawInputCapture == null)
+        {
+            if (data != null)
+                data.SetRawInputCaptureState("unavailable", rawInputCaptureInitMessage,
+                    endedAtTicks: final ? System.Diagnostics.Stopwatch.GetTimestamp() : null);
+            return;
+        }
+
+        if (data == null || Demo || !Main.I.SavesData)
+        {
+            rawInputCapture.SetCaptureEnabled(false);
+            return;
+        }
+
+        bool shouldCapture = enabled && rawInputCapture.Available
+            && State is St.Countdown or St.Running
+            && Input.MouseMode == Input.MouseModeEnum.Captured;
+
+        rawInputCapture.SetCaptureEnabled(shouldCapture, data.StartedAtMonotonicTicks);
+        string status = !rawInputCapture.Available ? "unavailable"
+            : final ? "stopped"
+            : shouldCapture ? "capturing" : "paused";
+        long? endTicks = final ? System.Diagnostics.Stopwatch.GetTimestamp() : null;
+        data.SetRawInputCaptureState(status, rawInputCapture.StatusMessage,
+            startedAtTicks: shouldCapture ? data.StartedAtMonotonicTicks : null,
+            endedAtTicks: endTicks);
     }
 
     void ResetTransientInput() { fireHeld = firePressedEdge = fireTap = adsHeld = altFireEdge = scope2 = false; Keybinds.EndFrame(); }
@@ -491,6 +565,7 @@ public partial class GameSession : Node3D, IGame
             DismissBuyMenu(); // back to the state it was opened from
             if (State is not (St.Countdown or St.Running)) return; // opened from the pause menu: still paused
         }
+        SetRawInputCaptureEnabled(false);
         ResetTransientInput(); // releases can be missed while paused / unfocused
         SetWorldRunning(false);
         resumeTo = State;
@@ -506,6 +581,8 @@ public partial class GameSession : Node3D, IGame
             SaveAnalysisTelemetry(status, isPractice: FreePlay || State != St.Results, isRealRun: false,
                 exitReason: "The GameSession left the scene before normal completion.", background: false);
         }
+        rawInputCapture?.Dispose();
+        rawInputCapture = null;
         // A results-screen "Practise" button starts the next session before this one is freed: leave its state alone.
         if (active != this) return;
         active = null;
@@ -525,12 +602,14 @@ public partial class GameSession : Node3D, IGame
         ResetTransientInput(); // a stale click must never fire on resume
         SetWorldRunning(true);
         LockMouse();
+        SetRawInputCaptureEnabled(true);
     }
 
     // ---------------- frame ----------------
 
     public override void _Process(double delta)
     {
+        SetRawInputCaptureEnabled(State is St.Countdown or St.Running);
         long frameTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
         sessionLink?.Tick();
         currentRealFrameDelta = Math.Max(0.0001f,
@@ -1017,6 +1096,7 @@ public partial class GameSession : Node3D, IGame
 
     void SaveAnalysisTelemetry(string status, bool isPractice, bool isRealRun, string? exitReason = null, bool background = true)
     {
+        SetRawInputCaptureEnabled(false, final: true);
         var data = sessionAnalysis;
         if (data == null || Demo || !Main.I.SavesData) return;
         sessionAnalysis = null; // the snapshot is now immutable; Restart can immediately create the next run
