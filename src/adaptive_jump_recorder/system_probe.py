@@ -242,11 +242,11 @@ def _summarize_accel_axis(section: Any) -> dict[str, Any]:
     if not isinstance(jump, dict):
         jump = {}
     lut_data = section.get("data")
-    lut_point_count = len(lut_data) // 2 if isinstance(lut_data, list) else None
-    normalized_lut_data = (
-        [_safe_float for _safe_float in lut_data[:514]]
-        if isinstance(lut_data, list) else []
-    )
+    normalized_lut_data = list(lut_data[:514]) if isinstance(lut_data, list) else []
+    # The wrapper may serialize the fixed-capacity float buffer, including zero padding.
+    while len(normalized_lut_data) >= 2 and normalized_lut_data[-2] == 0 and normalized_lut_data[-1] == 0:
+        normalized_lut_data = normalized_lut_data[:-2]
+    lut_point_count = len(normalized_lut_data) // 2 if isinstance(lut_data, list) else None
     return {
         "mode": section.get("mode"),
         "gain_enabled": section.get("Gain / Velocity"),

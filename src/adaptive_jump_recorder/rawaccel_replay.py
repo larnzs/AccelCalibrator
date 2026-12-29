@@ -84,6 +84,9 @@ def _lut_points(axis: dict[str, Any]) -> list[tuple[float, float]]:
         raw = axis.get("data")
     if not isinstance(raw, list):
         raise ReplayError("Lookup mode has no saved data points.")
+    raw = list(raw)
+    while len(raw) >= 2 and raw[-2] == 0 and raw[-1] == 0:
+        raw = raw[:-2]
 
     points: list[tuple[float, float]] = []
     if raw and isinstance(raw[0], dict):

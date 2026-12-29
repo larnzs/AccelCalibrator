@@ -194,6 +194,21 @@ def test_selects_another_file_profile_without_claiming_it_is_active(tmp_path):
     assert snapshot["active_profile_verified"] is False
 
 
+
+def test_trims_fixed_capacity_zero_padding_from_lut_data(tmp_path):
+    settings = _settings_document()
+    axis = settings["profiles"][0]["Whole or horizontal accel parameters"]
+    axis["mode"] = "lut"
+    axis["data"] = [1.0, 1.0, 10.0, 20.0] + [0.0] * 510
+    settings_path = tmp_path / "settings.json"
+    settings_path.write_text(json.dumps(settings), encoding="utf-8")
+
+    snapshot = summarize_rawaccel_settings(settings_path)
+
+    assert snapshot["horizontal"]["lut_point_count"] == 2
+    assert snapshot["horizontal"]["lut_data"] == [1.0, 1.0, 10.0, 20.0]
+
+
 def test_invalid_settings_json_returns_parse_error(tmp_path):
     settings_path = tmp_path / "settings.json"
     settings_path.write_text("{ invalid json", encoding="utf-8")
