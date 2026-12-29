@@ -10,7 +10,7 @@ def _game_event(event_type, game_session_id, timestamp_ns, received_ns, **extra)
     payload = {
         "schema_version": 2,
         "event_type": event_type,
-        "timestamp_ns": timestamp_ns,
+        "timestamp_ns": (timestamp_ns // 100) * 100,
         "game_session_id": game_session_id,
         "clock_domain": "windows_qpc",
         "clock_frequency_hz": 10_000_000,
@@ -52,7 +52,7 @@ def test_recorder_writes_link_manifest_and_only_marks_matching_qpc_as_comparable
     )
     recorder = SessionRecorder(tmp_path)
     session_dir = recorder.start(metadata)
-    base = time.perf_counter_ns()
+    base = (time.perf_counter_ns() // 100) * 100
     game_id = "fedcba9876543210fedcba9876543210"
 
     events = [
@@ -110,7 +110,7 @@ def test_recorder_refuses_direct_comparison_when_qpc_frequencies_differ(tmp_path
     )
     recorder = SessionRecorder(tmp_path)
     session_dir = recorder.start(metadata)
-    timestamp = time.perf_counter_ns()
+    timestamp = (time.perf_counter_ns() // 100) * 100
     event = _game_event(
         "game_session_start", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         timestamp, timestamp + 1000,
