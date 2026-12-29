@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Diagnostics;
 using ValTrainer.Core;
 using ValTrainer.Game;
+using ValTrainer.Modes;
 
 namespace ValTrainer.Analysis;
 
@@ -121,6 +122,58 @@ public static class NativeSessionAnalysisCheck
             Check("native analyzer builds the Sens Finder near-best candidate band",
                 report.SensFinderPerformance is { Candidates.Count: 4, HasCompetitiveRange: true }
                 && Math.Abs(report.SensFinderPerformance.BestObservedSensitivity - 0.25f) < 0.0005f);
+
+            float rawStart = RawAccelSfBaseSensRange.StartCentre(0.4f);
+            float rawCentre = RawAccelSfBaseSensRange.StepCentre(rawStart, 1.4f);
+            float rawLow = RawAccelSfBaseSensRange.Clamp(rawCentre / 1.4f);
+            float rawHigh = RawAccelSfBaseSensRange.Clamp(rawCentre * 1.4f);
+            Check("Raw Accel search stays in the Base Sens domain without cm/360 or mousepad limits",
+                Math.Abs(rawStart - 0.4f) < 0.00001f
+                && rawLow >= SensInput.Min && rawHigh <= SensInput.Max
+                && Math.Abs(rawLow * rawHigh - rawCentre * rawCentre) < 0.0001f);
+
+            var rawEvents = new List<SessionAnalysisEvent>();
+            int rawIndex = 0;
+            rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_sens_stage_start", A = 1, B = 1.4f });
+            foreach (var (sens, one, two) in new[]
+            {
+                (0.24f, 0.92f, 0.95f),
+                (0.25f, 0.90f, 1.10f),
+                (0.26f, 0.89f, 0.94f),
+                (0.22f, 0.40f, 0.50f),
+            })
+            {
+                rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_block_performance", A = sens, B = one, CurrentSensitivity = sens });
+                rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_block_performance", A = sens, B = two, CurrentSensitivity = sens });
+            }
+            var rawReport = NativeSensFinderAnalyzer.Analyze(rawEvents, Array.Empty<SessionAnalysisFrame>(), 800, rawAccelMode: true);
+            Check("Raw Accel Native report omits cm/360 for every Base Sens candidate",
+                rawReport is { IsRawAccel: true, UsesBaselineCm360: false, Candidates.Count: 4 }
+                && rawReport.Candidates.All(x => x.BaselineCm360 == null)
+                && !rawReport.Status.Contains("cm/360", StringComparison.OrdinalIgnoreCase));
+
+            var profileForCheck = new RawAccelSyncProfile
+            {
+                Name = "Synthetic Synchronous",
+                Combined = false,
+                DomainX = 1.25,
+                DomainY = 0.8,
+                RangeX = 0.9,
+                RangeY = 0.7,
+                OutputDpi = 1600,
+                X = new RawAccelSyncAxis { Enabled = true, Motivity = 1.7, Gamma = 0.85, SyncSpeed = 4.5, Smooth = 0.12 },
+                Y = new RawAccelSyncAxis { Enabled = true, Motivity = 1.4, Gamma = 1.1, SyncSpeed = 5.5, Smooth = 0.08, Gain = true },
+            };
+            var rawTelemetry = RawAccelSessionTelemetry.Create(profileForCheck, 0.425f, 1600, 1000);
+            Check("Raw Accel telemetry captures Base Sens, DPI and the selected Synchronous profile values",
+                Math.Abs(rawTelemetry.StartingBaseSens - 0.425f) < 0.00001f
+                && rawTelemetry.Dpi == 1600
+                && rawTelemetry.Profile.Name == profileForCheck.Name
+                && Math.Abs(rawTelemetry.Profile.MotivityX - 1.7) < 0.00001
+                && Math.Abs(rawTelemetry.Profile.GammaY - 1.1) < 0.00001
+                && Math.Abs(rawTelemetry.Profile.SyncSpeedY - 5.5) < 0.00001
+                && Math.Abs(rawTelemetry.Profile.DomainX - 1.25) < 0.00001
+                && Math.Abs(rawTelemetry.Profile.OutputDpi - 1600) < 0.00001);
 
             Console.WriteLine("[native-session-e2e] phase: save session");
             session.SetNativeAnalysisReport(report);
