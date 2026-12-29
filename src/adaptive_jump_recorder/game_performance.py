@@ -515,6 +515,66 @@ def _fit_models(points: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _analyze_axis_response(raw_rows: list[dict[str, Any]], axis: str) -> dict[str, Any]:
+    input_key = "physical_dx" if axis == "x" else "physical_dy"
+    output_key = "output_dx" if axis == "x" else "output_dy"
+    windows: dict[int, dict[str, Any]] = {}
+    sample_count = 0
+    for row in raw_rows:
+        timestamp = _int(row.get("timestamp_ns"))
+        physical = _num(row.get(input_key))
+        output = _num(row.get(output_key))
+        dt_ms = _num(row.get("dt_ms"))
+        if timestamp is None or physical is None or output is None or dt_ms is None or dt_ms <= 0:
+            continue
+        distance = abs(physical)
+        if distance <= 0:
+            continue
+        bucket = timestamp // WINDOW_NS
+        item = windows.setdefault(bucket, {"input_path": 0.0, "output_path": 0.0, "speed_weights": [], "sample_count": 0})
+        item["input_path"] += distance
+        item["output_path"] += abs(output)
+        item["speed_weights"].append((distance / dt_ms, distance))
+        item["sample_count"] += 1
+        sample_count += 1
+
+    response_windows = []
+    for index, item in sorted(windows.items()):
+        speed = _weighted_median(item["speed_weights"])
+        if item["input_path"] <= 0 or item["sample_count"] <= 0 or speed is None or speed <= 0:
+            continue
+        response_windows.append({
+            "window_index": index,
+            "median_speed_counts_ms": speed,
+            "path_gain": item["output_path"] / item["input_path"],
+            "sample_count": item["sample_count"],
+        })
+    base: dict[str, Any] = {
+        "axis": axis.upper(),
+        "status": "unavailable",
+        "sample_count": sample_count,
+        "response_window_count": len(response_windows),
+        "speed_unit": "absolute axis counts per millisecond using the recorded Raw Input interarrival interval",
+        "gain_unit": "post-driver absolute axis path / user-confirmed original-input absolute axis path",
+        "response_bins": [],
+        "model_fits": None,
+    }
+    if sample_count < 50:
+        base["reason"] = "insufficient_axis_samples"
+        return base
+    if len(response_windows) < 20:
+        base["reason"] = "insufficient_axis_active_windows"
+        return base
+    bins = _response_bins(response_windows)
+    base["response_bins"] = bins
+    if len(bins) < MIN_BINS:
+        base["reason"] = "insufficient_axis_speed_diversity"
+        return base
+    base["status"] = "available"
+    base["model_fits"] = _fit_models(bins)
+    return base
+
+
 def analyze_empirical_response_shape(raw_rows: list[dict[str, Any]], *, physical_input_user_confirmed: bool) -> dict[str, Any]:
     """Fit constant, two-regime and smooth empirical response shapes to trusted input/output windows."""
     result: dict[str, Any] = {
@@ -588,10 +648,15 @@ def analyze_empirical_response_shape(raw_rows: list[dict[str, Any]], *, physical
     if len(bins) < MIN_BINS:
         result["reason"] = "insufficient_input_speed_diversity"
         return result
+    axis_models = {
+        "x": _analyze_axis_response(trusted, "x"),
+        "y": _analyze_axis_response(trusted, "y"),
+    }
     result.update({
         "status": "available",
         "device_path": devices[0],
         "model_fits": _fit_models(bins),
+        "axis_models": axis_models,
         "interpretation": {
             "speed_unit": "counts_per_ms_from_post-filter_Raw_Input_interarrival",
             "gain_unit": "post-driver output path counts / user-confirmed original-input path counts",
@@ -609,8 +674,21 @@ def evaluate_model_sufficiency(response_shape: dict[str, Any], performance: dict
     ranges = ranges if isinstance(ranges, dict) else {}
     coverage = {label: int((ranges.get(label) or {}).get("episode_count") or 0) for label in ("short", "medium", "long")}
     adequate = all(value >= 3 for value in coverage.values())
-    classification = ((response_shape.get("model_fits") or {}).get("classification")
-                      if isinstance(response_shape, dict) and isinstance(response_shape.get("model_fits"), dict) else None)
+    combined_classification = ((response_shape.get("model_fits") or {}).get("classification")
+                                if isinstance(response_shape, dict) and isinstance(response_shape.get("model_fits"), dict) else None)
+    axis_models = response_shape.get("axis_models") if isinstance(response_shape, dict) else {}
+    axis_models = axis_models if isinstance(axis_models, dict) else {}
+    axis_classifications = {
+        axis: ((axis_models.get(axis) or {}).get("model_fits") or {}).get("classification")
+        for axis in ("x", "y")
+    }
+    axes_available = all((axis_models.get(axis) or {}).get("status") == "available" for axis in ("x", "y"))
+    if axes_available and axis_classifications["x"] == axis_classifications["y"]:
+        classification = axis_classifications["x"]
+    elif axes_available:
+        classification = "axis_specific_response_shapes_differ"
+    else:
+        classification = combined_classification
     replay = replay_validation if isinstance(replay_validation, dict) else {}
     replay_rate = _num(replay.get("exact_pair_match_rate"))
     replay_samples = _int(replay.get("samples_compared")) or 0
@@ -620,6 +698,8 @@ def evaluate_model_sufficiency(response_shape: dict[str, Any], performance: dict
 
     if response_shape.get("status") != "available":
         decision = "insufficient_physical_input_response_data"
+    elif not axes_available:
+        decision = "insufficient_x_y_axis_response_data"
     elif not adequate:
         decision = "insufficient_short_medium_long_outcome_coverage"
     elif classification == "single_regime_sufficient":
@@ -628,17 +708,31 @@ def evaluate_model_sufficiency(response_shape: dict[str, Any], performance: dict
         decision = "two_regime_curve_is_a_candidate_for_controlled_ab_test"
     elif classification == "smooth_speed_dependent_response_supported":
         decision = "richer_smooth_curve_is_a_candidate_for_controlled_ab_test"
+    elif classification == "axis_specific_response_shapes_differ":
+        decision = "x_y_response_shapes_differ_candidate_for_controlled_ab_test"
     else:
         decision = "response_shape_is_not_decisive"
     candidate = decision in {
         "two_regime_curve_is_a_candidate_for_controlled_ab_test",
         "richer_smooth_curve_is_a_candidate_for_controlled_ab_test",
+        "x_y_response_shapes_differ_candidate_for_controlled_ab_test",
+    }
+    axis_summary = {
+        axis: {
+            "status": (axis_models.get(axis) or {}).get("status", "unavailable"),
+            "classification": ((axis_models.get(axis) or {}).get("model_fits") or {}).get("classification"),
+            "reason": (axis_models.get(axis) or {}).get("reason"),
+        }
+        for axis in ("x", "y")
     }
     return {
         "schema_version": SCHEMA_VERSION,
-        "status": "decision_ready" if response_shape.get("status") == "available" and adequate else "collect_more_data",
+        "status": "decision_ready" if response_shape.get("status") == "available" and axes_available and adequate else "collect_more_data",
         "decision": decision,
         "response_shape_classification": classification,
+        "combined_response_shape_classification": combined_classification,
+        "axis_response_shape_classifications": axis_classifications,
+        "axis_response_models": axis_summary,
         "outcome_coverage": {
             "episodes_by_initial_angular_range": coverage,
             "minimum_episodes_per_range": 3,

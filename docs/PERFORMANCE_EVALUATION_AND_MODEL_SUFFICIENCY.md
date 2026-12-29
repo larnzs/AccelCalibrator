@@ -24,7 +24,9 @@ post-driver output path / original input path
 
 Windows are grouped into equal-population quantiles of observed input speed. Speed is derived from post-filter Raw Input interarrival estimates, so it is in counts/ms rather than verified physical IPS.
 
-The observed response is compared with three descriptive model families:
+The combined vector response and each axis independently are reported. X/Y models use absolute axis input/output path gain, binned by that axis's observed counts-per-millisecond speed; an axis with insufficient movement or speed diversity is marked unavailable instead of borrowing the other axis's samples. The model sufficiency gate requires both X and Y axis models to be available before it labels a session decision-ready. Different X/Y response classifications are surfaced as a separate candidate for a controlled per-axis comparison.
+
+The observed combined and per-axis responses are compared with three descriptive model families:
 
 1. Constant response — one fixed output/input path gain.
 2. Two-regime response — two gain plateaus and a fitted breakpoint (Jump-like only).

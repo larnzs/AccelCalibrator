@@ -52,11 +52,12 @@ def _response_rows(shape: str, sample_count: int = 160):
             "device_path": "one_mouse",
             "timing_valid": True,
             "physical_input_source": "rawaccel_extra_info_user_confirmed",
-            "physical_dx": 100,
-            "physical_dy": 0,
-            "output_dx": round(100 * gain),
-            "output_dy": 0,
-            "input_speed_counts_ms": speed,
+            "dt_ms": 10.0,
+            "physical_dx": round(speed * 100.0),
+            "physical_dy": round(speed * 50.0),
+            "output_dx": round(round(speed * 100.0) * gain),
+            "output_dy": round(round(speed * 50.0) * gain),
+            "input_speed_counts_ms": math.hypot(round(speed * 100.0), round(speed * 50.0)) / 10.0,
         })
     return rows
 
@@ -143,3 +144,38 @@ def test_phase5_correlates_per_axis_input_with_target_relative_motion():
     assert response["vertical"]["pearson_correlation"] > 0.9999
     assert response["horizontal"]["target_motion_degrees_per_input_count"] > 0
     assert response["vertical"]["target_motion_degrees_per_input_count"] > 0
+
+
+def test_phase6_reports_independent_x_and_y_response_models():
+    result = analyze_empirical_response_shape(_response_rows("smooth"), physical_input_user_confirmed=True)
+    assert result["axis_models"]["x"]["status"] == "available"
+    assert result["axis_models"]["y"]["status"] == "available"
+    assert result["axis_models"]["x"]["model_fits"]["classification"] == "smooth_speed_dependent_response_supported"
+    assert result["axis_models"]["y"]["model_fits"]["classification"] == "smooth_speed_dependent_response_supported"
+
+
+def test_model_sufficiency_requires_both_axis_models():
+    rows = _response_rows("smooth")
+    for row in rows:
+        row["physical_dy"] = 0
+        row["output_dy"] = 0
+    response = analyze_empirical_response_shape(rows, physical_input_user_confirmed=True)
+    ranges = {label: {"episode_count": 3} for label in ("short", "medium", "long")}
+    result = evaluate_model_sufficiency(response, {"by_range": ranges}, {"status": "comparison_complete"})
+    assert result["status"] == "collect_more_data"
+    assert result["decision"] == "insufficient_x_y_axis_response_data"
+    assert result["axis_response_models"]["x"]["status"] == "available"
+    assert result["axis_response_models"]["y"]["status"] == "unavailable"
+
+
+def test_model_sufficiency_identifies_different_x_and_y_shapes():
+    rows = _response_rows("smooth")
+    for row in rows:
+        row["output_dy"] = round(row["physical_dy"] * 1.5)
+    response = analyze_empirical_response_shape(rows, physical_input_user_confirmed=True)
+    ranges = {label: {"episode_count": 3} for label in ("short", "medium", "long")}
+    result = evaluate_model_sufficiency(response, {"by_range": ranges}, {"status": "comparison_complete"})
+    assert result["status"] == "decision_ready"
+    assert result["axis_response_shape_classifications"]["x"] == "smooth_speed_dependent_response_supported"
+    assert result["axis_response_shape_classifications"]["y"] == "single_regime_sufficient"
+    assert result["decision"] == "x_y_response_shapes_differ_candidate_for_controlled_ab_test"
