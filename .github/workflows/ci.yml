@@ -32,7 +32,7 @@ jobs:
           pip install pytest pyinstaller
 
       - name: Run tests
-        run: pytest -q
+        run: pytest -q --import-mode=importlib
 
       - name: Build standalone Windows application
         run: |
