@@ -8,6 +8,12 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Iterable
 
+from .game_performance import (
+    analyze_empirical_response_shape,
+    analyze_target_performance,
+    evaluate_model_sufficiency,
+)
+
 
 SCHEMA_VERSION = 1
 DEFAULT_BIN_MS = 10
@@ -338,6 +344,7 @@ def _analyze_one_session(
     raw_rows: list[dict[str, Any]],
     recorder_clock_frequency_hz: int,
     physical_input_user_confirmed: bool,
+    rawaccel_replay_validation: dict[str, Any] | None,
 ) -> dict[str, Any]:
     game = _load_gzip_json(game_file)
     game_id = str(_get(game, "SessionId", "session_id", default=""))
@@ -437,6 +444,16 @@ def _analyze_one_session(
         physical_summary = _sum_vectors(physical_rows, ("physical_dx",), ("physical_dy",))
 
     camera = _camera_transform(game_in_window)
+    performance = analyze_target_performance(game)
+    response_shape = analyze_empirical_response_shape(
+        raw_in_window,
+        physical_input_user_confirmed=physical_input_user_confirmed,
+    )
+    model_decision = evaluate_model_sufficiency(
+        response_shape,
+        performance,
+        rawaccel_replay_validation,
+    )
     return {
         "status": "available",
         "game_session_id": game_id,
@@ -472,6 +489,9 @@ def _analyze_one_session(
             "trusted_sample_count": len(physical_rows),
         },
         "camera_transform": camera,
+        "performance_evaluation": performance,
+        "empirical_response_shape": response_shape,
+        "model_sufficiency_decision": model_decision,
         "interpretation_limits": [
             "The Windows Raw Input stream is device-tagged; ValTrainer ScreenRelative events are a logical game stream without a per-event physical device handle.",
             "A correlation peak is diagnostic evidence of temporal/shape similarity, not proof of a one-to-one packet mapping.",
@@ -490,6 +510,7 @@ def analyze_end_to_end_input(
     recorder_clock_comparable: bool,
     physical_input_user_confirmed: bool,
     valtrainer_roots: Iterable[str | Path] | None = None,
+    rawaccel_replay_validation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Join AccelCalibrator and ValTrainer streams using exact session IDs and shared Windows QPC."""
     result: dict[str, Any] = {
@@ -558,6 +579,7 @@ def analyze_end_to_end_input(
                 raw_rows=raw_rows,
                 recorder_clock_frequency_hz=recorder_clock_frequency_hz,
                 physical_input_user_confirmed=physical_input_user_confirmed,
+                rawaccel_replay_validation=rawaccel_replay_validation,
             ))
         except Exception as exc:
             analyses.append({

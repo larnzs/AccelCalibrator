@@ -982,8 +982,9 @@ class SessionRecorder:
                     self.current_metadata.rawaccel_extra_info_user_confirmed
                 ),
             )
+            replay_validation_result: dict[str, Any]
             try:
-                analysis["rawaccel_replay_validation"] = analyze_rawaccel_replay_file(
+                replay_validation_result = analyze_rawaccel_replay_file(
                     self._session_dir / "telemetry.jsonl.gz",
                     self.current_metadata.rawaccel_config_snapshot,
                     self._rawaccel_device_config_by_path,
@@ -991,15 +992,17 @@ class SessionRecorder:
                         self.current_metadata.rawaccel_extra_info_user_confirmed
                     ),
                 )
+                analysis["rawaccel_replay_validation"] = replay_validation_result
             except Exception as exc:
                 # Replay validation is diagnostic only and must never prevent session export.
-                analysis["rawaccel_replay_validation"] = {
+                replay_validation_result = {
                     "schema_version": 1,
                     "status": "analysis_error",
                     "message": f"Raw Accel replay validation could not complete: {exc}",
                     "active_driver_profile_verified": False,
                     "samples_compared": 0,
                 }
+                analysis["rawaccel_replay_validation"] = replay_validation_result
             try:
                 analysis["end_to_end_input_analysis"] = analyze_end_to_end_input(
                     self._session_dir / "telemetry.jsonl.gz",
@@ -1010,6 +1013,7 @@ class SessionRecorder:
                     physical_input_user_confirmed=(
                         self.current_metadata.rawaccel_extra_info_user_confirmed
                     ),
+                    rawaccel_replay_validation=replay_validation_result,
                 )
             except Exception as exc:
                 # Cross-process correlation is diagnostic only and never blocks session export.

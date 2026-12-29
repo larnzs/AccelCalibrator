@@ -113,6 +113,9 @@ def test_joins_exact_valtrainer_session_and_checks_camera_transform(tmp_path):
     assert session["camera_transform"]["status"] == "validated"
     assert session["camera_transform"]["yaw_transform_error"]["max_abs_error_deg"] == 0
     assert session["physical_input_to_game"]["available"] is True
+    assert session["performance_evaluation"]["status"] == "target_context_unavailable"
+    assert session["empirical_response_shape"]["reason"] == "no_trusted_timed_physical_samples"
+    assert session["model_sufficiency_decision"]["decision"] == "insufficient_physical_input_response_data"
 
 
 def test_refuses_cross_clock_or_mismatched_qpc_frequency(tmp_path):
