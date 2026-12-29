@@ -21,6 +21,8 @@ public sealed class AppSettings
     public float SensCompare2 = 0f;
     /// <summary>Raw Accel-only profile selection. Kept separate from normal Sens Finder preferences.</summary>
     public string? RawAccelSelectedProfile;
+    /// <summary>Optional manually imported Raw Accel settings.json path. Null means use automatic PID/path discovery; the file is always read-only.</summary>
+    public string? RawAccelSettingsPath;
     /// <summary>Raw Accel-only Base Sens recommendation; 0 = start from the imported VALORANT sens.</summary>
     public float RawAccelBaseSens = 0f;
     /// <summary>Raw Accel Sens Finder protocol preferences; intentionally separate from normal Sens Finder.</summary>
