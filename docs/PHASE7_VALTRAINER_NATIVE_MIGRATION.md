@@ -1,99 +1,54 @@
-# Phase 7 — Native ValTrainer Analysis (Retire the Standalone Calculator)
+# Phase 7 — Native ValTrainer Session Analysis
 
 ## Goal
 
-Move the remaining AccelCalibrator capture, replay, correlation, performance-analysis, and report workflow into ValTrainer itself. ValTrainer becomes the single user-facing application for training, recording, and analysis. The standalone AccelCalibrator application is not a permanent runtime dependency.
+ValTrainer owns the training session, input telemetry, analysis report and in-game report viewer. The supported Native analysis path uses only observable data. It does not invent a pre-driver mouse signal or claim to know the active kernel profile.
 
-This phase is a migration, not a rewrite-from-scratch: preserve the validated Phase 3–6 behavior and prove parity before removing the old implementation.
+## Implemented
 
-## Target architecture
+### Read-only Raw Accel settings
 
-- ValTrainer owns the full session lifecycle and session file. There is no separate recorder process that must be started before the game.
-- A Windows Raw Input observer inside the ValTrainer process records device path, timestamp, post-driver X/Y, foreground/process attribution where available, and the trusted Raw Accel ExtraInformation original-input pair where it can be safely verified.
-- Existing in-game telemetry continues to record applied logical input, QPC timestamps, target-focus frames, shots, and camera yaw/pitch.
-- Analysis runs against the same session data and clock domain. The Phase 4 UDP lifecycle bridge and cross-process session join become unnecessary for native sessions; retain compatibility readers for old paired-session bundles during migration.
-- The ValTrainer analysis UI presents session quality, Raw Accel replay validation, target performance, and overall / X / Y response-model findings.
-- Export remains available as a self-contained session/report bundle for debugging and sharing.
+- Settings can discover or manually import settings.json and display its profile parameters.
+- The file is opened read-only. Selecting a profile changes only the displayed snapshot; it does not change device assignments.
+- A file snapshot does not prove which profile is active in the Raw Accel kernel driver.
+- This settings reader is independent of Native session analysis.
+- No ExtraInformation or setExtraInfo channel is assumed by the Native recorder or analyzer.
 
-## Current implementation — Raw Accel settings in ValTrainer
+### Passive Windows Raw Input
 
-The Settings → General → Aim & Account → Sensitivity area now includes a Raw Accel section:
+- A passive subclass of Godot's existing window procedure observes WM_INPUT. It does not register a competing Raw Input target, install a low-level mouse hook, consume messages or reapply movement.
+- Capture runs only for saved, non-preview sessions while the game is captured and in Countdown/Running.
+- The Native stream stores QPC timestamp, post-driver RAWMOUSE lLastX/lLastY, device interface path and foreground PID.
+- It does not decode or use ulExtraInformation and does not depend on a Raw Accel setExtraInfo setting.
+- Empty capture is reported explicitly; ScreenRelative events are never substituted and relabelled as Raw Input.
 
-- Automatic discovery checks the optional RAWACCEL_SETTINGS_PATH environment override, then the running Raw Accel UI process (including its PID and executable folder), Windows uninstall registry entries, and common install/application-data folders.
-- The settings file is opened with read-only access and shared read access. ValTrainer does not write settings.json or communicate with the kernel driver to change settings.
-- The UI displays the detected source, PID when the running process provided the path, file version, profile values, axis modes, synchronous/jump parameters, X/Y domain and range, and device/profile mappings.
-- Import File keeps manual selection available and persists the chosen path in ValTrainer's own settings. Auto Detect clears that override and restores process/path discovery.
-- Profile selection in ValTrainer selects only which profile from the settings file is displayed. It does not change a device's assignment in Raw Accel.
-- The file snapshot is not proof of the profile/device currently active in the driver. UI process PID is discovery context, not driver-state verification.
-- Automatic refresh runs while the Settings → General page is open.
+### Native session analysis and UI
 
-## Current implementation — native Windows Raw Input capture
+Each saved SessionAnalysisTelemetry now contains a versioned NativeAnalysis object and a compact *.analysis.json sidecar. The Stats screen links to INPUT ANALYSIS, which reads the newest reports locally.
 
-ValTrainer now has a passive Windows Raw Input observer in the native GameSession pipeline:
+The report includes:
 
-- The observer subclasses Godot's existing native window procedure and listens for the WM_INPUT messages already delivered there. It does not call RegisterRawInputDevices, create a second registration target, install a low-level mouse hook, or consume native messages.
-- Every observed message is passed through DefSubclassProc so Godot's existing mouse handling remains intact.
-- Capture is enabled only while a non-preview, save-enabled GameSession is in Countdown/Running and the mouse is captured. It is disabled on pause/focus loss, buying/results states, restart completion, and scene exit.
-- It stores QPC timestamp, post-driver RAWMOUSE lLastX/lLastY, hDevice, device interface path, foreground PID, and the raw ulExtraInformation value. Device paths are matched against Raw Accel's per-device BusQueryDeviceID prefix, with default-device configuration fallback.
-- The ExtraInformation word is decoded as two signed 16-bit values into *candidate* original-input deltas. They are never marked trusted in this phase: the data still requires matched-device configuration and explicit user confirmation before physical-input analysis can use it.
-- Packets are stored inside the same compressed SessionAnalysisTelemetry file as game-applied ScreenRelative events. The two streams remain distinct and share the Windows QPC clock domain.
-- A per-session cap prevents unbounded telemetry growth; excess packets are counted as dropped.
-- A headless dev self-test is available with `--dev --rawinput-capture-check` for signed-pair decoding, HID path matching, and device/default configuration resolution.
+1. Data-quality counters, device count, capture status and dropped/error counts.
+2. 10 ms QPC-bin Pearson correlation and a bounded ±50 ms lag diagnostic between post-driver Raw Input and Godot game-applied input.
+3. Camera-transform validation using the implemented VALORANT-style look equation: 0.07 × sensitivity × (zoom multiplier / zoom when zoomed) degrees per count.
+4. Target-focus episodes with angular error, on-target percentage, acquisition time, 50 ms stable-settle detection, conservative overshoot/undershoot geometry proxies and shot hit/miss counts.
+5. Separate X/Y descriptive camera-path models (constant vs. smooth trend over log observed game-input speed), with sample-count, speed-span and six-band coverage gates.
 
-Important implementation boundary: this observer depends on Godot delivering WM_INPUT to its window while the game is captured. A successful C# build does not prove that a particular Windows/Godot/display-driver combination emits packets to the subclass. Real-device runtime validation is still required. If no packets arrive, telemetry reports the capture status/counts rather than substituting ScreenRelative values and pretending they are raw device data.
+## Evidence boundaries
 
-## Migration order
+- Windows Raw Input observed here is post-driver. It is not original physical hand movement.
+- No pre-driver physical-input channel is collected. Exact Raw Accel replay and identification of its internal acceleration curve are unavailable and are reported as such.
+- X/Y response models normalize the already-applied game input against ValTrainer's camera transform. They describe the game-input-to-camera path only; they are not Raw Accel curve fits and cannot recommend a driver profile.
+- QPC-bin correlation is diagnostic. Event coalescing and multiple devices prevent assuming one-to-one packet identity.
+- Overshoot/undershoot are target-relative angular geometry proxies, not physical-hand classifications.
+- The imported settings file is not proof of the active kernel profile.
+- A successful CI build is not proof that a particular Windows/Godot/display-driver combination delivers WM_INPUT during live play. A real Windows mouse session is still required for runtime acceptance.
+- Mousepad physical-distance heatmaps and exact raw-hand travel remain outside this Native migration until a trustworthy pre-driver source signal exists.
 
-### 7.1 — Inventory and compatibility contract
-- Treat current Phase 3–6 JSON output and Python tests as the reference behavior.
-- Document every input field, unit, trust condition, skip reason, threshold, and output field.
-- Define a versioned native session schema. Keep older session readers working.
+## Migration acceptance
 
-### 7.2 — Native Windows input capture
-- Implement a C# Raw Input observer owned by the ValTrainer process.
-- Match devices using stable device identifiers and keep per-device data separate.
-- Keep the Raw Accel setExtraInfo channel opt-in and explicitly user-confirmed. If the original-input payload cannot be validated, mark it unavailable; never infer or fabricate it.
-- Do not feed captured Raw Input back into gameplay. Do not inject, transform, suppress, or reapply mouse movement.
-- Keep Raw Accel as the external kernel-mode driver. ValTrainer does not install, control, emulate, or modify it.
-
-### 7.3 — Native replay and input-response analysis
-- Port the Phase 3 Raw Accel 1.7.0 offline replay and its device/profile mapping rules.
-- Port Phase 4 stream diagnostics using the in-process QPC timeline; distinguish post-driver raw input from game-applied logical input.
-- Port Phase 6 combined, X-axis, and Y-axis response models and all evidence-quality gates.
-- Preserve the explicit limitations: replay agreement is snapshot consistency, not proof of active kernel profile; automatic timing remains estimated where kernel packet-batch boundaries are unavailable; observed counts/ms are not calibrated physical IPS.
-
-### 7.4 — Native target-performance analysis
-- Port Phase 5 target-focus episode, tracking, acquisition, stable-settle, overshoot/undershoot proxy, per-axis input correlation, hit-rate, and coverage calculations.
-- Keep short / medium / long labels tied to initial angular target offset, not physical mouse travel or world distance.
-- Do not claim controlled repeatability unless target/task conditions are actually controlled and repeated.
-
-### 7.5 — In-game analysis UI
-- Add a session analysis view accessible from the ValTrainer menu/results flow.
-- Show data-quality blockers before showing model conclusions.
-- Display combined, X, and Y findings separately.
-- A richer curve is only an A/B candidate; the tool never changes Raw Accel settings or claims an automatically optimal profile.
-- Include export of raw telemetry and analysis report.
-
-### 7.6 — Parity, acceptance, and retirement
-- Build golden fixtures from the existing Python test suite and compare native C# outputs with documented tolerances.
-- Run the same real mouse / Raw Accel / ValTrainer sessions through both paths and investigate any material differences.
-- Require successful Windows build, full automated tests, device-level runtime validation, and report parity before retiring the standalone application.
-- After parity is accepted, remove the standalone calculator UI and runtime workflow. Keep only the minimal migration tools or old-format import path that is still required; do not keep two permanent analyzers.
-
-## Acceptance criteria
-
-1. A user can launch ValTrainer, train, stop, and open a complete analysis without launching AccelCalibrator.
-2. Raw Input capture is device-attributed and never affects gameplay input.
-3. Original physical input is used only when the ExtraInformation channel is explicitly validated and confirmed.
-4. Phase 3–6 calculations match the reference fixtures within documented numerical tolerances.
-5. The report clearly distinguishes measured facts, estimates, unsupported conclusions, and missing data.
-6. No automatic changes are made to Raw Accel settings.json or to the external driver.
-7. The standalone calculator is retired only after the above conditions pass.
-
-## Explicit non-goals for this phase
-
-- Implementing or replacing the Raw Accel kernel driver.
-- Injecting mouse input or applying acceleration a second time.
-- Claiming exact active-profile verification from a saved settings.json snapshot.
-- USBPcap/HID report capture.
-- External Aim Lab / CS2 telemetry adapters.
+- Native capture remains passive and cannot alter gameplay.
+- Analysis is saved automatically with the same session and can be opened from Stats → INPUT ANALYSIS without starting a second application.
+- Automated checks cover response-model math and CI builds both the Godot C# project and helper checks.
+- No Raw Accel driver replay, active-profile claim, automatic setting change or physical hand-distance estimate is presented without supporting data.
+- The standalone Python project is retained as a legacy/reference tool until supported features have equivalent Native evidence and real-device validation. It is not required to view Native ValTrainer reports.

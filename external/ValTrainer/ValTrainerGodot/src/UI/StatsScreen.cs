@@ -73,6 +73,7 @@ public partial class StatsScreen : ScreenBase
         var title = Heading("CAREER", "YOUR RUNS PER DRILL AND TIER · SCORES ARE ONLY COMPARABLE WITHIN A TIER");
         title.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         head.AddChild(title);
+        head.AddChild(Btn("INPUT ANALYSIS", VButton.Look.Secondary, Main.I.ShowSessionAnalysis, 170, 48, 16));
         summary = new DrawBox { CustomMinimumSize = new Vector2(420 * k, 90 * k), OnDraw = DrawSummary };
         head.AddChild(summary);
         var back = Btn("BACK", VButton.Look.Primary, Main.I.ShowMenu, 180, 52, 22);

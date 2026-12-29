@@ -363,8 +363,6 @@ public partial class GameSession : Node3D, IGame
         {
             try
             {
-                var rawAccelSnapshot = RawAccelSettingsService.Load(Main.I.Settings.RawAccelSettingsPath);
-                rawInputCapture?.SetRawAccelSettings(rawAccelSnapshot);
                 sessionAnalysis.SetRawInputCaptureState(
                     rawInputCapture?.Available == true ? "ready" : "unavailable",
                     rawInputCapture?.StatusMessage ?? rawInputCaptureInitMessage);
@@ -420,7 +418,7 @@ public partial class GameSession : Node3D, IGame
         {
             long nativeHandle = DisplayServer.WindowGetNativeHandle(DisplayServer.HandleType.WindowHandle);
             var handle = new IntPtr(nativeHandle);
-            rawInputCapture = new WindowsRawInputCapture(handle, null,
+            rawInputCapture = new WindowsRawInputCapture(handle,
                 sample => sessionAnalysis?.AddRawInputSample(sample));
             rawInputCaptureInitMessage = rawInputCapture.StatusMessage;
         }
@@ -1117,8 +1115,15 @@ public partial class GameSession : Node3D, IGame
                 Mode.Hits, Mode.Kills, Mode.Deaths, lines);
             void Write()
             {
+                var nativeReport = NativeSessionAnalyzer.Analyze(data);
+                data.SetNativeAnalysisReport(nativeReport);
                 string? path = data.Save();
-                if (path != null) Log.Info($"[session-telemetry] saved {data.ModeKey}: {path} ({data.Frames.Count} frames, {data.Events.Count} events)");
+                if (path != null)
+                {
+                    if (!NativeSessionAnalyzer.SaveSidecar(path, nativeReport))
+                        Log.Error($"[native-analysis] report sidecar could not be saved for {data.ModeKey}");
+                    Log.Info($"[session-telemetry] saved {data.ModeKey}: {path} ({data.Frames.Count} frames, {data.Events.Count} events, {data.RawInputEvents.Count} Raw Input packets)");
+                }
             }
             if (background) Task.Run(Write);
             else Write();

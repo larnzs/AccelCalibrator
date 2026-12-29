@@ -1243,14 +1243,14 @@ public partial class SettingsScreen : ScreenBase
             RawAxisSummary("X", profile.Horizontal),
             RawAxisSummary("Y", profile.Vertical),
             $"Rotation: {RawNumber(profile.RotationDegrees)}° · Angle snapping: {RawNumber(profile.AngleSnappingDegrees)}°",
-            $"Default device config · Disabled: {RawNumber(state.DefaultDeviceDisabled == true ? 1 : state.DefaultDeviceDisabled == false ? 0 : null)} · ExtraInfo: {(state.DefaultSetExtraInfo == true ? "ON" : state.DefaultSetExtraInfo == false ? "OFF" : "not set")} · Constant interval: {(state.DefaultConstantTimeInterval == true ? "ON" : state.DefaultConstantTimeInterval == false ? "OFF" : "not set")} · DPI: {RawNumber(state.DefaultDpi)} · Polling: {RawNumber(state.DefaultPollingRateHz)} Hz",
+            $"Default device config · Disabled: {RawNumber(state.DefaultDeviceDisabled == true ? 1 : state.DefaultDeviceDisabled == false ? 0 : null)} · Constant interval: {(state.DefaultConstantTimeInterval == true ? "ON" : state.DefaultConstantTimeInterval == false ? "OFF" : "not set")} · DPI: {RawNumber(state.DefaultDpi)} · Polling: {RawNumber(state.DefaultPollingRateHz)} Hz",
         };
 
         if (state.Devices.Count > 0)
         {
             lines.Add($"Devices listed in file: {state.Devices.Count} (file mapping only; runtime assignment is not verified)");
             foreach (var device in state.Devices.Take(4))
-                lines.Add($"• {device.Name ?? "Unnamed device"} → {device.ProfileName ?? "no profile"} · Disabled: {(device.Disabled == true ? "yes" : device.Disabled == false ? "no" : "default")} · ExtraInfo: {(device.SetExtraInfo == true ? "ON" : device.SetExtraInfo == false ? "OFF" : "default")} · DPI: {RawNumber(device.Dpi)} · Polling: {RawNumber(device.PollingRateHz)} Hz");
+                lines.Add($"• {device.Name ?? "Unnamed device"} → {device.ProfileName ?? "no profile"} · Disabled: {(device.Disabled == true ? "yes" : device.Disabled == false ? "no" : "default")} · DPI: {RawNumber(device.Dpi)} · Polling: {RawNumber(device.PollingRateHz)} Hz");
             if (state.Devices.Count > 4) lines.Add($"…and {state.Devices.Count - 4} more device(s)");
         }
         lines.Add("Read-only file snapshot · this does not prove which profile the driver currently has assigned.");

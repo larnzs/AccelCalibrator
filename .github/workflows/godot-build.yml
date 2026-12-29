@@ -37,3 +37,6 @@ jobs:
 
       - name: Run native Raw Input helper checks
         run: dotnet run --project tests/RawInputCaptureChecks/RawInputCaptureChecks.csproj --configuration Release
+
+      - name: Run native session-analysis math checks
+        run: dotnet run --project tests/NativeSessionAnalysisChecks/NativeSessionAnalysisChecks.csproj --configuration Release
