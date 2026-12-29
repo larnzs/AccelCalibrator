@@ -108,6 +108,30 @@ public partial class SessionAnalysisScreen : ScreenBase
                 $"{report.TargetPerformance.Short.Episodes} / {report.TargetPerformance.Medium.Episodes} / {report.TargetPerformance.Long.Episodes}");
             AddNote(content, report.TargetPerformance.Status);
 
+            if (report.SensFinderPerformance is { Candidates.Count: > 0 } sf)
+            {
+                AddSection(content, sf.IsRawAccel ? "RAW ACCEL BASE SENS CANDIDATES" : "SENS FINDER CANDIDATES");
+                AddRow(content, "Best observed candidate", sf.BestObservedSensitivity.ToString("0.000", Inv));
+                AddRow(content, "Near-best tested band", sf.HasCompetitiveRange
+                    ? $"{sf.RangeMinSensitivity:0.000}–{sf.RangeMaxSensitivity:0.000}"
+                    : $"{sf.BestObservedSensitivity:0.000} (no wider band supported)");
+                AddRow(content, "Tested sensitivities", string.Join(", ", sf.TestedSensitivities.Select(x => x.ToString("0.000", Inv))));
+                AddRow(content, "Competitive tested values", string.Join(", ", sf.CompetitiveSensitivities.Select(x => x.ToString("0.000", Inv))));
+                AddNote(content, sf.Status);
+                foreach (var candidate in sf.Candidates)
+                {
+                    string sens = candidate.Sensitivity.ToString("0.000", Inv);
+                    string cm360 = candidate.BaselineCm360 is { } cm ? $" · {cm:0.0} baseline cm/360" : "";
+                    AddRow(content, sens + cm360,
+                        $"score {candidate.MeanBlockScore:+0.000;-0.000} ± {candidate.BlockScoreStandardError:0.000} · {candidate.Blocks} blocks · {candidate.Stages} stages");
+                    AddNote(content,
+                        $"Flick {candidate.FlickHits}/{candidate.FlickTrials} hits · median {Fmt(candidate.MedianFlickMovementMilliseconds)} ms" +
+                        $" | Micro {candidate.MicroHits}/{candidate.MicroTrials} hits · settle {Fmt(candidate.MedianMicroSettleMilliseconds)} ms" +
+                        $" · error {Fmt(candidate.MeanMicroClickErrorRadii)} radii · overshoots {candidate.MicroOvershoots}" +
+                        $" | Tracking {Fmt(candidate.TrackingOnTargetPercent)}% on-target · {Fmt(candidate.MeanTrackingAngularErrorDegrees)}° mean error");
+                }
+            }
+
             AddSection(content, "GAME-APPLIED INPUT MOVEMENT");
             AddRow(content, "X / Y path · vector path",
                 $"{Fmt(report.InputMovement.HorizontalTravelCounts)} / {Fmt(report.InputMovement.VerticalTravelCounts)} / {Fmt(report.InputMovement.VectorPathCounts)} counts");

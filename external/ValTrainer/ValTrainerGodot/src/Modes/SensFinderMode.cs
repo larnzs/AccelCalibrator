@@ -2,6 +2,7 @@ using System.Globalization;
 using Godot;
 using ValTrainer.Core;
 using ValTrainer.Game;
+using ValTrainer.Analysis;
 
 namespace ValTrainer.Modes;
 
@@ -56,6 +57,7 @@ public sealed partial class SensFinderMode : TrainingMode
     float noticeUntil;
     readonly List<SfStage> stages = new();
     SfStage? stage;
+    SensitivityPerformanceProfile? performanceProfile;
     int blockIdx;
     SfBlock? block;
     bool devExit;
@@ -423,8 +425,10 @@ public sealed partial class SensFinderMode : TrainingMode
         Event("sens_stage_result", st.Step, (float)cmp.T);
         for (int i = 0; i < st.Blocks.Count; i++) Event("sens_block_score", i + 1, (float)st.Blocks[i].Score);
         foreach (var b in st.Blocks) Event("sens_trial", b.Sens, (float)b.Score);
+        if (!st.Confirm && !st.Compare)
+            foreach (var b in st.Blocks) Event("sens_block_performance", b.Sens, (float)b.Score);
         float acc = st.Accuracy;
-        string stats = $"d={cmp.D:+0.000;-0.000} SE={cmp.Se:0.000} t={cmp.T:+0.00;-0.00} (flick d={cmp.DFlick:+0.00;-0.00}+/-{cmp.SeFlick:0.00} n={cmp.NFlick0}/{cmp.NFlick1}, micro d={cmp.DMicro:+0.00;-0.00}+/-{cmp.SeMicro:0.00} n={cmp.NMicro0}/{cmp.NMicro1}, track d={cmp.DTrack:+0.00;-0.00}+/-{cmp.SeTrack:0.00} n={cmp.NTrack0}/{cmp.NTrack1}) acc={acc * 100:0}%";
+        string stats = $"d={cmp.D:+0.000;-0.000} SE={cmp.Se:0.000} t={cmp.T:+0.00;-0.00} (flick d={cmp.DFlick:+0.00;-0.00}+/-{cmp.SeFlick:0.00} blocks={cmp.NFlick0}/{cmp.NFlick1}, micro d={cmp.DMicro:+0.00;-0.00}+/-{cmp.SeMicro:0.00} blocks={cmp.NMicro0}/{cmp.NMicro1}, track d={cmp.DTrack:+0.00;-0.00}+/-{cmp.SeTrack:0.00} blocks={cmp.NTrack0}/{cmp.NTrack1}) acc={acc * 100:0}%";
         if (st.Compare)
         {
             GD.Print($"[sf] compare result: {stats}");
@@ -767,6 +771,9 @@ public sealed partial class SensFinderMode : TrainingMode
         flickT.Visible = trackT.Visible = microT.Visible = false;
         flickBest = SfStats.ComponentBest(stages, micro: false);
         microBest = cfg.Micro ? SfStats.ComponentBest(stages, micro: true) : null;
+        performanceProfile = SensitivityPerformanceProfileBuilder.Build(
+            Steps.Where(s => !s.Compare && s.Result != null)
+                .SelectMany(s => s.Blocks.Select(b => new SensitivityBlockScore(b.Sens, b.Score, s.Step))));
         var conf = ConfirmStage;
         confirmed = conf?.Result != null;
         adoptC = !confirmed || confT >= -0.5f;
@@ -826,6 +833,24 @@ public sealed partial class SensFinderMode : TrainingMode
         return $"{m} · {f}.";
     }
 
+    float BestObservedSens => performanceProfile is { Available: true } p ? p.BestSensitivity : rec;
+
+    string PerformanceRangeText()
+    {
+        if (performanceProfile is not { Available: true } p) return L.N("not enough block data");
+        return p.HasCompetitiveRange
+            ? L.F($"{p.RangeMinSensitivity:0.000}–{p.RangeMaxSensitivity:0.000}")
+            : L.F($"only {p.BestSensitivity:0.000} was within one standard error");
+    }
+
+    string CompetitiveValuesText() => performanceProfile is { Available: true } p
+        ? string.Join(", ", p.CompetitiveCandidates.Select(x => x.Sensitivity.ToString("0.000", Inv)))
+        : L.N("no near-best candidates");
+
+    string TestedValuesText() => performanceProfile is { Available: true } p
+        ? string.Join(", ", p.Candidates.Select(x => x.Sensitivity.ToString("0.000", Inv)))
+        : L.N("no tested values");
+
     float ChangePct => current > 0 ? (rec / current - 1f) * 100f : 0f;
     bool KeepSens => Mathf.Abs(ChangePct) < 2f;
 
@@ -863,7 +888,9 @@ public sealed partial class SensFinderMode : TrainingMode
             yield break;
         }
         if (aborted) yield return (L.N("Result"), L.N("aborted (fatigue)"));
-        yield return (aborted ? L.N("Provisional") : L.N("VALORANT sens"), L.F($"{rec.ToString("0.000", Inv)}  (was {current.ToString("0.000", Inv)})"));
+        yield return (L.N("Best observed candidate"), BestObservedSens.ToString("0.000", Inv));
+        yield return (L.N("Near-best tested range"), PerformanceRangeText());
+        yield return (L.N("Search centre"), L.F($"{rec.ToString("0.000", Inv)}  (was {current.ToString("0.000", Inv)})"));
         yield return ("eDPI", L.F($"{rec * dpi:0}  (was {current * dpi:0})"));
         yield return ("cm/360", L.F($"{Cm(rec):0.0}  (was {Cm(current):0.0})"));
         yield return (L.N("Change"), KeepSens ? L.F($"{ChangePct:+0.0;-0.0}% · keep yours") : $"{ChangePct:+0.0;-0.0}%");
@@ -885,8 +912,8 @@ public sealed partial class SensFinderMode : TrainingMode
         }
         else if (!aborted && !KeepSens)
         {
-            float r = rec;
-            yield return (L.F($"Use {r.ToString("0.000", Inv)} in ValTrainer"), () =>
+            float r = BestObservedSens;
+            yield return (L.F($"Try {r.ToString("0.000", Inv)} in ValTrainer"), () =>
             {
                 var s = Main.I.Settings;
                 s.UseSensOverride = true;

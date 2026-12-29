@@ -289,6 +289,11 @@ public sealed class RawAccelSensFinderResult
 {
     public float StartingBaseSens { get; init; }
     public float RecommendedBaseSens { get; init; }
+    public float BestObservedBaseSens { get; init; }
+    public float NearBestRangeMinBaseSens { get; init; }
+    public float NearBestRangeMaxBaseSens { get; init; }
+    public List<float> TestedBaseSens { get; init; } = new();
+    public List<float> CompetitiveBaseSens { get; init; } = new();
     public float ChangePercent { get; init; }
     public string Confidence { get; init; } = "";
     public bool Aborted { get; init; }

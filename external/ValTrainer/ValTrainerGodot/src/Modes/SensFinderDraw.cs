@@ -80,17 +80,19 @@ public sealed partial class SensFinderMode
         c.DrawRect(tag, aborted ? UiTheme.Warn : UiTheme.Accent);
         Gfx.Text(c, UiTheme.HudWide, tagText, tag.Position.X + 9 * k, Gfx.Mid(tag.GetCenter().Y, hs), hs, aborted ? Colors.Black : UiTheme.Text);
         if (range.Strict) Gfx.TextR(c, UiTheme.Body, RangeLine(), x1, Gfx.Mid(tag.GetCenter().Y, UiTheme.Fs(16, k)), UiTheme.Fs(16, k), UiTheme.Dim);
-        string title = aborted ? (KeepSens ? L.F($"KEEP {current:0.000} FOR NOW") : L.F($"PROVISIONAL {rec:0.000}: KEEP {current:0.000} FOR NOW"))
-            : KeepSens ? L.F($"KEEP YOUR SENSITIVITY: {rec:0.000}")
-            : L.F($"SET VALORANT SENSITIVITY TO {rec:0.000}  (WAS {current:0.000})");
-        Gfx.TextFit(c, UiTheme.Display, title, x0, y + 100 * k, UiTheme.Fs(52, k), UiTheme.Text, x1 - x0);
-        c.DrawRect(new Rect2(x0, y + 122 * k, x1 - x0, 1), new Color(UiTheme.Text, 0.1f));
+        string title = aborted
+            ? L.F($"PROVISIONAL BEST CANDIDATE: {BestObservedSens:0.000}")
+            : L.F($"BEST OBSERVED CANDIDATE: {BestObservedSens:0.000}");
+        Gfx.TextFit(c, UiTheme.Display, title, x0, y + 100 * k, UiTheme.Fs(46, k), UiTheme.Text, x1 - x0);
+        Gfx.TextFit(c, UiTheme.Body, PerformanceBandDetailText(), x0, y + 137 * k,
+            UiTheme.Fs(16, k), UiTheme.Good, x1 - x0);
+        c.DrawRect(new Rect2(x0, y + 158 * k, x1 - x0, 1), new Color(UiTheme.Text, 0.1f));
 
         // columns
         float split = x0 + (x1 - x0) * 0.62f;
-        var chart = new Rect2(x0, y + 150 * k, split - x0 - 30 * k, ph - 150 * k - 140 * k);
+        var chart = new Rect2(x0, y + 178 * k, split - x0 - 30 * k, ph - 178 * k - 140 * k);
         DrawFunnel(c, chart, k);
-        DrawNumbers(c, new Rect2(split + 10 * k, y + 150 * k, x1 - split - 10 * k, chart.Size.Y), k);
+        DrawNumbers(c, new Rect2(split + 10 * k, y + 178 * k, x1 - split - 10 * k, chart.Size.Y), k);
 
         // notes
         float ny = r.End.Y - 100 * k;
@@ -118,27 +120,46 @@ public sealed partial class SensFinderMode
     void DrawNumbers(CanvasItem c, Rect2 r, float k)
     {
         float x = r.Position.X, y = r.Position.Y + 10 * k, w = r.Size.X;
-        int ls = UiTheme.Fs(12, k), vs = UiTheme.Fs(34, k), ss = UiTheme.Fs(16, k);
+        int ls = UiTheme.Fs(12, k), vs = UiTheme.Fs(32, k), ss = UiTheme.Fs(14, k);
         int rows = cfg.Micro ? 6 : 5;
-        float step = Mathf.Min(92 * k, (r.Size.Y - (cfg.Micro ? 30 : 10) * k) / rows); // the micro row has a second sub-line
+        float step = Mathf.Min(92 * k, (r.Size.Y - (cfg.Micro ? 30 : 10) * k) / rows);
         void Row(string label, string value, string sub, Color vc)
         {
             Gfx.Text(c, UiTheme.HudWide, label, x, y + 12 * k, ls, UiTheme.Dim);
-            Gfx.TextFit(c, UiTheme.Display, value, x, y + 50 * k, vs, vc, w);
+            Gfx.TextFit(c, UiTheme.Display, value, x, y + 48 * k, vs, vc, w);
             var subs = sub.Split('\n');
-            for (int i = 0; i < subs.Length; i++) Gfx.TextFit(c, UiTheme.Body, subs[i], x, y + (74 + 21 * i) * k, ss, UiTheme.Dim, w);
+            for (int i = 0; i < subs.Length; i++)
+                Gfx.TextFit(c, UiTheme.Body, subs[i], x, y + (70 + 18 * i) * k, ss, UiTheme.Dim, w);
             y += step;
         }
-        Row("VALORANT SENSITIVITY", rec.ToString("0.000", Inv), L.F($"was {current.ToString("0.000", Inv)}"), aborted ? UiTheme.Warn : UiTheme.Text);
-        Row("EDPI · CM/360", L.F($"{rec * dpi:0} · {Cm(rec):0.0} cm"), L.F($"was {current * dpi:0} · {Cm(current):0.0} cm  ({dpi} DPI)"), UiTheme.Text);
-        Row("CHANGE", $"{ChangePct:+0.0;-0.0}%", KeepSens ? L.N("within 2%: keep your sens") : ChangePct < 0 ? L.N("lower sens (more arm)") : L.N("higher sens (less arm)"),
+
+        var best = performanceProfile?.Candidates.FirstOrDefault(v => Mathf.Abs(v.Sensitivity - BestObservedSens) < 0.0005f);
+        string bestDetail = best == null
+            ? L.N("block-level performance data unavailable")
+            : L.F($"mean {best.MeanScore:+0.00;-0.00} ± {best.StandardError:0.00} · {best.BlockCount} blocks");
+        Row("TOP OBSERVED CANDIDATE", BestObservedSens.ToString("0.000", Inv), bestDetail,
+            aborted ? UiTheme.Warn : UiTheme.Good);
+        Row("NEAR-BEST TESTED RANGE", PerformanceRangeText(),
+            L.F($"all tested: {TestedValuesText()} · near-best: {CompetitiveValuesText()}"), UiTheme.Good);
+        Row("SEARCH CENTRE · EDPI · CM/360",
+            L.F($"{rec:0.000} · {rec * dpi:0} · {Cm(rec):0.0} cm"),
+            L.F($"starting {current:0.000} · {current * dpi:0} eDPI · {Cm(current):0.0} cm/360 · {dpi} DPI"), UiTheme.Text);
+        Row("SEARCH CENTRE CHANGE", $"{ChangePct:+0.0;-0.0}%",
+            KeepSens ? L.N("within 2% of the starting sens") : ChangePct < 0 ? L.N("search moved lower") : L.N("search moved higher"),
             KeepSens ? UiTheme.Good : UiTheme.Text);
         var cc = confidence == "High" ? UiTheme.Good : confidence == "Medium" ? UiTheme.Warn : UiTheme.Accent;
-        Row("CONFIDENCE", L.Upper(L.C("confidence", confidence)), confidenceWhyUi, cc);
-        float proCm = SfUnits.Cm360(240f / dpi, dpi);
-        string cmp = L.T(rec * dpi > 240 * 1.05f ? "faster than the pro median" : rec * dpi < 240 / 1.05f ? "slower than the pro median" : "right at the pro median");
-        Row("PRO MEDIAN", L.F($"eDPI 240 · {proCm:0} cm"), L.F($"yours is {cmp} (pros: 150–400 eDPI)"), UiTheme.Text);
+        Row("SEARCH CONFIDENCE", L.Upper(L.C("confidence", confidence)), confidenceWhyUi, cc);
         if (cfg.Micro) MicroRow(Row);
+    }
+
+    string PerformanceBandDetailText()
+    {
+        if (performanceProfile is not { Available: true } p)
+            return L.N("The block-level candidate profile is unavailable; the search centre is shown for reference.");
+        if (!p.HasCompetitiveRange)
+            return L.F($"One tested candidate is within one standard error: {BestObservedSens:0.000}. This is not a precision mandate.");
+        float cmA = Cm(p.RangeMinSensitivity), cmB = Cm(p.RangeMaxSensitivity);
+        return L.F($"NEAR-BEST TESTED BAND · {p.RangeMinSensitivity:0.000}–{p.RangeMaxSensitivity:0.000} sens · {Math.Min(cmA, cmB):0.0}–{Math.Max(cmA, cmB):0.0} cm/360 · {p.CompetitiveCandidates.Count} candidates");
     }
 
     /// <summary>"MICRO VS FLICKS": the sens each one preferred on its own, with the micro-adjustment numbers behind it.</summary>
@@ -170,7 +191,7 @@ public sealed partial class SensFinderMode
         if (rows.Count == 0) return;
 
         // log-sens axis over everything tested
-        var all = rows.SelectMany(s => s.Sens).Append(current).Append(rec).ToList();
+        var all = rows.SelectMany(s => s.Sens).Append(current).Append(rec).Append(BestObservedSens).ToList();
         float lo = Mathf.Log(all.Min()) - 0.08f, hi = Mathf.Log(all.Max()) + 0.08f;
         float labelW = 120 * k, verdictW = (rows.Any(s => s.Result!.HasMicro) ? 230 : 170) * k; // room for "flicks · micro · tracking"
         float ax0 = r.Position.X + labelW, ax1 = r.End.X - verdictW;
@@ -179,11 +200,24 @@ public sealed partial class SensFinderMode
         float rowH = Mathf.Min(78 * k, (r.End.Y - 60 * k - top) / Math.Max(1, rows.Count));
         float bottom = top + rowH * rows.Count;
 
-        // reference lines: current (dashed) and recommended
-        float xs = X(current), xr = X(rec);
+        // Shade the empirically competitive tested band; it is discrete, not an interpolated confidence interval.
+        if (performanceProfile is { Available: true, HasCompetitiveRange: true } band)
+        {
+            float bx0 = X(band.RangeMinSensitivity), bx1 = X(band.RangeMaxSensitivity);
+            c.DrawRect(new Rect2(Mathf.Min(bx0, bx1), top - 8 * k,
+                Math.Max(1, Mathf.Abs(bx1 - bx0)), bottom - top + 16 * k), new Color(UiTheme.Good, 0.08f));
+            c.DrawLine(new Vector2(bx0, top - 8 * k), new Vector2(bx0, bottom + 8 * k),
+                new Color(UiTheme.Good, 0.55f), Mathf.Max(1, 1.5f * k));
+            c.DrawLine(new Vector2(bx1, top - 8 * k), new Vector2(bx1, bottom + 8 * k),
+                new Color(UiTheme.Good, 0.55f), Mathf.Max(1, 1.5f * k));
+        }
+
+        // Reference lines: current, search centre and top observed candidate.
+        float xs = X(current), xr = X(rec), xb = X(BestObservedSens);
         for (float yy = top - 6 * k; yy < bottom + 12 * k; yy += 12 * k)
             c.DrawLine(new Vector2(xs, yy), new Vector2(xs, Mathf.Min(bottom + 12 * k, yy + 6 * k)), new Color(UiTheme.Text, 0.35f), Mathf.Max(1, 1.5f * k));
         c.DrawLine(new Vector2(xr, top - 6 * k), new Vector2(xr, bottom + 12 * k), new Color(UiTheme.Accent, 0.9f), Mathf.Max(1, 2.5f * k));
+        c.DrawLine(new Vector2(xb, top - 6 * k), new Vector2(xb, bottom + 12 * k), new Color(UiTheme.Good, 0.9f), Mathf.Max(1, 2.0f * k));
 
         for (int i = 0; i < rows.Count; i++)
         {
@@ -241,6 +275,9 @@ public sealed partial class SensFinderMode
             Gfx.TextC(c, UiTheme.Body, L.F($"{Cm(s):0} cm"), xx, ay + 40 * k, UiTheme.Fs(12, k), UiTheme.Faint);
         }
         Gfx.TextC(c, UiTheme.HudWide, "CURRENT", xs, top - 14 * k, UiTheme.Fs(11, k), UiTheme.Dim);
-        Gfx.TextC(c, UiTheme.HudWide, "RECOMMENDED", xr, Mathf.Abs(xr - xs) < 90 * k ? top - 28 * k : top - 14 * k, UiTheme.Fs(11, k), UiTheme.Accent);
+        Gfx.TextC(c, UiTheme.HudWide, "SEARCH CENTRE", xr,
+            Mathf.Abs(xr - xs) < 90 * k ? top - 28 * k : top - 14 * k, UiTheme.Fs(10, k), UiTheme.Accent);
+        Gfx.TextC(c, UiTheme.HudWide, "TOP OBSERVED", xb,
+            Mathf.Abs(xb - xr) < 90 * k ? top - 40 * k : top - 14 * k, UiTheme.Fs(10, k), UiTheme.Good);
     }
 }

@@ -357,18 +357,23 @@ public static class RawAccelSfStats
     public static double Id(double amp, double r) => Math.Log2(amp / (2 * r) + 1);
 
     /// <summary>
-    /// Scores a stage: flick z, micro-adjustment z and tracking logits are standardized within the stage (pooled over
-    /// both conditions), combined 0.45 / 0.30 / 0.25 (0.65 / 0.35 without micro data), and compared with Welch's SE on
-    /// trial-level scores (SE² = Σ w²·SE²). Also fills each block's composite score.
+    /// Scores a stage: trial metrics are standardized within the stage, averaged inside each repeated block,
+    /// then compared with Welch's standard error using the block as the independent experimental unit.
+    /// Also fills each block's composite score for later candidate-band analysis.
     /// </summary>
     public static RawAccelSfComparison Compare(IReadOnlyList<RawAccelSfBlock> blocks)
     {
         var (fm, fs) = Moments(blocks.SelectMany(b => b.FlickZ));
         var (tm, ts) = Moments(blocks.SelectMany(b => b.TrackLogit));
         var (mm, ms) = Moments(blocks.SelectMany(b => b.MicroZ));
-        List<double> F(int c) => blocks.Where(b => b.Cond == c).SelectMany(b => b.FlickZ).Select(z => (z - fm) / fs).ToList();
-        List<double> T(int c) => blocks.Where(b => b.Cond == c).SelectMany(b => b.TrackLogit).Select(z => (z - tm) / ts).ToList();
-        List<double> M(int c) => blocks.Where(b => b.Cond == c).SelectMany(b => b.MicroZ).Select(z => (z - mm) / ms).ToList();
+        // The experimental unit is a repeated block, not an individual flick/window.
+        // First standardize trial metrics within the stage, then average them inside each block.
+        List<double> F(int c) => blocks.Where(b => b.Cond == c && b.FlickZ.Count > 0)
+            .Select(b => b.FlickZ.Average(z => (z - fm) / fs)).ToList();
+        List<double> T(int c) => blocks.Where(b => b.Cond == c && b.TrackLogit.Count > 0)
+            .Select(b => b.TrackLogit.Average(z => (z - tm) / ts)).ToList();
+        List<double> M(int c) => blocks.Where(b => b.Cond == c && b.MicroZ.Count > 0)
+            .Select(b => b.MicroZ.Average(z => (z - mm) / ms)).ToList();
         var f0 = F(0); var f1 = F(1); var t0 = T(0); var t1 = T(1); var m0 = M(0); var m1 = M(1);
         bool hasF = f0.Count >= 2 && f1.Count >= 2, hasT = t0.Count >= 2 && t1.Count >= 2, hasM = m0.Count >= 2 && m1.Count >= 2;
         double wf = hasF ? (hasM ? WFlickM : WFlick) : 0, wt = hasT ? (hasM ? WTrackM : WTrack) : 0, wm = hasM ? WMicroM : 0;

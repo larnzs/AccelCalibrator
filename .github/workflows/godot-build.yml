@@ -5,11 +5,15 @@ on:
     branches: [main]
     paths:
       - "external/ValTrainer/ValTrainerGodot/**"
+      - "external/ValTrainer/tools/godot-version.txt"
       - ".github/workflows/godot-build.yml"
+      - "tests/NativeSessionAnalysisChecks/**"
   pull_request:
     paths:
       - "external/ValTrainer/ValTrainerGodot/**"
+      - "external/ValTrainer/tools/godot-version.txt"
       - ".github/workflows/godot-build.yml"
+      - "tests/NativeSessionAnalysisChecks/**"
   workflow_dispatch:
 
 permissions:
@@ -38,5 +42,86 @@ jobs:
       - name: Run native Raw Input helper checks
         run: dotnet run --project tests/RawInputCaptureChecks/RawInputCaptureChecks.csproj --configuration Release
 
-      - name: Run native session-analysis math checks
+      - name: Run Native analysis, Sens Finder and artifact regression checks
         run: dotnet run --project tests/NativeSessionAnalysisChecks/NativeSessionAnalysisChecks.csproj --configuration Release
+
+      - name: Read pinned Godot .NET version
+        id: godot-version
+        shell: pwsh
+        run: |
+          $version = (Get-Content "external/ValTrainer/tools/godot-version.txt" -TotalCount 1).Trim()
+          if ($version -notmatch '^\d+\.\d+(\.\d+)?-[A-Za-z0-9]+$') {
+            throw "Invalid pinned Godot version: $version"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Pinned Godot version: $version"
+
+      - name: Cache Godot .NET editor
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: tools/godot
+          key: godot-${{ steps.godot-version.outputs.version }}-mono-win64
+
+      - name: Download and verify Godot .NET editor
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          GODOT_VERSION: ${{ steps.godot-version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = "https://github.com/godotengine/godot-builds/releases/download/$env:GODOT_VERSION"
+          $name = "Godot_v${env:GODOT_VERSION}_mono_win64.zip"
+          $archive = Join-Path $env:RUNNER_TEMP $name
+          curl.exe -fsSL --retry 3 -o $archive "$base/$name"
+          if ($LASTEXITCODE -ne 0) { throw "Godot download failed." }
+
+          $sums = curl.exe -fsSL --retry 3 "$base/SHA512-SUMS.txt"
+          if ($LASTEXITCODE -ne 0) { throw "Could not download Godot checksums." }
+          $escaped = [regex]::Escape($name)
+          $expected = $sums | ForEach-Object {
+            if ($_ -match "^\s*([0-9a-f]{128})\s+\*?$escaped\s*$") { $Matches[1] }
+          } | Select-Object -First 1
+          if (-not $expected) { throw "Godot archive is not listed in SHA512-SUMS.txt." }
+
+          $actual = (Get-FileHash $archive -Algorithm SHA512).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "Godot SHA-512 verification failed." }
+
+          New-Item -ItemType Directory -Force tools/godot | Out-Null
+          Expand-Archive -Path $archive -DestinationPath tools/godot -Force
+          Remove-Item $archive
+
+      - name: Locate Godot and set GODOT
+        shell: pwsh
+        env:
+          GODOT_VERSION: ${{ steps.godot-version.outputs.version }}
+        run: |
+          $exe = Join-Path $PWD "tools/godot/Godot_v${env:GODOT_VERSION}_mono_win64/Godot_v${env:GODOT_VERSION}_mono_win64_console.exe"
+          if (-not (Test-Path $exe)) { throw "Godot console executable not found: $exe" }
+          & $exe --version
+          if ($LASTEXITCODE -ne 0) { throw "Godot version check failed." }
+          "GODOT=$exe" >> $env:GITHUB_ENV
+
+      - name: Import ValTrainer assets
+        shell: pwsh
+        run: |
+          & $env:GODOT --headless --path external/ValTrainer/ValTrainerGodot --import
+          if ($LASTEXITCODE -ne 0) { throw "Godot asset import failed." }
+
+      - name: Run Native Session Analysis end-to-end check
+        shell: pwsh
+        run: |
+          $scratch = Join-Path $env:RUNNER_TEMP "native-session-analysis-e2e"
+          New-Item -ItemType Directory -Force $scratch | Out-Null
+          & $env:GODOT --headless --path external/ValTrainer/ValTrainerGodot -- --dev --data-dir $scratch --native-session-analysis-check
+          if ($LASTEXITCODE -ne 0) { throw "Native Session Analysis end-to-end check failed." }
+
+      - name: Run Sens Finder target placement self-checks
+        shell: pwsh
+        run: |
+          $scratch = Join-Path $env:RUNNER_TEMP "sensfinder-spawncheck"
+          New-Item -ItemType Directory -Force $scratch | Out-Null
+          & $env:GODOT --headless --path external/ValTrainer/ValTrainerGodot -- --dev --data-dir $scratch --sf-spawncheck
+          if ($LASTEXITCODE -ne 0) { throw "Standard Sens Finder placement self-check failed." }
+          & $env:GODOT --headless --path external/ValTrainer/ValTrainerGodot -- --dev --data-dir $scratch --rawaccel-sf-spawncheck
+          if ($LASTEXITCODE -ne 0) { throw "Raw Accel Sens Finder placement self-check failed." }

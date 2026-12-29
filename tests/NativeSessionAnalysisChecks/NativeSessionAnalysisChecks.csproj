@@ -7,5 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../external/ValTrainer/ValTrainerGodot/src/Analysis/NativeSessionAnalysisMath.cs" Link="NativeSessionAnalysisMath.cs" />
+    <Compile Include="../../external/ValTrainer/ValTrainerGodot/src/Analysis/SensitivityPerformanceProfile.cs" Link="SensitivityPerformanceProfile.cs" />
+    <Compile Include="../../external/ValTrainer/ValTrainerGodot/src/Analysis/NativeSessionArtifactStore.cs" Link="NativeSessionArtifactStore.cs" />
+    <Compile Include="../../external/ValTrainer/ValTrainerGodot/src/Analysis/NativeSensFinderAnalyzer.cs" Link="NativeSensFinderAnalyzer.cs" />
   </ItemGroup>
 </Project>

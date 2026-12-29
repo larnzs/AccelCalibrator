@@ -64,14 +64,13 @@ The Raw Accel mode now uses the full standard **search** flow rather than the ea
 4. Flick scoring uses the original Fitts index-of-difficulty / movement-time score.
 5. Micro scoring uses the original Fitts throughput score with the target-radius-normalized click error penalty.
 6. Tracking uses the original on-target logit windows.
-7. The stage combines available components using the standard weights: Flick 0.45 / Micro 0.30 / Tracking 0.25, or Flick 0.65 / Tracking 0.35 when Micro is disabled. The original within-stage standardization and Welch standard-error comparison are retained.
+7. The stage combines available components using the standard weights: Flick 0.45 / Micro 0.30 / Tracking 0.25, or Flick 0.65 / Tracking 0.35 when Micro is disabled. Trial metrics are standardized within the stage and averaged inside each repeated block; Welch standard error is computed from the two block means per condition, not from individual trials treated as independent samples.
 8. The search updates the centre in log space, applies the original tie / direction-flip and fatigue guardrails, and runs the final confirmation stage when needed.
-9. The result reports the overall recommendation and which Base Sens each available component preferred independently.
+9. The result reports the search centre, the best observed tested Base Sens, the discrete one-standard-error band of near-best tested values, every tested candidate, and which Base Sens each available component preferred independently.
 
-Full and Short configurations use the original protocol parameters. The Raw Accel mode's style/pad range is evaluated in **unaccelerated baseline cm/360 units** only; it is a bound/reference for the Base Sens search, not a claim that the external accelerated profile has one fixed effective cm/360 at every movement speed.
+Full and Short configurations use the original protocol parameters. The Raw Accel mode style/pad range is evaluated in unaccelerated baseline cm/360 units only; it is a bound/reference for the Base Sens search, not a claim that the external accelerated profile has one fixed effective cm/360 at every movement speed.
 
-The search result button updates only `RawAccelBaseSens`. Compare settings are stored in `RawAccelSensCompare1/2`, and its result offers both the recommended value and the starting Base Sens. Neither flow changes Valorant's imported sensitivity or the normal Sens Finder preferences.
-
+The best observed candidate and near-best band are descriptive, not a mandate to use one exact value or a guarantee of the global optimum. See docs/SENS_FINDER_PERFORMANCE_BANDS.md for the statistical rule and interpretation. The optional Try action updates only ValTrainer saved RawAccelBaseSens after the player clicks it. It does not edit settings.json, control the Raw Accel GUI, activate a profile, or modify the external driver. Compare settings are stored in RawAccelSensCompare1/2; neither flow changes Valorant imported sensitivity or normal Sens Finder preferences.
 ### Compare 2 Base Sens
 
 The separate comparison UI is implemented in `RawAccelSensFinderCompare.cs`, cloned from the normal Sens Finder's compare workflow but with isolated Raw Accel state. Press **V** on the Raw Accel intro screen to enter two Base Sens values. The test uses randomized blind A/B labels and balanced eight-round ABBA/BAAB ordering, the same flick/micro/tracking tasks, the same scoring and Welch comparison, per-task winners, confidence, and midpoint. The comparison values are saved only to `RawAccelSensCompare1/2`; its result action updates only `RawAccelBaseSens`, and the "Keep my starting Base Sens" action restores the value held when the mode began.

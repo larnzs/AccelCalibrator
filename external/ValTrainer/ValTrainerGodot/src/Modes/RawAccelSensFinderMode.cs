@@ -3,6 +3,7 @@ using Godot;
 using ValTrainer.Core;
 using ValTrainer.Game;
 using ValTrainer.UI;
+using ValTrainer.Analysis;
 
 namespace ValTrainer.Modes;
 
@@ -47,6 +48,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
     string abortWhy = "", confidence = "", confidenceWhy = "";
     float confirmT = float.NaN, recommendedBaseSens;
     (RawAccelSfStage Stage, int Cond, double T)? flickBest, microBest;
+    SensitivityPerformanceProfile? performanceProfile;
 
     readonly List<RawAccelSfStage> stages = new();
     RawAccelSfStage? stage;
@@ -432,6 +434,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
                 .SelectMany(i => i % 2 == 0 ? half : mirror).ToArray();
         }
 
+        if (!st.Compare && !st.Confirm)
+            RawEvent("rawaccel_sens_stage_start", st.Step + 1, st.HalfWidth);
         st.Flicks = RawAccelSfFlick.MakeSet(cfg, rng);
         st.Script = new RawAccelSfStrafeScript(RawAccelSensFinderConfig.TrackTier, cfg.TrackSec + 0.5f, rng.Next());
         st.Micros = cfg.Micro ? RawAccelSfMicro.MakeSet(cfg, rng) : new List<RawAccelSfMicro>();
@@ -742,6 +746,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         RawEvent("rawaccel_micro_detail", focusId, errR);
         RawEvent("rawaccel_micro_corrections", mMisses, mExits);
         RawEvent("rawaccel_micro_overshoot", focusId, mOver ? 1 : 0);
+        RawEvent("rawaccel_micro_settle_ms", focusId,
+            Math.Max(0f, ((mEnterAt >= 0 ? mEnterAt : Now) - start) * 1000f));
         microLive = false;
         if (!hit) microT.Visible = false;
         microIdx++;
@@ -878,6 +884,11 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         var cmp = RawAccelSfStats.Compare(st.Blocks);
         st.Result = cmp;
         RawEvent("rawaccel_stage_result", st.Step, (float)cmp.T);
+        if (!st.Confirm && !st.Compare)
+        {
+            foreach (var scoredBlock in st.Blocks)
+                RawEvent("rawaccel_block_performance", scoredBlock.Sens, (float)scoredBlock.Score);
+        }
         if (capture != null)
         {
             foreach (var savedBlock in capture.Blocks.Where(x => x.StageIndex == st.Step))
@@ -983,6 +994,9 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         flickT.Visible = microT.Visible = trackTarget.Visible = false;
         flickBest = RawAccelSfStats.ComponentBest(stages, micro: false);
         microBest = cfg.Micro ? RawAccelSfStats.ComponentBest(stages, micro: true) : null;
+        performanceProfile = SensitivityPerformanceProfileBuilder.Build(
+            stages.Where(s => !s.Confirm && !s.Compare && s.Result != null)
+                .SelectMany(s => s.Blocks.Select(b => new SensitivityBlockScore(b.Sens, b.Score, s.Step))));
 
         var confirmation = stages.FirstOrDefault(s => s.Confirm);
         confirmed = confirmation?.Result != null;
@@ -1016,6 +1030,11 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             {
                 StartingBaseSens = currentBaseSens,
                 RecommendedBaseSens = recommendedBaseSens,
+                BestObservedBaseSens = BestObservedBaseSens,
+                NearBestRangeMinBaseSens = performanceProfile is { HasCompetitiveRange: true } p ? p.RangeMinSensitivity : BestObservedBaseSens,
+                NearBestRangeMaxBaseSens = performanceProfile is { HasCompetitiveRange: true } q ? q.RangeMaxSensitivity : BestObservedBaseSens,
+                TestedBaseSens = performanceProfile?.Candidates.Select(x => x.Sensitivity).OrderBy(x => x).ToList() ?? new List<float>(),
+                CompetitiveBaseSens = performanceProfile?.CompetitiveCandidates.Select(x => x.Sensitivity).OrderBy(x => x).ToList() ?? new List<float>(),
                 ChangePercent = recChangePct,
                 Confidence = confidence,
                 Aborted = aborted,
@@ -1231,47 +1250,89 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
     void DrawSummary(CanvasItem c, Vector2 size, float k)
     {
         c.DrawRect(new Rect2(Vector2.Zero, size), new Color(0.02f, 0.04f, 0.07f, 0.84f));
-        float pw = Mathf.Min(size.X - 40 * k, 1160 * k), ph = Mathf.Min(size.Y - 40 * k, 620 * k);
+        float pw = Mathf.Min(size.X - 40 * k, 1160 * k), ph = Mathf.Min(size.Y - 40 * k, 650 * k);
         var r = new Rect2((size.X - pw) / 2, (size.Y - ph) / 2, pw, ph);
         Gfx.Plate(c, r, 22 * k, new Color(0.055f, 0.085f, 0.12f, 0.98f), new Color(UiTheme.Text, 0.16f));
         c.DrawRect(new Rect2(r.Position, new Vector2(70 * k, 3 * k)), UiTheme.Teal);
-        float x = r.Position.X + 40 * k, right = r.End.X - 40 * k, y = r.Position.Y + 55 * k;
-        Gfx.Text(c, UiTheme.Display, aborted ? "RAW ACCEL · PROVISIONAL RESULT" : "RAW ACCEL · SENS FINDER RESULT",
-            x, y, UiTheme.Fs(30, k), UiTheme.Text);
-        y += 43 * k;
+        float x = r.Position.X + 40 * k, right = r.End.X - 40 * k, y = r.Position.Y + 48 * k;
+        Gfx.Text(c, UiTheme.Display, aborted ? "RAW ACCEL · PROVISIONAL BAND" : "RAW ACCEL · PERFORMANCE BAND",
+            x, y, UiTheme.Fs(29, k), UiTheme.Text);
+        y += 40 * k;
         Gfx.TextFit(c, UiTheme.Body,
             L.F($"PROFILE · {profile?.Name ?? "—"} · {RawAccelSfRange.StyleName(style)} · {(cfg.Micro ? "MICRO ON" : "MICRO OFF")} · {(cfg.IsShort ? "SHORT" : "FULL")}"),
             x, y, UiTheme.Fs(14, k), UiTheme.Teal, right - x);
-        y += 42 * k;
-        Gfx.Text(c, UiTheme.HudWide, "RECOMMENDED RAW ACCEL BASE SENS", x, y, UiTheme.Fs(14, k), UiTheme.Teal);
-        y += 66 * k;
-        Gfx.Text(c, UiTheme.Display, S3(recommendedBaseSens), x, y, UiTheme.Fs(66, k), UiTheme.Text);
-        y += 62 * k;
+        y += 36 * k;
+
+        Gfx.Text(c, UiTheme.HudWide, "TOP OBSERVED BASE SENS CANDIDATE", x, y, UiTheme.Fs(13, k), UiTheme.Teal);
+        y += 54 * k;
+        Gfx.Text(c, UiTheme.Display, S3(BestObservedBaseSens), x, y, UiTheme.Fs(58, k), UiTheme.Text);
+        y += 52 * k;
+
+        Gfx.TextFit(c, UiTheme.Body, PerformanceBandDetailText(), x, y,
+            UiTheme.Fs(17, k), UiTheme.Good, right - x);
+        y += 32 * k;
+        Gfx.TextFit(c, UiTheme.Body, L.F($"ALL TESTED BASE SENS: {TestedValuesText()}"),
+            x, y, UiTheme.Fs(13, k), UiTheme.Dim, right - x);
+        y += 24 * k;
+        Gfx.TextFit(c, UiTheme.Body, L.F($"NEAR-BEST CANDIDATES: {CompetitiveValuesText()}"),
+            x, y, UiTheme.Fs(13, k), UiTheme.Good, right - x);
+        y += 26 * k;
         Gfx.TextFit(c, UiTheme.Body,
-            L.F($"Starting Base Sens {S3(currentBaseSens)} · change {recChangePct:+0.0;-0.0}% · confidence {confidence}"),
-            x, y, UiTheme.Fs(18, k), confidence == "High" ? UiTheme.Good : UiTheme.Warn, right - x);
-        y += 34 * k;
+            L.F($"Search centre {S3(recommendedBaseSens)} · starting Base Sens {S3(currentBaseSens)} · centre change {recChangePct:+0.0;-0.0}% · confidence {confidence}"),
+            x, y, UiTheme.Fs(15, k), confidence == "High" ? UiTheme.Good : UiTheme.Warn, right - x);
+        y += 28 * k;
         if (flickBest is { } fb)
         {
             Gfx.TextFit(c, UiTheme.Body, L.F($"Flicks preferred Base Sens {S3(fb.Stage.Sens[fb.Cond])}"),
-                x, y, UiTheme.Fs(15, k), UiTheme.Text, right - x);
-            y += 25 * k;
+                x, y, UiTheme.Fs(14, k), UiTheme.Text, right - x);
+            y += 22 * k;
         }
         if (microBest is { } mb)
         {
             Gfx.TextFit(c, UiTheme.Body, L.F($"Micro-adjustments preferred Base Sens {S3(mb.Stage.Sens[mb.Cond])}"),
-                x, y, UiTheme.Fs(15, k), UiTheme.Text, right - x);
-            y += 25 * k;
+                x, y, UiTheme.Fs(14, k), UiTheme.Text, right - x);
+            y += 22 * k;
         }
         Gfx.TextFit(c, UiTheme.Body, L.F($"{confidenceWhy}{(aborted ? " · " + abortWhy : "")}"),
-            x, y, UiTheme.Fs(13, k), UiTheme.Dim, right - x);
-        y += 28 * k;
+            x, y, UiTheme.Fs(12, k), UiTheme.Dim, right - x);
+        y += 24 * k;
         string file = telemetryFile == null ? L.N("Telemetry save failed") : L.F($"Telemetry · {Path.GetFileName(telemetryFile)}");
-        Gfx.TextFit(c, UiTheme.Body, file, x, y, UiTheme.Fs(13, k), telemetryFile == null ? UiTheme.Warn : UiTheme.Faint, right - x);
+        Gfx.TextFit(c, UiTheme.Body, file, x, y, UiTheme.Fs(12, k), telemetryFile == null ? UiTheme.Warn : UiTheme.Faint, right - x);
         if (phaseT > 3f)
-            Gfx.TextC(c, UiTheme.HudWide, "ENTER / CLICK TO CONTINUE", r.GetCenter().X, r.End.Y - 25 * k,
-                UiTheme.Fs(15, k), UiTheme.Accent);
+            Gfx.TextC(c, UiTheme.HudWide, "ENTER / CLICK TO CONTINUE", r.GetCenter().X, r.End.Y - 22 * k,
+                UiTheme.Fs(14, k), UiTheme.Accent);
     }
+
+    string PerformanceBandDetailText()
+    {
+        if (performanceProfile is not { Available: true } p)
+            return L.N("Block-level Base Sens data is unavailable; the search centre is shown for reference.");
+        if (!p.HasCompetitiveRange)
+            return L.F($"Only {BestObservedBaseSens:0.000} was within one standard error. This is not a precision mandate.");
+        float cmA = Cm(p.RangeMinSensitivity), cmB = Cm(p.RangeMaxSensitivity);
+        return L.F($"NEAR-BEST BAND · Base Sens {p.RangeMinSensitivity:0.000}–{p.RangeMaxSensitivity:0.000} · baseline cm/360 {Math.Min(cmA, cmB):0.0}–{Math.Max(cmA, cmB):0.0}");
+    }
+
+    float BestObservedBaseSens => performanceProfile is { Available: true } p
+        ? p.BestSensitivity
+        : recommendedBaseSens;
+
+    string PerformanceRangeText()
+    {
+        if (performanceProfile is not { Available: true } p)
+            return L.N("not enough block data");
+        return p.HasCompetitiveRange
+            ? L.F($"{p.RangeMinSensitivity:0.000}–{p.RangeMaxSensitivity:0.000} Base Sens")
+            : L.F($"only {p.BestSensitivity:0.000} was within one standard error");
+    }
+
+    string CompetitiveValuesText() => performanceProfile is { Available: true } p
+        ? string.Join(", ", p.CompetitiveCandidates.Select(x => x.Sensitivity.ToString("0.000", Inv)))
+        : L.N("no near-best candidates");
+
+    string TestedValuesText() => performanceProfile is { Available: true } p
+        ? string.Join(", ", p.Candidates.Select(x => x.Sensitivity.ToString("0.000", Inv)))
+        : L.N("no tested values");
 
     static string S3(float v) => v.ToString("0.000", Inv);
 
@@ -1284,9 +1345,13 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             yield break;
         }
         yield return (L.N("Raw Accel profile"), profile?.Name ?? "—");
+        yield return (L.N("Best observed Base Sens"), S3(BestObservedBaseSens));
+        yield return (L.N("Near-best tested range"), PerformanceRangeText());
+        yield return (L.N("All tested Base Sens values"), TestedValuesText());
+        yield return (L.N("Near-best candidates"), CompetitiveValuesText());
+        yield return (L.N("Search centre"), S3(recommendedBaseSens));
         yield return (L.N("Starting Base Sens"), S3(currentBaseSens));
-        yield return (L.N("Recommended Base Sens"), S3(recommendedBaseSens));
-        yield return (L.N("Change"), $"{recChangePct:+0.0;-0.0}%");
+        yield return (L.N("Change from starting Base Sens"), $"{recChangePct:+0.0;-0.0}%");
         yield return (L.N("Confidence"), confidence);
         yield return (L.N("Flicks"), flickBest is { } fb ? S3(fb.Stage.Sens[fb.Cond]) : L.N("no clear winner"));
         if (cfg.Micro)
@@ -1304,8 +1369,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             foreach (var button in CompareUseButtons()) yield return button;
             yield break;
         }
-        float recommendation = recommendedBaseSens;
-        yield return (L.F($"Use {S3(recommendation)} as Raw Accel Base Sens"), () =>
+        float recommendation = BestObservedBaseSens;
+        yield return (L.F($"Try {S3(recommendation)} as Raw Accel Base Sens"), () =>
         {
             Main.I.Settings.RawAccelBaseSens = recommendation;
             Main.I.Settings.Save();

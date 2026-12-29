@@ -216,6 +216,13 @@ public partial class Main : Node
             GetTree().Quit(failures == 0 ? 0 : 1);
             return;
         }
+        if (Dev && args.Contains("--native-session-analysis-check"))
+        {
+            // Dev self-test (works with --headless): synthetic Sens Finder session through save, report, reload and ZIP export.
+            int failures = ValTrainer.Analysis.NativeSessionAnalysisCheck.Run();
+            GetTree().Quit(failures == 0 ? 0 : 1);
+            return;
+        }
         if (Dev && args.Contains("--rawinput-capture-check"))
         {
             // Dev self-test (works with --headless): stable Windows Raw Input device-path normalization.
