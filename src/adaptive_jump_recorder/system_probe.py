@@ -242,7 +242,7 @@ def _summarize_accel_axis(section: Any) -> dict[str, Any]:
     if not isinstance(jump, dict):
         jump = {}
     lut_data = section.get("data")
-    lut_point_count = len(lut_data) if isinstance(lut_data, list) else None
+    lut_point_count = len(lut_data) // 2 if isinstance(lut_data, list) else None
     normalized_lut_data = (
         [_safe_float for _safe_float in lut_data[:514]]
         if isinstance(lut_data, list) else []
@@ -326,11 +326,11 @@ def _summarize_profile(profile: Any) -> dict[str, Any]:
         "angle_snapping_degrees": profile.get("Degrees of angle snapping"),
         "input_speed_cap": profile.get("Input Speed Cap"),
         "input_speed": {
-            "combined": speed.get("Whole/combined accel (set false for 'by component' mode)"),
-            "lp_norm": speed.get("lpNorm"),
-            "input_half_life_ms": speed.get("Time in ms after which an input is weighted at half its original value."),
-            "scale_half_life_ms": speed.get("Time in ms after which scale is weighted at half its original value."),
-            "output_half_life_ms": speed.get("Time in ms after which an output is weighted at half its original value."),
+            "combined": speed.get("Whole/combined accel (set false for 'by component' mode)", True),
+            "lp_norm": speed.get("lpNorm", 2.0),
+            "input_half_life_ms": speed.get("Time in ms after which an input is weighted at half its original value.", 0.0),
+            "scale_half_life_ms": speed.get("Time in ms after which scale is weighted at half its original value.", 0.0),
+            "output_half_life_ms": speed.get("Time in ms after which an output is weighted at half its original value.", 0.0),
         },
     }
 

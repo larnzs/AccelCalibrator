@@ -106,6 +106,10 @@ def test_reads_core_jump_profile_values(tmp_path):
     assert snapshot["devices_count"] == 1
     assert snapshot["devices"][0]["config"]["set_extra_info"] is True
     assert snapshot["devices"][0]["profile"] == "default"
+    assert snapshot["devices"][0]["config"]["poll_time_lock"] is False
+    assert snapshot["devices"][0]["config"]["minimum_time_ms"] == 0.0625
+    assert snapshot["devices"][0]["config"]["maximum_time_ms"] == 100.0
+    assert snapshot["profile_catalog"][1]["profile_name"] == "alternate"
     assert snapshot["active_profile_verified"] is False
 
 
@@ -163,6 +167,7 @@ def test_reads_full_x_and_y_curves_and_treats_absent_extra_info_as_off(tmp_path)
     assert snapshot["horizontal"]["limit"] == 1.5
     assert snapshot["horizontal"]["sync_speed"] == 5.0
     assert snapshot["horizontal"]["lut_point_count"] == 0
+    assert snapshot["horizontal"]["lut_data"] == []
     assert snapshot["vertical"]["mode"] == "noaccel"
     assert snapshot["vertical"]["acceleration"] == 0.005
     assert snapshot["vertical"]["decay_rate"] == 0.1

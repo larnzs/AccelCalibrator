@@ -41,7 +41,7 @@ def _number(value: Any, name: str, default: float | None = None) -> float:
 def _pow(base: float, exponent: float, name: str) -> float:
     try:
         value = math.pow(base, exponent)
-    except (ValueError, OverflowError) as exc:
+    except (ValueError, OverflowError, ZeroDivisionError) as exc:
         raise ReplayError(f"{name} is outside the supported numeric range.") from exc
     if not math.isfinite(value):
         raise ReplayError(f"{name} produced a non-finite value.")
@@ -483,8 +483,9 @@ class _DeviceReplayState:
         self.previous_timestamp_ns = timestamp_ns
         if not math.isfinite(dt) or dt <= 0.0:
             return None, "invalid_sample_interval"
-        if maximum < minimum:
-            raise ReplayError("Device maximumTime is less than minimumTime.")
+        # The kernel uses clampsd(value, minimum, maximum), whose ordering is
+        # min(max(value, minimum), maximum). Keep that exact behavior even for
+        # a malformed interval where minimum exceeds maximum.
         return min(max(dt, minimum), maximum), source
 
 
