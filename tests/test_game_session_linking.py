@@ -83,3 +83,44 @@ def test_recorder_writes_link_manifest_and_only_marks_matching_qpc_as_comparable
     assert summary["clock"]["domain"] == "windows_qpc"
     assert summary["rawaccel_configuration_fingerprints"]["active_driver_profile_verified"] is False
     assert summary["linked_game_sessions"][0]["game_session_id"] == game_id
+
+
+def test_recorder_refuses_direct_comparison_when_qpc_frequencies_differ(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "adaptive_jump_recorder.telemetry.monotonic_clock_info",
+        lambda: {
+            "clock_domain": "windows_qpc",
+            "clock_frequency_hz": 10_000_000,
+            "clock_timestamp_unit": "nanoseconds",
+            "cross_process_clock_comparable": True,
+        },
+    )
+    metadata = SessionMetadata(
+        session_id="87654321-4321-8765-4321-876543218765",
+        started_at_utc=datetime.now(timezone.utc).isoformat(),
+        application_name="ValTrainer.exe",
+        executable=None,
+        process_id=4321,
+        mouse_dpi=400,
+        polling_rate_hz=None,
+        rawaccel_driver_detected=False,
+        rawaccel_driver_version=None,
+        rawaccel_config_path=None,
+        rawaccel_config_snapshot=None,
+    )
+    recorder = SessionRecorder(tmp_path)
+    session_dir = recorder.start(metadata)
+    timestamp = time.perf_counter_ns()
+    event = _game_event(
+        "game_session_start", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        timestamp, timestamp + 1000,
+    )
+    event["clock_frequency_hz"] = 20_000_000
+    assert recorder.add_environment_event(event)
+    recorder.stop()
+
+    paired = json.loads((session_dir / "paired_game_sessions.json").read_text(encoding="utf-8"))
+    link = paired["linked_game_sessions"][0]
+    assert link["clock_comparable"] is False
+    assert link["clock_mismatch_event_count"] == 1
+    assert link["transport_latency_ns"]["sample_count"] == 0
