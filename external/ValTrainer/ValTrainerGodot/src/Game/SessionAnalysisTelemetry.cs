@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -14,6 +15,7 @@ namespace ValTrainer.Game;
 public sealed class SessionAnalysisTelemetry
 {
     const int KeepPerFolder = 200;
+    const int MaximumAppliedInputEvents = 1_000_000;
     static readonly JsonSerializerOptions Json = new()
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -28,6 +30,10 @@ public sealed class SessionAnalysisTelemetry
     public string SessionKind { get; init; } = "drill";
     public DateTimeOffset StartedAtUtc { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? EndedAtUtc { get; private set; }
+    public string ClockDomain { get; init; } = "windows_qpc";
+    public long ClockFrequencyHz { get; init; } = Stopwatch.Frequency;
+    public long StartedAtMonotonicTicks { get; init; }
+    public long StartedAtMonotonicTimestampNs { get; init; }
     public string InputSource { get; init; } =
         "Godot InputEventMouseMotion.ScreenRelative; may already be transformed by Windows mouse filters / Raw Accel; not raw HID counts.";
     public float StartingSensitivity { get; private set; }
@@ -47,6 +53,8 @@ public sealed class SessionAnalysisTelemetry
     public string? ExitReason { get; private set; }
     public float DurationSeconds { get; private set; }
     public List<SessionAnalysisFrame> Frames { get; } = new(16384);
+    public List<SessionAnalysisAppliedInputEvent> AppliedInputEvents { get; } = new(4096);
+    public int DroppedAppliedInputEvents { get; private set; }
     public List<SessionAnalysisShot> Shots { get; } = new(512);
     public List<SessionAnalysisEvent> Events { get; } = new(512);
     public SessionAnalysisResult? Result { get; private set; }
@@ -57,8 +65,10 @@ public sealed class SessionAnalysisTelemetry
     public static SessionAnalysisTelemetry Create(
         TrainingMode mode, int tier, float startingSensitivity, int dpi, int pollingHz,
         string weapon, string map, bool freePlay, bool useCustomSensitivity,
-        bool usesStandardRunHistory, float horizontalFov, float zoomSensitivityMultiplier)
+        bool usesStandardRunHistory, float horizontalFov, float zoomSensitivityMultiplier,
+        string? userSelectedRawAccelProfile = null, float? userConfiguredRawAccelBaseSensitivity = null)
     {
+        long startedTicks = Stopwatch.GetTimestamp();
         string kind = mode.Key switch
         {
             "sensfinder" => "sensfinder",
@@ -72,7 +82,13 @@ public sealed class SessionAnalysisTelemetry
             ModeName = mode.Name,
             ModeCategory = mode.Category,
             SessionKind = kind,
+            StartedAtMonotonicTicks = startedTicks,
+            StartedAtMonotonicTimestampNs = QpcToNanoseconds(startedTicks),
+            ClockDomain = "windows_qpc",
+            ClockFrequencyHz = Stopwatch.Frequency,
             StartingSensitivity = startingSensitivity,
+            UserSelectedRawAccelProfile = userSelectedRawAccelProfile,
+            UserConfiguredRawAccelBaseSensitivity = userConfiguredRawAccelBaseSensitivity,
             Dpi = dpi,
             PollingRateHzConfigured = Math.Max(0, pollingHz),
             SensitivitySource = mode.Key == "rawaccel_sensfinder"
@@ -89,21 +105,65 @@ public sealed class SessionAnalysisTelemetry
         };
     }
 
+    public string? UserSelectedRawAccelProfile { get; init; }
+    public float? UserConfiguredRawAccelBaseSensitivity { get; init; }
+
+    public static long QpcToNanoseconds(long qpcTicks)
+    {
+        long frequency = Stopwatch.Frequency;
+        if (qpcTicks <= 0 || frequency <= 0) return 0;
+        long seconds = qpcTicks / frequency;
+        long remainder = qpcTicks % frequency;
+        return checked(seconds * 1_000_000_000L +
+            remainder * 1_000_000_000L / frequency);
+    }
+
     public void SetStartingSensitivity(float sensitivity)
     {
         if (float.IsFinite(sensitivity) && sensitivity > 0) StartingSensitivity = sensitivity;
     }
 
+    public void AddAppliedInputEvent(
+        long timestampTicks, int frameIndex, float sessionTime, byte gameState,
+        float dx, float dy, float currentSensitivity, float zoomSensitivityMultiplier,
+        float viewYaw, float viewPitch)
+    {
+        if (AppliedInputEvents.Count >= MaximumAppliedInputEvents)
+        {
+            DroppedAppliedInputEvents++;
+            return;
+        }
+        AppliedInputEvents.Add(new SessionAnalysisAppliedInputEvent
+        {
+            Index = AppliedInputEvents.Count,
+            FrameIndex = frameIndex,
+            MonotonicTimestampTicks = timestampTicks,
+            MonotonicTimestampNs = QpcToNanoseconds(timestampTicks),
+            T = sessionTime,
+            GameState = gameState,
+            Dx = dx,
+            Dy = dy,
+            DeltaMagnitude = MathF.Sqrt(dx * dx + dy * dy),
+            CurrentSensitivity = currentSensitivity,
+            ZoomSensitivityMultiplier = zoomSensitivityMultiplier,
+            ViewYaw = viewYaw,
+            ViewPitch = viewPitch,
+        });
+    }
+
     public void AddFrame(
         FrameSample frame, float simulationDeltaSeconds, float realFrameDeltaSeconds,
         float currentSensitivity, float? trialSensitivity, bool triggerHeld, bool firePressed,
-        bool adsHeld, bool crouching, bool grounded, bool alive, float moveSpeedScale, float engineTimeScale)
+        bool adsHeld, bool crouching, bool grounded, bool alive, float moveSpeedScale, float engineTimeScale,
+        long monotonicTimestampTicks)
     {
         float realDt = Math.Max(0.0001f, realFrameDeltaSeconds);
         float magnitude = MathF.Sqrt(frame.Dx * frame.Dx + frame.Dy * frame.Dy);
         Frames.Add(new SessionAnalysisFrame
         {
             Index = Frames.Count,
+            MonotonicTimestampTicks = monotonicTimestampTicks,
+            MonotonicTimestampNs = QpcToNanoseconds(monotonicTimestampTicks),
             T = frame.T,
             SimulationDeltaSeconds = Math.Max(0, simulationDeltaSeconds),
             RealFrameDeltaSeconds = realDt,
@@ -137,9 +197,12 @@ public sealed class SessionAnalysisTelemetry
 
     public void AddEvent(float t, string kind, float a, float b, float currentSensitivity)
     {
+        long timestampTicks = Stopwatch.GetTimestamp();
         Events.Add(new SessionAnalysisEvent
         {
             Index = Events.Count,
+            MonotonicTimestampTicks = timestampTicks,
+            MonotonicTimestampNs = QpcToNanoseconds(timestampTicks),
             T = t,
             Kind = kind,
             A = float.IsFinite(a) ? a : null,
@@ -148,12 +211,19 @@ public sealed class SessionAnalysisTelemetry
         });
     }
 
-    public void AddShots(IEnumerable<ShotSample> shots)
+    public void AddShots(IEnumerable<ShotSample> shots, IReadOnlyList<long>? timestampTicks = null)
     {
+        int index = 0;
         foreach (var shot in shots)
+        {
+            long ticks = timestampTicks != null && index < timestampTicks.Count
+                ? timestampTicks[index]
+                : 0;
             Shots.Add(new SessionAnalysisShot
             {
                 Index = Shots.Count,
+                MonotonicTimestampTicks = ticks,
+                MonotonicTimestampNs = ticks > 0 ? QpcToNanoseconds(ticks) : 0,
                 T = shot.T,
                 Yaw = shot.Yaw,
                 Pitch = shot.Pitch,
@@ -165,6 +235,8 @@ public sealed class SessionAnalysisTelemetry
                 PlayerGroundSpeed = shot.Speed,
                 Accurate = shot.Accurate,
             });
+            index++;
+        }
     }
 
     public void Complete(
@@ -247,6 +319,8 @@ public sealed class SessionAnalysisTelemetry
 public struct SessionAnalysisFrame
 {
     public int Index { get; init; }
+    public long MonotonicTimestampTicks { get; init; }
+    public long MonotonicTimestampNs { get; init; }
     public float T { get; init; }
     public float SimulationDeltaSeconds { get; init; }
     public float RealFrameDeltaSeconds { get; init; }
@@ -277,9 +351,28 @@ public struct SessionAnalysisFrame
     public float EngineTimeScale { get; init; }
 }
 
+public struct SessionAnalysisAppliedInputEvent
+{
+    public int Index { get; init; }
+    public int FrameIndex { get; init; }
+    public long MonotonicTimestampTicks { get; init; }
+    public long MonotonicTimestampNs { get; init; }
+    public float T { get; init; }
+    public byte GameState { get; init; } // 1=countdown, 2=running
+    public float Dx { get; init; }
+    public float Dy { get; init; }
+    public float DeltaMagnitude { get; init; }
+    public float CurrentSensitivity { get; init; }
+    public float ZoomSensitivityMultiplier { get; init; }
+    public float ViewYaw { get; init; }
+    public float ViewPitch { get; init; }
+}
+
 public struct SessionAnalysisShot
 {
     public int Index { get; init; }
+    public long MonotonicTimestampTicks { get; init; }
+    public long MonotonicTimestampNs { get; init; }
     public float T { get; init; }
     public float Yaw { get; init; }
     public float Pitch { get; init; }
@@ -295,6 +388,8 @@ public struct SessionAnalysisShot
 public sealed class SessionAnalysisEvent
 {
     public int Index { get; init; }
+    public long MonotonicTimestampTicks { get; init; }
+    public long MonotonicTimestampNs { get; init; }
     public float T { get; init; }
     public string Kind { get; init; } = "";
     public float? A { get; init; }

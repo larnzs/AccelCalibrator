@@ -34,6 +34,85 @@ def test_normalizes_crosshair_event_and_preserves_source_clock():
     assert event["viewport"] == {"width": 1920.0, "height": 1080.0}
 
 
+def test_validates_and_normalizes_valtrainer_qpc_session_link():
+    timestamp = time.perf_counter_ns()
+    event = normalize_environment_event(
+        {
+            "schema_version": 2,
+            "event_type": "game_session_start",
+            "timestamp_ns": (timestamp // 100) * 100,
+            "game_session_id": "0123456789abcdef0123456789abcdef",
+            "clock_domain": "windows_qpc",
+            "clock_frequency_hz": 10_000_000,
+            "clock_timestamp_ticks": timestamp // 100,
+            "process_id": 4321,
+            "mode_key": "sensfinder",
+            "session_kind": "sensfinder",
+            "rawaccel_profile_name": "Synchronous",
+        },
+        received_timestamp_ns=timestamp + 1_000_000,
+    )
+
+    assert event["game_session_id"] == "0123456789abcdef0123456789abcdef"
+    assert event["clock_domain"] == "windows_qpc"
+    assert event["clock_frequency_hz"] == 10_000_000
+    assert event["process_id"] == 4321
+    assert event["rawaccel_profile_name"] == "Synchronous"
+    assert event["schema_version"] == 2
+
+
+def test_game_session_link_requires_shared_qpc_clock_declaration():
+    payload = {
+        "schema_version": 2,
+        "event_type": "game_session_start",
+        "timestamp_ns": time.perf_counter_ns(),
+        "game_session_id": "0123456789abcdef0123456789abcdef",
+        "clock_domain": "process_local",
+        "clock_frequency_hz": 10_000_000,
+        "clock_timestamp_ticks": 100,
+        "process_id": 4321,
+        "mode_key": "drill",
+        "session_kind": "drill",
+    }
+    with pytest.raises(EnvironmentEventValidationError, match="windows_qpc"):
+        normalize_environment_event(payload)
+
+
+def test_game_session_link_rejects_inconsistent_qpc_tick_conversion():
+    timestamp = time.perf_counter_ns()
+    payload = {
+        "schema_version": 2,
+        "event_type": "game_session_start",
+        "timestamp_ns": timestamp + 10_000,
+        "game_session_id": "0123456789abcdef0123456789abcdef",
+        "clock_domain": "windows_qpc",
+        "clock_frequency_hz": 10_000_000,
+        "clock_timestamp_ticks": timestamp // 100,
+        "process_id": 4321,
+        "mode_key": "drill",
+        "session_kind": "drill",
+    }
+    with pytest.raises(EnvironmentEventValidationError, match="does not match"):
+        normalize_environment_event(payload)
+
+
+def test_game_session_link_must_use_schema_v2():
+    payload = {
+        "schema_version": 1,
+        "event_type": "game_session_start",
+        "timestamp_ns": time.perf_counter_ns(),
+        "game_session_id": "0123456789abcdef0123456789abcdef",
+        "clock_domain": "windows_qpc",
+        "clock_frequency_hz": 10_000_000,
+        "clock_timestamp_ticks": 100,
+        "process_id": 4321,
+        "mode_key": "drill",
+        "session_kind": "drill",
+    }
+    with pytest.raises(EnvironmentEventValidationError, match="schema_version 2"):
+        normalize_environment_event(payload)
+
+
 def test_target_update_requires_position_identifier_and_coordinate_space():
     with pytest.raises(EnvironmentEventValidationError, match="target_position"):
         normalize_environment_event(

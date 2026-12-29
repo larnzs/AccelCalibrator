@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -51,6 +52,7 @@ from .input_channels import rawaccel_extra_info_device_status
 from .session_export import export_analysis_bundle
 from .rawaccel_calculator_dialog import RawAccelCalculatorDialog
 from .telemetry import SessionMetadata, SessionRecorder
+from .clock_sync import canonical_json_sha256
 from .windows_capture import IS_WINDOWS, RawMouseInputFilter
 
 
@@ -1248,6 +1250,17 @@ class MainWindow(QMainWindow):
             f"Foreground PIDs seen: {focus.get('unique_process_count', 0)}  ·  "
             f"focus switches: {focus.get('observed_focus_switch_count', 0)}"
         )
+        try:
+            session_summary = json.loads((session_dir / "summary.json").read_text(encoding="utf-8"))
+            game_links = session_summary.get("linked_game_sessions") or []
+        except (OSError, json.JSONDecodeError):
+            game_links = []
+        comparable_links = sum(1 for link in game_links if link.get("clock_comparable"))
+        paired_text = (
+            f"ValTrainer sessions linked: {len(game_links)}  ·  "
+            f"same-QPC comparable: {comparable_links}  ·  "
+            f"pairing manifest: {'paired_game_sessions.json' if game_links else 'no game beacon received'}"
+        )
         if result.get("physical_hand_input"):
             output_input_ratio = response.get("overall_output_to_input_path_ratio")
             ratio_text = (
@@ -1268,6 +1281,7 @@ class MainWindow(QMainWindow):
                 f"Hand path: {float(hand.get('path_distance_cm') or 0.0):.2f} cm  ·  "
                 f"Output path: {float(output.get('path_distance_counts') or 0.0):.1f} counts\n"
                 f"{axis_text}  ·  {focus_text}\n"
+                f"{paired_text}\n"
                 f"Observed output/input path ratio: {ratio_text}\n"
                 f"Hand variation proxy: {hand.get('high_frequency_velocity_residual_percent', '—')}%  ·  "
                 f"Output variation proxy: {output.get('high_frequency_velocity_residual_percent', '—')}%\n"
@@ -1287,7 +1301,8 @@ class MainWindow(QMainWindow):
                 f"p95 speed {y_axis.get('p95_abs_speed_counts_ms', '—')} counts/ms\n"
                 f"{integrity_text}\n"
                 f"{focus_text}\n"
-                "Target-relative metrics need timestamped environment events; the loopback UDP bridge is available while recording."
+                f"{paired_text}\n"
+                "Game-applied camera input and target results are stored in the linked ValTrainer session file."
             )
         self.open_motion_analysis_button.setEnabled(True)
 
@@ -1340,6 +1355,19 @@ class MainWindow(QMainWindow):
         raw_status = self.probe.rawaccel_status()
         self.rawaccel_driver_available = raw_status.detected
         config_snapshot = dict(self.current_rawaccel_snapshot) if self.current_rawaccel_snapshot else None
+        try:
+            settings_file_sha256 = (
+                hashlib.sha256(Path(self.settings_path).read_bytes()).hexdigest()
+                if self.settings_path and Path(self.settings_path).is_file() else None
+            )
+        except OSError:
+            settings_file_sha256 = None
+        try:
+            selected_profile_snapshot_sha256 = (
+                canonical_json_sha256(config_snapshot) if config_snapshot is not None else None
+            )
+        except (TypeError, ValueError):
+            selected_profile_snapshot_sha256 = None
         app = self.foreground
         if self._raw_input_hwnd is None:
             QMessageBox.warning(self, "Raw Input unavailable", "The application window handle is not ready.")
@@ -1360,6 +1388,8 @@ class MainWindow(QMainWindow):
             rawaccel_driver_version=raw_status.version,
             rawaccel_config_path=self.settings_path,
             rawaccel_config_snapshot=config_snapshot,
+            rawaccel_settings_file_sha256=settings_file_sha256,
+            rawaccel_selected_profile_snapshot_sha256=selected_profile_snapshot_sha256,
             rawaccel_extra_info_user_confirmed=self.rawaccel_extra_info_checkbox.isChecked(),
             mousepad_width_cm=self.mousepad_width_spin.value(),
             mousepad_height_cm=self.mousepad_height_spin.value(),

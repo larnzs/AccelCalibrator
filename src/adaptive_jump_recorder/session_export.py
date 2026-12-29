@@ -11,6 +11,7 @@ ANALYSIS_FILES = (
     "movement_analysis.json",
     "motion_aggregates.jsonl",
     "environment_events.jsonl",
+    "paired_game_sessions.json",
 )
 
 
@@ -26,13 +27,14 @@ def export_analysis_bundle(session_dir: str | Path, destination: str | Path) -> 
     target.parent.mkdir(parents=True, exist_ok=True)
     manifest = {
         "format": "AccelCalibrator compact mouse-calibration bundle",
-        "version": 4,
+        "version": 5,
         "included": [],
         "excluded": ["telemetry.jsonl.gz", "telemetry.jsonl"],
         "note": (
             "Contains session metadata, summary statistics, dual-channel movement analysis, "
             "50/100/250/500 ms rolling-window aggregates, timestamped target/crosshair environment "
-            "events, and optional mousepad movement analysis / heatmap data. The full packet stream "
+            "events, paired ValTrainer session IDs, QPC clock-comparison metadata, and optional mousepad movement "
+            "analysis / heatmap data. The full packet stream "
             "remains in telemetry.jsonl.gz."
         ),
     }

@@ -17,6 +17,9 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - Session duration, sample and dropped-sample counters, and one-click access to the current or last session folder.
 - Four live charts: velocity, acceleration, raw X/Y deltas, and velocity distribution; charts can be hidden when not needed.
 - Session metadata, losslessly compressed dual-channel telemetry, 50 ms foreground-process tagging during recording, compact motion aggregates, a movement-analysis report, and summary export.
+- Windows QPC clock metadata and per-session SHA-256 fingerprints for both the selected Raw Accel settings file and normalized profile snapshot.
+- ValTrainer session pairing through loopback start / heartbeat / end beacons, with a shared game-session ID and exact QPC frequency validation.
+- Compact paired_game_sessions.json manifest with link completeness, clock comparability, and observed local UDP transport-delay percentiles.
 - Session folders are stored under the user's Local AppData directory, outside the replaceable PyInstaller application bundle, so recordings persist across app updates.
 - Jump-only calibration plan for measuring short / medium / long desktop pointer-control tasks and repeatability.
 - Background telemetry writer so file I/O does not run in the Raw Input callback; the live UI uses a bounded 10,000-sample ring buffer and a bounded 16,384-item writer queue.
@@ -29,12 +32,12 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - Synchronous sensitivity range calculator: enter only the desired minimum and maximum sensitivity; the app calculates Base Sensitivity and Motivity. Sync Speed, Gamma, Smooth, Domain and Gain/Velocity remain separate Human Feel settings.
 - Time-window movement distributions at 50, 100, 250, and 500 ms, sampled every 50 ms; distance bands describe windowed travel, not individual hand gestures.
 - Separate per-axis X/Y movement analysis for signed travel, positive/negative packets, direction reversals, absolute speed percentiles, acceleration RMS, and jerk, independently for trusted physical input and post-driver output.
-- Loopback-only UDP environment event bridge on 127.0.0.1:47631 while recording, accepting timestamped trial, target, crosshair, shot, hit, and miss events for future controlled-environment correlation.
-- Compact Analysis Bundle export containing session metadata, movement analysis, summary statistics, motion aggregates, and timestamped environment events while excluding the high-volume compressed raw packet stream.
+- Loopback-only UDP environment event bridge on 127.0.0.1:47631 while recording, accepting timestamped trial, target, crosshair, shot, hit, miss, and ValTrainer game-session lifecycle events.
+- Compact Analysis Bundle export containing session metadata, movement analysis, summary statistics, motion aggregates, timestamped environment events, and paired ValTrainer session manifest while excluding the high-volume compressed raw packet stream.
 
 ## Important limitations
 
-- The recorder does not inject into games, read game memory, capture screenshots, keyboard input, or mouse buttons. The UDP event bridge is only a local event receiver; it is not an Aim Lab or CS2 adapter and does not discover target/crosshair coordinates by itself.
+- The recorder does not inject into games, read game memory, capture screenshots, keyboard input, or mouse buttons. The UDP event bridge is loopback-only; it accepts explicit target/crosshair events and ValTrainer session-link beacons, but it is not an Aim Lab or CS2 adapter and does not discover target/crosshair coordinates by itself.
 - A responding Raw Accel control device proves only that the control endpoint answered a version query. It does not prove that acceleration is enabled or which profile is assigned to a device.
 - The Current Settings panel reads the discovered or selected settings.json file. It is a read-only file snapshot; it does not prove which profile or per-device configuration is currently active in the driver.
 - Original hand input is not assumed from ordinary Raw Input. It is trusted only when Raw Accel setExtraInfo is present and enabled for the matching device, applied in the driver, and explicitly confirmed in AccelCalibrator. In Raw Accel 1.7.0 the optional setExtraInfo field is omitted from settings.json when false. If the Raw Accel UI does not expose a way to enable it and no matching true value exists in settings.json, leave confirmation off: the session will be output-only and cannot produce a physical hand path or pad heatmap. Raw Input X/Y are stored separately as post-driver output.
@@ -48,7 +51,8 @@ A standalone Windows desktop recorder for mouse telemetry and calibration resear
 - The overlay is a standard topmost window. Some exclusive-fullscreen games may cover it; borderless mode is recommended for initial validation.
 - Velocity, acceleration, and jerk are estimates derived from Raw Input packet arrival timestamps, not the driver's exact internal speed processor timebase. The first packet and first packet after a long idle gap remain in path totals but are excluded from timing-derived metrics.
 - The movement-only high-frequency velocity residual is a low-pass residual proxy. It is not crosshair jitter, target-relative error, or a direct measure of aim quality.
-- Overshoot, undershoot, endpoint error, hit rate, tracking error/lag, time-on-target, and recoil-control quality are deliberately unavailable until a supported environment sender supplies synchronized target/crosshair/fire/hit events and a coordinate transform. The generic loopback UDP receiver is now present, but no Aim Lab-specific or CS2-specific event adapter is included yet. The analyzer does not invent these values or recommend an optimal profile from hand motion alone.
+- Overshoot, undershoot, endpoint error, hit rate, tracking error/lag, time-on-target, and recoil-control quality are deliberately unavailable until a supported environment sender supplies target/crosshair/fire/hit events and a validated coordinate transform. ValTrainer supplies its own camera-applied mouse events and simulation outcomes in its local session file; the two files are paired by game_session_id and are clock-comparable only when both declare the same Windows QPC frequency. No Aim Lab-specific or CS2-specific event adapter is included. The analyzer does not invent missing metrics or recommend an optimal profile from hand motion alone.
+- QPC pairing beacons are best-effort loopback UDP. Matching QPC domains/frequencies makes timestamps comparable, but does not make the Raw Input, Godot dispatch and camera-application paths simultaneous. Transport-delay percentiles are diagnostic only, not timestamp corrections. Raw Accel settings/profile fingerprints and labels are snapshots, not proof of the active kernel-driver profile.
 
 ## Download the Windows package
 
@@ -92,15 +96,18 @@ Double-click run_windows.bat, or run manually in PowerShell:
 8. Press RECORD, then return to the application.
 9. Press STOP to finalize the dual-channel movement analysis and, when verified physical input is available, calculate the mousepad ranges / heatmap.
 
+For a ValTrainer comparison, leave RECORD running, launch the desired ValTrainer drill or Sens Finder, complete the game session, then press STOP in AccelCalibrator. ValTrainer automatically emits small loopback session beacons; no plugin, game-memory access, USBPcap, or manual ID entry is required.
+
 Sessions are written to data/sessions/<timestamp>_<session-id>/ and include:
 - session.json
 - telemetry.jsonl.gz — all raw packet records, compressed with gzip without dropping fields.
 - motion_aggregates.jsonl — one record every 50 ms when recent movement exists, with 50/100/250/500 ms rolling-window metrics.
 - summary.json — session totals, data-quality status, dual-channel movement summary, windowed distance histograms, and optional mousepad heatmap/ranges.
 - movement_analysis.json — movement-only diagnostics, separate X/Y metrics, Raw Accel axis-configuration snapshot, and explicit target-relative aim limitations.
-- environment_events.jsonl — timestamped target/crosshair/trial events accepted through the loopback UDP bridge (empty if no sender is connected).
+- environment_events.jsonl — timestamped target/crosshair/trial events and ValTrainer link beacons accepted through the loopback UDP bridge.
+- paired_game_sessions.json — ValTrainer session IDs, session lifecycle and QPC comparability / transport-delay diagnostics.
 
-Use **Export Analysis Bundle** to create a compact ZIP with session.json, summary.json, movement_analysis.json, motion_aggregates.jsonl, and environment_events.jsonl. The high-volume telemetry.jsonl.gz is excluded by design. The compressed raw stream remains available separately when detailed inspection is needed.
+Use **Export Analysis Bundle** to create a compact ZIP with session.json, summary.json, movement_analysis.json, motion_aggregates.jsonl, environment_events.jsonl, and paired_game_sessions.json. The high-volume telemetry.jsonl.gz is excluded by design. The compressed raw stream remains available separately when detailed inspection is needed. Pair a ValTrainer .json.gz file by the game_session_id recorded in paired_game_sessions.json; see docs/SESSION_LINKING_AND_CLOCK_SYNC.md.
 
 ## Development and tests
 
@@ -110,7 +117,7 @@ Use **Export Analysis Bundle** to create a compact ZIP with session.json, summar
     pip install pytest
     pytest -q
 
-See docs/ARCHITECTURE.md, docs/DATA_DICTIONARY.md, and docs/CALIBRATION_PLAN.md.
+See docs/ARCHITECTURE.md, docs/DATA_DICTIONARY.md, docs/CALIBRATION_PLAN.md, docs/ENVIRONMENT_EVENT_PROTOCOL.md, and docs/SESSION_LINKING_AND_CLOCK_SYNC.md.
 
 ## Roadmap
 

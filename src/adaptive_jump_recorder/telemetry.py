@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .calibration_math import calculate_base_cm360, mouse_counts_to_cm
+from .clock_sync import monotonic_clock_info
 from .environment_bridge import (
     DEFAULT_ENVIRONMENT_BRIDGE_HOST,
     DEFAULT_ENVIRONMENT_BRIDGE_PORT,
@@ -219,6 +220,13 @@ class SessionMetadata:
     target_distance_min_m: int = 1
     target_distance_max_m: int = 100
     target_distance_step_m: int = 1
+    rawaccel_settings_file_sha256: str | None = None
+    rawaccel_selected_profile_snapshot_sha256: str | None = None
+    clock_domain: str | None = None
+    clock_frequency_hz: int | None = None
+    clock_timestamp_unit: str = "nanoseconds"
+    cross_process_clock_comparable: bool = False
+    started_at_monotonic_ns: int | None = None
 
 
 def calculate_sample_metrics(
@@ -307,6 +315,7 @@ class SessionRecorder:
         self._pad_position_y_cm: float | None = None
         self._pad_mapped_path_distance_cm = 0.0
         self._rawaccel_device_config_by_path: dict[str, dict[str, Any]] = {}
+        self._linked_game_sessions: dict[str, dict[str, Any]] = {}
 
     @property
     def recording(self) -> bool:
@@ -364,6 +373,14 @@ class SessionRecorder:
         safe_stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         self._session_dir = self.sessions_root / f"{safe_stamp}_{metadata.session_id[:8]}"
         self._session_dir.mkdir(parents=True, exist_ok=False)
+        clock = monotonic_clock_info()
+        metadata.clock_domain = str(clock["clock_domain"])
+        metadata.clock_frequency_hz = int(clock["clock_frequency_hz"])
+        metadata.clock_timestamp_unit = str(clock["clock_timestamp_unit"])
+        metadata.cross_process_clock_comparable = bool(clock["cross_process_clock_comparable"])
+        self._started_ns = time.perf_counter_ns()
+        metadata.started_at_monotonic_ns = self._started_ns
+        self._linked_game_sessions.clear()
         (self._session_dir / "session.json").write_text(
             json.dumps(asdict(metadata), indent=2, ensure_ascii=False), encoding="utf-8"
         )
@@ -383,7 +400,6 @@ class SessionRecorder:
         )
         self._queue = queue.Queue(maxsize=16384)
         self.samples.clear()
-        self._started_ns = time.perf_counter_ns()
         self._previous_event_ns = None
         self._previous_speed = None
         self._previous_acceleration = None
@@ -687,6 +703,25 @@ class SessionRecorder:
         received_ns = int(event.get("received_timestamp_ns") or time.perf_counter_ns())
         source_ns = event.get("source_timestamp_ns")
         event_record = dict(event)
+        source_clock = event_record.get("clock_domain")
+        source_frequency = event_record.get("clock_frequency_hz")
+        same_qpc = (
+            self.current_metadata.cross_process_clock_comparable
+            and self.current_metadata.clock_domain == "windows_qpc"
+            and source_clock == self.current_metadata.clock_domain
+            and source_frequency == self.current_metadata.clock_frequency_hz
+        )
+        transport_latency = (
+            received_ns - int(source_ns)
+            if same_qpc and source_ns is not None and received_ns >= int(source_ns)
+            else None
+        )
+        event_record.update(
+            {
+                "clock_comparison": "same_windows_qpc" if same_qpc else "not_comparable",
+                "transport_latency_ns": transport_latency,
+            }
+        )
         with self._environment_event_lock:
             sequence = self._environment_event_count + 1
             event_record.update(
@@ -708,7 +743,100 @@ class SessionRecorder:
                 self._dropped_environment_events += 1
                 return False
             self._environment_event_count += 1
+            if str(event_record.get("event_type", "")).startswith("game_session_"):
+                self._update_linked_game_session(event_record)
         return True
+
+    def _update_linked_game_session(self, event: dict[str, Any]) -> None:
+        game_session_id = event.get("game_session_id")
+        if not isinstance(game_session_id, str) or not game_session_id:
+            return
+        if game_session_id not in self._linked_game_sessions and len(self._linked_game_sessions) >= 64:
+            return
+        link = self._linked_game_sessions.setdefault(
+            game_session_id,
+            {
+                "game_session_id": game_session_id,
+                "mode_key": event.get("mode_key"),
+                "session_kind": event.get("session_kind"),
+                "process_id": event.get("process_id"),
+                "rawaccel_profile_name": event.get("rawaccel_profile_name"),
+                "rawaccel_base_sensitivity": event.get("rawaccel_base_sensitivity"),
+                "clock_domain": event.get("clock_domain"),
+                "clock_frequency_hz": event.get("clock_frequency_hz"),
+                "first_seen_timestamp_ns": event.get("timestamp_ns"),
+                "last_seen_timestamp_ns": event.get("timestamp_ns"),
+                "start_timestamp_ns": None,
+                "end_timestamp_ns": None,
+                "start_event_seen": False,
+                "end_event_seen": False,
+                "end_status": None,
+                "heartbeat_count": 0,
+                "link_event_count": 0,
+                "clock_comparable_event_count": 0,
+                "clock_mismatch_event_count": 0,
+                "transport_latency_samples_ns": [],
+            },
+        )
+        timestamp = event.get("timestamp_ns")
+        if isinstance(timestamp, int):
+            link["first_seen_timestamp_ns"] = min(
+                int(link["first_seen_timestamp_ns"] or timestamp), timestamp
+            )
+            link["last_seen_timestamp_ns"] = max(
+                int(link["last_seen_timestamp_ns"] or timestamp), timestamp
+            )
+        link["link_event_count"] += 1
+        if event.get("clock_comparison") == "same_windows_qpc":
+            link["clock_comparable_event_count"] += 1
+            latency = event.get("transport_latency_ns")
+            if isinstance(latency, int):
+                samples = link["transport_latency_samples_ns"]
+                samples.append(latency)
+                if len(samples) > 512:
+                    del samples[0]
+        else:
+            link["clock_mismatch_event_count"] += 1
+        event_type = event.get("event_type")
+        if event_type == "game_session_start":
+            link["start_event_seen"] = True
+            link["start_timestamp_ns"] = timestamp
+        elif event_type == "game_session_heartbeat":
+            link["heartbeat_count"] += 1
+        elif event_type == "game_session_end":
+            link["end_event_seen"] = True
+            link["end_timestamp_ns"] = timestamp
+            link["end_status"] = event.get("status")
+
+    def _build_linked_game_sessions(self) -> list[dict[str, Any]]:
+        links: list[dict[str, Any]] = []
+        for item in self._linked_game_sessions.values():
+            link = dict(item)
+            samples = sorted(link.pop("transport_latency_samples_ns", []))
+            count = len(samples)
+
+            def percentile(fraction: float) -> int | None:
+                if not samples:
+                    return None
+                index = min(count - 1, max(0, math.ceil(fraction * count) - 1))
+                return int(samples[index])
+
+            link["clock_comparable"] = (
+                link["link_event_count"] > 0
+                and link["clock_comparable_event_count"] == link["link_event_count"]
+            )
+            link["transport_latency_ns"] = {
+                "sample_count": count,
+                "min": min(samples) if samples else None,
+                "p50": percentile(0.50),
+                "p95": percentile(0.95),
+                "max": max(samples) if samples else None,
+            }
+            link["recorder_session_id"] = (
+                self.current_metadata.session_id if self.current_metadata else None
+            )
+            links.append(link)
+        return sorted(links, key=lambda item: int(item.get("first_seen_timestamp_ns") or 0))
 
     def flush_aggregates(self, timestamp_ns: int | None = None) -> None:
         """Write time windows with separate physical-input and post-driver channels."""
@@ -890,6 +1018,9 @@ class SessionRecorder:
                 ),
                 "y_output_ratio": yx_ratio,
                 "settings_are_file_snapshot_only": True,
+                "settings_file_sha256": self.current_metadata.rawaccel_settings_file_sha256,
+                "selected_profile_snapshot_sha256": self.current_metadata.rawaccel_selected_profile_snapshot_sha256,
+                "active_driver_profile_verified": False,
                 "note": (
                     "This records the selected settings.json profile, not verified in-memory driver state. "
                     "In By Component mode X and Y have separate curves. In Whole mode the X curve is shared; "
@@ -974,7 +1105,22 @@ class SessionRecorder:
                 "telemetry_file": "telemetry.jsonl.gz",
                 "motion_aggregates_file": "motion_aggregates.jsonl",
                 "environment_events_file": "environment_events.jsonl",
-                "environment_event_schema_version": 1,
+                "environment_event_schema_version": 2,
+                "accepted_environment_event_schema_versions": [1, 2],
+                "clock": {
+                    "domain": self.current_metadata.clock_domain,
+                    "frequency_hz": self.current_metadata.clock_frequency_hz,
+                    "timestamp_unit": self.current_metadata.clock_timestamp_unit,
+                    "cross_process_comparable": self.current_metadata.cross_process_clock_comparable,
+                    "started_at_monotonic_ns": self.current_metadata.started_at_monotonic_ns,
+                },
+                "rawaccel_configuration_fingerprints": {
+                    "settings_file_sha256": self.current_metadata.rawaccel_settings_file_sha256,
+                    "selected_profile_snapshot_sha256": self.current_metadata.rawaccel_selected_profile_snapshot_sha256,
+                    "profile_name": (self.current_metadata.rawaccel_config_snapshot or {}).get("profile_name"),
+                    "file_snapshot_only": True,
+                    "active_driver_profile_verified": False,
+                },
                 "environment_event_count": self._environment_event_count,
                 "dropped_environment_events": self._dropped_environment_events,
                 "environment_bridge": {
@@ -984,6 +1130,8 @@ class SessionRecorder:
                     "loopback_only": True,
                     "active_during_recording_only": True,
                 },
+                "paired_game_sessions_file": "paired_game_sessions.json",
+                "linked_game_sessions": self._build_linked_game_sessions(),
                 "movement_analysis_file": "movement_analysis.json",
                 "distance_analysis_file": "distance_analysis.json",
                 "distance_analysis_coverage": distance_analysis["coverage"],
@@ -1028,6 +1176,20 @@ class SessionRecorder:
                     },
                 },
             }
+            paired_sessions = {
+                "schema_version": 1,
+                "recorder_session_id": self.current_metadata.session_id,
+                "clock": summary["clock"],
+                "linked_game_sessions": self._build_linked_game_sessions(),
+                "note": (
+                    "Join ValTrainer session files by game_session_id. QPC timestamps are directly "
+                    "comparable only when clock_comparable is true. Game-applied input remains separate "
+                    "from Raw Input output and verified setExtraInfo input."
+                ),
+            }
+            (self._session_dir / "paired_game_sessions.json").write_text(
+                json.dumps(paired_sessions, indent=2, ensure_ascii=False), encoding="utf-8"
+            )
             (self._session_dir / "summary.json").write_text(
                 json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8"
             )

@@ -7,8 +7,16 @@ import threading
 import time
 from typing import Any, Callable
 
+from .clock_sync import monotonic_clock_info
+
 
 ENVIRONMENT_EVENT_SCHEMA_VERSION = 1
+GAME_SESSION_LINK_SCHEMA_VERSION = 2
+GAME_SESSION_EVENT_TYPES = {
+    "game_session_start",
+    "game_session_heartbeat",
+    "game_session_end",
+}
 DEFAULT_ENVIRONMENT_BRIDGE_HOST = "127.0.0.1"
 DEFAULT_ENVIRONMENT_BRIDGE_PORT = 47631
 MAX_DATAGRAM_BYTES = 8192
@@ -23,6 +31,7 @@ ALLOWED_EVENT_TYPES = {
     "shot",
     "hit",
     "miss",
+    *GAME_SESSION_EVENT_TYPES,
 }
 ALLOWED_COORDINATE_SPACES = {
     "normalized_screen",
@@ -89,7 +98,9 @@ def normalize_environment_event(
         raise EnvironmentEventValidationError("event must be a JSON object")
 
     schema_version = payload.get("schema_version", ENVIRONMENT_EVENT_SCHEMA_VERSION)
-    if isinstance(schema_version, bool) or schema_version != ENVIRONMENT_EVENT_SCHEMA_VERSION:
+    if isinstance(schema_version, bool) or schema_version not in {
+        ENVIRONMENT_EVENT_SCHEMA_VERSION, GAME_SESSION_LINK_SCHEMA_VERSION
+    }:
         raise EnvironmentEventValidationError(
             f"unsupported environment event schema_version: {schema_version!r}"
         )
@@ -108,6 +119,17 @@ def normalize_environment_event(
         "target_distance_m",
         "viewport",
         "metadata",
+        "game_session_id",
+        "clock_domain",
+        "clock_frequency_hz",
+        "clock_timestamp_ticks",
+        "process_id",
+        "mode_key",
+        "session_kind",
+        "rawaccel_profile_name",
+        "rawaccel_base_sensitivity",
+        "status",
+        "exit_reason",
     }
     unknown_fields = set(payload) - allowed_fields
     if unknown_fields:
@@ -118,11 +140,16 @@ def normalize_environment_event(
     event_type = payload.get("event_type")
     if not isinstance(event_type, str) or event_type not in ALLOWED_EVENT_TYPES:
         raise EnvironmentEventValidationError("event_type is missing or unsupported")
+    is_game_session_event = event_type in GAME_SESSION_EVENT_TYPES
+    if is_game_session_event and schema_version != GAME_SESSION_LINK_SCHEMA_VERSION:
+        raise EnvironmentEventValidationError("game session link events require schema_version 2")
 
     source_timestamp = payload.get("timestamp_ns")
     if source_timestamp is not None:
         if isinstance(source_timestamp, bool) or not isinstance(source_timestamp, int) or source_timestamp <= 0:
             raise EnvironmentEventValidationError("timestamp_ns must be a positive integer monotonic timestamp")
+    if is_game_session_event and source_timestamp is None:
+        raise EnvironmentEventValidationError("game session link events require timestamp_ns")
     received = int(received_timestamp_ns or time.perf_counter_ns())
 
     trial_required = event_type in {
@@ -178,6 +205,48 @@ def normalize_environment_event(
             raise EnvironmentEventValidationError("target_distance_m must be between 1 and 100 metres")
     if event_type == "target_spawn" and target_distance_m is None:
         raise EnvironmentEventValidationError("target_spawn requires target_distance_m between 1 and 100 metres")
+    game_session_id = _identifier(
+        payload.get("game_session_id"), "game_session_id", required=is_game_session_event
+    )
+    clock_domain = payload.get("clock_domain")
+    clock_frequency_hz = payload.get("clock_frequency_hz")
+    clock_timestamp_ticks = payload.get("clock_timestamp_ticks")
+    process_id = payload.get("process_id")
+    mode_key = _identifier(payload.get("mode_key"), "mode_key", required=is_game_session_event)
+    session_kind = _identifier(payload.get("session_kind"), "session_kind", required=is_game_session_event)
+    rawaccel_profile_name = _identifier(payload.get("rawaccel_profile_name"), "rawaccel_profile_name")
+    rawaccel_base_sensitivity = payload.get("rawaccel_base_sensitivity")
+    status = payload.get("status")
+    exit_reason = payload.get("exit_reason")
+
+    if is_game_session_event:
+        if clock_domain != "windows_qpc":
+            raise EnvironmentEventValidationError("game session links must declare clock_domain=windows_qpc")
+        for field, value in (("clock_frequency_hz", clock_frequency_hz),
+                             ("clock_timestamp_ticks", clock_timestamp_ticks),
+                             ("process_id", process_id)):
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise EnvironmentEventValidationError(f"{field} must be a positive integer")
+        expected_timestamp_ns = (
+            clock_timestamp_ticks * 1_000_000_000 // clock_frequency_hz
+        )
+        if abs(source_timestamp - expected_timestamp_ns) > 1:
+            raise EnvironmentEventValidationError(
+                "timestamp_ns does not match clock_timestamp_ticks and clock_frequency_hz"
+            )
+    elif clock_domain is not None and (not isinstance(clock_domain, str) or len(clock_domain) > 64):
+        raise EnvironmentEventValidationError("clock_domain must be a string of at most 64 characters")
+
+    if rawaccel_base_sensitivity is not None:
+        rawaccel_base_sensitivity = _finite_number(
+            rawaccel_base_sensitivity, "rawaccel_base_sensitivity", positive=True
+        )
+    for field, value, limit in (("status", status, 64), ("exit_reason", exit_reason, 256)):
+        if value is not None and (not isinstance(value, str) or len(value) > limit):
+            raise EnvironmentEventValidationError(f"{field} must be a string of at most {limit} characters")
+    if event_type == "game_session_end" and status is None:
+        raise EnvironmentEventValidationError("game_session_end requires status")
+
     metadata = payload.get("metadata")
     if metadata is not None and not isinstance(metadata, dict):
         raise EnvironmentEventValidationError("metadata must be an object")
@@ -188,8 +257,9 @@ def normalize_environment_event(
         except (TypeError, ValueError) as exc:
             raise EnvironmentEventValidationError("metadata must be JSON serializable") from exc
 
+    receiver_clock = monotonic_clock_info()
     return {
-        "schema_version": ENVIRONMENT_EVENT_SCHEMA_VERSION,
+        "schema_version": int(schema_version),
         "event_type": event_type,
         "timestamp_ns": int(source_timestamp or received),
         "source_timestamp_ns": source_timestamp,
@@ -205,6 +275,19 @@ def normalize_environment_event(
         "target_distance_m": target_distance_m,
         "viewport": viewport,
         "metadata": metadata or {},
+        "game_session_id": game_session_id,
+        "clock_domain": clock_domain,
+        "clock_frequency_hz": clock_frequency_hz,
+        "clock_timestamp_ticks": clock_timestamp_ticks,
+        "process_id": process_id,
+        "mode_key": mode_key,
+        "session_kind": session_kind,
+        "rawaccel_profile_name": rawaccel_profile_name,
+        "rawaccel_base_sensitivity": rawaccel_base_sensitivity,
+        "status": status,
+        "exit_reason": exit_reason,
+        "receiver_clock_domain": receiver_clock["clock_domain"],
+        "receiver_clock_frequency_hz": receiver_clock["clock_frequency_hz"],
     }
 
 
