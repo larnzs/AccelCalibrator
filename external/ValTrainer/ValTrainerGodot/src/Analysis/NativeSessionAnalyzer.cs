@@ -74,6 +74,10 @@ public static class NativeSessionAnalyzer
             TargetPerformance = SummarizeEpisodes(episodes),
             InputMovement = AnalyzeInputMovement(session),
             CameraPathModels = AnalyzeCameraPathModels(session),
+            SensFinderPerformance = session.ModeKey is "sensfinder" or "rawaccel_sensfinder"
+                ? NativeSensFinderAnalyzer.Analyze(session.Events, session.Frames, session.Dpi,
+                    session.ModeKey == "rawaccel_sensfinder")
+                : null,
             Limitations = BuildLimitations(session, devices),
         };
     }
@@ -85,7 +89,7 @@ public static class NativeSessionAnalyzer
             string path = telemetryPath.EndsWith(".json.gz", StringComparison.OrdinalIgnoreCase)
                 ? telemetryPath[..^8] + ".analysis.json"
                 : telemetryPath + ".analysis.json";
-            return Paths.TryWriteAllText(path, JsonSerializer.Serialize(report, ReportJson));
+            return NativeSessionArtifactStore.SaveReport(path, JsonSerializer.Serialize(report, ReportJson));
         }
         catch (Exception ex)
         {
@@ -97,34 +101,10 @@ public static class NativeSessionAnalyzer
     /// <summary>Exports a self-contained ZIP with this report and its original compressed session telemetry.</summary>
     public static bool ExportBundle(string reportFilePath, string destinationPath)
     {
-        try
-        {
-            if (string.IsNullOrWhiteSpace(reportFilePath) || !File.Exists(reportFilePath))
-                return false;
-
-            string telemetryPath = reportFilePath.EndsWith(".analysis.json", StringComparison.OrdinalIgnoreCase)
-                ? reportFilePath[..^".analysis.json".Length] + ".json.gz"
-                : "";
-            using var output = new FileStream(destinationPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
-            using var archive = new ZipArchive(output, ZipArchiveMode.Create);
-            var reportEntry = archive.CreateEntry("analysis.json", CompressionLevel.Optimal);
-            using (var writer = new StreamWriter(reportEntry.Open()))
-                writer.Write(File.ReadAllText(reportFilePath));
-
-            if (!string.IsNullOrEmpty(telemetryPath) && File.Exists(telemetryPath))
-            {
-                var telemetryEntry = archive.CreateEntry("session.json.gz", CompressionLevel.Optimal);
-                using var source = File.OpenRead(telemetryPath);
-                using var target = telemetryEntry.Open();
-                source.CopyTo(target);
-            }
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Log.Error($"[native-analysis] export failed: {ex.Message}");
-            return false;
-        }
+        bool exported = NativeSessionArtifactStore.ExportBundle(reportFilePath, destinationPath);
+        if (!exported)
+            Log.Error($"[native-analysis] export failed or original session telemetry is missing for {Path.GetFileName(reportFilePath)}");
+        return exported;
     }
 
     /// <summary>Loads recent compact reports without decompressing the high-volume session telemetry.</summary>
@@ -151,6 +131,7 @@ public static class NativeSessionAnalyzer
         {
             try
             {
+                if (!NativeSessionArtifactStore.HasCompletePair(file)) continue;
                 var report = JsonSerializer.Deserialize<NativeSessionAnalysisReport>(File.ReadAllText(file));
                 if (report != null)
                 {
@@ -694,6 +675,7 @@ public sealed class NativeSessionAnalysisReport
     public NativeTargetPerformanceSummary TargetPerformance { get; init; } = new();
     public NativeInputMovementSummary InputMovement { get; init; } = new();
     public NativeCameraPathModelsSummary CameraPathModels { get; init; } = new();
+    public NativeSensFinderPerformanceSummary? SensFinderPerformance { get; init; }
     public List<string> Limitations { get; init; } = new();
 }
 

@@ -33,6 +33,7 @@ The report includes:
 3. Camera-transform validation using the implemented VALORANT-style look equation: 0.07 × sensitivity × (zoom multiplier / zoom when zoomed) degrees per count.
 4. Target-focus episodes with angular error, on-target percentage, acquisition time, 50 ms stable-settle detection, conservative overshoot/undershoot geometry proxies and shot hit/miss counts.
 5. Separate X/Y descriptive camera-path models (constant vs. smooth trend over log observed game-input speed), with sample-count, speed-span and six-band coverage gates.
+6. Sens Finder-specific candidate reports: all tested sensitivities, per-block composite means and standard errors, a best observed candidate, a discrete near-best tested band, and per-candidate Flick/Micro/Tracking summaries. Raw Accel uses Base Sens and explicitly labels cm/360 as unaccelerated baseline conversion.
 
 ## Evidence boundaries
 
@@ -49,6 +50,6 @@ The report includes:
 
 - Native capture remains passive and cannot alter gameplay.
 - Analysis is saved automatically with the same session and can be opened from Stats → INPUT ANALYSIS without starting a second application.
-- Automated checks cover response-model math and CI builds both the Godot C# project and helper checks.
+- Automated checks cover response-model math, Sens Finder candidate-band logic, paired artifact retention/export, a synthetic capture-to-report/save/load/ZIP path, and Godot headless target-placement checks for both standard and Raw Accel Sens Finder. Live physical WM_INPUT delivery still requires a real Windows mouse session.
 - No Raw Accel driver replay, active-profile claim, automatic setting change or physical hand-distance estimate is presented without supporting data.
 - The standalone Python project is retained as a legacy/reference tool until supported features have equivalent Native evidence and real-device validation. It is not required to view Native ValTrainer reports.

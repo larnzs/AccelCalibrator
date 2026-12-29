@@ -340,10 +340,8 @@ public sealed class SessionAnalysisTelemetry
         try
         {
             byte[] payload = JsonSerializer.SerializeToUtf8Bytes(this, Json);
-            using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
-            using (var gzip = new GZipStream(stream, CompressionLevel.Fastest))
-                gzip.Write(payload, 0, payload.Length);
-            File.Move(temp, file, overwrite: true);
+            if (!NativeSessionArtifactStore.SaveCompressedSession(file, payload))
+                throw new IOException("Could not write compressed session telemetry.");
             SavedFile = file;
             IsSaved = true;
             Prune(dir);
@@ -359,14 +357,7 @@ public sealed class SessionAnalysisTelemetry
 
     static void Prune(string dir)
     {
-        try
-        {
-            foreach (var old in Directory.GetFiles(dir, "*.json.gz")
-                .OrderByDescending(File.GetLastWriteTimeUtc)
-                .Skip(KeepPerFolder))
-                try { File.Delete(old); } catch { }
-        }
-        catch { }
+        _ = NativeSessionArtifactStore.Prune(dir, KeepPerFolder);
     }
 }
 
