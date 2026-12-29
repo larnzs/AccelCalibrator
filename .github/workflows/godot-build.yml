@@ -108,6 +108,13 @@ jobs:
           & $env:GODOT --headless --path external/ValTrainer/ValTrainerGodot --import
           if ($LASTEXITCODE -ne 0) { throw "Godot asset import failed." }
 
+      - name: Build Godot C# assembly for headless runtime
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          & $env:GODOT --headless --editor --path external/ValTrainer/ValTrainerGodot --build-solutions --quit
+          if ($LASTEXITCODE -ne 0) { throw "Godot C# solution build failed." }
+
       - name: Run Native Session Analysis end-to-end check
         timeout-minutes: 3
         shell: pwsh
@@ -118,6 +125,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Native Session Analysis end-to-end check failed." }
 
       - name: Run Sens Finder target placement self-checks
+        timeout-minutes: 3
         shell: pwsh
         run: |
           $scratch = Join-Path $env:RUNNER_TEMP "sensfinder-spawncheck"
