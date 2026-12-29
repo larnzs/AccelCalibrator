@@ -420,8 +420,7 @@ public partial class GameSession : Node3D, IGame
         {
             long nativeHandle = DisplayServer.WindowGetNativeHandle(DisplayServer.HandleType.WindowHandle);
             var handle = new IntPtr(nativeHandle);
-            var snapshot = RawAccelSettingsService.Load(Main.I.Settings.RawAccelSettingsPath);
-            rawInputCapture = new WindowsRawInputCapture(handle, snapshot,
+            rawInputCapture = new WindowsRawInputCapture(handle, null,
                 sample => sessionAnalysis?.AddRawInputSample(sample));
             rawInputCaptureInitMessage = rawInputCapture.StatusMessage;
         }
@@ -450,7 +449,7 @@ public partial class GameSession : Node3D, IGame
         }
 
         bool shouldCapture = enabled && rawInputCapture.Available
-            && State is St.Countdown or St.Running
+            && (State is St.Countdown or St.Running)
             && Input.MouseMode == Input.MouseModeEnum.Captured;
 
         rawInputCapture.SetCaptureEnabled(shouldCapture, data.StartedAtMonotonicTicks);
