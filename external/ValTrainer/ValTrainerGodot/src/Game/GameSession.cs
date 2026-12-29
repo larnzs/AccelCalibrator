@@ -846,6 +846,7 @@ public partial class GameSession : Node3D, IGame
     /// the Rewind's PlayerShot (pellet 0 of a volley only). Returns the drill's hit distance and the wall distance.</summary>
     (float Hit, float Wall) Bullet(Vector3 dir, bool accurate, Vector3? from = null, float maxRange = 0f, bool record = true, bool tracer = true)
     {
+        long shotTimestampTicks = System.Diagnostics.Stopwatch.GetTimestamp();
         // Snapshot the focus BEFORE the mode reacts (a hit may respawn the target).
         var focus = Mode.Focus;
         Mode.LastShotZone = HitZone.None;
@@ -880,7 +881,7 @@ public partial class GameSession : Node3D, IGame
             if (Mode.UsesStandardRunHistory)
             {
                 Telemetry.Shots.Add(shot);
-                analysisShotTimestampTicks.Add(System.Diagnostics.Stopwatch.GetTimestamp());
+                analysisShotTimestampTicks.Add(shotTimestampTicks);
             }
         }
         float end = Mathf.Min(Mathf.Min(hitMode, reach), 80f);
