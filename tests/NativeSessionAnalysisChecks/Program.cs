@@ -106,18 +106,20 @@ var normalFrames = new[]
     new SessionAnalysisFrame { TrialSensitivity = 0.25f, FocusId = 301, TargetErrorDeg = 1.5f, OnTarget = false },
 };
 var normalReport = NativeSensFinderAnalyzer.Analyze(normalEvents, normalFrames, 800, rawAccelMode: false);
-Check("standard Sens Finder report includes candidate band and per-task metrics",
+Check("standard Sens Finder report includes candidate band, per-task metrics and standard cm/360",
     normalReport != null
     && !normalReport.IsRawAccel
+    && normalReport.UsesBaselineCm360
     && Math.Abs(normalReport.BestObservedSensitivity - 0.25f) < 0.0005f
     && normalReport.Candidates.Any(x => Math.Abs(x.Sensitivity - 0.25f) < 0.0005f
+        && x.BaselineCm360.HasValue
         && x.FlickHits == 1 && x.FlickTrials == 2
         && Math.Abs((x.FlickHitRatePercent ?? 0) - 50) < 0.001
         && x.MicroHits == 1 && x.MicroTrials == 1
         && Math.Abs((x.MedianMicroSettleMilliseconds ?? 0) - 75) < 0.001
         && Math.Abs((x.TrackingOnTargetPercent ?? 0) - 50) < 0.001));
 
-// Raw Accel mode uses the exact same candidate logic, but labels cm/360 as unaccelerated Base Sens.
+// Raw Accel mode uses the same candidate ranking, but deliberately does not produce cm/360.
 var rawEvents = new List<SessionAnalysisEvent>();
 eventIndex = 0;
 void AddRawEvent(string kind, float current, float? a = null, float? b = null) =>
@@ -149,12 +151,13 @@ AddRawEvent("rawaccel_micro_detail", 0.25f, 501, 0.30f);
 AddRawEvent("rawaccel_micro_overshoot", 0.25f, 501, 1);
 AddRawEvent("rawaccel_micro_settle_ms", 0.25f, 501, 80);
 var rawReport = NativeSensFinderAnalyzer.Analyze(rawEvents, normalFrames, 800, rawAccelMode: true);
-Check("Raw Accel Sens Finder report uses Base Sens and baseline cm/360",
+Check("Raw Accel Sens Finder report is Base Sens-only and omits cm/360",
     rawReport != null
     && rawReport.IsRawAccel
-    && rawReport.UsesBaselineCm360
+    && !rawReport.UsesBaselineCm360
+    && !rawReport.Status.Contains("cm/360", StringComparison.OrdinalIgnoreCase)
     && rawReport.Candidates.Any(x => Math.Abs(x.Sensitivity - 0.25f) < 0.0005f
-        && x.BaselineCm360.HasValue
+        && !x.BaselineCm360.HasValue
         && x.MicroOvershoots == 1));
 
 // Retention and export must preserve a complete report + source-telemetry pair.

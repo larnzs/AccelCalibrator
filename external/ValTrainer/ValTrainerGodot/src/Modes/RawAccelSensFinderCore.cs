@@ -460,78 +460,27 @@ public static class RawAccelSfStats
     }
 }
 
-/// <summary>Valorant sensitivity ↔ cm/360 at a DPI (0.07° per count × sens).</summary>
-public static class RawAccelSfUnits
-{
-    public static float Cm360(float sens, int dpi) => PlayerView.Cm360(sens, dpi);
-    public static float SensForCm(float cm, int dpi) => cm <= 0 || dpi <= 0 ? 0 : 360f / PlayerView.DegPerCount / dpi * 2.54f / cm;
-    public static float ClampCm(float sens, int dpi, float lo, float hi)
-    {
-        float cm = Cm360(sens, dpi);
-        return cm < lo ? SensForCm(lo, dpi) : cm > hi ? SensForCm(hi, dpi) : sens;
-    }
-}
-
-/// <summary>How the player aims (Sens Finder intro, T; AppSettings.SensFinderStyle, stored as the int value).</summary>
-public enum RawAccelSfStyle { Wrist = 0, Hybrid = 1, Arm = 2 }
-
 /// <summary>
-/// The cm/360 range one Sens Finder run may search, from the aiming style and the usable mousepad width
-/// (docs/coach_spec.md §E "Aiming style and mousepad"; asked for on Discord). <see cref="StartLo"/>–<see cref="StartHi"/>
-/// clamps the start centre, <see cref="Lo"/>–<see cref="Hi"/> the whole run. When <see cref="Strict"/>, every step's
-/// centre is clamped so that both L = C/hw and H = C·hw stay inside [Lo, Hi]. Hybrid with no pad set is the old
-/// behaviour exactly (start 20–80 cm, centre and result 15–100 cm, L/H not clamped).
+/// Raw Accel searches the unaccelerated Base Sens parameter itself. It deliberately has no cm/360,
+/// mousepad-width, or aiming-style conversion; the external profile and configured DPI stay fixed for a run.
 /// </summary>
-public readonly record struct RawAccelSfRange(RawAccelSfStyle Style, int PadCm, float StartLo, float StartHi, float Lo, float Hi, bool Strict)
+public static class RawAccelSfBaseSensRange
 {
-    /// <summary>Pad presets cycled with P (0 = not set). [ and ] fine-tune by 1 cm within PadMin–PadMax.</summary>
-    public static readonly int[] PadPresets = { 0, 25, 32, 40, 45, 90 };
-    public const int PadMin = 15, PadMax = 120;
-    /// <summary>A 180° turn must fit in 80% of the usable width: cm/360 ≤ 2 · 0.8 · pad.</summary>
-    public const float PadFactor = 1.6f;
-    /// <summary>Hi / Lo is kept at ≥ 2 so the first ±40% step (ratio 1.96) always fits.</summary>
-    public const float MinRatio = 2f;
+    public static float Clamp(float sens) =>
+        Mathf.Clamp(float.IsFinite(sens) ? sens : 0.4f, SensInput.Min, SensInput.Max);
 
-    public static RawAccelSfRange For(RawAccelSfStyle style, int padCm)
+    public static float StartCentre(float sens) => Clamp(sens);
+
+    /// <summary>
+    /// Keep both logarithmic candidates inside the valid Base Sens domain:
+    /// centre / halfWidth >= Min and centre * halfWidth <= Max.
+    /// </summary>
+    public static float StepCentre(float sens, float halfWidth)
     {
-        // cm/360: start clamp and run range per style
-        var (sLo, sHi, lo, hi) = style switch
-        {
-            RawAccelSfStyle.Wrist => (20f, 35f, 15f, 40f),  // a 90° turn within a ~10 cm wrist arc → ≤ 40; wrist aimers ~15–30
-            RawAccelSfStyle.Arm => (40f, 80f, 30f, 100f),   // arm aimers ~30–60+; VALORANT pros (150–400 eDPI) 32–87
-            _ => (20f, 80f, 15f, 100f),             // the old defaults
-        };
-        bool hasPad = padCm > 0;
-        if (hasPad) hi = Math.Min(hi, PadFactor * padCm);
-        if (hi / lo < MinRatio) lo = hi / MinRatio;
-        sHi = Math.Min(sHi, hi);
-        sLo = Math.Min(Math.Max(sLo, lo), sHi);
-        return new RawAccelSfRange(style, hasPad ? padCm : 0, sLo, sHi, lo, hi, style != RawAccelSfStyle.Hybrid || hasPad);
+        if (!float.IsFinite(halfWidth) || halfWidth < 1f) return Clamp(sens);
+        float minCentre = SensInput.Min * halfWidth;
+        float maxCentre = SensInput.Max / halfWidth;
+        if (minCentre > maxCentre) return Clamp(sens);
+        return Mathf.Clamp(Clamp(sens), minCentre, maxCentre);
     }
-
-    /// <summary>The start centre C₁ for the player's current sens.</summary>
-    public float StartCentre(float sens, int dpi) => RawAccelSfUnits.ClampCm(sens, dpi, StartLo, StartHi);
-
-    /// <summary>A step's centre: strict = both L and H (cm · hw and cm / hw) inside [Lo, Hi]; otherwise unchanged.</summary>
-    public float StepCentre(float sens, int dpi, float hw) => Strict ? RawAccelSfUnits.ClampCm(sens, dpi, Lo * hw, Hi / hw) : sens;
-
-    /// <summary>A tested sens (L or H): strict = inside [Lo, Hi] (a guard: <see cref="StepCentre"/> already makes it fit).</summary>
-    public float Tested(float sens, int dpi) => Strict ? RawAccelSfUnits.ClampCm(sens, dpi, Lo, Hi) : sens;
-
-    /// <summary>The centre after a move, and the result: always inside [Lo, Hi] (15–100 cm by default, as before).</summary>
-    public float Run(float sens, int dpi) => RawAccelSfUnits.ClampCm(sens, dpi, Lo, Hi);
-
-    /// <summary>The next pad preset after <paramref name="padCm"/> (a custom value goes to the next larger preset; after 90: not set).</summary>
-    public static int NextPad(int padCm)
-    {
-        foreach (int p in PadPresets) if (p > padCm) return p;
-        return 0;
-    }
-
-    /// <summary>[ / ]: ±1 cm (not set + ] starts at 40 cm; not set + [ stays not set).</summary>
-    public static int NudgePad(int padCm, int delta) =>
-        padCm <= 0 ? (delta > 0 ? 40 : 0) : Math.Clamp(padCm + delta, PadMin, PadMax);
-
-    public static string StyleName(RawAccelSfStyle s) => s switch { RawAccelSfStyle.Wrist => L.N("Wrist"), RawAccelSfStyle.Arm => L.N("Arm"), _ => L.N("Hybrid") };
-    public static string AimerName(RawAccelSfStyle s) => s switch { RawAccelSfStyle.Wrist => L.N("Wrist aimer"), RawAccelSfStyle.Arm => L.N("Arm aimer"), _ => L.N("Hybrid aimer") };
 }

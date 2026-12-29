@@ -121,7 +121,7 @@ public partial class SessionAnalysisScreen : ScreenBase
                 foreach (var candidate in sf.Candidates)
                 {
                     string sens = candidate.Sensitivity.ToString("0.000", Inv);
-                    string cm360 = candidate.BaselineCm360 is { } cm ? $" · {cm:0.0} baseline cm/360" : "";
+                    string cm360 = !sf.IsRawAccel && candidate.BaselineCm360 is { } cm ? $" · {cm:0.0} cm/360" : "";
                     AddRow(content, sens + cm360,
                         $"score {candidate.MeanBlockScore:+0.000;-0.000} ± {candidate.BlockScoreStandardError:0.000} · {candidate.Blocks} blocks · {candidate.Stages} stages");
                     AddNote(content,
