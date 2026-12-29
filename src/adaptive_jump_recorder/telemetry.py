@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .calibration_math import calculate_base_cm360, mouse_counts_to_cm
+from .clock_sync import monotonic_clock_info
 from .environment_bridge import (
     DEFAULT_ENVIRONMENT_BRIDGE_HOST,
     DEFAULT_ENVIRONMENT_BRIDGE_PORT,
@@ -219,6 +220,13 @@ class SessionMetadata:
     target_distance_min_m: int = 1
     target_distance_max_m: int = 100
     target_distance_step_m: int = 1
+    rawaccel_settings_file_sha256: str | None = None
+    rawaccel_selected_profile_snapshot_sha256: str | None = None
+    clock_domain: str | None = None
+    clock_frequency_hz: int | None = None
+    clock_timestamp_unit: str = "nanoseconds"
+    cross_process_clock_comparable: bool = False
+    started_at_monotonic_ns: int | None = None
 
 
 def calculate_sample_metrics(
@@ -307,6 +315,7 @@ class SessionRecorder:
         self._pad_position_y_cm: float | None = None
         self._pad_mapped_path_distance_cm = 0.0
         self._rawaccel_device_config_by_path: dict[str, dict[str, Any]] = {}
+        self._linked_game_sessions: dict[str, dict[str, Any]] = {}
 
     @property
     def recording(self) -> bool:
@@ -364,6 +373,14 @@ class SessionRecorder:
         safe_stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         self._session_dir = self.sessions_root / f"{safe_stamp}_{metadata.session_id[:8]}"
         self._session_dir.mkdir(parents=True, exist_ok=False)
+        clock = monotonic_clock_info()
+        metadata.clock_domain = str(clock["clock_domain"])
+        metadata.clock_frequency_hz = int(clock["clock_frequency_hz"])
+        metadata.clock_timestamp_unit = str(clock["clock_timestamp_unit"])
+        metadata.cross_process_clock_comparable = bool(clock["cross_process_clock_comparable"])
+        self._started_ns = time.perf_counter_ns()
+        metadata.started_at_monotonic_ns = self._started_ns
+        self._linked_game_sessions.clear()
         (self._session_dir / "session.json").write_text(
             json.dumps(asdict(metadata), indent=2, ensure_ascii=False), encoding="utf-8"
         )
@@ -383,7 +400,6 @@ class SessionRecorder:
         )
         self._queue = queue.Queue(maxsize=16384)
         self.samples.clear()
-        self._started_ns = time.perf_counter_ns()
         self._previous_event_ns = None
         self._previous_speed = None
         self._previous_acceleration = None
