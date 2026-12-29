@@ -409,7 +409,7 @@ public sealed partial class SensFinderMode : TrainingMode
         float medMt = b.FlickMt.Count > 0 ? Median(b.FlickMt) : 0;
         string micro = !cfg.Micro ? "" : $"  micro n={b.MicroZ.Count} zMean={SfStats.Mean(b.MicroZ):0.000} settle={(b.MicroSettle.Count > 0 ? Median(b.MicroSettle) * 1000 : 0):0}ms over={b.MicroOvers}/{b.MicroJudged} exits={b.MicroExits} err={(b.MicroErr.Count > 0 ? b.MicroErr.Average() : 0):0.00}r hits={b.MicroHits}/{b.MicroAttempts} timeouts={b.MicroTimeouts}";
         GD.Print($"[sf]   block {blockIdx + 1} {b.Label} sens={b.Sens:0.000} ({Cm(b.Sens):0.0}cm): flicks n={b.FlickZ.Count} zMean={SfStats.Mean(b.FlickZ):0.000} medMT'={medMt * 1000:0}ms acc={(b.Attempts > 0 ? 100f * b.Hits / b.Attempts : 0):0}% timeouts={b.Timeouts}{micro}  track on={(b.TrackTotal > 0 ? 100 * b.TrackOn / b.TrackTotal : 0):0}% windows={b.TrackLogit.Count}");
-        Event("sens_block_result", blockIdx + 1, b.Score);
+        Event("sens_block_result", blockIdx + 1, (float)b.Score);
         Event("sens_block_accuracy", b.Attempts > 0 ? (float)b.Hits / b.Attempts : 0f, b.TrackTotal > 0 ? b.TrackOn / b.TrackTotal : 0f);
         if (blockIdx + 1 < st.Order.Length) StartRest(blockIdx + 1);
         else EndStage();
@@ -796,7 +796,7 @@ public sealed partial class SensFinderMode : TrainingMode
         confidenceWhyUi = string.Join(" · ", whyUi);
 
         Event("sens_result", rec, confidence == "High" ? 2 : confidence == "Medium" ? 1 : 0);
-        Event("sens_result_change_percent", current > 0 ? (rec / current - 1f) * 100f : 0f, confirmed ? confirmT : -1f);
+        Event("sens_result_change_percent", current > 0 ? (rec / current - 1f) * 100f : 0f, confirmed ? confT : -1f);
         GD.Print($"[sf] RESULT rec={rec:0.000} ({Cm(rec):0.0} cm/360, eDPI {rec * dpi:0}) current={current:0.000} ({Cm(current):0.0}cm) change={ChangePct:+0.0;-0.0}% confidence={confidence} ({confidenceWhy.Replace("·", "/").Replace("σ", "sd")}) aborted={aborted}");
         GD.Print($"[sf] SPLIT {SplitText().Replace("·", "/")}");
         if (microBest is { } mb)

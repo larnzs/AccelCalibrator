@@ -60,6 +60,7 @@ public partial class GameSession : Node3D, IGame
     float frameDx, frameDy;
     SessionAnalysisTelemetry? sessionAnalysis;
     float currentSimulationDelta = 1f / 60f, currentRealFrameDelta = 1f / 60f;
+    long lastAnalysisFrameTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
     bool analysisFirePressedThisFrame;
     /// <summary>Input delta received by GameSession since the last telemetry frame; system drivers may already have transformed it.</summary>
     public Vector2 AppliedMouseDelta => new(frameDx, frameDy);
@@ -504,7 +505,10 @@ public partial class GameSession : Node3D, IGame
 
     public override void _Process(double delta)
     {
-        currentRealFrameDelta = Math.Max(0.0001f, (float)delta);
+        long frameTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        currentRealFrameDelta = Math.Max(0.0001f,
+            (float)System.Diagnostics.Stopwatch.GetElapsedTime(lastAnalysisFrameTimestamp, frameTimestamp).TotalSeconds);
+        lastAnalysisFrameTimestamp = frameTimestamp;
         float dt = Mathf.Min((float)delta, 0.05f);
         if (BannerTime > 0) BannerTime -= dt;
         if (XhairToastTime > 0) XhairToastTime -= dt;
