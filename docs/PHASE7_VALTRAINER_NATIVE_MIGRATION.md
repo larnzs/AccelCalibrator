@@ -15,6 +15,18 @@ This phase is a migration, not a rewrite-from-scratch: preserve the validated Ph
 - The ValTrainer analysis UI presents session quality, Raw Accel replay validation, target performance, and overall / X / Y response-model findings.
 - Export remains available as a self-contained session/report bundle for debugging and sharing.
 
+## Current implementation — Raw Accel settings in ValTrainer
+
+The Settings → General → Aim & Account → Sensitivity area now includes a Raw Accel section:
+
+- Automatic discovery checks the optional RAWACCEL_SETTINGS_PATH environment override, then the running Raw Accel UI process (including its PID and executable folder), Windows uninstall registry entries, and common install/application-data folders.
+- The settings file is opened with read-only access and shared read access. ValTrainer does not write settings.json or communicate with the kernel driver to change settings.
+- The UI displays the detected source, PID when the running process provided the path, file version, profile values, axis modes, synchronous/jump parameters, X/Y domain and range, and device/profile mappings.
+- Import File keeps manual selection available and persists the chosen path in ValTrainer's own settings. Auto Detect clears that override and restores process/path discovery.
+- Profile selection in ValTrainer selects only which profile from the settings file is displayed. It does not change a device's assignment in Raw Accel.
+- The file snapshot is not proof of the profile/device currently active in the driver. UI process PID is discovery context, not driver-state verification.
+- Automatic refresh runs while the Settings → General page is open.
+
 ## Migration order
 
 ### 7.1 — Inventory and compatibility contract
