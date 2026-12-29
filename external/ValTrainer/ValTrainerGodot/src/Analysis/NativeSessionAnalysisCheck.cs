@@ -110,7 +110,9 @@ public static class NativeSessionAnalysisCheck
                 isPractice: false, isRealRun: true, score: 0, shots: 0, hits: 0, kills: 0, deaths: 0,
                 resultLines: Array.Empty<(string Label, string Value)>());
 
+            Console.WriteLine("[native-session-e2e] phase: analyze");
             var report = NativeSessionAnalyzer.Analyze(session);
+            Console.WriteLine("[native-session-e2e] phase: analyze complete");
             Check("synthetic capture streams correlate and validate camera transform",
                 report.DataQuality.RawInputEventCount == dxValues.Length
                 && report.StreamCorrelation.Available
@@ -120,23 +122,30 @@ public static class NativeSessionAnalysisCheck
                 report.SensFinderPerformance is { Candidates.Count: 4, HasCompetitiveRange: true }
                 && Math.Abs(report.SensFinderPerformance.BestObservedSensitivity - 0.25f) < 0.0005f);
 
+            Console.WriteLine("[native-session-e2e] phase: save session");
             session.SetNativeAnalysisReport(report);
             string? telemetryPath = session.Save();
+            Console.WriteLine("[native-session-e2e] phase: save session complete");
             Check("session telemetry is saved as a compressed file",
                 telemetryPath != null && File.Exists(telemetryPath));
             if (telemetryPath == null) return failures + 1;
 
+            Console.WriteLine("[native-session-e2e] phase: save sidecar");
             bool sidecarSaved = NativeSessionAnalyzer.SaveSidecar(telemetryPath, report);
+            Console.WriteLine("[native-session-e2e] phase: save sidecar complete");
             string sidecarPath = NativeSessionArtifactStore.ReportPathFor(telemetryPath);
             Check("analysis sidecar is saved beside its source session",
                 sidecarSaved && NativeSessionArtifactStore.HasCompletePair(sidecarPath));
 
+            Console.WriteLine("[native-session-e2e] phase: load recent");
             var loaded = NativeSessionAnalyzer.LoadRecent(20)
                 .FirstOrDefault(x => x.SessionId == session.SessionId);
+            Console.WriteLine("[native-session-e2e] phase: load recent complete");
             Check("recent-report loader reads back the paired Sens Finder report",
                 loaded != null && loaded.DataQuality.RawInputEventCount == dxValues.Length
                 && loaded.SensFinderPerformance?.Candidates.Count == 4);
 
+            Console.WriteLine("[native-session-e2e] phase: export ZIP");
             string exportDir = Paths.DataSubDir("native-analysis-check-export");
             string zipPath = Path.Combine(exportDir, session.SessionId + ".zip");
             bool exported = NativeSessionAnalyzer.ExportBundle(sidecarPath, zipPath);
@@ -149,6 +158,7 @@ public static class NativeSessionAnalysisCheck
             }
             Check("ZIP export contains both analysis.json and the original session.json.gz",
                 exported && hasBoth);
+            Console.WriteLine("[native-session-e2e] phase: export ZIP complete");
         }
         catch (Exception ex)
         {

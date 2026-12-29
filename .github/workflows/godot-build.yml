@@ -109,6 +109,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Godot asset import failed." }
 
       - name: Run Native Session Analysis end-to-end check
+        timeout-minutes: 3
         shell: pwsh
         run: |
           $scratch = Join-Path $env:RUNNER_TEMP "native-session-analysis-e2e"
