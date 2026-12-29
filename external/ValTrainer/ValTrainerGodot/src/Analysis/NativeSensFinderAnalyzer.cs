@@ -182,7 +182,7 @@ public static class NativeSensFinderAnalyzer
             summaryCandidates.Add(new NativeSensFinderCandidateSummary
             {
                 Sensitivity = candidate.Sensitivity,
-                BaselineCm360 = dpi > 0
+                BaselineCm360 = !rawAccelMode && dpi > 0
                     ? 360.0 / (0.07 * candidate.Sensitivity) / dpi * 2.54
                     : null,
                 MeanBlockScore = candidate.MeanScore,
@@ -217,7 +217,7 @@ public static class NativeSensFinderAnalyzer
         return new NativeSensFinderPerformanceSummary
         {
             IsRawAccel = rawAccelMode,
-            UsesBaselineCm360 = rawAccelMode,
+            UsesBaselineCm360 = !rawAccelMode,
             Dpi = dpi,
             BestObservedSensitivity = profile.BestSensitivity,
             RangeMinSensitivity = profile.RangeMinSensitivity,
@@ -229,7 +229,7 @@ public static class NativeSensFinderAnalyzer
             CompetitiveSensitivities = competitive,
             Candidates = summaryCandidates,
             Status = rawAccelMode
-                ? "Base Sens candidates are ranked using per-block composite scores. The range is the tested one-standard-error band and cm/360 values refer to unaccelerated baseline sensitivity; effective movement sensitivity varies with the external profile."
+                ? "Base Sens candidates are ranked using per-block composite scores for the captured DPI and imported Synchronous profile. The range contains only tested values within one standard error of the highest observed mean; it is descriptive, not a guaranteed optimum."
                 : "Sensitivity candidates are ranked using per-block composite scores. The range contains only tested values within one standard error of the highest observed mean; it is descriptive, not a guaranteed optimum.",
         };
     }
