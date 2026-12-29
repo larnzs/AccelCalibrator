@@ -227,6 +227,13 @@ def normalize_environment_event(
                              ("process_id", process_id)):
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise EnvironmentEventValidationError(f"{field} must be a positive integer")
+        expected_timestamp_ns = (
+            clock_timestamp_ticks * 1_000_000_000 // clock_frequency_hz
+        )
+        if abs(source_timestamp - expected_timestamp_ns) > 1:
+            raise EnvironmentEventValidationError(
+                "timestamp_ns does not match clock_timestamp_ticks and clock_frequency_hz"
+            )
     elif clock_domain is not None and (not isinstance(clock_domain, str) or len(clock_domain) > 64):
         raise EnvironmentEventValidationError("clock_domain must be a string of at most 64 characters")
 
