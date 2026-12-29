@@ -11,7 +11,7 @@ namespace ValTrainer.Modes;
 /// the labels A / B drawn at random, the same flick, micro-adjustment and strafe sets for both. Scored exactly like a
 /// search step (<see cref="RawAccelSfStats.Compare"/>); the verdict is <see cref="RawAccelSfStats.CompareVerdict"/>: |t| ≥ 2 a clear
 /// win, 1–2 a slight edge, below 1 no clear difference. The result shows the winner, the margin and confidence, the
-/// per-task split (flicks, micro-adjustments, tracking), Base eDPI and cm/360 of both, and the midpoint (geometric mean).
+/// per-task split (flicks, micro-adjustments, tracking), both Base Sens values, and the midpoint (geometric mean).
 /// The two values are remembered (AppSettings.RawAccelSensCompare1 / RawAccelSensCompare2). The normal Sens Finder flow is unchanged.
 /// </summary>
 public sealed partial class RawAccelSensFinderMode
@@ -143,8 +143,6 @@ public sealed partial class RawAccelSensFinderMode
     double cmpT;
     float cmpMid;
 
-    /// <summary>A Base Sens far outside this (at the player's DPI) is almost certainly a typo or a wrong DPI.</summary>
-    const float CmpMinCm = 8f, CmpMaxCm = 200f;
     /// <summary>Under 5% apart: usually too close to tell; 75% or more apart: the best Base Sens may well be in between.</summary>
     const float CmpCloseRatio = 1.05f, CmpFarRatio = 1.75f;
 
@@ -295,9 +293,9 @@ public sealed partial class RawAccelSensFinderMode
     {
         for (int f = 0; f < 2; f++)
         {
-            float cm = Cm(CmpVal(f));
-            if (!(cm >= CmpMinCm && cm <= CmpMaxCm))
-                return L.F($"Base Sens {f + 1} is {cm:0.0} baseline cm/360 at {dpi} DPI: pick a Base Sens between {CmpMinCm:0} and {CmpMaxCm:0} cm/360 (or check your DPI in Settings).");
+            float value = CmpVal(f);
+            if (!float.IsFinite(value) || value < SensInput.Min || value > SensInput.Max)
+                return L.F($"Base Sens {f + 1} must be between {SensInput.Min:0.###} and {SensInput.Max:0.###}.");
         }
         if (Mathf.Abs(CmpVal(0) - CmpVal(1)) < 0.0005f) return L.N("The two Base Sens values are the same: pick two different values.");
         return null;
@@ -367,10 +365,10 @@ public sealed partial class RawAccelSensFinderMode
         // Comparison evidence and its final event are stored only in Raw Accel telemetry.
         string verdict = cmpStrength == 2 ? "clear" : cmpStrength == 1 ? "edge" : "none";
         string micro = r.HasMicro ? $"{r.TMicro:+0.00;-0.00}" : "n/a";
-        GD.Print($"[rawaccel-sf] COMPARE RESULT baseA={st.Sens[0]:0.000} ({Cm(st.Sens[0]):0.0} baseline cm/360) baseB={st.Sens[1]:0.000} ({Cm(st.Sens[1]):0.0} baseline cm/360) "
+        GD.Print($"[rawaccel-sf] COMPARE RESULT baseA={st.Sens[0]:0.000} baseB={st.Sens[1]:0.000} dpi={dpi} "
             + $"t={cmpT:+0.00;-0.00} d={r.D:+0.000;-0.000} verdict={verdict} winner={(cmpWin >= 0 ? st.Sens[cmpWin].ToString("0.000", Inv) : "none")} "
             + $"confidence={(confidence == "" ? "none" : confidence)} flick_t={r.TFlick:+0.00;-0.00} micro_t={micro} track_t={r.TTrack:+0.00;-0.00} "
-            + $"mid={cmpMid:0.000} ({Cm(cmpMid):0.0} baseline cm/360) aborted={aborted}");
+            + $"mid={cmpMid:0.000} aborted={aborted}");
         phase = Phase.Summary;
         phaseT = 0;
     }
@@ -409,8 +407,8 @@ public sealed partial class RawAccelSensFinderMode
         if (aborted) yield return (L.N("Result"), L.N("aborted (fatigue)"));
         else yield return (L.N("Result"), cmpStrength == 2 ? L.F($"Base Sens {S3(st.Sens[cmpWin])} wins") : cmpStrength == 1 ? L.F($"slight edge: Base Sens {S3(st.Sens[cmpWin])}") : L.N("no clear difference"));
         yield return (L.N("Confidence"), (confidence == "" ? L.T("none") : L.C("confidence", confidence)) + " · " + Sig(cmpT));
-        for (int f = 0; f < 2; f++) yield return (L.F($"Base Sens {f + 1}"), L.F($"{S3(st.Sens[f])} · {Cm(st.Sens[f]):0.0} baseline cm/360"));
-        yield return (L.N("Midpoint"), L.F($"{S3(cmpMid)} · {Cm(cmpMid):0.0} baseline cm/360"));
+        for (int f = 0; f < 2; f++) yield return (L.F($"Base Sens {f + 1}"), S3(st.Sens[f]));
+        yield return (L.N("Midpoint"), S3(cmpMid));
         string Task(double t)
         {
             int w = TaskWin(t);
@@ -459,7 +457,7 @@ public sealed partial class RawAccelSensFinderMode
         Gfx.TextFit(c, UiTheme.Body, L.N("Enter two Raw Accel Base Sens values to compare. You play both blind as A and B with the selected external Synchronous profile."),
             x, y, UiTheme.Fs(18, k), UiTheme.Text, w);
         y += 28 * k;
-        Gfx.TextFit(c, UiTheme.Body, L.F($"Your current Base Sens is {S3(currentBaseSens)} ({Cm(currentBaseSens):0.0} baseline cm/360 at {dpi} DPI)."), x, y, UiTheme.Fs(16, k), UiTheme.Dim, w);
+        Gfx.TextFit(c, UiTheme.Body, L.F($"Your current Base Sens is {S3(currentBaseSens)} · DPI {dpi}."), x, y, UiTheme.Fs(16, k), UiTheme.Dim, w);
         y += 26 * k;
         string? err = CmpError(), warn = CmpWarning();
         float a = CmpVal(0), b = CmpVal(1);
@@ -499,7 +497,7 @@ public sealed partial class RawAccelSensFinderMode
         var vcol = editing && cmpBuf.Length > 0 && !SensInput.TryParse(cmpBuf, out _) ? UiTheme.Accent : UiTheme.Text;
         int vsz = UiTheme.Fs(84, k);
         Gfx.TextRaw(c, UiTheme.Display, shown, cxr - Gfx.RawW(UiTheme.Display, measured, vsz) / 2, r.Position.Y + r.Size.Y * 0.58f, vsz, vcol);
-        Gfx.TextFit(c, UiTheme.Body, L.F($"Base eDPI {v * dpi:0} · {Cm(v):0.0} cm/360"), x, r.End.Y - 44 * k, UiTheme.Fs(17, k), UiTheme.Text, w, HorizontalAlignment.Center);
+        Gfx.TextFit(c, UiTheme.Body, L.F($"DPI {dpi}"), x, r.End.Y - 44 * k, UiTheme.Fs(17, k), UiTheme.Text, w, HorizontalAlignment.Center);
         Gfx.TextFit(c, UiTheme.HudWide, editing ? L.T("TYPE A NUMBER · ENTER TO CONFIRM · TAB: THE OTHER ONE") : L.T("SHOOT HERE TO TYPE A VALUE"),
             x - 8 * k, r.End.Y - 16 * k, UiTheme.Fs(12, k), editing ? UiTheme.Good : UiTheme.Faint, w + 16 * k, HorizontalAlignment.Center);
     }
@@ -539,8 +537,8 @@ public sealed partial class RawAccelSensFinderMode
         c.DrawRect(new Rect2(x0, ny - 22 * k, x1 - x0, 1), new Color(UiTheme.Text, 0.1f));
         int ns = UiTheme.Fs(18, k);
         string n1 = aborted ? abortWhy
-            : cmpStrength == 2 ? L.F($"Your aim was clearly better at {S3(st.Sens[cmpWin])}. The midpoint {S3(cmpMid)} ({Cm(cmpMid):0.0} baseline cm/360) is only worth trying if {S3(st.Sens[cmpWin])} feels uncomfortable.")
-            : L.F($"If both feel fine and neither wins clearly, the midpoint {S3(cmpMid)} ({Cm(cmpMid):0.0} baseline cm/360) is a reasonable middle.");
+            : cmpStrength == 2 ? L.F($"Your aim was clearly better at Base Sens {S3(st.Sens[cmpWin])}. The midpoint {S3(cmpMid)} is only worth trying if the winning value feels uncomfortable.")
+            : L.F($"If both feel fine and neither wins clearly, the midpoint Base Sens {S3(cmpMid)} is a reasonable middle.");
         Gfx.TextFit(c, UiTheme.Body, n1, x0, ny, ns, aborted ? UiTheme.Warn : UiTheme.Text, x1 - x0);
         Gfx.TextFit(c, UiTheme.Body, L.N("Run the comparison again on another day. If both runs pick the same Base Sens, go with it; if they disagree, use the midpoint."),
             x0, ny + 30 * k, ns, UiTheme.Dim, x1 - x0);
@@ -553,7 +551,7 @@ public sealed partial class RawAccelSensFinderMode
         }
     }
 
-    /// <summary>The two sens side by side (eDPI, cm/360, the winner), then the per-task table.</summary>
+    /// <summary>The two Base Sens values and winner, then the per-task table.</summary>
     void DrawCompareLeft(CanvasItem c, Rect2 r, float k, RawAccelSfStage st, RawAccelSfComparison res)
     {
         float gap = 18 * k, cw = (r.Size.X - gap) / 2, ch = 128 * k;
@@ -568,7 +566,7 @@ public sealed partial class RawAccelSensFinderMode
             Gfx.Text(c, UiTheme.HudWide, L.F($"BASE SENS {f + 1}"), px, cr.Position.Y + 28 * k, UiTheme.Fs(13, k), UiTheme.Dim);
             if (win) Gfx.TextR(c, UiTheme.HudWide, cmpStrength == 2 ? L.T("WINNER") : L.T("SLIGHT EDGE"), cr.End.X - 18 * k, cr.Position.Y + 28 * k, UiTheme.Fs(13, k), wc);
             Gfx.TextRaw(c, UiTheme.Display, S3(st.Sens[f]), px, cr.Position.Y + 82 * k, UiTheme.Fs(50, k), win ? UiTheme.Text : UiTheme.Dim);
-            Gfx.TextFit(c, UiTheme.Body, L.F($"Base eDPI {st.Sens[f] * dpi:0} · {Cm(st.Sens[f]):0.0} baseline cm/360"), px, cr.Position.Y + 112 * k, UiTheme.Fs(17, k), UiTheme.Text, cr.Size.X - 36 * k);
+            Gfx.TextFit(c, UiTheme.Body, L.F($"DPI {dpi}"), px, cr.Position.Y + 112 * k, UiTheme.Fs(17, k), UiTheme.Text, cr.Size.X - 36 * k);
         }
 
         // per task: what was measured at each Base Sens, and which one it favoured
@@ -640,7 +638,7 @@ public sealed partial class RawAccelSensFinderMode
         var cc = confidence == "High" ? UiTheme.Good : confidence == "Medium" ? UiTheme.Warn : UiTheme.Accent;
         Row("CONFIDENCE", conf, confSub, confidence == "" ? UiTheme.Text : cc);
         float avg = R3((st.Sens[0] + st.Sens[1]) / 2f);
-        Row("MIDPOINT", L.F($"{S3(cmpMid)} · {Cm(cmpMid):0.0} baseline cm/360"),
-            L.F($"Base eDPI {cmpMid * dpi:0} · the same % step from both") + "\n" + L.F($"(the plain average is {S3(avg)})"), UiTheme.Text);
+        Row("MIDPOINT", S3(cmpMid),
+            L.F($"DPI {dpi} · the same % step from both") + "\n" + L.F($"(the plain average is {S3(avg)})"), UiTheme.Text);
     }
 }
