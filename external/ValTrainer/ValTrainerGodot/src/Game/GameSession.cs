@@ -60,6 +60,7 @@ public partial class GameSession : Node3D, IGame
     float frameDx, frameDy;
     SessionAnalysisTelemetry? sessionAnalysis;
     GameSessionLink? sessionLink;
+    readonly List<long> analysisShotTimestampTicks = new();
     float currentSimulationDelta = 1f / 60f, currentRealFrameDelta = 1f / 60f;
     long lastAnalysisFrameTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
     bool analysisFirePressedThisFrame;
@@ -349,6 +350,7 @@ public partial class GameSession : Node3D, IGame
             Weapon = Mode.ActiveWeapon.ToString(), Map = Mode.Map?.Key ?? "range", When = DateTime.Now,
             ZoomSensMult = ZoomSensMultFor(Weapons.Get(Mode.ActiveWeapon)),
         };
+        analysisShotTimestampTicks.Clear();
         sessionAnalysis = Demo ? null : SessionAnalysisTelemetry.Create(Mode, Tier, Telemetry.Sens,
             Main.I.Settings.Dpi, Main.I.Settings.PollingHz, Mode.ActiveWeapon.ToString(), Mode.Map?.Key ?? "range",
             FreePlay, Main.I.Settings.UseSensOverride, Mode.UsesStandardRunHistory, PlayerView.HipHFov, Telemetry.ZoomSensMult,
@@ -876,7 +878,10 @@ public partial class GameSession : Node3D, IGame
                 shot.FocusRadius = AngularRadius(fc.Point, fc.Radius);
             }
             if (Mode.UsesStandardRunHistory)
+            {
                 Telemetry.Shots.Add(shot);
+                analysisShotTimestampTicks.Add(System.Diagnostics.Stopwatch.GetTimestamp());
+            }
         }
         float end = Mathf.Min(Mathf.Min(hitMode, reach), 80f);
         if (tracer)
@@ -1011,7 +1016,7 @@ public partial class GameSession : Node3D, IGame
         sessionLink = null;
         try
         {
-            data.AddShots(Telemetry.Shots);
+            data.AddShots(Telemetry.Shots, analysisShotTimestampTicks);
             IEnumerable<(string Label, string Value)> lines;
             try { lines = Mode.ResultLines().ToList(); }
             catch { lines = Array.Empty<(string, string)>(); }
