@@ -504,8 +504,9 @@ public readonly record struct RawAccelSfBaseSensRange(
             _ => (20f, 80f, 15f, 100f),
         };
 
-        bool hasPad = padCm > 0;
-        if (hasPad) highDistance = Math.Min(highDistance, PadFactor * padCm);
+        int effectivePadCm = padCm > 0 ? Math.Clamp(padCm, 1, PadMax) : 0;
+        bool hasPad = effectivePadCm > 0;
+        if (hasPad) highDistance = Math.Min(highDistance, PadFactor * effectivePadCm);
         if (highDistance / lowDistance < MinRatio) lowDistance = highDistance / MinRatio;
         startHighDistance = Math.Min(startHighDistance, highDistance);
         startLowDistance = Math.Min(Math.Max(startLowDistance, lowDistance), startHighDistance);
@@ -522,7 +523,7 @@ public readonly record struct RawAccelSfBaseSensRange(
         if (startMinBase > startMaxBase) (startMinBase, startMaxBase) = (startMaxBase, startMinBase);
 
         return new RawAccelSfBaseSensRange(
-            style, hasPad ? Math.Clamp(padCm, PadMin, PadMax) : 0,
+            style, effectivePadCm,
             startMinBase, startMaxBase, minBase, maxBase,
             style != RawAccelSfStyle.Hybrid || hasPad);
     }
