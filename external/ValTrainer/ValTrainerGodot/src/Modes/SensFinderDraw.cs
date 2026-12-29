@@ -277,7 +277,7 @@ public sealed partial class SensFinderMode
         Gfx.TextC(c, UiTheme.HudWide, "CURRENT", xs, top - 14 * k, UiTheme.Fs(11, k), UiTheme.Dim);
         Gfx.TextC(c, UiTheme.HudWide, "SEARCH CENTRE", xr,
             Mathf.Abs(xr - xs) < 90 * k ? top - 28 * k : top - 14 * k, UiTheme.Fs(10, k), UiTheme.Accent);
-        Gfx.TextC(c, UiTheme.HudWide, "TOP OBSERVED", xb,
-            Mathf.Abs(xb - xr) < 90 * k ? top - 40 * k : top - 14 * k, UiTheme.Fs(10, k), UiTheme.Good);
+        Gfx.TextC(c, UiTheme.HudWide, "TOP OBSERVED", xBest,
+            Mathf.Abs(xBest - xr) < 90 * k ? top - 40 * k : top - 14 * k, UiTheme.Fs(10, k), UiTheme.Good);
     }
 }
