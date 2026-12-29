@@ -171,6 +171,10 @@ def resolve_rawaccel_device_configuration(
                     "dpi": config.get("dpi", 0),
                     "disable": bool(config.get("disable", False)),
                     "set_extra_info": bool(config.get("set_extra_info", False)),
+                    "poll_time_lock": bool(config.get("poll_time_lock", False)),
+                    "polling_rate_hz": config.get("polling_rate_hz", 0) or 0,
+                    "minimum_time_ms": config.get("minimum_time_ms", 0.0625),
+                    "maximum_time_ms": config.get("maximum_time_ms", 100.0),
                 }
     default_config = snapshot.get("default_device_config") or {}
     return {
@@ -182,4 +186,8 @@ def resolve_rawaccel_device_configuration(
         "dpi": default_config.get("dpi", 0),
         "disable": bool(default_config.get("disable", False)),
         "set_extra_info": bool(default_config.get("set_extra_info", False)),
+        "poll_time_lock": bool(default_config.get("poll_time_lock", False)),
+        "polling_rate_hz": default_config.get("polling_rate_hz", 0) or 0,
+        "minimum_time_ms": default_config.get("minimum_time_ms", 0.0625),
+        "maximum_time_ms": default_config.get("maximum_time_ms", 100.0),
     }
