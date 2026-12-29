@@ -1210,6 +1210,15 @@ public partial class SettingsScreen : ScreenBase
             parts.Add($"Sync {RawNumber(axis.SyncSpeed)} · Motivity {RawNumber(axis.Motivity)} · Gamma {RawNumber(axis.Gamma)}");
         if (axis.Smooth is { } smooth) parts.Add($"Smooth {RawNumber(smooth)}");
         if (axis.CapMode is { } cap) parts.Add($"Cap {cap}");
+        if (axis.InputOffset is { } inputOffset) parts.Add($"Input offset {RawNumber(inputOffset)}");
+        if (axis.OutputOffset is { } outputOffset) parts.Add($"Output offset {RawNumber(outputOffset)}");
+        if (axis.Acceleration is { } acceleration) parts.Add($"Acceleration {RawNumber(acceleration)}");
+        if (axis.DecayRate is { } decayRate) parts.Add($"Decay {RawNumber(decayRate)}");
+        if (axis.ExponentClassic is { } exponentClassic) parts.Add($"Exponent {RawNumber(exponentClassic)}");
+        if (axis.Scale is { } scale) parts.Add($"Scale {RawNumber(scale)}");
+        if (axis.ExponentPower is { } exponentPower) parts.Add($"Power {RawNumber(exponentPower)}");
+        if (axis.Limit is { } limit) parts.Add($"Limit {RawNumber(limit)}");
+        if (axis.LutPointCount is { } points) parts.Add($"LUT points {points}");
         return string.Join(" · ", parts);
     }
 
@@ -1230,17 +1239,18 @@ public partial class SettingsScreen : ScreenBase
             $"Output DPI: {RawNumber(profile.OutputDpi)} · Y/X: {RawNumber(profile.YxOutputDpiRatio)} · L/R: {RawNumber(profile.LrOutputDpiRatio)} · U/D: {RawNumber(profile.UdOutputDpiRatio)}",
             $"Domain X/Y: {RawNumber(profile.DomainX)} / {RawNumber(profile.DomainY)} · Range X/Y: {RawNumber(profile.RangeX)} / {RawNumber(profile.RangeY)}",
             $"Input: {(profile.CombinedInput == true ? "Whole / combined" : profile.CombinedInput == false ? "By component" : "Unknown")} · Lp: {RawNumber(profile.LpNorm)} · Speed cap: {RawNumber(profile.InputSpeedCap)}",
+            $"Input / scale / output half-life: {RawNumber(profile.InputHalfLifeMs)} / {RawNumber(profile.ScaleHalfLifeMs)} / {RawNumber(profile.OutputHalfLifeMs)} ms",
             RawAxisSummary("X", profile.Horizontal),
             RawAxisSummary("Y", profile.Vertical),
             $"Rotation: {RawNumber(profile.RotationDegrees)}° · Angle snapping: {RawNumber(profile.AngleSnappingDegrees)}°",
-            $"Default device config · ExtraInfo: {(state.DefaultSetExtraInfo == true ? "ON" : state.DefaultSetExtraInfo == false ? "OFF" : "not set")} · DPI: {RawNumber(state.DefaultDpi)} · Polling: {RawNumber(state.DefaultPollingRateHz)} Hz",
+            $"Default device config · Disabled: {RawNumber(state.DefaultDeviceDisabled == true ? 1 : state.DefaultDeviceDisabled == false ? 0 : null)} · ExtraInfo: {(state.DefaultSetExtraInfo == true ? "ON" : state.DefaultSetExtraInfo == false ? "OFF" : "not set")} · Constant interval: {(state.DefaultConstantTimeInterval == true ? "ON" : state.DefaultConstantTimeInterval == false ? "OFF" : "not set")} · DPI: {RawNumber(state.DefaultDpi)} · Polling: {RawNumber(state.DefaultPollingRateHz)} Hz",
         };
 
         if (state.Devices.Count > 0)
         {
             lines.Add($"Devices listed in file: {state.Devices.Count} (file mapping only; runtime assignment is not verified)");
             foreach (var device in state.Devices.Take(4))
-                lines.Add($"• {device.Name ?? "Unnamed device"} → {device.ProfileName ?? "no profile"} · ExtraInfo: {(device.SetExtraInfo == true ? "ON" : device.SetExtraInfo == false ? "OFF" : "default")}");
+                lines.Add($"• {device.Name ?? "Unnamed device"} → {device.ProfileName ?? "no profile"} · Disabled: {(device.Disabled == true ? "yes" : device.Disabled == false ? "no" : "default")} · ExtraInfo: {(device.SetExtraInfo == true ? "ON" : device.SetExtraInfo == false ? "OFF" : "default")} · DPI: {RawNumber(device.Dpi)} · Polling: {RawNumber(device.PollingRateHz)} Hz");
             if (state.Devices.Count > 4) lines.Add($"…and {state.Devices.Count - 4} more device(s)");
         }
         lines.Add("Read-only file snapshot · this does not prove which profile the driver currently has assigned.");
