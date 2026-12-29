@@ -814,6 +814,31 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         float accuracy = st.Accuracy;
         GD.Print($"[rawaccel-sf] stage={(st.Confirm ? "confirm" : st.Step + 1)} d={cmp.D:+0.000;-0.000} se={cmp.Se:0.000} t={cmp.T:+0.00;-0.00} flick={cmp.TFlick:+0.00;-0.00} micro={cmp.TMicro:+0.00;-0.00} track={cmp.TTrack:+0.00;-0.00} accuracy={accuracy:P0}");
 
+
+        if (!st.Confirm)
+        {
+            int win = cmp.T > 1 ? 0 : cmp.T < -1 ? 1 : -1;
+            float h = Mathf.Log(st.HalfWidth);
+            if (win == 0) centre *= Mathf.Exp(-h / 2f);
+            else if (win == 1) centre *= Mathf.Exp(h / 2f);
+            centre = range.Run(centre, dpi);
+            st.Winner = win;
+            st.NewCentre = centre;
+            ties = win < 0 ? ties + 1 : 0;
+            int dir = win == 0 ? -1 : win == 1 ? 1 : 0;
+            if (dir != 0)
+            {
+                if (lastDir != 0 && dir != lastDir) flips++;
+                lastDir = dir;
+            }
+            Event("rawaccel_sens_step", st.Step + 1, cmp.T);
+        }
+        else
+        {
+            confirmT = (float)cmp.T;
+            Event("rawaccel_sens_confirm", centre, confirmT);
+        }
+
         if (capture != null)
         {
             capture.Stages.Add(new RawAccelStageResult
@@ -839,30 +864,6 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
                 TrackN0 = cmp.NTrack0,
                 TrackN1 = cmp.NTrack1,
             });
-        }
-
-        if (!st.Confirm)
-        {
-            int win = cmp.T > 1 ? 0 : cmp.T < -1 ? 1 : -1;
-            float h = Mathf.Log(st.HalfWidth);
-            if (win == 0) centre *= Mathf.Exp(-h / 2f);
-            else if (win == 1) centre *= Mathf.Exp(h / 2f);
-            centre = range.Run(centre, dpi);
-            st.Winner = win;
-            st.NewCentre = centre;
-            ties = win < 0 ? ties + 1 : 0;
-            int dir = win == 0 ? -1 : win == 1 ? 1 : 0;
-            if (dir != 0)
-            {
-                if (lastDir != 0 && dir != lastDir) flips++;
-                lastDir = dir;
-            }
-            Event("rawaccel_sens_step", st.Step + 1, cmp.T);
-        }
-        else
-        {
-            confirmT = (float)cmp.T;
-            Event("rawaccel_sens_confirm", centre, confirmT);
         }
 
         if (accuracy < cfg.MinAccuracy)
@@ -944,13 +945,6 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         phaseT = 0;
         G.Sound(confidence == "High" ? "win" : "tick", 0.55f);
         GD.Print($"[rawaccel-sf] RESULT base={recommendedBaseSens:0.000} ({recChangePct:+0.0;-0.0}%) confidence={confidence} reason={confidenceWhy} telemetry={telemetryFile ?? "save-failed"}");
-    }
-
-    void RestartInterruptedBlock()
-    {
-        if (capture != null && capture.AppliedMovement.Count > blockTelemetryStart)
-            capture.AppliedMovement.RemoveRange(blockTelemetryStart, capture.AppliedMovement.Count - blockTelemetryStart);
-        StartRest(blockIdx);
     }
 
     void Notice(string text)
@@ -1198,12 +1192,6 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         if (phase != Phase.Summary || aborted) yield break;
         float recommendation = recommendedBaseSens;
         yield return (L.F($"Use {S3(recommendation)} as Raw Accel Base Sens"), () =>
-        {
-            Main.I.Settings.RawAccelBaseSens = recommendation;
-            Main.I.Settings.Save();
-        });
-    }
-}} as Raw Accel Base Sens"), () =>
         {
             Main.I.Settings.RawAccelBaseSens = recommendation;
             Main.I.Settings.Save();
