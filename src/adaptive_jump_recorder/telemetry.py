@@ -1106,6 +1106,7 @@ class SessionRecorder:
                 "motion_aggregates_file": "motion_aggregates.jsonl",
                 "environment_events_file": "environment_events.jsonl",
                 "environment_event_schema_version": 2,
+                "accepted_environment_event_schema_versions": [1, 2],
                 "clock": {
                     "domain": self.current_metadata.clock_domain,
                     "frequency_hz": self.current_metadata.clock_frequency_hz,
