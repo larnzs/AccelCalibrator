@@ -494,7 +494,7 @@ def _analyze_one_session(
             "samples_with_other_foreground_pid": raw_other_foreground,
             "foreground_pid_poll_interval_ms": 50,
             "note": "Cross-stream correlation and empirical response use only Raw Input samples whose sampled foreground PID matches the linked ValTrainer process.",
-n        },
+        },
         "valtrainer_applied_input": {
             **game_summary,
             "dropped_applied_input_events": int(_get(game, "DroppedAppliedInputEvents", "dropped_applied_input_events", default=0) or 0),
