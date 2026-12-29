@@ -62,7 +62,6 @@ public partial class GameSession : Node3D, IGame
     GameSessionLink? sessionLink;
     float currentSimulationDelta = 1f / 60f, currentRealFrameDelta = 1f / 60f;
     long lastAnalysisFrameTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
-    long currentFrameTimestampTicks = System.Diagnostics.Stopwatch.GetTimestamp();
     bool analysisFirePressedThisFrame;
     /// <summary>Input delta received by GameSession since the last telemetry frame; system drivers may already have transformed it.</summary>
     public Vector2 AppliedMouseDelta => new(frameDx, frameDy);
@@ -524,7 +523,6 @@ public partial class GameSession : Node3D, IGame
     public override void _Process(double delta)
     {
         long frameTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
-        currentFrameTimestampTicks = frameTimestamp;
         sessionLink?.Tick();
         currentRealFrameDelta = Math.Max(0.0001f,
             (float)System.Diagnostics.Stopwatch.GetElapsedTime(lastAnalysisFrameTimestamp, frameTimestamp).TotalSeconds);
@@ -710,6 +708,7 @@ public partial class GameSession : Node3D, IGame
 
     void RecordFrame()
     {
+        long frameSampleTimestampTicks = System.Diagnostics.Stopwatch.GetTimestamp();
         // Keep one detailed, shareable sample for every live mode, including Practice and calibration modes.
         // The compact .vtt history remains limited to modes which participate in the standard Coach pipeline.
         var f = new FrameSample { T = Now, Yaw = View.ViewYaw, Pitch = View.ViewPitch, Dx = frameDx, Dy = frameDy, Speed = Mover.Speed };
@@ -730,7 +729,7 @@ public partial class GameSession : Node3D, IGame
         sessionAnalysis?.AddFrame(f, currentSimulationDelta, currentRealFrameDelta, CurrentSens, TrialSens,
             fireHeld, analysisFirePressedThisFrame, adsHeld || Gun?.Scoped == true, Mover.Crouching,
             Mover.Grounded, !Player.Dead, MoveSpeedScale, (float)Engine.TimeScale,
-            currentFrameTimestampTicks);
+            frameSampleTimestampTicks);
         frameDx = frameDy = 0;
         analysisFirePressedThisFrame = false;
         if (!Mode.UsesStandardRunHistory) return;
