@@ -1018,6 +1018,9 @@ class SessionRecorder:
                 ),
                 "y_output_ratio": yx_ratio,
                 "settings_are_file_snapshot_only": True,
+                "settings_file_sha256": self.current_metadata.rawaccel_settings_file_sha256,
+                "selected_profile_snapshot_sha256": self.current_metadata.rawaccel_selected_profile_snapshot_sha256,
+                "active_driver_profile_verified": False,
                 "note": (
                     "This records the selected settings.json profile, not verified in-memory driver state. "
                     "In By Component mode X and Y have separate curves. In Whole mode the X curve is shared; "
@@ -1102,7 +1105,21 @@ class SessionRecorder:
                 "telemetry_file": "telemetry.jsonl.gz",
                 "motion_aggregates_file": "motion_aggregates.jsonl",
                 "environment_events_file": "environment_events.jsonl",
-                "environment_event_schema_version": 1,
+                "environment_event_schema_version": 2,
+                "clock": {
+                    "domain": self.current_metadata.clock_domain,
+                    "frequency_hz": self.current_metadata.clock_frequency_hz,
+                    "timestamp_unit": self.current_metadata.clock_timestamp_unit,
+                    "cross_process_comparable": self.current_metadata.cross_process_clock_comparable,
+                    "started_at_monotonic_ns": self.current_metadata.started_at_monotonic_ns,
+                },
+                "rawaccel_configuration_fingerprints": {
+                    "settings_file_sha256": self.current_metadata.rawaccel_settings_file_sha256,
+                    "selected_profile_snapshot_sha256": self.current_metadata.rawaccel_selected_profile_snapshot_sha256,
+                    "profile_name": (self.current_metadata.rawaccel_config_snapshot or {}).get("profile_name"),
+                    "file_snapshot_only": True,
+                    "active_driver_profile_verified": False,
+                },
                 "environment_event_count": self._environment_event_count,
                 "dropped_environment_events": self._dropped_environment_events,
                 "environment_bridge": {
@@ -1112,6 +1129,8 @@ class SessionRecorder:
                     "loopback_only": True,
                     "active_during_recording_only": True,
                 },
+                "paired_game_sessions_file": "paired_game_sessions.json",
+                "linked_game_sessions": self._build_linked_game_sessions(),
                 "movement_analysis_file": "movement_analysis.json",
                 "distance_analysis_file": "distance_analysis.json",
                 "distance_analysis_coverage": distance_analysis["coverage"],
@@ -1156,6 +1175,20 @@ class SessionRecorder:
                     },
                 },
             }
+            paired_sessions = {
+                "schema_version": 1,
+                "recorder_session_id": self.current_metadata.session_id,
+                "clock": summary["clock"],
+                "linked_game_sessions": self._build_linked_game_sessions(),
+                "note": (
+                    "Join ValTrainer session files by game_session_id. QPC timestamps are directly "
+                    "comparable only when clock_comparable is true. Game-applied input remains separate "
+                    "from Raw Input output and verified setExtraInfo input."
+                ),
+            }
+            (self._session_dir / "paired_game_sessions.json").write_text(
+                json.dumps(paired_sessions, indent=2, ensure_ascii=False), encoding="utf-8"
+            )
             (self._session_dir / "summary.json").write_text(
                 json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8"
             )
