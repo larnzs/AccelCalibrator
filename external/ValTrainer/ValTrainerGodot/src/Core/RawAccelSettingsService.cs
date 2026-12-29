@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using System.Runtime.Versioning;
 using Microsoft.Win32;
 
 namespace ValTrainer.Core;
@@ -81,6 +82,7 @@ public static class RawAccelSettingsService
         string? FileVersion,
         bool? DefaultDeviceDisabled,
         bool? DefaultSetExtraInfo,
+        bool? DefaultConstantTimeInterval,
         double? DefaultDpi,
         double? DefaultPollingRateHz,
         IReadOnlyList<Profile> Profiles,
@@ -153,6 +155,7 @@ public static class RawAccelSettingsService
                 Text(Get(root, "version")),
                 NullableBool(Get(defaultConfig, "disable")),
                 NullableBool(Get(defaultConfig, "setExtraInfo")),
+                NullableBool(Get(defaultConfig, "Use constant time interval based on polling rate")),
                 Number(Get(defaultConfig, "DPI (normalizes input speed unit: counts/ms -> in/s)")),
                 Number(Get(defaultConfig, "Polling rate Hz (keep at 0 for automatic adjustment)")),
                 profiles,
@@ -162,7 +165,7 @@ public static class RawAccelSettingsService
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException
                                    or InvalidDataException or ArgumentException or NotSupportedException)
         {
-            return new State(discovery, "error", null, null, null, null, null,
+            return new State(discovery, "error", null, null, null, null, null, null,
                 Array.Empty<Profile>(), Array.Empty<Device>(), e.Message);
         }
     }
@@ -280,6 +283,7 @@ public static class RawAccelSettingsService
         return candidates;
     }
 
+    [SupportedOSPlatform("windows")]
     static List<Candidate> RegistryCandidates()
     {
         var candidates = new List<Candidate>();
@@ -429,7 +433,7 @@ public static class RawAccelSettingsService
     }
 
     static State Empty(Discovery discovery, string status) =>
-        new(discovery, status, null, null, null, null, null,
+        new(discovery, status, null, null, null, null, null, null,
             Array.Empty<Profile>(), Array.Empty<Device>(), null);
 
     static JsonElement Get(JsonElement value, string name) =>
