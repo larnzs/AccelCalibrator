@@ -78,6 +78,24 @@ def test_game_session_link_requires_shared_qpc_clock_declaration():
         normalize_environment_event(payload)
 
 
+def test_game_session_link_rejects_inconsistent_qpc_tick_conversion():
+    timestamp = time.perf_counter_ns()
+    payload = {
+        "schema_version": 2,
+        "event_type": "game_session_start",
+        "timestamp_ns": timestamp + 10_000,
+        "game_session_id": "0123456789abcdef0123456789abcdef",
+        "clock_domain": "windows_qpc",
+        "clock_frequency_hz": 10_000_000,
+        "clock_timestamp_ticks": timestamp // 100,
+        "process_id": 4321,
+        "mode_key": "drill",
+        "session_kind": "drill",
+    }
+    with pytest.raises(EnvironmentEventValidationError, match="does not match"):
+        normalize_environment_event(payload)
+
+
 def test_game_session_link_must_use_schema_v2():
     payload = {
         "schema_version": 1,
