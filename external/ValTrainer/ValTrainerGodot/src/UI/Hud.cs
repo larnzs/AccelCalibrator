@@ -1010,12 +1010,14 @@ public partial class Hud : Control
         bool showGun = m.Weapon != WeaponKind.None && !m.Is2D && (m.WeaponChoice != null || gun != m.Weapon);
         bool rated = m.Weapon == WeaponKind.None || GunRating.IsRated(m, gun);
         string gunName = GunPicker.GunName(gun), gunUp = gunName.ToUpperInvariant();
-        int prev = rec != null
+        bool standardHistory = m.UsesStandardRunHistory;
+        int prev = !standardHistory ? -1 : rec != null
             ? Main.I.Stats.ForGun(m.Key, gun, m.Weapon).Where(r => r.Tier == tierId && !ReferenceEquals(r, rec)).Select(r => r.Score).DefaultIfEmpty(-1).Max()
             : s.PrevBest;
         int badge = rec?.Badge ?? m.Badge();
         int score = rec?.Score ?? m.Score;
-        bool first = prev < 0, pb = !first && score > prev && !s.UnlimitedAmmo && !s.OffLength; // unlimited ammo / other lengths: practice, never a best
+        bool first = standardHistory && prev < 0;
+        bool pb = standardHistory && !first && score > prev && !s.UnlimitedAmmo && !s.OffLength; // unlimited ammo / other lengths: practice, never a best
         var tier = Difficulty.Get(tierId);
         string scoreText = score.ToString("#,0", Inv);
         // display text below is translated here (gun names stay English) and drawn through the Gfx helpers, whose
@@ -1024,12 +1026,14 @@ public partial class Hud : Control
         string tierUp = L.Upper(tier.DisplayName);
         string tl = TierLine(tier) + (showGun ? $" · {gunUp}" : "");
         string? subUp = m.Subtitle is { } msub ? L.Upper(L.T(msub)) : null;
-        string chip = pb ? L.T("NEW PERSONAL BEST") + (showGun ? $" · {gunUp}" : "")
+        string chip = !standardHistory ? "" : pb ? L.T("NEW PERSONAL BEST") + (showGun ? $" · {gunUp}" : "")
             : showGun && gun != m.Weapon ? L.F($"FIRST RUN WITH THE {gunUp} AT {tierUp}") : L.F($"FIRST RUN AT {tierUp}");
-        if (s.UnlimitedAmmo) chip = L.T("UNLIMITED AMMO · PRACTICE, NOT SAVED TO YOUR BESTS");
-        else if (s.OffLength) chip = L.F($"{L.Upper(LengthName(s.LengthShare))} LENGTH · PRACTICE, NOT SAVED TO YOUR BESTS");
+        if (standardHistory && s.UnlimitedAmmo) chip = L.T("UNLIMITED AMMO · PRACTICE, NOT SAVED TO YOUR BESTS");
+        else if (standardHistory && s.OffLength) chip = L.F($"{L.Upper(LengthName(s.LengthShare))} LENGTH · PRACTICE, NOT SAVED TO YOUR BESTS");
         string bestOf = showGun ? L.F($"{tier.DisplayName} best with the {gunName}") : L.F($"{tier.DisplayName} best");
-        string prevText = pb ? L.F($"previous best {prev.ToString("#,0", Inv)}") : $"{bestOf}: {prev.ToString("#,0", Inv)}  ({(score - prev).ToString("+#,0;-#,0;0", Inv)})";
+        string prevText = standardHistory
+            ? pb ? L.F($"previous best {prev.ToString("#,0", Inv)}") : $"{bestOf}: {prev.ToString("#,0", Inv)}  ({(score - prev).ToString("+#,0;-#,0;0", Inv)})"
+            : "";
         // badges are calibrated on the drill's own gun (and the Phantom where it's the Vandal): other guns are unrated
         string badgeName = !rated ? L.T("UNRATED") : badge >= 0 ? L.Upper(Difficulty.Tiers[badge].DisplayName) : L.T("BELOW ROOKIE");
         string badgeRanks = !rated ? RatedWith(m) : badge >= 0 ? Difficulty.Tiers[badge].DisplayRanks : L.T("keep practising");
@@ -1037,7 +1041,7 @@ public partial class Hud : Control
         float scoreH = showScore ? 292 * k : 40 * k; // score + badge block (hidden for drills like the Sens Finder)
 
         // aim coach review (right-hand panel) and mode-specific extra buttons
-        var review = CoachData.ReviewFor(s);
+        var review = standardHistory ? CoachData.ReviewFor(s) : null;
         bool hasReview = CoachData.HasContent(review);
         if (hasReview) nextFocus = FocusFor(review!, m.Key);
         var extra = ExtraButtons(m);
@@ -1045,7 +1049,7 @@ public partial class Hud : Control
         // Rewind: any run with a target in its frames; its insights build on a worker (the review's "Show me" links
         // appear when they're ready: _Process re-lays the overlay once).
         var tel = s.Telemetry;
-        bool canRewind = RewindData.CanRewind(tel);
+        bool canRewind = standardHistory && RewindData.CanRewind(tel);
         var rins = canRewind ? RewindData.Ready(tel) : null;
         insightsPending = canRewind && rins == null && hasReview;
         Func<string, bool>? showable = rins == null ? null : id => rins.Moments.Any(mo => mo.Code == id);
@@ -1055,7 +1059,7 @@ public partial class Hud : Control
         float pw = (hasReview ? 900 : 1060) * k, rw = hasReview ? 760 * k : 0, gap = hasReview ? 24 * k : 0;
         float extraH = extra.Count > 0 ? 72 * k : 0;
         // progression XP row (one 44-px row above the buttons): what this run earned; nothing for demos / free play
-        var runXp = s.Demo || s.FreePlay ? null
+        var runXp = s.Demo || s.FreePlay || !m.UsesStandardRunHistory ? null
             : Progression.Progress.LastRun is { } lr && !ReferenceEquals(lr, runBefore) ? lr : ResultsXpRow.Demo();
         xpRow = runXp != null ? new ResultsXpRow(runXp) : null;
         float xpH = xpRow != null ? 44 * k : 0;

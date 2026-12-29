@@ -58,6 +58,8 @@ public partial class GameSession : Node3D, IGame
     /// <summary>Everything recorded during the current run (frames, shots, events).</summary>
     public RunTelemetry Telemetry { get; private set; } = new();
     float frameDx, frameDy;
+    /// <summary>Input delta received by GameSession since the last telemetry frame; system drivers may already have transformed it.</summary>
+    public Vector2 AppliedMouseDelta => new(frameDx, frameDy);
     int lastStopCount;
     static readonly string? TelemetryOut = ArgAfter("--telemetry-out");
 
@@ -340,7 +342,7 @@ public partial class GameSession : Node3D, IGame
             Weapon = Mode.ActiveWeapon.ToString(), Map = Mode.Map?.Key ?? "range", When = DateTime.Now,
             ZoomSensMult = ZoomSensMultFor(Weapons.Get(Mode.ActiveWeapon)),
         };
-        replay = Demo || FreePlay ? null : StartReplay(extras); // before Begin: it spawns the first bots / targets
+        replay = Demo || FreePlay || !Mode.UsesStandardRunHistory ? null : StartReplay(extras); // calibration modes own their telemetry and do not build a standard Rewind
         Mode.Begin(this);
         Mark("begin");
         if (Main.I.Dev && !Demo) DevAdsArgs(); // --force-ads (AdsSession.cs)
@@ -666,6 +668,14 @@ public partial class GameSession : Node3D, IGame
 
     void RecordFrame()
     {
+        // Calibration modes own their telemetry. Keep the applied delta available until this point, then reset
+        // the per-frame accumulator without creating normal .vtt samples or coach events.
+        if (!Mode.UsesStandardRunHistory)
+        {
+            frameDx = frameDy = 0;
+            return;
+        }
+
         var f = new FrameSample { T = Now, Yaw = View.ViewYaw, Pitch = View.ViewPitch, Dx = frameDx, Dy = frameDy, Speed = Mover.Speed };
         frameDx = frameDy = 0;
         if (!Mode.Is2D && Mode.Focus is { } focus)
@@ -695,7 +705,8 @@ public partial class GameSession : Node3D, IGame
 
     public void Event(string kind, float a = 0, float b = 0)
     {
-        Telemetry.Events.Add(new TelemetryEvent(Now, kind, a, b));
+        if (Mode.UsesStandardRunHistory)
+            Telemetry.Events.Add(new TelemetryEvent(Now, kind, a, b));
         SkinWatchEvent(kind); // read-only: round_won / round_lost / died drive the skin finishers (SkinSession.cs)
     }
 
@@ -822,7 +833,8 @@ public partial class GameSession : Node3D, IGame
                 shot.ErrPitch = shot.Pitch - fpitch;
                 shot.FocusRadius = AngularRadius(fc.Point, fc.Radius);
             }
-            Telemetry.Shots.Add(shot);
+            if (Mode.UsesStandardRunHistory)
+                Telemetry.Shots.Add(shot);
         }
         float end = Mathf.Min(Mathf.Min(hitMode, reach), 80f);
         if (tracer)
@@ -840,7 +852,8 @@ public partial class GameSession : Node3D, IGame
             if (SkinBullets is { } sb) sb.Impact(p, wallNormal); // the line's impact + the factory bullet hole (SkinSession.cs)
             else Effects.Impact(p, wallNormal, new Color(0.5f, 0.5f, 0.5f));
         }
-        if (record) replay?.PlayerShot(Now, Telemetry.Shots.Count - 1, origin + dir * end, wallNormal);
+        if (record && Mode.UsesStandardRunHistory)
+            replay?.PlayerShot(Now, Telemetry.Shots.Count - 1, origin + dir * end, wallNormal);
         return (hitMode, wall);
     }
 
@@ -890,12 +903,15 @@ public partial class GameSession : Node3D, IGame
         Telemetry.Duration = Now;
         Telemetry.Replay = replay?.Finish(Now); // the 3D Rewind's data: in memory now, saved next to the .vtt below
         replay = null;
-        try
+        if (Mode.UsesStandardRunHistory)
         {
-            Record.Metrics = Coach.Summarize(Telemetry);
-            Review = Coach.ReviewRun(Telemetry, Record.Metrics, Tier);
+            try
+            {
+                Record.Metrics = Coach.Summarize(Telemetry);
+                Review = Coach.ReviewRun(Telemetry, Record.Metrics, Tier);
+            }
+            catch (Exception ex) { GD.PushWarning($"Coach failed: {ex.Message}"); }
         }
-        catch (Exception ex) { GD.PushWarning($"Coach failed: {ex.Message}"); }
         bool adaptive = Mode.SupportsAdaptive && Adaptive != null;
         // a real run (stats.json, PBs, stars, score challenges): kept, fixed tier, the drill's own full length or completed // RealRun: unlimited ammo and other lengths are practice (no bests)
         bool real = Progression.XpRules.RealRun(KeepInStats && !UnlimitedAmmo && !OffLength, adaptive, Mode.Timed, Mode.Duration, RunDuration);
@@ -909,7 +925,7 @@ public partial class GameSession : Node3D, IGame
             Record.Metrics["adapt.trials"] = st.Trials;
             Log.Info($"[adapt] {Mode.Key}: start {st.StartLevel:0.00} -> {st}");
         }
-        if (app.SavesData)
+        if (app.SavesData && Mode.UsesStandardRunHistory)
         {
             // Written on a worker: ≈1.5 MB for 60 s at 600 FPS, ≈20 MB for a full Sens Finder run. This run's telemetry
             // is never touched again (Restart makes a new one) and the record already carries its metrics.
@@ -922,16 +938,17 @@ public partial class GameSession : Node3D, IGame
             }
             catch { }
         }
-        else if (TelemetryOut != null) { try { Telemetry.Save(TelemetryOut, keep: 500); } catch { } }
+        else if (TelemetryOut != null && Mode.UsesStandardRunHistory) { try { Telemetry.Save(TelemetryOut, keep: 500); } catch { } }
         // Automated/dev runs never touch the user's stats; adaptive and shortened runs' scores aren't comparable.
-        if (app.SavesData && real)
+        if (app.SavesData && real && Mode.UsesStandardRunHistory)
         {
             app.Stats.Runs.Add(Record);
             app.Stats.Save();
         }
-        // Progression: XP, stars, challenges and unlocks (dev runs count in memory only); Progress.LastRun feeds the results XP strip.
-        Progression.Progress.OnRunFinished(new Progression.RunFacts(Record, real, Progression.Progress.ActiveSeconds(Telemetry),
-            GunSkins.IdFor(Mode.ActiveWeapon), OnFinished != null, adaptive, Progression.XpRules.IsFinder(Mode.Key)));
+        // Calibration-only modes keep their result in their own file and do not enter standard progression/history.
+        if (Mode.UsesStandardRunHistory)
+            Progression.Progress.OnRunFinished(new Progression.RunFacts(Record, real, Progression.Progress.ActiveSeconds(Telemetry),
+                GunSkins.IdFor(Mode.ActiveWeapon), OnFinished != null, adaptive, Progression.XpRules.IsFinder(Mode.Key)));
         if (OnFinished is { } done) { OnFinished = null; done(this); } // routine: next step instead of the results screen
     }
 

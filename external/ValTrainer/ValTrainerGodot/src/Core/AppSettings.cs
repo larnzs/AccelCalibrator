@@ -19,6 +19,10 @@ public sealed class AppSettings
     public int SensFinderPadCm = 0;     // Sens Finder: usable mousepad width in cm, 0 = not set (P / [ ] on its intro screen)
     public float SensCompare1 = 0f;     // Sens Finder "Compare 2 sens": the last two values entered (0 = not set yet: your sens and +20%)
     public float SensCompare2 = 0f;
+    /// <summary>Raw Accel-only profile selection. Kept separate from normal Sens Finder preferences.</summary>
+    public string? RawAccelSelectedProfile;
+    /// <summary>Raw Accel-only Base Sens recommendation; 0 = start from the imported VALORANT sens.</summary>
+    public float RawAccelBaseSens = 0f;
     public int EnemyColorOverride = -1;
     public int WindowModeOverride = -1;
     public int MonitorOverride = -1;   // -1 = same monitor as Valorant

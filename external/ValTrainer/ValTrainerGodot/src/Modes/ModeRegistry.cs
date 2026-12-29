@@ -22,6 +22,7 @@ public static class ModeRegistry
         () => new FlashDodgeMode(),
         () => new ReactionMode(),
         () => new SensFinderMode(),
+        () => new RawAccelSensFinderMode(),
         () => new CrosshairFinderMode(),
         () => new DeathmatchMode(),
         // v1.4.0

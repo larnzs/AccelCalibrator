@@ -913,6 +913,7 @@ public partial class ModeCard : BaseButton
         "Map" => Color.Color8(110, 170, 255),
         "Utility" => Color.Color8(186, 120, 255),
         "Agents" => Color.Color8(255, 150, 100),
+        "Raw Accel" => UiTheme.Teal,
         _ => UiTheme.Dim,
     };
 
