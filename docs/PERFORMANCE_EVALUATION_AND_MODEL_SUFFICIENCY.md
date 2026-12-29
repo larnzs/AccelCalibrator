@@ -32,7 +32,7 @@ The observed combined and per-axis responses are compared with three descriptive
 2. Two-regime response — two gain plateaus and a fitted breakpoint (Jump-like only).
 3. Smooth log-speed trend — a continuous empirical trend against log observed speed (not an exact Raw Accel Synchronous replay).
 
-The model choice uses weighted residual error and BIC. It remains observational and is not proof of the active kernel profile. A controlled model decision also requires at least three target-focus episodes in each short, medium and long angular range, and a Phase 5 report with at least 20 valid target-focus frames. Otherwise the analyzer requests more data.
+The model choice uses weighted residual error and BIC. It remains observational and is not proof of the active kernel profile. A controlled model decision also requires at least three target-focus episodes in each short, medium and long angular range, at least three target-focus episodes in each angular range, a Phase 5 report with at least 20 valid target-focus frames, and at least a 1.5× observed speed range with six distinct speed values for the combined and each axis model. Otherwise the analyzer requests more data.
 
 ## Guardrails
 

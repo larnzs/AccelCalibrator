@@ -188,3 +188,13 @@ def test_model_sufficiency_requires_available_target_performance_report():
     assert result["status"] == "collect_more_data"
     assert result["decision"] == "insufficient_target_performance_quality"
     assert result["outcome_coverage"]["performance_status"] == "limited_target_context"
+
+
+def test_model_sufficiency_refuses_a_narrow_observed_speed_range():
+    rows = _response_rows("constant")
+    for row in rows:
+        row["input_speed_counts_ms"] = 3.0
+    result = analyze_empirical_response_shape(rows, physical_input_user_confirmed=True)
+    assert result["status"] == "unavailable"
+    assert result["reason"] == "insufficient_input_speed_diversity"
+    assert result["speed_coverage"]["range_ratio"] == 1.0

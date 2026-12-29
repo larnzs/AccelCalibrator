@@ -515,6 +515,19 @@ def _fit_models(points: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _speed_coverage(windows: list[dict[str, Any]]) -> dict[str, Any]:
+    speeds = [float(item["median_speed_counts_ms"]) for item in windows if float(item["median_speed_counts_ms"]) > 0]
+    if not speeds:
+        return {"minimum_counts_ms": None, "maximum_counts_ms": None, "range_ratio": None, "unique_speed_count": 0}
+    minimum, maximum = min(speeds), max(speeds)
+    return {
+        "minimum_counts_ms": round(minimum, 5),
+        "maximum_counts_ms": round(maximum, 5),
+        "range_ratio": round(maximum / minimum, 5),
+        "unique_speed_count": len({round(value, 4) for value in speeds}),
+    }
+
+
 def _analyze_axis_response(raw_rows: list[dict[str, Any]], axis: str) -> dict[str, Any]:
     input_key = "physical_dx" if axis == "x" else "physical_dy"
     output_key = "output_dx" if axis == "x" else "output_dy"
@@ -564,6 +577,11 @@ def _analyze_axis_response(raw_rows: list[dict[str, Any]], axis: str) -> dict[st
         return base
     if len(response_windows) < 20:
         base["reason"] = "insufficient_axis_active_windows"
+        return base
+    speed_coverage = _speed_coverage(response_windows)
+    base["speed_coverage"] = speed_coverage
+    if (speed_coverage["range_ratio"] or 0.0) < 1.5 or speed_coverage["unique_speed_count"] < MIN_BINS:
+        base["reason"] = "insufficient_axis_speed_diversity"
         return base
     bins = _response_bins(response_windows)
     base["response_bins"] = bins
@@ -642,6 +660,11 @@ def analyze_empirical_response_shape(raw_rows: list[dict[str, Any]], *, physical
         return result
     if len(response_windows) < MIN_WINDOWS:
         result["reason"] = "insufficient_active_10ms_windows"
+        return result
+    speed_coverage = _speed_coverage(response_windows)
+    result["speed_coverage"] = speed_coverage
+    if (speed_coverage["range_ratio"] or 0.0) < 1.5 or speed_coverage["unique_speed_count"] < MIN_BINS:
+        result["reason"] = "insufficient_input_speed_diversity"
         return result
     bins = _response_bins(response_windows)
     result["response_bins"] = bins
