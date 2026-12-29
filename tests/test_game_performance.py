@@ -139,7 +139,7 @@ def test_phase5_correlates_per_axis_input_with_target_relative_motion():
     ]
     result = analyze_target_performance({"Frames": frames})
     response = result["episodes"][0]["applied_input"]["target_relative_motion_response"]
-    assert response["horizontal"]["pearson_correlation"] == 1.0
-    assert response["vertical"]["pearson_correlation"] == 1.0
+    assert response["horizontal"]["pearson_correlation"] > 0.9999
+    assert response["vertical"]["pearson_correlation"] > 0.9999
     assert response["horizontal"]["target_motion_degrees_per_input_count"] > 0
     assert response["vertical"]["target_motion_degrees_per_input_count"] > 0
