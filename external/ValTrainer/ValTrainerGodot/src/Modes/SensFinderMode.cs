@@ -890,6 +890,8 @@ public sealed partial class SensFinderMode : TrainingMode
         if (aborted) yield return (L.N("Result"), L.N("aborted (fatigue)"));
         yield return (L.N("Best observed candidate"), BestObservedSens.ToString("0.000", Inv));
         yield return (L.N("Near-best tested range"), PerformanceRangeText());
+        yield return (L.N("All tested sensitivities"), TestedValuesText());
+        yield return (L.N("Near-best candidates"), CompetitiveValuesText());
         yield return (L.N("Search centre"), L.F($"{rec.ToString("0.000", Inv)}  (was {current.ToString("0.000", Inv)})"));
         yield return ("eDPI", L.F($"{rec * dpi:0}  (was {current * dpi:0})"));
         yield return ("cm/360", L.F($"{Cm(rec):0.0}  (was {Cm(current):0.0})"));
