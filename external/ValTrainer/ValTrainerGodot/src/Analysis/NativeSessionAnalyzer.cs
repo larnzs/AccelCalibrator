@@ -26,7 +26,10 @@ public static class NativeSessionAnalyzer
     sealed record Episode(
         int FocusId, float Start, float End, float InitialError, int Frames, int OnTargetFrames,
         double? AcquisitionMs, bool StableSettle, bool OvershootProxy, bool UndershootProxy,
-        int Shots, int Hits, int Misses);
+        int Shots, int Hits, int Misses, double FinalResidualError,
+        double MeanAngularError, double RmsAngularError, double P95AngularError,
+        double MeanNormalizedError, double[] AngularErrors, double[] NormalizedErrors,
+        int ApproachDirectionReversals);
 
     public static NativeSessionAnalysisReport Analyze(SessionAnalysisTelemetry session)
     {
@@ -69,6 +72,7 @@ public static class NativeSessionAnalyzer
             StreamCorrelation = AnalyzeStreamCorrelation(session),
             CameraResponse = AnalyzeCameraResponse(session),
             TargetPerformance = SummarizeEpisodes(episodes),
+            InputMovement = AnalyzeInputMovement(session),
             CameraPathModels = AnalyzeCameraPathModels(session),
             Limitations = BuildLimitations(session, devices),
         };
@@ -341,6 +345,8 @@ public static class NativeSessionAnalyzer
         int shots = episodes.Sum(x => x.Shots);
         int hits = episodes.Sum(x => x.Hits);
         int misses = episodes.Sum(x => x.Misses);
+        double[] angularErrors = episodes.SelectMany(x => x.AngularErrors).ToArray();
+        double[] normalizedErrors = episodes.SelectMany(x => x.NormalizedErrors).ToArray();
 
         return new NativeTargetPerformanceSummary
         {
@@ -348,10 +354,16 @@ public static class NativeSessionAnalyzer
             EpisodeCount = episodes.Count,
             FocusFrames = totalFrames,
             OnTargetPercentage = totalFrames > 0 ? 100.0 * onTarget / totalFrames : null,
+            MeanAngularErrorDegrees = Mean(angularErrors),
+            RootMeanSquareAngularErrorDegrees = Rmse(angularErrors),
+            P95AngularErrorDegrees = Percentile(angularErrors, 0.95),
+            MeanNormalizedAngularError = Mean(normalizedErrors),
+            MedianFinalResidualErrorDegrees = Median(episodes.Select(x => x.FinalResidualError)),
             MedianAcquisitionMilliseconds = Median(episodes.Where(x => x.AcquisitionMs.HasValue).Select(x => x.AcquisitionMs!.Value)),
             StableSettleEpisodes = episodes.Count(x => x.StableSettle),
             OvershootProxyEpisodes = episodes.Count(x => x.OvershootProxy),
             UndershootProxyEpisodes = episodes.Count(x => x.UndershootProxy),
+            ApproachDirectionReversals = episodes.Sum(x => x.ApproachDirectionReversals),
             Shots = shots,
             Hits = hits,
             Misses = misses,
@@ -359,7 +371,7 @@ public static class NativeSessionAnalyzer
             Short = SummarizeRange(episodes.Where(x => x.InitialError < 2.0), "short (<2°)"),
             Medium = SummarizeRange(episodes.Where(x => x.InitialError >= 2.0 && x.InitialError < 8.0), "medium (2–8°)"),
             Long = SummarizeRange(episodes.Where(x => x.InitialError >= 8.0), "long (≥8°)"),
-            Status = "Target metrics use in-game angular target-focus telemetry; the range labels are angular offsets, not mouse travel or world distance.",
+            Status = "Angular error is measured in degrees and normalized by target angular radius. Range labels are initial angular offsets, not mouse travel or world distance.",
         };
     }
 
@@ -370,15 +382,23 @@ public static class NativeSessionAnalyzer
         int onTarget = episodes.Sum(x => x.OnTargetFrames);
         int hits = episodes.Sum(x => x.Hits);
         int misses = episodes.Sum(x => x.Misses);
+        double[] angularErrors = episodes.SelectMany(x => x.AngularErrors).ToArray();
+        double[] normalizedErrors = episodes.SelectMany(x => x.NormalizedErrors).ToArray();
         return new NativeTargetRangeSummary
         {
             Label = label,
             Episodes = episodes.Count,
             OnTargetPercentage = frames > 0 ? 100.0 * onTarget / frames : null,
+            MeanAngularErrorDegrees = Mean(angularErrors),
+            RootMeanSquareAngularErrorDegrees = Rmse(angularErrors),
+            P95AngularErrorDegrees = Percentile(angularErrors, 0.95),
+            MeanNormalizedAngularError = Mean(normalizedErrors),
+            MedianFinalResidualErrorDegrees = Median(episodes.Select(x => x.FinalResidualError)),
             MedianAcquisitionMilliseconds = Median(episodes.Where(x => x.AcquisitionMs.HasValue).Select(x => x.AcquisitionMs!.Value)),
             StableSettleEpisodes = episodes.Count(x => x.StableSettle),
             OvershootProxyEpisodes = episodes.Count(x => x.OvershootProxy),
             UndershootProxyEpisodes = episodes.Count(x => x.UndershootProxy),
+            ApproachDirectionReversals = episodes.Sum(x => x.ApproachDirectionReversals),
             Shots = episodes.Sum(x => x.Shots),
             Hits = hits,
             Misses = misses,
@@ -445,18 +465,39 @@ public static class NativeSessionAnalyzer
         }
 
         bool overshoot = false, undershoot = false;
+        int approachReversals = 0;
         double initialYaw = first.FocusYaw, initialPitch = first.FocusPitch;
         double initialLength = Math.Sqrt(initialYaw * initialYaw + initialPitch * initialPitch);
-        double radius = Math.Max(0.05, first.FocusRadiusDeg);
+        double radius = double.IsFinite(first.FocusRadiusDeg) ? Math.Max(0.05, first.FocusRadiusDeg) : 0.05;
         if (initialLength > 1e-5)
         {
             double ux = initialYaw / initialLength;
             double uy = initialPitch / initialLength;
-            double minimumProjection = frames.Min(f => f.FocusYaw * ux + f.FocusPitch * uy);
-            double finalProjection = last.FocusYaw * ux + last.FocusPitch * uy;
+            double[] projections = frames.Select(f => f.FocusYaw * ux + f.FocusPitch * uy).ToArray();
+            double minimumProjection = projections.Min();
+            double finalProjection = projections[^1];
             overshoot = minimumProjection < -radius;
             undershoot = acquisition == null && !overshoot && finalProjection > radius;
+            int previousDirection = 0;
+            for (int i = 1; i < projections.Length; i++)
+            {
+                double delta = projections[i] - projections[i - 1];
+                int direction = Math.Abs(delta) < 1e-4 ? 0 : Math.Sign(delta);
+                if (direction != 0 && previousDirection != 0 && direction != previousDirection)
+                    approachReversals++;
+                if (direction != 0) previousDirection = direction;
+            }
         }
+
+        double[] angularErrors = frames.Select(f => Math.Max(0, f.TargetErrorDeg)).ToArray();
+        double[] normalizedErrors = frames.Select((f, index) =>
+        {
+            double radiusForFrame = double.IsFinite(f.FocusRadiusDeg) ? Math.Max(0.05, f.FocusRadiusDeg) : 0.05;
+            return angularErrors[index] / radiusForFrame;
+        }).ToArray();
+        double meanError = angularErrors.Average();
+        double rmsError = Math.Sqrt(angularErrors.Average(x => x * x));
+        double p95Error = Percentile(angularErrors, 0.95) ?? meanError;
 
         var matchingShots = allShots.Where(s => s.FocusId == first.FocusId
             && float.IsFinite(s.T) && s.T >= first.T && s.T <= last.T).ToList();
@@ -464,7 +505,44 @@ public static class NativeSessionAnalyzer
         int misses = matchingShots.Count(s => s.Zone < 0);
 
         return new Episode(first.FocusId, first.T, last.T, (float)initialError, frames.Count, onTarget,
-            acquisition, stable, overshoot, undershoot, hits + misses, hits, misses);
+            acquisition, stable, overshoot, undershoot, hits + misses, hits, misses,
+            angularErrors[^1], meanError, rmsError, p95Error, normalizedErrors.Average(),
+            angularErrors, normalizedErrors, approachReversals);
+    }
+
+    static NativeInputMovementSummary AnalyzeInputMovement(SessionAnalysisTelemetry session)
+    {
+        var events = session.AppliedInputEvents
+            .Where(x => x.GameState == 2 && double.IsFinite(x.Dx) && double.IsFinite(x.Dy))
+            .OrderBy(x => x.MonotonicTimestampTicks)
+            .ToList();
+
+        double travelX = 0, travelY = 0, vectorPath = 0;
+        int reversalsX = 0, reversalsY = 0;
+        int previousX = 0, previousY = 0;
+        foreach (var e in events)
+        {
+            travelX += Math.Abs(e.Dx);
+            travelY += Math.Abs(e.Dy);
+            vectorPath += Math.Sqrt(e.Dx * e.Dx + e.Dy * e.Dy);
+            int signX = Math.Abs(e.Dx) < 1e-4 ? 0 : Math.Sign(e.Dx);
+            int signY = Math.Abs(e.Dy) < 1e-4 ? 0 : Math.Sign(e.Dy);
+            if (signX != 0 && previousX != 0 && signX != previousX) reversalsX++;
+            if (signY != 0 && previousY != 0 && signY != previousY) reversalsY++;
+            if (signX != 0) previousX = signX;
+            if (signY != 0) previousY = signY;
+        }
+
+        return new NativeInputMovementSummary
+        {
+            Samples = events.Count,
+            HorizontalTravelCounts = travelX,
+            VerticalTravelCounts = travelY,
+            VectorPathCounts = vectorPath,
+            HorizontalDirectionReversals = reversalsX,
+            VerticalDirectionReversals = reversalsY,
+            Status = "Game-applied ScreenRelative movement in counts; this is not physical hand travel or pre-driver HID input.",
+        };
     }
 
     static NativeCameraPathModelsSummary AnalyzeCameraPathModels(SessionAnalysisTelemetry session)
@@ -585,6 +663,18 @@ public static class NativeSessionAnalyzer
         int middle = array.Length / 2;
         return array.Length % 2 == 0 ? (array[middle - 1] + array[middle]) / 2.0 : array[middle];
     }
+
+    static double? Percentile(IEnumerable<double> values, double percentile)
+    {
+        var array = values.Where(double.IsFinite).OrderBy(x => x).ToArray();
+        if (array.Length == 0) return null;
+        double position = Math.Clamp(percentile, 0, 1) * (array.Length - 1);
+        int lower = (int)Math.Floor(position);
+        int upper = (int)Math.Ceiling(position);
+        if (lower == upper) return array[lower];
+        double weight = position - lower;
+        return array[lower] * (1 - weight) + array[upper] * weight;
+    }
 }
 
 public sealed class NativeSessionAnalysisReport
@@ -602,6 +692,7 @@ public sealed class NativeSessionAnalysisReport
     public NativeStreamCorrelationSummary StreamCorrelation { get; init; } = new();
     public NativeCameraResponseSummary CameraResponse { get; init; } = new();
     public NativeTargetPerformanceSummary TargetPerformance { get; init; } = new();
+    public NativeInputMovementSummary InputMovement { get; init; } = new();
     public NativeCameraPathModelsSummary CameraPathModels { get; init; } = new();
     public List<string> Limitations { get; init; } = new();
 }
@@ -660,7 +751,13 @@ public sealed class NativeTargetPerformanceSummary
     public int EpisodeCount { get; init; }
     public int FocusFrames { get; init; }
     public double? OnTargetPercentage { get; init; }
+    public double? MeanAngularErrorDegrees { get; init; }
+    public double? RootMeanSquareAngularErrorDegrees { get; init; }
+    public double? P95AngularErrorDegrees { get; init; }
+    public double? MeanNormalizedAngularError { get; init; }
+    public double? MedianFinalResidualErrorDegrees { get; init; }
     public double? MedianAcquisitionMilliseconds { get; init; }
+    public int ApproachDirectionReversals { get; init; }
     public int StableSettleEpisodes { get; init; }
     public int OvershootProxyEpisodes { get; init; }
     public int UndershootProxyEpisodes { get; init; }
@@ -679,7 +776,13 @@ public sealed class NativeTargetRangeSummary
     public string Label { get; init; } = "";
     public int Episodes { get; init; }
     public double? OnTargetPercentage { get; init; }
+    public double? MeanAngularErrorDegrees { get; init; }
+    public double? RootMeanSquareAngularErrorDegrees { get; init; }
+    public double? P95AngularErrorDegrees { get; init; }
+    public double? MeanNormalizedAngularError { get; init; }
+    public double? MedianFinalResidualErrorDegrees { get; init; }
     public double? MedianAcquisitionMilliseconds { get; init; }
+    public int ApproachDirectionReversals { get; init; }
     public int StableSettleEpisodes { get; init; }
     public int OvershootProxyEpisodes { get; init; }
     public int UndershootProxyEpisodes { get; init; }
@@ -687,6 +790,17 @@ public sealed class NativeTargetRangeSummary
     public int Hits { get; init; }
     public int Misses { get; init; }
     public double? HitRatePercentage { get; init; }
+}
+
+public sealed class NativeInputMovementSummary
+{
+    public int Samples { get; init; }
+    public double HorizontalTravelCounts { get; init; }
+    public double VerticalTravelCounts { get; init; }
+    public double VectorPathCounts { get; init; }
+    public int HorizontalDirectionReversals { get; init; }
+    public int VerticalDirectionReversals { get; init; }
+    public string Status { get; init; } = "";
 }
 
 public sealed class NativeCameraPathModelsSummary

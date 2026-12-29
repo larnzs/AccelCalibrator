@@ -96,13 +96,24 @@ public partial class SessionAnalysisScreen : ScreenBase
                 $"{report.TargetPerformance.EpisodeCount:N0} / {report.TargetPerformance.FocusFrames:N0}");
             AddRow(content, "On-target / median acquisition",
                 $"{Fmt(report.TargetPerformance.OnTargetPercentage)}% / {Fmt(report.TargetPerformance.MedianAcquisitionMilliseconds)} ms");
-            AddRow(content, "Stable / overshoot proxy / undershoot proxy",
-                $"{report.TargetPerformance.StableSettleEpisodes:N0} / {report.TargetPerformance.OvershootProxyEpisodes:N0} / {report.TargetPerformance.UndershootProxyEpisodes:N0}");
+            AddRow(content, "Angular error mean / RMS / P95",
+                $"{Fmt(report.TargetPerformance.MeanAngularErrorDegrees)}° / {Fmt(report.TargetPerformance.RootMeanSquareAngularErrorDegrees)}° / {Fmt(report.TargetPerformance.P95AngularErrorDegrees)}°");
+            AddRow(content, "Normalized error / final residual",
+                $"{Fmt(report.TargetPerformance.MeanNormalizedAngularError)}× radius / {Fmt(report.TargetPerformance.MedianFinalResidualErrorDegrees)}°");
+            AddRow(content, "Stable / over / under / approach reversals",
+                $"{report.TargetPerformance.StableSettleEpisodes:N0} / {report.TargetPerformance.OvershootProxyEpisodes:N0} / {report.TargetPerformance.UndershootProxyEpisodes:N0} / {report.TargetPerformance.ApproachDirectionReversals:N0}");
             AddRow(content, "Hits / misses / hit rate",
                 $"{report.TargetPerformance.Hits:N0} / {report.TargetPerformance.Misses:N0} / {Fmt(report.TargetPerformance.HitRatePercentage)}%");
             AddRow(content, "Short / medium / long episodes",
                 $"{report.TargetPerformance.Short.Episodes} / {report.TargetPerformance.Medium.Episodes} / {report.TargetPerformance.Long.Episodes}");
             AddNote(content, report.TargetPerformance.Status);
+
+            AddSection(content, "GAME-APPLIED INPUT MOVEMENT");
+            AddRow(content, "X / Y path · vector path",
+                $"{Fmt(report.InputMovement.HorizontalTravelCounts)} / {Fmt(report.InputMovement.VerticalTravelCounts)} / {Fmt(report.InputMovement.VectorPathCounts)} counts");
+            AddRow(content, "X / Y direction reversals",
+                $"{report.InputMovement.HorizontalDirectionReversals:N0} / {report.InputMovement.VerticalDirectionReversals:N0}");
+            AddNote(content, report.InputMovement.Status);
 
             AddSection(content, "X / Y CAMERA-PATH MODEL");
             AddModel(content, "X", report.CameraPathModels.Horizontal);
