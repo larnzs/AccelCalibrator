@@ -213,11 +213,11 @@ public sealed partial class SensFinderMode
         }
 
         // Reference lines: current, search centre and top observed candidate.
-        float xs = X(current), xr = X(rec), xb = X(BestObservedSens);
+        float xs = X(current), xr = X(rec), xBest = X(BestObservedSens);
         for (float yy = top - 6 * k; yy < bottom + 12 * k; yy += 12 * k)
             c.DrawLine(new Vector2(xs, yy), new Vector2(xs, Mathf.Min(bottom + 12 * k, yy + 6 * k)), new Color(UiTheme.Text, 0.35f), Mathf.Max(1, 1.5f * k));
         c.DrawLine(new Vector2(xr, top - 6 * k), new Vector2(xr, bottom + 12 * k), new Color(UiTheme.Accent, 0.9f), Mathf.Max(1, 2.5f * k));
-        c.DrawLine(new Vector2(xb, top - 6 * k), new Vector2(xb, bottom + 12 * k), new Color(UiTheme.Good, 0.9f), Mathf.Max(1, 2.0f * k));
+        c.DrawLine(new Vector2(xBest, top - 6 * k), new Vector2(xBest, bottom + 12 * k), new Color(UiTheme.Good, 0.9f), Mathf.Max(1, 2.0f * k));
 
         for (int i = 0; i < rows.Count; i++)
         {
