@@ -171,10 +171,12 @@ public sealed class SessionAnalysisTelemetry
         string status, string? exitReason, float durationSeconds, bool isPractice, bool isRealRun,
         int score, int shots, int hits, int kills, int deaths, IEnumerable<(string Label, string Value)> resultLines)
     {
+        bool calibration = SessionKind is "sensfinder" or "rawaccel_sensfinder";
+        if (calibration && status == "practice_completed") status = "calibration_completed";
         Status = status;
         ExitReason = exitReason;
         DurationSeconds = Math.Max(0, durationSeconds);
-        IsPractice = isPractice;
+        IsPractice = isPractice && !calibration;
         IsRealRun = isRealRun;
         EndedAtUtc = DateTimeOffset.UtcNow;
         Result = new SessionAnalysisResult
@@ -185,8 +187,8 @@ public sealed class SessionAnalysisTelemetry
             Kills = kills,
             Deaths = deaths,
             Accuracy = shots > 0 ? (float)hits / shots : 0,
-            IsPractice = isPractice,
-            IsRealRun = isRealRun,
+            IsPractice = IsPractice,
+            IsRealRun = IsRealRun,
             Lines = resultLines.Select(x => new SessionAnalysisValue { Label = x.Label, Value = x.Value }).ToList(),
         };
     }

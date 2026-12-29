@@ -409,7 +409,7 @@ public sealed partial class SensFinderMode : TrainingMode
         float medMt = b.FlickMt.Count > 0 ? Median(b.FlickMt) : 0;
         string micro = !cfg.Micro ? "" : $"  micro n={b.MicroZ.Count} zMean={SfStats.Mean(b.MicroZ):0.000} settle={(b.MicroSettle.Count > 0 ? Median(b.MicroSettle) * 1000 : 0):0}ms over={b.MicroOvers}/{b.MicroJudged} exits={b.MicroExits} err={(b.MicroErr.Count > 0 ? b.MicroErr.Average() : 0):0.00}r hits={b.MicroHits}/{b.MicroAttempts} timeouts={b.MicroTimeouts}";
         GD.Print($"[sf]   block {blockIdx + 1} {b.Label} sens={b.Sens:0.000} ({Cm(b.Sens):0.0}cm): flicks n={b.FlickZ.Count} zMean={SfStats.Mean(b.FlickZ):0.000} medMT'={medMt * 1000:0}ms acc={(b.Attempts > 0 ? 100f * b.Hits / b.Attempts : 0):0}% timeouts={b.Timeouts}{micro}  track on={(b.TrackTotal > 0 ? 100 * b.TrackOn / b.TrackTotal : 0):0}% windows={b.TrackLogit.Count}");
-        Event("sens_block_result", blockIdx + 1, (float)b.Score);
+        Event("sens_block_complete", blockIdx + 1, b.Attempts > 0 ? (float)b.Hits / b.Attempts : 0f);
         Event("sens_block_accuracy", b.Attempts > 0 ? (float)b.Hits / b.Attempts : 0f, b.TrackTotal > 0 ? b.TrackOn / b.TrackTotal : 0f);
         if (blockIdx + 1 < st.Order.Length) StartRest(blockIdx + 1);
         else EndStage();
@@ -421,6 +421,7 @@ public sealed partial class SensFinderMode : TrainingMode
         var cmp = SfStats.Compare(st.Blocks);
         st.Result = cmp;
         Event("sens_stage_result", st.Step, (float)cmp.T);
+        for (int i = 0; i < st.Blocks.Count; i++) Event("sens_block_score", i + 1, (float)st.Blocks[i].Score);
         foreach (var b in st.Blocks) Event("sens_trial", b.Sens, (float)b.Score);
         float acc = st.Accuracy;
         string stats = $"d={cmp.D:+0.000;-0.000} SE={cmp.Se:0.000} t={cmp.T:+0.00;-0.00} (flick d={cmp.DFlick:+0.00;-0.00}+/-{cmp.SeFlick:0.00} n={cmp.NFlick0}/{cmp.NFlick1}, micro d={cmp.DMicro:+0.00;-0.00}+/-{cmp.SeMicro:0.00} n={cmp.NMicro0}/{cmp.NMicro1}, track d={cmp.DTrack:+0.00;-0.00}+/-{cmp.SeTrack:0.00} n={cmp.NTrack0}/{cmp.NTrack1}) acc={acc * 100:0}%";
