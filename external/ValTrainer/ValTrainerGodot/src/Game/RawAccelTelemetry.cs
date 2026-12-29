@@ -308,6 +308,12 @@ public sealed class RawAccelSensFinderResult
     public bool ShortProtocol { get; init; }
     public float? FlickBestBaseSens { get; init; }
     public float? MicroBestBaseSens { get; init; }
+    public string AimingStyle { get; init; } = "Hybrid";
+    public int MousepadWidthCm { get; init; }
+    public float MinimumBaseSens { get; init; }
+    public float MaximumBaseSens { get; init; }
+    public float InitialMinimumBaseSens { get; init; }
+    public float InitialMaximumBaseSens { get; init; }
 }
 
 /// <summary>Raw Accel-only events; normal GameSession .vtt event storage is intentionally bypassed.</summary>
