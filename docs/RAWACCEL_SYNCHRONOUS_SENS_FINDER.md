@@ -2,19 +2,35 @@
 
 ## Purpose and isolation
 
-RawAccelSensFinderMode is a separate ValTrainer mode. It does not modify or call the normal SensFinderMode, its search protocol, its cm/360 conversion, or its preferences.
+`RawAccelSensFinderMode` is a separate ValTrainer mode. It runs the multi-stage Sens Finder search against **Raw Accel Base Sens** while the selected external Synchronous profile remains active. It does not call or modify the normal `SensFinderMode`, its settings, or its result.
 
-Raw Accel remains the external Windows kernel-mode driver (rawaccel.sys). ValTrainer never installs, activates, configures, simulates, or reapplies the driver. The imported profile is read-only analysis context.
+The complete core model and algorithms have an independent, name-prefixed copy in:
 
-The mode has its own settings:
-- RawAccelSelectedProfile — name of the imported Synchronous profile.
-- RawAccelBaseSens — the last Base Sens accepted for Raw Accel experiments.
+- `external/ValTrainer/ValTrainerGodot/src/Modes/RawAccelSensFinderCore.cs`
 
-## Current Synchronous profile import
+This is a full copy of `SensFinderCore.cs`, including configuration, flick/micro target sets, floor-safe target placement, seeded strafe script, block/stage/result types, statistical scoring, component-best analysis, sensitivity units, aiming styles, mousepad ranges and all helper functions. The original core remains unchanged.
 
-Use the Raw Accel application's official settings.json file. The importer keeps a private copy under ValTrainer's data directory and only accepts profile components whose acceleration mode is Synchronous or No Accel.
+Raw Accel remains the external Windows kernel-mode driver (`rawaccel.sys`). ValTrainer never installs, activates, configures, simulates, or reapplies the driver. The imported profile is read-only analysis context; the experiment changes only ValTrainer's tested Base Sens value.
 
-The first version reads:
+## Independent preferences
+
+The Raw Accel mode has its own settings:
+
+- `RawAccelSelectedProfile` — selected imported Synchronous profile.
+- `RawAccelBaseSens` — last Base Sens accepted for Raw Accel experiments.
+- `RawAccelSensFinderShort` — full or short protocol.
+- `RawAccelSensFinderMicro` — include or skip the micro-adjustment trial set.
+- `RawAccelSensFinderStyle` — Wrist / Hybrid / Arm search range.
+- `RawAccelSensFinderPadCm` — usable mousepad width.
+
+These preferences do not read or write the normal Sens Finder's Micro, Short, aiming-style or pad preferences.
+
+## Synchronous profile import
+
+Use the Raw Accel application's official `settings.json` file. The importer keeps a private copy under ValTrainer's data directory and only accepts profile components whose acceleration mode is Synchronous or No Accel.
+
+The importer reads:
+
 - Combined / By Component input mode and Lp norm.
 - X and Y Synchronous parameters: Motivity, Gamma, Sync Speed, Smooth, Gain toggle (the official JSON `gain` flag selects Raw Accel's Gain evaluator when true; when false the Legacy Synchronous evaluator is used).
 - Domain/range weights and the input speed cap, using the official order: cap device-space input first, then apply Domain weights. Directional Range interpolation uses the pre-domain input angle.
@@ -23,44 +39,64 @@ The first version reads:
 
 Profiles with rotation or angle snapping are rejected for now. Non-Synchronous acceleration components are not silently reinterpreted as Synchronous.
 
-Press I on the mode's intro screen to import settings.json. Press P to cycle through imported Synchronous profiles. After checking that the selected profile is the one currently active in the Raw Accel application, press C to record manual confirmation. Starting the experiment is blocked until this confirmation is recorded. This version still cannot query or verify the active kernel-driver profile.
+On the mode intro screen:
 
-The displayed curve is the official instantaneous Synchronous activation curve. Its horizontal axis is a dimensionless multiple of Sync Speed, not absolute IPS. Raw Accel normalizes input speed per device: when device DPI normalization is set, speed is converted to the 1000-DPI reference domain; when device DPI is zero, the driver uses counts/ms. The wrapper marks the minimum speed floor as JSON-ignored, so this first version assumes its default value of zero. It avoids claiming an absolute speed because it does not identify which device configuration is active. The curve is not a replay of the driver's stateful input/scale/output smoothing. Profiles with smoothing enabled show a warning.
+- **I** imports `settings.json`.
+- **P** cycles imported Synchronous profiles.
+- **C** records manual confirmation after the user checks the active profile in the Raw Accel application.
+- **M** toggles the micro-adjustment component.
+- **Q** toggles Full / Short protocol.
+- **T** cycles Wrist / Hybrid / Arm range presets.
+- **[ / ]** adjusts usable mousepad width.
+- **Enter / click** starts the search.
 
-## First experiment
+The experiment is blocked until manual profile confirmation is recorded. This version still cannot query or verify the active kernel-driver profile.
 
-The initial experiment is an eight-block blind A/B tracking comparison:
-- Two candidates straddle the starting Raw Accel Base Sens with equal multiplicative steps.
-- The upper candidate is 1.20× the lower candidate (about ±9.5% around the starting value in log space), clamped to the supported sensitivity range.
-- Their geometric midpoint is the starting Base Sens, so the first comparison can move in either direction.
-- Candidate order is randomized; the block sequence is ABBA / BAAB.
-- Each block uses the same seeded strafe trajectory, with mirrored direction balanced across conditions.
-- Each block lasts eight seconds. One-second tracking windows are aggregated into one block score so correlated windows are not counted as independent samples.
-- A clear result chooses the winning tested Base Sens. Otherwise the geometric midpoint is returned as the next Base Sens to try.
+The displayed curve is the official instantaneous Synchronous activation curve. Its horizontal axis is a dimensionless multiple of Sync Speed, not absolute IPS. Raw Accel normalizes input speed per device: when device DPI normalization is set, speed is converted to the 1000-DPI reference domain; when device DPI is zero, the driver uses counts/ms. The wrapper marks the minimum speed floor as JSON-ignored, so this version assumes its default value of zero. It avoids claiming an absolute speed because it does not identify which device configuration is active. The curve is not a replay of the driver's stateful input/scale/output smoothing. Profiles with smoothing enabled show a warning.
 
-The result button updates only RawAccelBaseSens. It never changes Valorant's imported sensitivity or the normal Sens Finder preferences.
+## Ported Sens Finder protocol
+
+The Raw Accel mode now uses the full standard **search** flow rather than the earlier eight-block tracking-only experiment:
+
+1. Each stage chooses two Base Sens candidates around a logarithmic centre, using the same multiplicative half-width schedule as normal Sens Finder.
+2. Candidate labels A/B are randomized and each stage uses a balanced ABBA or BAAB four-block order.
+3. Every block contains the same stage-specific seeded flick set, optional micro-adjustment set, and the same seeded strafe trajectory. Alternating blocks mirror the tracking direction.
+4. Flick scoring uses the original Fitts index-of-difficulty / movement-time score.
+5. Micro scoring uses the original Fitts throughput score with the target-radius-normalized click error penalty.
+6. Tracking uses the original on-target logit windows.
+7. The stage combines available components using the standard weights: Flick 0.45 / Micro 0.30 / Tracking 0.25, or Flick 0.65 / Tracking 0.35 when Micro is disabled. The original within-stage standardization and Welch standard-error comparison are retained.
+8. The search updates the centre in log space, applies the original tie / direction-flip and fatigue guardrails, and runs the final confirmation stage when needed.
+9. The result reports the overall recommendation and which Base Sens each available component preferred independently.
+
+Full and Short configurations use the original protocol parameters. The Raw Accel mode's style/pad range is evaluated in **unaccelerated baseline cm/360 units** only; it is a bound/reference for the Base Sens search, not a claim that the external accelerated profile has one fixed effective cm/360 at every movement speed.
+
+The result button updates only `RawAccelBaseSens`. It never changes Valorant's imported sensitivity or the normal Sens Finder preferences.
+
+### Not yet ported from the surrounding normal Sens Finder UI
+
+The separate **Compare 2 Sens** entry flow is implemented in the normal Sens Finder's other mode/UI files, not in `SensFinderCore.cs`. The Raw Accel mode currently uses the multi-step search and final confirmation; its independent Core already contains the copied compare data structures and statistical helpers, but the separate manual two-value entry screen has not been added yet.
 
 ## Telemetry boundaries
 
-Raw Accel runs are saved separately as .ratt.json files under the Raw Accel telemetry data directory. They include:
+Raw Accel runs are saved separately as `.ratt.json` files under the Raw Accel telemetry data directory. They include:
+
 - An imported-profile snapshot and theoretical curve samples.
-- Applied movement delivered to ValTrainer by Godot (AppliedDx, AppliedDy).
+- Applied movement delivered to ValTrainer by Godot for Flick, Micro and Tracking tasks (`AppliedDx`, `AppliedDy`), tagged by task, stage, block and Base Sens.
 - Camera angles, target-relative angular error, target radius and on-target state.
-- Per-block scores and the Base Sens comparison result.
+- Per-trial task outcomes, per-block metrics, per-stage component comparisons, final recommendation and confidence.
 
 AppliedDx / AppliedDy are not guaranteed to be physical USB counts. With Raw Accel active, they may already have been transformed by the external driver.
 
-The following channels are not yet available in this first mode:
+The following channels are not yet available:
+
 - Hardware-side USB/HID movement and its device identity.
 - A verified readout of which Raw Accel profile is active in the kernel driver.
+- Coach's complete diagnosis/decision output connected to this Raw Accel telemetry.
 
 Until the capture bridge is connected and its clock/coordinate alignment is validated, the mode explicitly marks hardware movement unavailable and active-profile verification false.
 
-Raw Accel experiments are excluded from normal .vtt telemetry, Coach review, standard run history and progression. Their results live only in their .ratt.json file and their separate Base Sens setting.
+Raw Accel experiments are excluded from normal `.vtt` telemetry, Coach review, standard run history and progression. Their results live only in their `.ratt.json` file and their separate Base Sens setting.
 
-## Next iterations
+## Verification status
 
-1. Build and manually verify this first Synchronous import + tracking A/B flow.
-2. Add targeted Flick and Micro-adjustment trials while keeping the normal Sens Finder untouched.
-3. Extend the Synchronous analysis to use verified hardware and applied movement channels together.
-4. Add other Raw Accel profile families as separate evaluators after their formulas and configuration schemas are verified against the official implementation.
+This is a source-level port. No Godot import, .NET build, runtime session, or gameplay test is claimed for this commit. Build verification is intentionally deferred to the next check-up step.
