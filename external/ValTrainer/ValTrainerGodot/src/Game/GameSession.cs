@@ -454,12 +454,18 @@ public partial class GameSession : Node3D, IGame
 
         rawInputCapture.SetCaptureEnabled(shouldCapture, data.StartedAtMonotonicTicks);
         string status = !rawInputCapture.Available ? "unavailable"
+            : final && data.RawInputCaptureStartedAtTicks == null ? "not_started"
+            : final && data.RawInputEvents.Count == 0 ? "stopped_no_packets"
             : final ? "stopped"
             : shouldCapture ? "capturing" : "paused";
+        string message = rawInputCapture.StatusMessage;
+        if (status == "stopped_no_packets")
+            message += " No WM_INPUT packets reached the observer during the active training interval.";
         long? endTicks = final ? System.Diagnostics.Stopwatch.GetTimestamp() : null;
-        data.SetRawInputCaptureState(status, rawInputCapture.StatusMessage,
+        data.SetRawInputCaptureState(status, message,
             startedAtTicks: shouldCapture ? data.StartedAtMonotonicTicks : null,
             endedAtTicks: endTicks);
+        data.SetRawInputCaptureDiagnostics(rawInputCapture.CallbackErrors, rawInputCapture.ReadErrors);
     }
 
     void ResetTransientInput() { fireHeld = firePressedEdge = fireTap = adsHeld = altFireEdge = scope2 = false; Keybinds.EndFrame(); }
