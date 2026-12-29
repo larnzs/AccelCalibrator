@@ -183,13 +183,14 @@ public sealed class RawAccelBlockResult
     public float BaseSens { get; init; }
     public float TrackingOnPercent { get; init; }
     public float MeanErrorDeg { get; init; }
+    public float MeanTargetRadiusDeg { get; init; }
     public float MeanFlickMovementTimeMs { get; init; }
     public int FlickSamples { get; init; }
     public int MicroSamples { get; init; }
     public float MicroSettleMs { get; init; }
     public int MicroOvershoots { get; init; }
     public int MicroExits { get; init; }
-    public double Score { get; init; }
+    public double Score { get; set; }
     public bool Mirrored { get; init; }
 }
 

@@ -7,15 +7,15 @@ using ValTrainer.UI;
 namespace ValTrainer.Modes;
 
 /// <summary>
-/// First independent Raw Accel Sens Finder experiment. It imports an official Synchronous profile and blind-compares
-/// two Raw-Accel-specific Base Sens values using a repeatable tracking task. Normal Sens Finder is not reused or changed.
-/// The current build records applied game input; hardware HID movement will be added when the capture bridge is verified.
+/// Independent Raw Accel Sens Finder. It imports an official Synchronous profile and runs the complete multi-stage
+/// Sens Finder protocol (flick, optional micro-adjustment, tracking, logarithmic search and final confirmation)
+/// against Base Sens only. The normal Sens Finder and its settings remain untouched.
+/// Applied game input is recorded separately from hardware HID input, which is not yet captured.
 /// </summary>
 public sealed partial class RawAccelSensFinderMode : TrainingMode
 {
     enum Phase { Intro, Rest, Flick, Micro, TrackReady, Track, Summary }
 
-    const float TargetTrackSeconds = 10f;
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
     Phase phase;
@@ -25,7 +25,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
     bool prevMicroKey, prevShortKey, prevStyleKey, prevPadLeftKey, prevPadRightKey;
     bool profileConfirmedManually;
     ulong lastRealUsec;
-    int blockTelemetryStart;
+    int blockTelemetryStart, blockTrialTelemetryStart;
+    float trackErrorSum, trackRadiusSum, trackMetricTime;
     string notice = "";
     float noticeUntil;
 
@@ -70,7 +71,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
 
     public override string Key => "rawaccel_sensfinder";
     public override string Name => L.N("Sens Finder with Raw Accel");
-    public override string Description => L.N("A separate sensitivity comparison for an imported external Raw Accel Synchronous profile. Tests Base Sens without changing the normal Sens Finder.");
+    public override string Description => L.N("Full multi-stage Sens Finder protocol for an imported external Raw Accel Synchronous profile. Optimizes Raw Accel Base Sens independently.");
     public override string Category => L.N("Raw Accel");
     public override WeaponKind Weapon => WeaponKind.None;
     public override bool Timed => false;
@@ -158,7 +159,6 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
 
     float Cm(float sens) => RawAccelSfUnits.Cm360(sens, dpi);
     float Rf(float a, float b) => a + (float)rng.NextDouble() * (b - a);
-    static string[] Args => OS.GetCmdlineUserArgs().Concat(OS.GetCmdlineArgs()).ToArray();
 
     void SelectSavedProfile()
     {
@@ -442,6 +442,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         trialLive = microLive = false;
         winOn = winTot = tickAcc = 0;
         blockTelemetryStart = capture?.AppliedMovement.Count ?? 0;
+        blockTrialTelemetryStart = capture?.Trials.Count ?? 0;
+        trackErrorSum = trackRadiusSum = trackMetricTime = 0;
         phase = Phase.Rest;
         phaseT = 0;
         Event("rawaccel_sens_set", block.Sens, cond);
@@ -449,8 +451,13 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
 
     void RestartInterruptedBlock()
     {
-        if (capture != null && capture.AppliedMovement.Count > blockTelemetryStart)
-            capture.AppliedMovement.RemoveRange(blockTelemetryStart, capture.AppliedMovement.Count - blockTelemetryStart);
+        if (capture != null)
+        {
+            if (capture.AppliedMovement.Count > blockTelemetryStart)
+                capture.AppliedMovement.RemoveRange(blockTelemetryStart, capture.AppliedMovement.Count - blockTelemetryStart);
+            if (capture.Trials.Count > blockTrialTelemetryStart)
+                capture.Trials.RemoveRange(blockTrialTelemetryStart, capture.Trials.Count - blockTrialTelemetryStart);
+        }
         StartRest(blockIdx);
     }
 
@@ -726,6 +733,12 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             if (on) { winOn += dt; block!.TrackOn += dt; }
             winTot += dt;
             block!.TrackTotal += dt;
+            float error = G.View.AngleTo(trackTarget.GlobalPosition);
+            float distance = Math.Max(0.1f, trackTarget.GlobalPosition.DistanceTo(G.View.Eye));
+            float radiusDeg = Mathf.RadToDeg(Mathf.Atan2(trackTarget.Radius, distance));
+            trackErrorSum += error * dt;
+            trackRadiusSum += radiusDeg * dt;
+            trackMetricTime += dt;
             if (winTot >= cfg.TrackWindow)
             {
                 block!.TrackLogit.Add(RawAccelSfStats.Logit(winOn / winTot));
@@ -790,7 +803,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
                 BlindLabel = b.Label.ToString(),
                 BaseSens = b.Sens,
                 TrackingOnPercent = onPct,
-                MeanErrorDeg = 0,
+                MeanErrorDeg = trackMetricTime > 0 ? trackErrorSum / trackMetricTime : 0,
+                MeanTargetRadiusDeg = trackMetricTime > 0 ? trackRadiusSum / trackMetricTime : 0,
                 MeanFlickMovementTimeMs = meanMt * 1000f,
                 FlickSamples = b.FlickZ.Count,
                 MicroSamples = b.MicroZ.Count,
@@ -811,6 +825,15 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         var st = stage!;
         var cmp = RawAccelSfStats.Compare(st.Blocks);
         st.Result = cmp;
+        if (capture != null)
+        {
+            foreach (var savedBlock in capture.Blocks.Where(x => x.StageIndex == st.Step))
+            {
+                int index = savedBlock.BlockIndex - 1;
+                if (index >= 0 && index < st.Blocks.Count)
+                    savedBlock.Score = st.Blocks[index].Score;
+            }
+        }
         float accuracy = st.Accuracy;
         GD.Print($"[rawaccel-sf] stage={(st.Confirm ? "confirm" : st.Step + 1)} d={cmp.D:+0.000;-0.000} se={cmp.Se:0.000} t={cmp.T:+0.00;-0.00} flick={cmp.TFlick:+0.00;-0.00} micro={cmp.TMicro:+0.00;-0.00} track={cmp.TTrack:+0.00;-0.00} accuracy={accuracy:P0}");
 
@@ -1197,4 +1220,3 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             Main.I.Settings.Save();
         });
     }
-}
