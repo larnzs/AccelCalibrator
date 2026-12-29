@@ -391,6 +391,21 @@ def _analyze_one_session(
         if end_ns is not None and timestamp > end_ns:
             continue
         raw_in_window.append(row)
+
+    # Do not correlate arbitrary desktop input that happened between the game's
+    # start/end beacons. The recorder samples foreground PID on a 50 ms cadence.
+    game_process_id = _get(link, "process_id")
+    game_process_id = game_process_id if isinstance(game_process_id, int) and game_process_id > 0 else None
+    raw_game_foreground = [
+        row for row in raw_in_window
+        if game_process_id is not None and row.get("foreground_process_id") == game_process_id
+    ]
+    raw_pid_missing = sum(1 for row in raw_in_window if row.get("foreground_process_id") is None)
+    raw_other_foreground = sum(
+        1 for row in raw_in_window
+        if row.get("foreground_process_id") is not None
+        and (game_process_id is None or row.get("foreground_process_id") != game_process_id)
+    )
     game_in_window: list[dict[str, Any]] = []
     for row in applied:
         if not isinstance(row, dict):
@@ -406,24 +421,24 @@ def _analyze_one_session(
 
     bin_ns = DEFAULT_BIN_MS * 1_000_000
     raw_output_bins, _, _ = _bucket_vectors(
-        raw_in_window, ("timestamp_ns",), ("output_dx", "dx"), ("output_dy", "dy"),
+        raw_game_foreground, ("timestamp_ns",), ("output_dx", "dx"), ("output_dy", "dy"),
         bin_ns=bin_ns, start_ns=None, end_ns=None,
     )
     game_bins, _, _ = _bucket_vectors(
         game_in_window, ("MonotonicTimestampNs", "monotonic_timestamp_ns"),
         ("Dx", "dx"), ("Dy", "dy"), bin_ns=bin_ns, start_ns=None, end_ns=None,
     )
-    output_summary = _sum_vectors(raw_in_window, ("output_dx", "dx"), ("output_dy", "dy"))
+    output_summary = _sum_vectors(raw_game_foreground, ("output_dx", "dx"), ("output_dy", "dy"))
     game_summary = _sum_vectors(game_in_window, ("Dx", "dx"), ("Dy", "dy"))
     post_driver_alignment = _compare_buckets(
         raw_output_bins, game_bins, bin_ms=DEFAULT_BIN_MS, max_lag_ms=DEFAULT_MAX_LAG_MS
     )
 
     device_paths = {
-        str(row.get("device_path")) for row in raw_in_window if row.get("device_path")
+        str(row.get("device_path")) for row in raw_game_foreground if row.get("device_path")
     }
     physical_rows = [
-        row for row in raw_in_window
+        row for row in raw_game_foreground
         if row.get("physical_input_source") == "rawaccel_extra_info_user_confirmed"
         and row.get("physical_dx") is not None
         and row.get("physical_dy") is not None
@@ -446,7 +461,7 @@ def _analyze_one_session(
     camera = _camera_transform(game_in_window)
     performance = analyze_target_performance(game)
     response_shape = analyze_empirical_response_shape(
-        raw_in_window,
+        raw_game_foreground,
         physical_input_user_confirmed=physical_input_user_confirmed,
     )
     model_decision = evaluate_model_sufficiency(
@@ -471,6 +486,15 @@ def _analyze_one_session(
             "alignment": "direct_qpc_timestamps_no_offset_correction",
         },
         "raw_input_post_driver": output_summary,
+        "raw_input_foreground_filter": {
+            "game_process_id": game_process_id,
+            "raw_samples_in_link_window": len(raw_in_window),
+            "samples_matching_game_foreground": len(raw_game_foreground),
+            "samples_missing_foreground_pid": raw_pid_missing,
+            "samples_with_other_foreground_pid": raw_other_foreground,
+            "foreground_pid_poll_interval_ms": 50,
+            "note": "Cross-stream correlation and empirical response use only Raw Input samples whose sampled foreground PID matches the linked ValTrainer process.",
+n        },
         "valtrainer_applied_input": {
             **game_summary,
             "dropped_applied_input_events": int(_get(game, "DroppedAppliedInputEvents", "dropped_applied_input_events", default=0) or 0),
@@ -479,7 +503,7 @@ def _analyze_one_session(
             "raw_input_device_count": len(device_paths),
             "single_device_stream": len(device_paths) == 1,
             "device_paths": sorted(device_paths),
-            "note": "ValTrainer receives the logical game input stream; it does not expose a physical mouse device handle per ScreenRelative event.",
+            "note": "ValTrainer receives the logical game input stream; it does not expose a physical mouse device handle per ScreenRelative event. Raw Input device counts are restricted to samples with matching foreground PID.",
         },
         "post_driver_to_game": post_driver_alignment,
         "physical_input_to_game": {

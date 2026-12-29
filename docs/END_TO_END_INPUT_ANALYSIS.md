@@ -10,6 +10,7 @@ Phase 4 joins AccelCalibrator's device-tagged Windows Raw Input stream with the 
 - It searches only the expected ValTrainer telemetry folder and filename for that mode, then verifies the full SessionId inside the compressed JSON. The eight-character filename suffix is only a lookup optimization, not the join key.
 - Analysis requires windows_qpc, the same QPC frequency on both applications, and a linked game session marked clock-comparable. A missing or mismatched clock prevents cross-process time alignment.
 - Timestamps are used directly. No offset adjustment is applied, and measured UDP transport latency is not subtracted.
+- It filters device-tagged Raw Input samples to the foreground PID carried by the linked ValTrainer lifecycle beacon. Samples from other foreground processes or with missing PID attribution are excluded from cross-stream correlation and empirical response fitting. Foreground PID is sampled every 50 ms, so transitions can be attributed with approximately one poll interval of uncertainty.
 
 ## Compared streams
 

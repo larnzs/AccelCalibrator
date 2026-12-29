@@ -19,6 +19,7 @@ def _link(game_id, *, frequency=10_000_000, comparable=True):
         "session_kind": "sensfinder",
         "clock_domain": "windows_qpc",
         "clock_frequency_hz": frequency,
+        "process_id": 4321,
         "clock_comparable": comparable,
         "start_event_seen": True,
         "end_event_seen": True,
@@ -37,6 +38,7 @@ def _raw_rows():
         rows.append({
             "timestamp_ns": timestamp,
             "device_path": r"\\?\HID#VID_1234&PID_5678#A",
+            "foreground_process_id": 4321,
             "output_dx": dx,
             "output_dy": dy,
             "physical_dx": dx,
@@ -163,3 +165,32 @@ def test_reports_when_matching_valtrainer_session_file_is_missing(tmp_path):
         valtrainer_roots=[tmp_path],
     )
     assert result["status"] == "valtrainer_session_file_not_found"
+
+
+def test_ignores_raw_input_recorded_while_another_process_is_foreground(tmp_path):
+    game_id, raw_path = _make_fixture(tmp_path)
+    extra = {
+        "timestamp_ns": 1_050_000_000,
+        "device_path": r"\\?\HID#VID_1234&PID_5678#A",
+        "foreground_process_id": 9999,
+        "output_dx": 1000,
+        "output_dy": 1000,
+        "physical_dx": 1000,
+        "physical_dy": 1000,
+        "physical_input_source": "rawaccel_extra_info_user_confirmed",
+    }
+    with gzip.open(raw_path, "at", encoding="utf-8") as stream:
+        stream.write(json.dumps(extra) + "\n")
+    result = analyze_end_to_end_input(
+        raw_path, [_link(game_id)],
+        recorder_clock_domain="windows_qpc",
+        recorder_clock_frequency_hz=10_000_000,
+        recorder_clock_comparable=True,
+        physical_input_user_confirmed=True,
+        valtrainer_roots=[tmp_path],
+    )
+    session = result["sessions"][0]
+    assert session["raw_input_foreground_filter"]["raw_samples_in_link_window"] == 11
+    assert session["raw_input_foreground_filter"]["samples_matching_game_foreground"] == 10
+    assert session["raw_input_foreground_filter"]["samples_with_other_foreground_pid"] == 1
+    assert session["raw_input_post_driver"]["sample_count"] == 10
