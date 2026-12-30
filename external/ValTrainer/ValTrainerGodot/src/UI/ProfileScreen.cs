@@ -562,6 +562,149 @@ public partial class ProfileScreen : ScreenBase
         return panel;
     }
 
+    Control LatestRunMetricsPanel()
+    {
+        float k = K;
+        var panel = new VPanel { Title = "LATEST RUN · AIM METRICS", Caption = "REPLAY-LINKED · TOOLTIP DEFINITIONS ON HOVER", K = k, Pad = 14 };
+        var latest = RunMetricsStore.LoadRecentOverview(1).FirstOrDefault();
+        if (latest == null)
+        {
+            panel.AddChild(Lbl("Detailed run metrics will appear after your next recorded drill or Sens Finder session.",
+                UiTheme.Body, 13, UiTheme.Dim));
+            return panel;
+        }
+
+        string mode = L.Upper(RewindData.ModeName(latest.Mode));
+        string sensitivityLabel = latest.Mode == "rawaccel_sensfinder" ? "BASE SENS" : "SENS";
+        var meta = Lbl($"{mode}  ·  {latest.When.ToLocalTime():yyyy-MM-dd HH:mm}  ·  {sensitivityLabel} {latest.Sensitivity:0.000}  ·  {latest.Dpi} DPI",
+            UiTheme.HudWide, 11, UiTheme.Dim);
+        meta.TooltipText = "The most recent run with a saved Replay and detailed metrics report. The sensitivity field is Base Sens for Raw Accel Sens Finder.";
+        panel.AddChild(meta);
+
+        string[] keys =
+        {
+            "flick.n_over", "flick.n_under", "flick.mean_overshoot_deg", "flick.mean_undershoot_deg",
+            "track.ontarget", "track.lag_deg", "track.jitter", "react.ms",
+            "xhair.below_pct", "move.stop_ms", "spray.v_abs",
+        };
+        var rows = keys.Where(latest.Metrics.ContainsKey).ToList();
+        if (rows.Count == 0)
+            panel.AddChild(Lbl("This mode did not emit the standard Flick / Tracking metrics. See the Replay's METRICS tab for the full mode-specific report.",
+                UiTheme.Body, 12, UiTheme.Dim));
+        else
+        {
+            var grid = VBox(5 * k);
+            foreach (var key in rows)
+            {
+                var definition = RunMetricCatalog.Get(key);
+                var row = HBox(10 * k);
+                var name = Lbl(definition.Label, UiTheme.Body, 12, UiTheme.Text);
+                name.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+                RunMetricCatalog.Attach(name, key);
+                row.AddChild(name);
+                var value = Lbl(RunMetricCatalog.Format(key, latest.Metrics[key]), UiTheme.HudWide, 12, UiTheme.Accent);
+                RunMetricCatalog.Attach(value, key);
+                row.AddChild(value);
+                grid.AddChild(row);
+            }
+            panel.AddChild(grid);
+        }
+
+        var footer = HBox(8 * k);
+        footer.AddChild(Spacer(8 * k, 0));
+        footer.AddChild(Btn("VIEW ALL METRICS IN REPLAY", VButton.Look.Secondary,
+            () => OpenLatestMetricsReplay(latest.ReplayFile), 230, 36, 12));
+        panel.AddChild(footer);
+        panel.AddChild(Lbl("Counts, angles, rates and normalized errors have hover definitions. Full frame-by-frame values remain in the Replay report.",
+            UiTheme.Body, 11, UiTheme.Faint));
+        return panel;
+    }
+
+    void OpenLatestMetricsReplay(string replayFile)
+    {
+        if (string.IsNullOrWhiteSpace(replayFile) || !File.Exists(replayFile)) return;
+        Task.Run(() => RunTelemetry.Load(replayFile)).ContinueWith(task =>
+        {
+            if (task.IsCompletedSuccessfully && task.Result != null)
+                CallDeferred(nameof(OpenLatestMetricsReplayDeferred), replayFile);
+        });
+    }
+
+    void OpenLatestMetricsReplayDeferred(string replayFile)
+    {
+        var run = RunTelemetry.Load(replayFile);
+        if (run != null)
+            RewindScreen.OpenAt(Main.I, run, RunInsights.Build(run), "METRICS", 0);
+    }
+
+    Control RawAccelProfilePanel()
+    {
+        float k = K;
+        var panel = new VPanel
+        {
+            Title = "RAW ACCEL PROFILE · LAST RUN",
+            Caption = "READ-ONLY SETTINGS SNAPSHOT · NEVER ASSUMES DRIVER ACTIVATION",
+            K = k,
+            Pad = 14,
+        };
+        var latest = RunMetricsStore.LoadRecentOverview(1).FirstOrDefault();
+        var profile = latest?.RawAccelProfile;
+        if (profile == null)
+        {
+            panel.AddChild(Lbl(latest?.RawAccelProfileStatus ?? "No run profile snapshot is available yet.",
+                UiTheme.Body, 12, UiTheme.Dim));
+            return panel;
+        }
+
+        var top = Lbl($"{profile.Name}  ·  {(profile.CombinedInput == true ? "WHOLE / COMBINED" : "BY COMPONENT")}",
+            UiTheme.Display, 16, UiTheme.Text);
+        top.TooltipText = "Exact profile selected from settings.json when the run started. It is not proof that this profile was active in the kernel driver.";
+        panel.AddChild(top);
+
+        void Add(string label, string value, string help)
+        {
+            var row = HBox(10 * k);
+            var name = Lbl(label, UiTheme.Body, 12, UiTheme.Dim);
+            name.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            name.TooltipText = help;
+            row.AddChild(name);
+            var val = Lbl(value, UiTheme.HudWide, 12, UiTheme.Accent);
+            val.TooltipText = help;
+            row.AddChild(val);
+            panel.AddChild(row);
+        }
+
+        string Axis(RawAccelSettingsService.Axis axis) =>
+            $"{axis.Mode} · {(axis.GainEnabled == true ? "GAIN" : "LEGACY")}";
+        Add("X / horizontal mode", Axis(profile.Horizontal),
+            "The exact X-axis curve type and activation mode. In Whole mode X is the shared curve for the entire input vector.");
+        Add("Y / vertical mode", Axis(profile.Vertical),
+            "The Y curve is independent only in By Component mode. In Whole mode Raw Accel uses the shared X curve.");
+        Add("Sync Speed X / Y", $"{profile.Horizontal.SyncSpeed:0.###} / {profile.Vertical.SyncSpeed:0.###}",
+            "Reference input speed where the Synchronous curve crosses multiplier 1.0, after Domain weighting.");
+        Add("Motivity X / Y", $"{profile.Horizontal.Motivity:0.###} / {profile.Vertical.Motivity:0.###}",
+            "Motivity controls low/high curve limits. A higher Motivity creates a wider acceleration/deceleration range.");
+        Add("Gamma X / Y", $"{profile.Horizontal.Gamma:0.###} / {profile.Vertical.Gamma:0.###}",
+            "Gamma changes the logarithmic Synchronous curve shape and how quickly it transitions around Sync Speed.");
+        Add("Jump Input / Output X", $"{profile.Horizontal.JumpInput:0.###} / {profile.Horizontal.JumpOutput:0.###}",
+            "Jump Input is the speed threshold; Jump Output is the high-speed multiplier plateau in LEGACY mode, or integrated gain limit in GAIN mode.");
+        Add("Domain X / Y", $"{profile.DomainX:0.###} / {profile.DomainY:0.###}",
+            "Domain weights scale input speed before evaluating the curve. They change where the curve is sampled.");
+        Add("Range X / Y", $"{profile.RangeX:0.###} / {profile.RangeY:0.###}",
+            "Range weights scale only the acceleration delta: 1 + (curve multiplier − 1) × range.");
+        Add("Input / Scale / Output half-life", $"{profile.InputHalfLifeMs:0.###} / {profile.ScaleHalfLifeMs:0.###} / {profile.OutputHalfLifeMs:0.###} ms",
+            "Three independent stateful filters: linear EMA with trend for input speed, simple EMA for scale, and linear EMA with trend for output movement.");
+        Add("Output DPI / YX ratio", $"{profile.OutputDpi:0.###} / {profile.YxOutputDpiRatio:0.###}",
+            "Global output DPI scaling and the vertical-to-horizontal output ratio, applied after acceleration / smoothing.");
+        Add("L/R · U/D output ratios", $"{profile.LrOutputDpiRatio:0.###} / {profile.UdOutputDpiRatio:0.###}",
+            "Directional output multipliers applied to negative X (left) and negative Y (up), respectively.");
+        var status = Lbl(latest.RawAccelProfileStatus, UiTheme.Body, 10.5f, UiTheme.Warn);
+        status.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        status.TooltipText = "A settings.json profile snapshot is read-only. The game does not claim that the active Raw Accel kernel driver assignment is independently verified.";
+        panel.AddChild(status);
+        return panel;
+    }
+
     Control StrengthsPanel(SkillProfile p)
     {
         float k = K;
