@@ -211,6 +211,90 @@ public static class NativeSessionAnalysisCheck
                 ReplayFile.SupportFor("sensfinder") == ReplaySupport.Full
                 && ReplayFile.SupportFor("rawaccel_sensfinder") == ReplaySupport.Full);
 
+            // Raw Accel official-curve regression: Jump + Synchronous, LEGACY + GAIN, Whole / By Component,
+            // Domain / Range, output ratios, and all three stateful EMA filters.
+            var jumpLegacyX = new RawAccelSettingsService.Axis(
+                Mode: "jump", GainEnabled: false, CapMode: "output", InputOffset: 0, OutputOffset: 0,
+                JumpInput: 5, JumpOutput: 2, Smooth: 0, Acceleration: null, DecayRate: null,
+                Gamma: null, Motivity: null, ExponentClassic: null, Scale: null, ExponentPower: null,
+                Limit: null, SyncSpeed: null, LutPointCount: null);
+            var jumpGainY = new RawAccelSettingsService.Axis(
+                Mode: "jump", GainEnabled: true, CapMode: "output", InputOffset: 0, OutputOffset: 0,
+                JumpInput: 5, JumpOutput: 4, Smooth: 1, Acceleration: null, DecayRate: null,
+                Gamma: null, Motivity: null, ExponentClassic: null, Scale: null, ExponentPower: null,
+                Limit: null, SyncSpeed: null, LutPointCount: null);
+            var jumpProfile = new RawAccelSettingsService.Profile(
+                Name: "Jump formula check", Horizontal: jumpLegacyX, Vertical: jumpGainY,
+                OutputDpi: 1000, YxOutputDpiRatio: 1, LrOutputDpiRatio: 1, UdOutputDpiRatio: 1,
+                DomainX: 1, DomainY: 1, RangeX: 1, RangeY: 1, CombinedInput: false, LpNorm: 2,
+                InputHalfLifeMs: 0, ScaleHalfLifeMs: 0, OutputHalfLifeMs: 0,
+                RotationDegrees: 0, AngleSnappingDegrees: 0, InputSpeedCap: 0);
+            Check("Raw Accel Jump LEGACY has the expected low/high plateau and smooth midpoint",
+                Math.Abs(RawAccelCurveMath.EvaluateJump(4.99, 5, 2, 0, gain: false) - 1) < 1e-9
+                && Math.Abs(RawAccelCurveMath.EvaluateJump(5, 5, 2, 1, gain: false) - 1.5) < 1e-9
+                && Math.Abs(RawAccelCurveMath.EvaluateJump(6, 5, 2, 0, gain: false) - 2) < 1e-9);
+            Check("Raw Accel Jump GAIN integrates the curve and approaches the configured high-speed output",
+                Math.Abs(RawAccelCurveMath.EvaluateJump(10, 5, 2, 0, gain: true) - 1.5) < 1e-9
+                && Math.Abs(RawAccelCurveMath.EvaluateJump(100000, 5, 2, 1, gain: true) - 2) < 0.001);
+
+            var jumpProcessor = RawAccelCurveMath.CreateProcessor(jumpProfile, deviceDpi: 1000);
+            var jumpResult = jumpProcessor.Process(10, 10, elapsedMs: 1);
+            Check("Raw Accel By Component applies independent Jump X/Y curves",
+                jumpResult.Supported
+                && Math.Abs(jumpResult.OutputX - 20) < 1e-6
+                && double.IsFinite(jumpResult.OutputY)
+                && jumpResult.OutputY > 10);
+
+            var jumpWholeProfile = jumpProfile with { CombinedInput = true };
+            var jumpWhole = RawAccelCurveMath.CreateProcessor(jumpWholeProfile, deviceDpi: 1000);
+            var wholeResult = jumpWhole.Process(0, 10, elapsedMs: 1);
+            Check("Raw Accel Whole mode uses the shared X curve on the complete input vector",
+                wholeResult.Supported
+                && Math.Abs(wholeResult.OutputY - 20) < 1e-6
+                && Math.Abs(wholeResult.XMultiplier - 2) < 1e-6);
+
+            var syncLegacy = new RawAccelSettingsService.Axis(
+                Mode: "synchronous", GainEnabled: false, CapMode: "output", InputOffset: 0, OutputOffset: 0,
+                JumpInput: null, JumpOutput: null, Smooth: 0, Acceleration: null, DecayRate: null,
+                Gamma: 1, Motivity: 2, ExponentClassic: null, Scale: null, ExponentPower: null,
+                Limit: null, SyncSpeed: 5, LutPointCount: null);
+            var syncGain = syncLegacy with { GainEnabled = true, Motivity = 1.8, Gamma = 0.9, SyncSpeed = 4 };
+            var syncProfile = jumpProfile with
+            {
+                Name = "Synchronous formula check",
+                Horizontal = syncLegacy,
+                Vertical = syncGain,
+                CombinedInput = false,
+                InputHalfLifeMs = 1,
+                ScaleHalfLifeMs = 1,
+                OutputHalfLifeMs = 1,
+            };
+            Check("Raw Accel Synchronous LEGACY is unity at Sync Speed and clamps to Motivity outside its log range",
+                Math.Abs(RawAccelCurveMath.EvaluateSynchronous(5, 2, 1, 5, 0) - 1) < 1e-9
+                && Math.Abs(RawAccelCurveMath.EvaluateSynchronous(20, 2, 1, 5, 0) - 2) < 1e-9
+                && Math.Abs(RawAccelCurveMath.EvaluateSynchronous(1.25, 2, 1, 5, 0) - 0.5) < 1e-9);
+            Check("Raw Accel Synchronous GAIN LUT returns finite positive sensitivity",
+                double.IsFinite(RawAccelCurveMath.EvaluateSynchronousGain(10, 1.8, 0.9, 4, 0.2))
+                && RawAccelCurveMath.EvaluateSynchronousGain(10, 1.8, 0.9, 4, 0.2) > 0);
+            var syncProcessor = RawAccelCurveMath.CreateProcessor(syncProfile, deviceDpi: 1000);
+            var syncOutputs = Enumerable.Range(0, 32).Select(_ => syncProcessor.Process(8, -3, 1)).ToList();
+            Check("Raw Accel Synchronous Input / Scale / Output half-life EMA filters stay finite across a packet stream",
+                syncOutputs.All(x => x.Supported && double.IsFinite(x.OutputX) && double.IsFinite(x.OutputY)));
+
+            var deviceScaledProfile = jumpProfile with
+            {
+                OutputDpi = 1500,
+                YxOutputDpiRatio = 2,
+                UdOutputDpiRatio = 3,
+                RangeY = 2,
+                DomainY = 2,
+            };
+            var deviceScaled = RawAccelCurveMath.CreateProcessor(deviceScaledProfile, deviceDpi: 1000);
+            var deviceScaledResult = deviceScaled.Process(0, -10, elapsedMs: 1);
+            Check("Raw Accel applies Domain / Range, output DPI, Y/X and directional ratios in driver order",
+                deviceScaledResult.Supported
+                && Math.Abs(deviceScaledResult.OutputY - (-10 * 2 * 1.5 * 2 * 3)) < 1e-6);
+
             var profileForCheck = new RawAccelSyncProfile
             {
                 Name = "Synthetic Synchronous",
