@@ -185,6 +185,17 @@ public static class NativeSessionAnalysisCheck
             rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_flick", B = 45, CurrentSensitivity = 0.25f, T = 0.20f });
             rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro_identity", A = 102, B = 1, CurrentSensitivity = 0.25f, T = 0.25f });
             rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro", B = -1, CurrentSensitivity = 0.25f, T = 0.35f });
+            rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro_detail", A = 102, B = 1, CurrentSensitivity = 0.25f });
+            rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro_overshoot", A = 102, B = 0, CurrentSensitivity = 0.25f });
+            rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro_undershoot", A = 102, B = 1, CurrentSensitivity = 0.25f });
+            rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro_exits", A = 102, B = 2, CurrentSensitivity = 0.25f });
+            // A second scored micro trial is deliberately unclassifiable; it contributes to exits but not the undershoot denominator.
+            rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro_identity", A = 103, B = 1, CurrentSensitivity = 0.25f });
+            rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro", B = -1, CurrentSensitivity = 0.25f });
+            rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro_detail", A = 103, B = 1, CurrentSensitivity = 0.25f });
+            rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro_overshoot", A = 103, B = 0, CurrentSensitivity = 0.25f });
+            rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro_undershoot", A = 103, B = -1, CurrentSensitivity = 0.25f });
+            rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro_exits", A = 103, B = 1, CurrentSensitivity = 0.25f });
             var replayFrames = new List<SessionAnalysisFrame>
             {
                 new() { T = 0.11f, TrialSensitivity = 0.25f, FocusId = 101, FocusYaw = 4f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 4f },
@@ -207,6 +218,15 @@ public static class NativeSessionAnalysisCheck
                 && Math.Abs(replayCandidate.ReplayStartTimeSeconds!.Value - 0.11) < 0.0001
                 && replayCandidate.MedianFlickOvershootDegrees > 0
                 && replayCandidate.MedianMicroUndershootDegrees > 0);
+            Check("Raw Accel candidate history counts classified micro undershoots and exits separately",
+                replayCandidate is
+                {
+                    MicroTrials: 2,
+                    MicroUndershoots: 1,
+                    MicroUndershootSamples: 1,
+                    MicroOvershoots: 0,
+                    MicroExits: 3,
+                });
             Check("Standard and Raw Accel Sens Finder both request full 3D Rewind",
                 ReplayFile.SupportFor("sensfinder") == ReplaySupport.Full
                 && ReplayFile.SupportFor("rawaccel_sensfinder") == ReplaySupport.Full);
