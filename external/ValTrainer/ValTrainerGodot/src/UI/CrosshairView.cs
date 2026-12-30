@@ -397,6 +397,7 @@ public partial class CrosshairPreview : VBoxContainer
     void RefreshNow(bool force)
     {
         int revision = CrosshairList.Revision;
+        if (!force && revision == seenRevision) return;
         var p = Source();
         bool rowVisible = !TabsOnlyWhenSplit || p.AdsIsOwn || p.SniperIsOwn;
         var m = rowVisible ? tab : CrosshairView.Mode.Primary;
