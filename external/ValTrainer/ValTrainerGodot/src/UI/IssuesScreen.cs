@@ -14,6 +14,7 @@ namespace ValTrainer.UI;
 public partial class IssuesScreen : ScreenBase
 {
     enum IssueFilter { All, Active, Past }
+    enum IssueTab { Overview, Samples }
 
     sealed class Occurrence
     {
@@ -30,6 +31,8 @@ public partial class IssuesScreen : ScreenBase
     }
 
     static IssueFilter filter;
+    static IssueTab selectedTab;
+    static string? selectedIssueCode;
     static string searchText = "";
 
     SkillProfile? profile;
@@ -160,6 +163,9 @@ public partial class IssuesScreen : ScreenBase
         listPanel.AddChild(body);
 
         var toolbar = HBox(8 * k);
+        toolbar.AddChild(TabButton("OVERVIEW", IssueTab.Overview));
+        toolbar.AddChild(TabButton("SAMPLES", IssueTab.Samples));
+        toolbar.AddChild(Spacer(6 * k, 0));
         toolbar.AddChild(FilterButton("ALL", IssueFilter.All));
         toolbar.AddChild(FilterButton("ACTIVE", IssueFilter.Active));
         toolbar.AddChild(FilterButton("PAST", IssueFilter.Past));
@@ -198,6 +204,21 @@ public partial class IssuesScreen : ScreenBase
         box.AddChild(Lbl(label, UiTheme.HudWide, 10.5f, UiTheme.Dim));
         box.AddChild(Lbl(value, UiTheme.Display, 25, tint));
         return box;
+    }
+
+    VButton TabButton(string label, IssueTab value)
+    {
+        var button = new VButton
+        {
+            Label = label,
+            Kind = VButton.Look.Select,
+            Selected = selectedTab == value,
+            K = K,
+            FontPx = 12,
+            CustomMinimumSize = new Vector2(108 * K, 34 * K),
+        };
+        button.Pressed += () => { selectedTab = value; Rebuild(); };
+        return button;
     }
 
     VButton FilterButton(string label, IssueFilter value)
@@ -243,7 +264,8 @@ public partial class IssuesScreen : ScreenBase
         }
 
         var current = profile?.Problems ?? new List<Diagnosis>();
-        var currentById = current.GroupBy(x => x.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var currentById = current.GroupBy(x => x.Id, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var occurrences = AllOccurrences();
         var codes = current.Select(x => x.Id)
             .Concat(occurrences.Select(x => x.Moment.Code))
@@ -258,23 +280,32 @@ public partial class IssuesScreen : ScreenBase
             bool active = diagnosis != null;
             if (filter == IssueFilter.Active && !active) continue;
             if (filter == IssueFilter.Past && active) continue;
-            var items = occurrences.Where(x => x.Moment.Code == code).ToList();
+            var items = occurrences.Where(x => x.Moment.Code == code)
+                .OrderByDescending(x => x.Run.When).ThenByDescending(x => x.Moment.T0).ToList();
             string title = diagnosis?.Title ?? RewindData.CodeName(code);
+            var guidance = IssueGuidanceCatalog.Get(code);
             if (query.Length > 0)
             {
                 string haystack = $"{code} {title} {diagnosis?.Evidence} {diagnosis?.Why} " +
                     string.Join(" ", diagnosis?.Fixes ?? Array.Empty<string>()) + " " +
+                    $"{guidance?.Mechanism} {string.Join(" ", guidance?.Steps ?? Array.Empty<string>())} " +
                     string.Join(" ", items.Select(x => $"{x.Run.Mode} {x.Run.Weapon} {x.Run.Map} {x.Moment.Label}"));
                 if (!haystack.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
             }
             visible.Add((code, diagnosis, items));
         }
 
+        if (selectedTab == IssueTab.Samples)
+        {
+            FillSamples(destination, visible);
+            return;
+        }
+
         if (visible.Count == 0)
         {
             destination.AddChild(Lbl(occurrences.Count == 0 && current.Count == 0 ? "NO ISSUES RECORDED YET" : "NO ISSUES MATCH THIS FILTER",
                 UiTheme.Display, 23, UiTheme.Faint));
-            destination.AddChild(Lbl("Every saved run is indexed automatically. New issue moments will appear here with their exact Replay time.",
+            destination.AddChild(Lbl("Every saved run is indexed automatically. New findings are summarized here; full evidence remains available in SAMPLES.",
                 UiTheme.Body, 14, UiTheme.Dim));
             return;
         }
@@ -284,6 +315,49 @@ public partial class IssuesScreen : ScreenBase
             destination.AddChild(IssueCard(item.Code, item.Diagnosis, item.Items, ++index));
     }
 
+    void FillSamples(VBoxContainer destination,
+        List<(string Code, Diagnosis? Diagnosis, List<Occurrence> Items)> visible)
+    {
+        var selected = visible.FirstOrDefault(x => x.Code == selectedIssueCode);
+        if (selectedIssueCode != null && selected.Code == null) selectedIssueCode = null;
+
+        var header = HBox(8 * K);
+        var title = selectedIssueCode == null
+            ? "ALL RECORDED ISSUE SAMPLES"
+            : $"{RewindData.CodeName(selectedIssueCode)} · RECORDED SAMPLES";
+        var heading = Lbl(title, UiTheme.HudWide, 13, UiTheme.Accent);
+        heading.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        header.AddChild(heading);
+        header.AddChild(Btn("ALL ISSUES", VButton.Look.Ghost, () => { selectedIssueCode = null; Rebuild(); }, 110, 32, 12));
+        destination.AddChild(header);
+        destination.AddChild(Lbl("Each sample is a time-bounded occurrence from an original run. OPEN REPLAY seeks to its exact start time.",
+            UiTheme.Body, 12, UiTheme.Dim));
+
+        var sampleGroups = selectedIssueCode == null
+            ? visible
+            : visible.Where(x => x.Code == selectedIssueCode).ToList();
+        int count = sampleGroups.Sum(x => x.Items.Count);
+        destination.AddChild(Lbl($"{count:N0} RECORDED MOMENTS · {sampleGroups.Count:N0} ISSUE TYPES",
+            UiTheme.HudWide, 11, UiTheme.Faint));
+        if (count == 0)
+        {
+            destination.AddChild(Lbl("NO SAMPLES FOUND FOR THIS FILTER", UiTheme.Display, 20, UiTheme.Faint));
+            return;
+        }
+
+        foreach (var group in sampleGroups.OrderByDescending(x => x.Items.Count).ThenBy(x => x.Code, StringComparer.Ordinal))
+        {
+            destination.AddChild(new SectionLabel
+            {
+                Text = $"{group.Diagnosis?.Title ?? RewindData.CodeName(group.Code)}",
+                Note = $"{group.Items.Count:N0} MOMENTS",
+                K = K,
+            });
+            foreach (var occurrence in group.Items)
+                destination.AddChild(OccurrenceRow(occurrence));
+        }
+    }
+
     Control IssueCard(string code, Diagnosis? diagnosis, List<Occurrence> occurrences, int index)
     {
         float k = K;
@@ -291,12 +365,15 @@ public partial class IssuesScreen : ScreenBase
         var severity = diagnosis?.Severity ?? Severity.Tip;
         var strip = active ? CoachSkills.SeverityColor(severity) : UiTheme.Faint;
         string title = diagnosis?.Title ?? RewindData.CodeName(code);
-        string count = L.P(occurrences.Count, $"{occurrences.Count} MOMENT", $"{occurrences.Count} MOMENTS");
+        string count = L.P(occurrences.Count, $"{occurrences.Count} RECORDED MOMENT", $"{occurrences.Count} RECORDED MOMENTS");
         int runs = occurrences.Select(x => x.Run.SessionId).Distinct(StringComparer.Ordinal).Count();
+        var guidance = IssueGuidanceCatalog.Get(code);
+        int sampleCount = Math.Max(diagnosis?.Samples ?? 0, occurrences.Count);
+
         var panel = new VPanel
         {
             Title = title,
-            Caption = $"{(active ? "ACTIVE" : "HISTORICAL")} · {count} · {runs} RUN(S) · {code}",
+            Caption = $"{(active ? "ACTIVE" : "HISTORICAL")} · {sampleCount:N0} SAMPLE(S) · {runs:N0} RUN(S) · {code}",
             K = k,
             Pad = 16,
             Fill = new Color(0.065f, 0.095f, 0.13f, 0.92f),
@@ -312,50 +389,58 @@ public partial class IssuesScreen : ScreenBase
 
         if (diagnosis != null)
         {
-            content.AddChild(Lbl($"{CoachSkills.SeverityName(diagnosis.Severity)}  ·  {CoachSkills.Name(diagnosis.Skill)}  ·  {diagnosis.Samples} SAMPLE(S)",
+            content.AddChild(Lbl($"{CoachSkills.SeverityName(diagnosis.Severity)}  ·  {CoachSkills.Name(diagnosis.Skill)}  ·  {sampleCount:N0} SAMPLE(S)",
                 UiTheme.HudWide, 12, CoachSkills.SeverityColor(diagnosis.Severity)));
             if (!string.IsNullOrWhiteSpace(diagnosis.Evidence))
                 content.AddChild(Lbl(diagnosis.Evidence, UiTheme.Body, 15, UiTheme.Text));
-            if (!string.IsNullOrWhiteSpace(diagnosis.Why))
-            {
-                content.AddChild(new SectionLabel { Text = "WHY IT HAPPENS", K = k });
-                content.AddChild(Lbl(diagnosis.Why, UiTheme.Body, 14, UiTheme.Dim));
-            }
-            if (diagnosis.Fixes is { Length: > 0 })
-            {
-                content.AddChild(new SectionLabel { Text = "HOW TO FIX", K = k });
-                foreach (string fix in diagnosis.Fixes)
-                    content.AddChild(Lbl("• " + fix, UiTheme.Body, 14, UiTheme.Text));
-            }
-            var drills = (diagnosis.Drills ?? Array.Empty<string>()).Where(CoachData.HasDrill).Distinct().Take(3).ToList();
-            if (drills.Count > 0)
-            {
-                var drillRow = HBox(8 * k);
-                drillRow.AddChild(Lbl("PRACTISE", UiTheme.HudWide, 11, UiTheme.Dim));
-                foreach (string drill in drills)
-                    drillRow.AddChild(Btn(L.Upper(CoachData.DrillName(drill)), VButton.Look.Secondary,
-                        () => CoachData.StartDrill(drill, CoachData.FocusFrom(diagnosis)), 142, 36, 12));
-                content.AddChild(drillRow);
-            }
         }
         else
         {
-            content.AddChild(Lbl("This issue appeared in older runs but is not flagged by the current Coach profile.",
-                UiTheme.Body, 14, UiTheme.Dim));
+            content.AddChild(Lbl("HISTORICAL · NOT FLAGGED BY THE CURRENT COACH PROFILE",
+                UiTheme.HudWide, 11, UiTheme.Faint));
             if (occurrences.Count > 0)
-                content.AddChild(Lbl($"Most recent evidence: {occurrences[0].Moment.Label}",
-                    UiTheme.Body, 14, UiTheme.Text));
+                content.AddChild(Lbl($"Last recorded: {occurrences[0].Run.When.ToLocalTime():yyyy-MM-dd HH:mm} · {occurrences[0].Moment.Label}",
+                    UiTheme.Body, 13, UiTheme.Dim));
         }
 
-        content.AddChild(new SectionLabel { Text = "RECORDED MOMENTS", Note = count, K = k });
-        if (occurrences.Count == 0)
-            content.AddChild(Lbl("No per-run moment has been indexed for this current finding yet.",
-                UiTheme.Body, 13, UiTheme.Faint));
-        else
+        string? why = !string.IsNullOrWhiteSpace(diagnosis?.Why) ? diagnosis!.Why : guidance?.Mechanism;
+        if (!string.IsNullOrWhiteSpace(why))
         {
-            foreach (var occurrence in occurrences)
-                content.AddChild(OccurrenceRow(occurrence));
+            content.AddChild(new SectionLabel { Text = "TECHNICAL EXPLANATION", K = k });
+            content.AddChild(Lbl(why, UiTheme.Body, 14, UiTheme.Dim));
         }
+
+        var fixes = diagnosis?.Fixes?.Where(x => !string.IsNullOrWhiteSpace(x)).ToArray();
+        if (fixes == null || fixes.Length == 0) fixes = guidance?.Steps;
+        if (fixes is { Length: > 0 })
+        {
+            content.AddChild(new SectionLabel { Text = "HOW TO IMPROVE", K = k });
+            foreach (string fix in fixes)
+                content.AddChild(Lbl("• " + fix, UiTheme.Body, 14, UiTheme.Text));
+        }
+
+        var drills = (diagnosis?.Drills ?? Array.Empty<string>())
+            .Where(CoachData.HasDrill).Distinct().Take(3).ToList();
+        if (drills.Count > 0)
+        {
+            var drillRow = HBox(8 * k);
+            drillRow.AddChild(Lbl("PRACTISE", UiTheme.HudWide, 11, UiTheme.Dim));
+            foreach (string drill in drills)
+                drillRow.AddChild(Btn(L.Upper(CoachData.DrillName(drill)), VButton.Look.Secondary,
+                    () => CoachData.StartDrill(drill, CoachData.FocusFrom(diagnosis!)), 142, 36, 12));
+            content.AddChild(drillRow);
+        }
+
+        var footer = HBox(8 * k);
+        footer.AddChild(Lbl($"{count} · {runs:N0} RUN(S)", UiTheme.Body, 12, UiTheme.Faint));
+        footer.AddChild(Spacer(1, 0));
+        footer.AddChild(Btn("VIEW SAMPLES", VButton.Look.Secondary, () =>
+        {
+            selectedIssueCode = code;
+            selectedTab = IssueTab.Samples;
+            Rebuild();
+        }, 142, 36, 12));
+        content.AddChild(footer);
         return panel;
     }
 
