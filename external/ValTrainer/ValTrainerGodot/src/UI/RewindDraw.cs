@@ -872,7 +872,7 @@ public partial class RewindScreen
                     ("Change / direction flips", $"{search.ChangePercent:0.0}% / {search.DirectionFlips}", "Recommended change from starting Base Sens and the number of times the search direction reversed."),
                     ("Confirmation / search limit", $"{(search.Confirmed ? "CONFIRMED" : "NOT CONFIRMED")} / {(search.AtSearchLimit ? "AT LIMIT" : "WITHIN LIMIT")}", "Whether the final comparison was confirmed and whether configured limits were reached."),
                     ("Playstyle / physical mousepad", $"{search.AimingStyle} / {(search.MousepadWidthCm > 0 && search.MousepadHeightCm > 0 ? $"{search.MousepadWidthCm:0.00} × {search.MousepadHeightCm:0.00} cm" : "not configured")}", "Global Hybrid / Arm Only / Wrist Only preference and exact physical pad dimensions saved for this run."),
-                    ("Base Sens search width", search.BaseSensRangePadCm > 0 ? $"{search.BaseSensRangePadCm} cm" : "automatic / not specified", "The horizontal usable-width limit used for Base Sens search. It is separate from full physical mousepad dimensions.");
+                    ("Base Sens search width", search.BaseSensRangePadCm > 0 ? $"{search.BaseSensRangePadCm} cm" : "automatic / not specified", "The horizontal usable-width limit used for Base Sens search. It is separate from full physical mousepad dimensions."),
                 };
                 foreach (var item in rows)
                 {
