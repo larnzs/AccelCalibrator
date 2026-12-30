@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Diagnostics;
+using System.Text.Json;
 using ValTrainer.Core;
 using ValTrainer.Game;
 using ValTrainer.Game.Replay;
@@ -274,6 +275,14 @@ public static class NativeSessionAnalysisCheck
             string sidecarPath = NativeSessionArtifactStore.ReportPathFor(telemetryPath);
             Check("analysis sidecar is saved beside its source session",
                 sidecarSaved && NativeSessionArtifactStore.HasCompletePair(sidecarPath));
+            string historyIndexPath = Path.Combine(Paths.DataDir, "telemetry", "sensfinder-history.jsonl");
+            bool historyIndexContainsSession = File.Exists(historyIndexPath) && File.ReadLines(historyIndexPath).Any(line =>
+            {
+                try { return JsonSerializer.Deserialize<NativeSessionAnalysisReport>(line)?.SessionId == session.SessionId; }
+                catch (JsonException) { return false; }
+            });
+            Check("Sens Finder history index is one parseable JSON report per line",
+                historyIndexContainsSession);
             Check("detailed Sens Finder history contains every newly saved session",
                 NativeSessionAnalyzer.LoadSensFinderHistory().Any(x => x.SessionId == session.SessionId));
 
