@@ -233,7 +233,7 @@ public partial class ProfileScreen
             return panel;
         }
 
-        const float totalWidth = 5100;
+        const float totalWidth = 5300;
         var tableScroll = new ScrollContainer
         {
             CustomMinimumSize = new Vector2(0, Mathf.Max(420 * k, GetViewportRect().Size.Y - 380 * k)),
@@ -279,6 +279,7 @@ public partial class ProfileScreen
         Head("DPI", 54);
         Head("POLLING", 72);
         Head("CANDIDATE", 88);
+        Head("BASELINE CM/360", 104);
         Head("RANK", 72);
         Head("BEST OBSERVED", 92);
         Head("NEAR-BEST BAND", 112);
@@ -287,6 +288,7 @@ public partial class ProfileScreen
         Head("FLICK HITS / %", 104);
         Head("FLICK MEDIAN", 80);
         Head("MICRO HITS / %", 104);
+        Head("MICRO MOVE", 84);
         Head("MICRO SETTLE", 84);
         Head("MICRO ERROR R", 84);
         Head("MICRO OVERS", 78);
@@ -300,6 +302,7 @@ public partial class ProfileScreen
         Head("MICRO UNDER °", 84);
         Head("REPLAY FRAMES", 88);
         Head("TRACK ON %", 78);
+        Head("TRACK FRAMES", 88);
         Head("TRACK ERROR °", 86);
         Head("TARGET OVER", 80, "Conservative target-relative overshoot proxy episodes; not a physical-hand classification.");
         Head("TARGET UNDER", 82, "Conservative target-relative undershoot proxy episodes; not a physical-hand classification.");
@@ -382,6 +385,8 @@ public partial class ProfileScreen
                 Cell(line, report.PollingRateHzConfigured > 0
                     ? report.PollingRateHzConfigured.ToString(Inv) + " Hz" : "—", 72, UiTheme.Text);
                 Cell(line, candidate?.Sensitivity.ToString("0.000", Inv) ?? "—", 88, UiTheme.Good);
+                Cell(line, candidate?.BaselineCm360 is { } baselineCm
+                    ? baselineCm.ToString("0.0", Inv) + " cm" : "—", 104, UiTheme.Text);
                 string rank = candidate == null ? "—"
                     : Math.Abs(candidate.Sensitivity - (perf?.BestObservedSensitivity ?? float.NaN)) < 0.0005f
                         ? "BEST" : candidate.WithinOneStandardError ? "NEAR BEST" : "TESTED";
@@ -397,6 +402,7 @@ public partial class ProfileScreen
                 Cell(line, Number(candidate?.MedianFlickMovementMilliseconds, "0"), 80, UiTheme.Text);
                 Cell(line, candidate == null ? "—" : HitRate(candidate.MicroHits, candidate.MicroTrials, candidate.MicroHitRatePercent),
                     104, UiTheme.Text);
+                Cell(line, Number(candidate?.MedianMicroMovementMilliseconds, "0"), 84, UiTheme.Text);
                 Cell(line, Number(candidate?.MedianMicroSettleMilliseconds, "0"), 84, UiTheme.Text);
                 Cell(line, Number(candidate?.MeanMicroClickErrorRadii, "0.00"), 84, UiTheme.Text);
                 Cell(line, candidate?.MicroOvershoots.ToString(Inv) ?? "—", 78,
@@ -416,6 +422,7 @@ public partial class ProfileScreen
                 Cell(line, candidate?.ReplayFramesAnalyzed.ToString("N0", Inv) ?? "—", 88, UiTheme.Text);
                 Cell(line, Number(candidate?.TrackingOnTargetPercent, "0") + (candidate?.TrackingOnTargetPercent.HasValue == true ? "%" : ""),
                     78, UiTheme.Text);
+                Cell(line, candidate?.TrackingFrames.ToString("N0", Inv) ?? "—", 88, UiTheme.Text);
                 Cell(line, Number(candidate?.MeanTrackingAngularErrorDegrees, "0.00"), 86, UiTheme.Text);
                 Cell(line, target.Available ? target.OvershootProxyEpisodes.ToString(Inv) : "—", 80,
                     target.OvershootProxyEpisodes > 0 ? UiTheme.Warn : UiTheme.Text);
