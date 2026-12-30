@@ -1,120 +1,45 @@
-name: CI and Windows Package
+name: Raw Accel Formula Tests
 
 on:
   push:
+    branches: [main]
+    paths:
+      - "src/adaptive_jump_recorder/**"
+      - "external/RawAccelStandalone/src/adaptive_jump_recorder/**"
+      - "tests/**"
+      - "docs/RAWACCEL_*.md"
+      - "pyproject.toml"
+      - "requirements.txt"
+      - ".github/workflows/ci.yml"
   pull_request:
+    paths:
+      - "src/adaptive_jump_recorder/**"
+      - "external/RawAccelStandalone/src/adaptive_jump_recorder/**"
+      - "tests/**"
+      - "docs/RAWACCEL_*.md"
+      - "pyproject.toml"
+      - "requirements.txt"
+      - ".github/workflows/ci.yml"
   workflow_dispatch:
 
 permissions:
-  contents: write
-
-concurrency:
-  group: windows-package-${{ github.ref }}
-  cancel-in-progress: true
+  contents: read
 
 jobs:
-  build:
-    runs-on: windows-latest
+  formula-tests:
+    runs-on: ubuntu-latest
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: pip
-
-      - name: Install project, test, and packaging dependencies
+      - name: Install formula-test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e .
-          pip install pytest pyinstaller
-
-      - name: Run tests
-        run: pytest -q --import-mode=importlib
-
-      - name: Build standalone Windows application
-        run: |
-          pyinstaller --noconfirm --clean --windowed --onedir --name AccelCalibrator --paths src --collect-submodules adaptive_jump_recorder --collect-all pyqtgraph --hidden-import psutil._psutil_windows src/adaptive_jump_recorder/app.py
-
-      - name: Add build metadata and create ZIP package
-        shell: pwsh
-        run: |
-          $version = python -c "from importlib.metadata import version; print(version('adaptive-jump-recorder'))"
-          @(
-            "Application: AccelCalibrator"
-            "Version: $version"
-            "Commit: $env:GITHUB_SHA"
-            "Build: $env:GITHUB_RUN_NUMBER"
-            "Run URL: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
-          ) | Set-Content -Path "dist/AccelCalibrator/BUILD_INFO.txt" -Encoding utf8
-          Compress-Archive -Path "dist/AccelCalibrator" -DestinationPath "AccelCalibrator-windows-x64.zip" -CompressionLevel Optimal
-
-      - name: Upload commit-specific build artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: AccelCalibrator-windows-x64-${{ github.sha }}
-          path: AccelCalibrator-windows-x64.zip
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Move rolling package tag to this commit
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        shell: pwsh
+          python -m pip install pytest -r requirements.txt
+      - name: Run formula and analysis tests (no application build)
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $latestMainSha = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq .sha
-          if ($latestMainSha -ne $env:GITHUB_SHA) {
-            Write-Host "Skipping stale build $env:GITHUB_SHA; main is now $latestMainSha."
-            exit 0
-          }
-          $getRefPath = "repos/$env:GITHUB_REPOSITORY/git/ref/tags/continuous"
-          $patchRefPath = "repos/$env:GITHUB_REPOSITORY/git/refs/tags/continuous"
-          gh api $getRefPath *> $null
-          $tagExists = ($LASTEXITCODE -eq 0)
-
-          if ($tagExists) {
-            gh api --method PATCH $patchRefPath -f sha="$env:GITHUB_SHA" -F force=true | Out-Null
-          } else {
-            gh api --method POST "repos/$env:GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/continuous" -f sha="$env:GITHUB_SHA" | Out-Null
-          }
-          if ($LASTEXITCODE -ne 0) {
-            throw "Could not create or move the continuous tag."
-          }
-
-      - name: Publish or replace the rolling GitHub Release package
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $latestMainSha = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq .sha
-          if ($latestMainSha -ne $env:GITHUB_SHA) {
-            Write-Host "Skipping stale release build $env:GITHUB_SHA; main is now $latestMainSha."
-            exit 0
-          }
-          $asset = "AccelCalibrator-windows-x64.zip"
-          $notes = @"
-          Automatically built from the latest successful push to main.
-
-          This is the rolling Windows package. Its ZIP asset is replaced after each successful main-branch build.
-          The included BUILD_INFO.txt records the exact source commit and Actions run.
-          "@
-
-          gh release view continuous --repo $env:GITHUB_REPOSITORY *> $null
-          $releaseExists = ($LASTEXITCODE -eq 0)
-
-          if ($releaseExists) {
-            gh release upload continuous $asset --repo $env:GITHUB_REPOSITORY --clobber
-            if ($LASTEXITCODE -ne 0) {
-              throw "Could not replace the Windows package asset."
-            }
-            gh release edit continuous --repo $env:GITHUB_REPOSITORY --title "Latest Windows package" --notes $notes --prerelease
-          } else {
-            gh release create continuous $asset --repo $env:GITHUB_REPOSITORY --title "Latest Windows package" --notes $notes --prerelease
-          }
-          if ($LASTEXITCODE -ne 0) {
-            throw "Could not publish the rolling Windows package release."
-          }
+          PYTHONPATH: src
+        run: python -m pytest -q
