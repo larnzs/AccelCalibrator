@@ -119,12 +119,6 @@ var normalFrames = new[]
     new SessionAnalysisFrame { T = 0.21f, TrialSensitivity = 0.25f, FocusId = 201, FocusYaw = 4f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 4f },
     new SessionAnalysisFrame { T = 0.25f, TrialSensitivity = 0.25f, FocusId = 201, FocusYaw = 2f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 2f },
     new SessionAnalysisFrame { T = 0.29f, TrialSensitivity = 0.25f, FocusId = 201, FocusYaw = 1f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 1f },
-    new SessionAnalysisFrame { T = 0.31f, TrialSensitivity = 0.25f, FocusId = 401, FocusYaw = 4f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 4f },
-    new SessionAnalysisFrame { T = 0.35f, TrialSensitivity = 0.25f, FocusId = 401, FocusYaw = 1f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 1f },
-    new SessionAnalysisFrame { T = 0.39f, TrialSensitivity = 0.25f, FocusId = 401, FocusYaw = -1f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 1f },
-    new SessionAnalysisFrame { T = 0.41f, TrialSensitivity = 0.25f, FocusId = 501, FocusYaw = 4f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 4f },
-    new SessionAnalysisFrame { T = 0.45f, TrialSensitivity = 0.25f, FocusId = 501, FocusYaw = 2f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 2f },
-    new SessionAnalysisFrame { T = 0.49f, TrialSensitivity = 0.25f, FocusId = 501, FocusYaw = 1f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 1f },
 };
 var normalReport = NativeSensFinderAnalyzer.Analyze(normalEvents, normalFrames, 800, rawAccelMode: false);
 Check("standard Sens Finder report includes candidate band, per-task metrics and standard cm/360",
@@ -177,7 +171,18 @@ AddRawEvent("rawaccel_micro", 0.25f, 2, -1);
 AddRawEvent("rawaccel_micro_detail", 0.25f, 501, 0.30f);
 AddRawEvent("rawaccel_micro_overshoot", 0.25f, 501, 1);
 AddRawEvent("rawaccel_micro_settle_ms", 0.25f, 501, 80);
-var rawReport = NativeSensFinderAnalyzer.Analyze(rawEvents, normalFrames, 800, rawAccelMode: true);
+var rawFrames = new[]
+{
+    new SessionAnalysisFrame { T = 0.01f, TrialSensitivity = 0.25f, FocusId = 301, TargetErrorDeg = 0.5f, OnTarget = true },
+    new SessionAnalysisFrame { T = 0.02f, TrialSensitivity = 0.25f, FocusId = 301, TargetErrorDeg = 1.5f, OnTarget = false },
+    new SessionAnalysisFrame { T = 0.31f, TrialSensitivity = 0.25f, FocusId = 401, FocusYaw = 4f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 4f },
+    new SessionAnalysisFrame { T = 0.35f, TrialSensitivity = 0.25f, FocusId = 401, FocusYaw = 1f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 1f },
+    new SessionAnalysisFrame { T = 0.39f, TrialSensitivity = 0.25f, FocusId = 401, FocusYaw = -1f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 1f },
+    new SessionAnalysisFrame { T = 0.41f, TrialSensitivity = 0.25f, FocusId = 501, FocusYaw = 4f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 4f },
+    new SessionAnalysisFrame { T = 0.45f, TrialSensitivity = 0.25f, FocusId = 501, FocusYaw = 2f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 2f },
+    new SessionAnalysisFrame { T = 0.49f, TrialSensitivity = 0.25f, FocusId = 501, FocusYaw = 1f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 1f },
+};
+var rawReport = NativeSensFinderAnalyzer.Analyze(rawEvents, rawFrames, 800, rawAccelMode: true);
 Check("Raw Accel Sens Finder report is Base Sens-only and omits cm/360",
     rawReport != null
     && rawReport.IsRawAccel
