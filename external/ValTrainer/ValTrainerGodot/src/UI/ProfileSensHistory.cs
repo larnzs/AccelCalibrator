@@ -15,6 +15,9 @@ public partial class ProfileScreen
     /// <summary>The sensitivity panel shows the history tab (static: survives a rebuild and reopening the screen).</summary>
     static bool showSensHistory = Main.I?.Dev == true && Core.CmdLine.Has("--sens-history");
 
+    /// <summary>True when the detailed per-test Sens Finder log is selected.</summary>
+    static bool showSensTestLog;
+
     /// <summary>What the history compares (dev "--sens-history-by dpi|polling|setup" for screenshots).</summary>
     static SensHistory.By historyBy = (Main.I?.Dev == true ? Core.CmdLine.DevAfter("--sens-history-by") : null) switch
     {
@@ -26,26 +29,30 @@ public partial class ProfileScreen
 
     const int HistoryRows = 4;
 
-    /// <summary>RECOMMENDATION | YOUR SENS HISTORY tabs on top of the sensitivity panel.</summary>
-    Control SensTabs(bool history)
+    /// <summary>RECOMMENDATION | YOUR SENS HISTORY | TEST LOG tabs on top of the sensitivity panel.</summary>
+    Control SensTabs(bool history, bool testLog = false)
     {
         float k = K;
         var row = HBox(8 * k);
-        VButton Tab(string label, bool on, bool toHistory, float w)
+        VButton Tab(string label, bool on, bool toHistory, bool toTestLog, float w)
         {
             var b = new VButton { Label = label, Kind = VButton.Look.Select, Selected = on, K = k, FontPx = 14, CustomMinimumSize = new Vector2(w * k, 34 * k) };
             b.Pressed += () =>
             {
-                if (showSensHistory == toHistory) return;
+                if (showSensHistory == toHistory && showSensTestLog == toTestLog) return;
                 showSensHistory = toHistory;
+                showSensTestLog = toTestLog;
                 Rebuild();
             };
             return b;
         }
-        row.AddChild(Tab(L.N("RECOMMENDATION"), !history, false, 190));
-        var h = Tab(L.N("YOUR SENS HISTORY"), history, true, 210);
+        row.AddChild(Tab(L.N("RECOMMENDATION"), !history, false, false, 190));
+        var h = Tab(L.N("YOUR SENS HISTORY"), history && !testLog, true, false, 210);
         h.TooltipText = L.T("Which of the sensitivities you've played you score best with, drill by drill");
         row.AddChild(h);
+        var log = Tab(L.N("TEST LOG"), testLog, true, true, 120);
+        log.TooltipText = L.T("Every saved Sens Finder test, with candidate metrics and overshoot / undershoot diagnostics");
+        row.AddChild(log);
         return row;
     }
 
@@ -117,6 +124,199 @@ public partial class ProfileScreen
         note.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         row.AddChild(note);
         return panel;
+    }
+
+    /// <summary>Detailed, per-session Sens Finder history, separate from the aggregate drill-run sensitivity buckets.</summary>
+    Control SensFinderTestHistoryPanel()
+    {
+        float k = K;
+        var reports = NativeSessionAnalyzer.LoadSensFinderHistory();
+        int candidateRows = reports.Sum(r => Math.Max(1, r.SensFinderPerformance?.Candidates.Count ?? 0));
+        var panel = new VPanel
+        {
+            Title = "SENS FINDER TEST LOG",
+            Caption = L.F($"{reports.Count} saved test(s) · {candidateRows} candidate row(s)"),
+            K = k,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+        };
+        var v = VBox(9 * k);
+        panel.AddChild(v);
+        v.AddChild(SensTabs(true, true));
+        v.AddChild(Para(L.T("One row per tested sensitivity candidate. Session-level target diagnostics repeat across that test's candidate rows. The list includes standard Sens Finder and Raw Accel Sens Finder tests."),
+            UiTheme.Body, 13, UiTheme.Dim));
+
+        if (reports.Count == 0)
+        {
+            v.AddChild(Lbl(L.N("NO SAVED SENS FINDER TESTS YET"), UiTheme.Display, 20, UiTheme.Text));
+            v.AddChild(Para(L.T("Complete a Sens Finder test. Its detailed result will be added here automatically."),
+                UiTheme.Body, 14, UiTheme.Faint));
+            return panel;
+        }
+
+        const float totalWidth = 2600;
+        var tableScroll = new ScrollContainer
+        {
+            CustomMinimumSize = new Vector2(0, 420 * k),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Auto,
+            VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
+        };
+        var table = VBox(0);
+        table.CustomMinimumSize = new Vector2(totalWidth * k, 0);
+        table.SizeFlagsHorizontal = SizeFlags.ShrinkBegin;
+        tableScroll.AddChild(table);
+        v.AddChild(tableScroll);
+
+        void Cell(HBoxContainer row, string value, float width, Color color, string? tooltip = null, bool header = false)
+        {
+            var label = Lbl(value, header ? UiTheme.HudWide : UiTheme.Body, header ? 10 : 11, color);
+            label.CustomMinimumSize = new Vector2(width * k, 34 * k);
+            label.SizeFlagsHorizontal = SizeFlags.ShrinkBegin;
+            label.ClipText = true;
+            label.TooltipText = tooltip ?? value;
+            row.AddChild(label);
+        }
+
+        var header = HBox(3 * k);
+        void Head(string name, float width, string? tip = null) =>
+            Cell(header, name, width, UiTheme.Dim, tip, header: true);
+        Head("DATE / TIME", 136);
+        Head("SESSION ID", 78);
+        Head("MODE", 92);
+        Head("PROFILE", 130);
+        Head("START SENS", 86);
+        Head("DPI", 54);
+        Head("POLLING", 72);
+        Head("CANDIDATE", 88);
+        Head("RANK", 72);
+        Head("BEST OBSERVED", 92);
+        Head("NEAR-BEST BAND", 112);
+        Head("BLOCKS / STAGES", 88);
+        Head("SCORE ± SE", 112);
+        Head("FLICK HITS / %", 104);
+        Head("FLICK MEDIAN", 80);
+        Head("MICRO HITS / %", 104);
+        Head("MICRO SETTLE", 84);
+        Head("MICRO ERROR R", 84);
+        Head("MICRO OVERS", 78);
+        Head("TRACK ON %", 78);
+        Head("TRACK ERROR °", 86);
+        Head("TARGET OVER", 80, "Conservative target-relative overshoot proxy episodes; not a physical-hand classification.");
+        Head("TARGET UNDER", 82, "Conservative target-relative undershoot proxy episodes; not a physical-hand classification.");
+        Head("REVERSALS", 70);
+        Head("ON TARGET %", 82);
+        Head("MEAN / P95 °", 96);
+        Head("DURATION", 72);
+        Head("STATUS", 92);
+        table.AddChild(header);
+        table.AddChild(new HSeparator());
+
+        static string Number(double? value, string format = "0.0") =>
+            value is { } n && double.IsFinite(n) ? n.ToString(format, Inv) : "—";
+        static string HitRate(int hits, int trials, double? percent) =>
+            trials > 0 ? $"{hits}/{trials} · {Number(percent, "0")}%" : "—";
+        string StartSens(NativeSessionAnalysisReport report)
+        {
+            float value = report.ModeKey == "rawaccel_sensfinder"
+                && report.UserConfiguredRawAccelBaseSensitivity is > 0
+                ? report.UserConfiguredRawAccelBaseSensitivity.Value
+                : report.StartingSensitivity;
+            return value > 0 ? value.ToString("0.000", Inv) : "—";
+        }
+
+        int rowIndex = 0;
+        foreach (var report in reports.OrderByDescending(x => x.StartedAtUtc))
+        {
+            var perf = report.SensFinderPerformance;
+            var target = report.TargetPerformance;
+            var candidates = perf?.Candidates.OrderBy(x => x.Sensitivity).ToList();
+            int dpi = report.Dpi > 0 ? report.Dpi : perf?.Dpi ?? 0;
+            string mode = report.ModeKey == "rawaccel_sensfinder" ? "RAW ACCEL" : "STANDARD";
+            string date = report.StartedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", Inv);
+            string id = report.SessionId.Length > 8 ? report.SessionId[..8] : report.SessionId;
+            IEnumerable<NativeSensFinderCandidateSummary?> rows = candidates is { Count: > 0 }
+                ? candidates.Cast<NativeSensFinderCandidateSummary?>()
+                : new NativeSensFinderCandidateSummary?[] { null };
+
+            foreach (var candidate in rows)
+            {
+                var line = HBox(3 * k);
+                Cell(line, date, 136, UiTheme.Text);
+                Cell(line, id, 78, UiTheme.Faint, report.SessionId);
+                Cell(line, mode, 92, mode == "RAW ACCEL" ? UiTheme.Teal : UiTheme.Accent);
+                Cell(line, report.ModeKey == "rawaccel_sensfinder"
+                    ? report.UserSelectedRawAccelProfile ?? "—" : "—", 130, UiTheme.Teal);
+                Cell(line, StartSens(report), 86, UiTheme.Text);
+                Cell(line, dpi > 0 ? dpi.ToString(Inv) : "—", 54, UiTheme.Text);
+                Cell(line, report.PollingRateHzConfigured > 0
+                    ? report.PollingRateHzConfigured.ToString(Inv) + " Hz" : "—", 72, UiTheme.Text);
+                Cell(line, candidate?.Sensitivity.ToString("0.000", Inv) ?? "—", 88, UiTheme.Good);
+                string rank = candidate == null ? "—"
+                    : Math.Abs(candidate.Sensitivity - (perf?.BestObservedSensitivity ?? float.NaN)) < 0.0005f
+                        ? "BEST" : candidate.WithinOneStandardError ? "NEAR BEST" : "TESTED";
+                Cell(line, rank, 72, rank == "BEST" ? UiTheme.Good : rank == "NEAR BEST" ? UiTheme.Teal : UiTheme.Dim);
+                Cell(line, perf?.BestObservedSensitivity.ToString("0.000", Inv) ?? "—", 92, UiTheme.Good);
+                Cell(line, perf is { HasCompetitiveRange: true }
+                    ? $"{perf.RangeMinSensitivity:0.000}–{perf.RangeMaxSensitivity:0.000}" : "—", 112, UiTheme.Teal);
+                Cell(line, candidate == null ? "—" : $"{candidate.Blocks} / {candidate.Stages}", 88, UiTheme.Text);
+                Cell(line, candidate == null ? "—"
+                    : $"{candidate.MeanBlockScore:+0.000;-0.000;0.000} ± {candidate.BlockScoreStandardError:0.000}", 112, UiTheme.Text);
+                Cell(line, candidate == null ? "—" : HitRate(candidate.FlickHits, candidate.FlickTrials, candidate.FlickHitRatePercent),
+                    104, UiTheme.Text);
+                Cell(line, Number(candidate?.MedianFlickMovementMilliseconds, "0"), 80, UiTheme.Text);
+                Cell(line, candidate == null ? "—" : HitRate(candidate.MicroHits, candidate.MicroTrials, candidate.MicroHitRatePercent),
+                    104, UiTheme.Text);
+                Cell(line, Number(candidate?.MedianMicroSettleMilliseconds, "0"), 84, UiTheme.Text);
+                Cell(line, Number(candidate?.MeanMicroClickErrorRadii, "0.00"), 84, UiTheme.Text);
+                Cell(line, candidate?.MicroOvershoots.ToString(Inv) ?? "—", 78,
+                    candidate is { MicroOvershoots: > 0 } ? UiTheme.Warn : UiTheme.Text);
+                Cell(line, Number(candidate?.TrackingOnTargetPercent, "0") + (candidate?.TrackingOnTargetPercent.HasValue == true ? "%" : ""),
+                    78, UiTheme.Text);
+                Cell(line, Number(candidate?.MeanTrackingAngularErrorDegrees, "0.00"), 86, UiTheme.Text);
+                Cell(line, target.Available ? target.OvershootProxyEpisodes.ToString(Inv) : "—", 80,
+                    target.OvershootProxyEpisodes > 0 ? UiTheme.Warn : UiTheme.Text);
+                Cell(line, target.Available ? target.UndershootProxyEpisodes.ToString(Inv) : "—", 82,
+                    target.UndershootProxyEpisodes > 0 ? UiTheme.Accent : UiTheme.Text);
+                Cell(line, target.Available ? target.ApproachDirectionReversals.ToString(Inv) : "—", 70, UiTheme.Text);
+                Cell(line, Number(target.OnTargetPercentage, "0") + (target.OnTargetPercentage.HasValue ? "%" : ""), 82, UiTheme.Text);
+                Cell(line, target.Available
+                    ? $"{Number(target.MeanAngularErrorDegrees, "0.00")} / {Number(target.P95AngularErrorDegrees, "0.00")}"
+                    : "—", 96, UiTheme.Text);
+                Cell(line, report.DurationSeconds > 0
+                    ? TimeSpan.FromSeconds(report.DurationSeconds).ToString(@"m\:ss", Inv) : "—", 72, UiTheme.Text);
+                string status = string.IsNullOrWhiteSpace(report.Status) ? "—" : report.Status.Replace('_', ' ').ToUpperInvariant();
+                Cell(line, status, 92, report.Status.Contains("complete", StringComparison.OrdinalIgnoreCase)
+                    ? UiTheme.Good : UiTheme.Warn, report.Status);
+                table.AddChild(line);
+                rowIndex++;
+            }
+        }
+
+        v.AddChild(Para(L.F($"{reports.Count} sessions · {rowIndex} candidate rows · full saved history, newest first."),
+            UiTheme.Body, 12, UiTheme.Faint));
+        v.AddChild(Para(L.T("TARGET OVER / UNDER are conservative target-relative geometry proxies, not classifications of physical hand movement. MICRO OVERS are counted from scored micro-adjustment trials. Blank cells mean that metric was not captured in that session."),
+            UiTheme.Body, 12, UiTheme.Warn));
+        return panel;
+    }
+
+    Control SensHistoryEmptyPanel()
+    {
+        float k = K;
+        var panel = new VPanel { Title = "SENSITIVITY", Caption = L.N("no regular drill history yet"), K = k };
+        var v = VBox(10 * k);
+        panel.AddChild(v);
+        v.AddChild(SensTabs(true, false));
+        v.AddChild(Lbl(L.N("NO STANDARD RUN HISTORY YET"), UiTheme.Display, 22, UiTheme.Text));
+        v.AddChild(Para(L.T("The aggregate sensitivity comparison fills in as you play regular drills. Sens Finder test sessions are stored separately in the TEST LOG tab."),
+            UiTheme.Body, 14, UiTheme.Faint));
+        return panel;
+    }
+
+    public static void OpenSensTestHistory()
+    {
+        showSensHistory = true;
+        showSensTestLog = true;
+        Main.I.ShowProfile();
     }
 
     static string SensText(SensHistory.Bucket b) => b.Sens.ToString("0.000", Inv);
