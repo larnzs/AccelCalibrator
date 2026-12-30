@@ -124,7 +124,7 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
                     ? L.F($"Base {entry.StartingBaseSens:0.000} → {entry.RecommendedBaseSens:0.000}")
                     : L.F($"Starting Base Sens {entry.StartingBaseSens:0.000}");
                 if (entry.AimingStyle.Length > 0)
-                    sub += L.F($" · {entry.AimingStyle}{(entry.MousepadWidthCm > 0 ? $" · {entry.MousepadWidthCm} cm pad" : "")}");
+                    sub += L.F($" · {entry.AimingStyle}{(entry.MousepadWidthCm > 0 && entry.MousepadHeightCm > 0 ? $" · {entry.MousepadWidthCm:0.00} × {entry.MousepadHeightCm:0.00} cm pad" : "")}");
 
                 var button = new VButton
                 {
@@ -204,8 +204,10 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
             $"{entry.NearBestMin:0.000}–{entry.NearBestMax:0.000}");
         AddRow(detailBody, "Change / search",
             $"{entry.ChangePercent:+0.0;-0.0;0.0}% · {entry.SearchSteps} step(s) · {entry.DecisiveSteps} decisive");
-        AddRow(detailBody, "Style / usable pad",
-            $"{Value(entry.AimingStyle)} · {(entry.MousepadWidthCm > 0 ? $"{entry.MousepadWidthCm} cm" : "not set")}");
+        AddRow(detailBody, "Playstyle / physical mousepad",
+            $"{Value(entry.AimingStyle)} · {(entry.MousepadWidthCm > 0 && entry.MousepadHeightCm > 0 ? $"{entry.MousepadWidthCm:0.00} × {entry.MousepadHeightCm:0.00} cm" : "not set")}");
+        AddRow(detailBody, "Base Sens search width",
+            entry.BaseSensRangePadCm > 0 ? $"{entry.BaseSensRangePadCm} cm usable width" : "automatic / not specified");
         AddRow(detailBody, "Raw Accel profile / input mode",
             $"{Value(entry.ProfileName)} · {Value(entry.InputMode)}");
         AddRow(detailBody, "Profile manually confirmed",
@@ -322,8 +324,10 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
                 result.Confirmed ? UiTheme.Good : UiTheme.Warn);
             AddRow(parent, "Search limit / Micro / protocol",
                 $"{(result.AtSearchLimit ? "AT LIMIT" : "WITHIN LIMIT")} · {(result.MicroEnabled ? "MICRO ON" : "MICRO OFF")} · {(result.ShortProtocol ? "SHORT" : "FULL")}");
-            AddRow(parent, "Aiming style / pad width",
-                $"{Value(result.AimingStyle)} · {(result.MousepadWidthCm > 0 ? $"{result.MousepadWidthCm} cm" : "not set")}");
+            AddRow(parent, "Playstyle / physical mousepad",
+                $"{Value(result.AimingStyle)} · {(result.MousepadWidthCm > 0 && result.MousepadHeightCm > 0 ? $"{result.MousepadWidthCm:0.00} × {result.MousepadHeightCm:0.00} cm" : "not set")}");
+            AddRow(parent, "Base Sens search width",
+                result.BaseSensRangePadCm > 0 ? $"{result.BaseSensRangePadCm} cm usable width" : "automatic / not specified");
             if (result.Aborted) AddNote(parent, result.AbortReason, UiTheme.Warn);
         }
 
