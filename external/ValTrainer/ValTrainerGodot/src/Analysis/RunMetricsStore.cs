@@ -143,6 +143,8 @@ public sealed class RunMetricsReport
     public string InputInterpretation { get; set; } =
         "Dx/Dy are Godot ScreenRelative values recorded by ValTrainer; with Raw Accel enabled they may already be driver-transformed. Derived speed is game-observed, not physical hand speed.";
     public string? RawAccelTelemetryFile { get; set; }
+    public RawAccelRunTelemetryInfo? RawAccelRunTelemetry { get; set; }
+    public List<RawAccelCurvePoint> RawAccelRunCurve { get; set; } = new();
     public List<RawAccelCurveReference> RawAccelTheoreticalCurve { get; set; } = new();
     public string RawAccelCurveNote { get; set; } =
         "Theoretical curve values are evaluated from the imported settings.json profile. Stateful smoothing depends on the preceding physical input stream; actual per-frame driver multipliers are not claimed without verified pre-driver input.";
@@ -180,6 +182,7 @@ public sealed class RunMetricsOverview
     public RawAccelProfileSnapshot? RawAccelSensFinderProfile { get; set; }
     public RawAccelSensFinderResult? RawAccelSearchResult { get; set; }
     public RawAccelComparisonResult? RawAccelComparison { get; set; }
+    public RawAccelRunTelemetryInfo? RawAccelRunTelemetry { get; set; }
     public string RawAccelProfileStatus { get; set; } = "";
     public NativeSessionAnalysisReport? NativeAnalysis { get; set; }
 }
@@ -258,8 +261,9 @@ public static class RunMetricsStore
         if (run.RawAccelProfile != null)
             report.RawAccelTheoreticalCurve = BuildRawAccelCurve(run.RawAccelProfile);
 
-        // Sens Finder stores its high-resolution experiment trace in a separate .ratt.json file.
-        // Fold it into the Replay's canonical .metrics.json so Replay / Coach / Issues consume one run report.
+        // Every live run stores its Raw Accel timeline in a linked .ratt.json sidecar. Fold common profile,
+        // theoretical-curve, observed-input and event data into the canonical Replay report. Sens Finder's
+        // experiment-only blocks / trials / stages remain separate and are populated only for that mode.
         LoadRawAccelTelemetry(report.RawAccelTelemetryFile, report);
 
         report.FrameRateSampleCount = report.Frames.Count;
@@ -417,15 +421,24 @@ public static class RunMetricsStore
         {
             using var document = JsonDocument.Parse(File.ReadAllText(path));
             var root = document.RootElement;
-            report.RawAccelSensFinderProfile = ReadObject<RawAccelProfileSnapshot>(root, "Profile");
-            report.RawAccelSensFinderCurve = ReadArray<RawAccelCurvePoint>(root, "TheoreticalCurve");
+            report.RawAccelRunTelemetry = JsonSerializer.Deserialize<RawAccelRunTelemetryInfo>(
+                root.GetRawText(), Json);
+            report.RawAccelRunCurve = ReadArray<RawAccelCurvePoint>(root, "TheoreticalCurve");
             report.RawAccelAppliedMovement = ReadArray<RawAccelAppliedSample>(root, "AppliedMovement");
             report.RawAccelEvents = ReadArray<RawAccelEvent>(root, "Events");
-            report.RawAccelBlocks = ReadArray<RawAccelBlockResult>(root, "Blocks");
-            report.RawAccelTrials = ReadArray<RawAccelTrialResult>(root, "Trials");
-            report.RawAccelStages = ReadArray<RawAccelStageResult>(root, "Stages");
-            report.RawAccelSearchResult = ReadObject<RawAccelSensFinderResult>(root, "SearchResult");
-            report.RawAccelComparison = ReadObject<RawAccelComparisonResult>(root, "Comparison");
+
+            // The original Raw Accel Sens Finder payload remains a specialized extension. Do not make
+            // ordinary drill sessions look like they ran the Sens Finder search protocol.
+            if (string.Equals(report.Mode, "rawaccel_sensfinder", StringComparison.OrdinalIgnoreCase))
+            {
+                report.RawAccelSensFinderProfile = ReadObject<RawAccelProfileSnapshot>(root, "Profile");
+                report.RawAccelSensFinderCurve = report.RawAccelRunCurve;
+                report.RawAccelBlocks = ReadArray<RawAccelBlockResult>(root, "Blocks");
+                report.RawAccelTrials = ReadArray<RawAccelTrialResult>(root, "Trials");
+                report.RawAccelStages = ReadArray<RawAccelStageResult>(root, "Stages");
+                report.RawAccelSearchResult = ReadObject<RawAccelSensFinderResult>(root, "SearchResult");
+                report.RawAccelComparison = ReadObject<RawAccelComparisonResult>(root, "Comparison");
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
