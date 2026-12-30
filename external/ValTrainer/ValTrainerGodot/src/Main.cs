@@ -470,7 +470,11 @@ public partial class Main : Node
     public void ShowIssues() => SetScreen(new IssuesScreen());
     public void ShowSessionAnalysis() => SetScreen(new SessionAnalysisScreen());
     public void ShowProfile() => SetScreen(new ProfileScreen());
-    public void ShowSensFinderHistory() => SetScreen(new ProfileScreen { StandaloneSensitivity = true });
+    public void ShowSensFinderHistory(ProfileScreen.SensFinderHistoryScope? scope = null) =>
+        SetScreen(new ProfileScreen { StandaloneSensitivity = true, SensFinderHistoryScopeFilter = scope });
+    public void ShowStandardSensFinderHistory() => ProfileScreen.OpenStandardSensFinderHistory();
+    public void ShowStandardSensFinder() => SetScreen(new SensFinderHubScreen());
+    public void ShowRawAccelSensFinder() => SetScreen(new SensFinderHubScreen { RawAccel = true });
     public void ShowRawAccelHistory() => SetScreen(new RawAccelSensHistoryScreen());
     /// <summary>Progress: level, stars, challenges, next unlocks, the level track (menu account strip).</summary>
     public void ShowProgress() => SetScreen(new ProgressScreen());
