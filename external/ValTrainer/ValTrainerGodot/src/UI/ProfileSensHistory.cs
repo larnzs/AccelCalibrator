@@ -318,6 +318,12 @@ public partial class ProfileScreen
         historyScroll.AddChild(historyList);
         v.AddChild(historyScroll);
 
+        float viewportWidth = GetViewportRect().Size.X;
+        int sessionColumns = viewportWidth < 840f ? 1 : viewportWidth < 1220f ? 2 : 3;
+        int summaryColumns = viewportWidth < 840f ? 1 : viewportWidth < 1220f ? 2 : 4;
+        int detailColumns = viewportWidth < 840f ? 1 : viewportWidth < 1240f ? 2 : 3;
+        int detailMetricColumns = viewportWidth < 680f ? 1 : 2;
+
         Control MetricTile(string label, string value, Color tint, string? tooltip = null)
         {
             var tile = VBox(2 * k);
@@ -390,7 +396,7 @@ public partial class ProfileScreen
             sessionBody.SizeFlagsHorizontal = SizeFlags.ExpandFill;
             session.AddChild(sessionBody);
 
-            var sessionMeta = MetricGrid(3);
+            var sessionMeta = MetricGrid(sessionColumns);
             sessionBody.AddChild(sessionMeta);
             void AddSessionMetric(string label, string value, Color? tint = null, string? tooltip = null)
             {
@@ -495,7 +501,7 @@ public partial class ProfileScreen
                 }
                 else
                 {
-                    var summaryGrid = MetricGrid(4);
+                    var summaryGrid = MetricGrid(summaryColumns);
                     candidateBody.AddChild(summaryGrid);
                     AddMetric(summaryGrid, "BASELINE CM/360", candidate.BaselineCm360 is { } baselineCm
                         ? baselineCm.ToString("0.0", Inv) + " cm" : "—", UiTheme.Text);
@@ -506,7 +512,7 @@ public partial class ProfileScreen
                     AddMetric(summaryGrid, "SCORE ± STANDARD ERROR",
                         $"{candidate.MeanBlockScore:+0.000;-0.000;0.000} ± {candidate.BlockScoreStandardError:0.000}", UiTheme.Text);
 
-                    var detailGroups = new GridContainer { Columns = 3, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+                    var detailGroups = new GridContainer { Columns = detailColumns, SizeFlagsHorizontal = SizeFlags.ExpandFill };
                     detailGroups.AddThemeConstantOverride("h_separation", (int)(12 * k));
                     detailGroups.AddThemeConstantOverride("v_separation", (int)(10 * k));
                     candidateBody.AddChild(detailGroups);
@@ -521,7 +527,7 @@ public partial class ProfileScreen
                     }
                     GridContainer DetailGrid(VBoxContainer parent)
                     {
-                        var grid = MetricGrid(2);
+                        var grid = MetricGrid(detailMetricColumns);
                         parent.AddChild(grid);
                         return grid;
                     }
