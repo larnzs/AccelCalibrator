@@ -380,7 +380,7 @@ public partial class GameSession : Node3D, IGame
             catch (Exception ex) { GD.PushWarning($"AccelCalibrator session link unavailable: {ex.Message}"); }
         }
         bool rewindMode = Mode.UsesStandardRunHistory || Mode.Key is "sensfinder" or "rawaccel_sensfinder";
-        replay = Demo || FreePlay || !rewindMode ? null : StartReplay(extras); // calibration modes own their telemetry and do not build a standard Rewind
+        replay = Demo || FreePlay || !rewindMode ? null : StartReplay(extras); // Sens Finder uses the shared Rewind recorder without joining standard Coach history.
         Mode.Begin(this);
         sessionAnalysis?.SetStartingSensitivity(CurrentSens);
         Mark("begin");
@@ -801,8 +801,8 @@ public partial class GameSession : Node3D, IGame
     void RecordFrame()
     {
         long frameSampleTimestampTicks = System.Diagnostics.Stopwatch.GetTimestamp();
-        // Keep one detailed, shareable sample for every live mode, including Practice and calibration modes.
-        // The compact .vtt history remains limited to modes which participate in the standard Coach pipeline.
+        // Keep one detailed sample for every live mode. Standard Coach drills and the two Sens Finder modes also
+        // write the compact .vtt player path; only Sens Finder explicitly opts into this path outside Coach history.
         var f = new FrameSample { T = Now, Yaw = View.ViewYaw, Pitch = View.ViewPitch, Dx = frameDx, Dy = frameDy, Speed = Mover.Speed };
         if (!Mode.Is2D && Mode.Focus is { } focus)
         {

@@ -167,7 +167,7 @@ public partial class ProfileScreen
             return panel;
         }
 
-        const float totalWidth = 4300;
+        const float totalWidth = 5100;
         var tableScroll = new ScrollContainer
         {
             CustomMinimumSize = new Vector2(0, Mathf.Max(420 * k, GetViewportRect().Size.Y - 380 * k)),
@@ -299,7 +299,8 @@ public partial class ProfileScreen
                 Cell(line, rawResult != null ? rawResult.RecommendedBaseSens.ToString("0.000", Inv) : "—", 100, UiTheme.Good);
                 Cell(line, rawResult != null
                     ? $"{rawResult.Confidence} · {rawResult.SearchSteps} steps · {(rawResult.ShortProtocol ? "SHORT" : "FULL")} · {(rawResult.MicroEnabled ? "MICRO" : "NO MICRO")}{(rawResult.Aborted ? " · ABORTED" : "")}"
-                    : report.RawAccelComparison != null ? "PAIR COMPARE" : "—", 150, rawResult?.Aborted == true ? UiTheme.Warn : UiTheme.Text);
+                    : report.RawAccelComparison != null ? "PAIR COMPARE" : "—", 150,
+                    rawResult?.Aborted == true ? UiTheme.Warn : UiTheme.Text, RawAccelSearchTooltip(report));
                 Cell(line, RawAxisText(rawProfile, false), 178, UiTheme.Teal, RawAccelProfileTooltip(rawProfile));
                 Cell(line, RawAxisText(rawProfile, true), 178, UiTheme.Warn, RawAccelProfileTooltip(rawProfile));
                 Cell(line, rawProfile != null ? $"{rawProfile.DomainX:0.###} / {rawProfile.DomainY:0.###}" : "—", 104, UiTheme.Text);
@@ -521,6 +522,22 @@ public partial class ProfileScreen
         return $"{mode} · {sync:0.###}/{motivity:0.###}/{gamma:0.###}/{smooth:0.###} · {(gain ? "GAIN" : "VELOCITY")}";
     }
 
+    static string RawAccelSearchTooltip(NativeSessionAnalysisReport report)
+    {
+        var r = report.RawAccelSearchResult;
+        var c = report.RawAccelComparison;
+        string profile = RawAccelProfileTooltip(report.RawAccelProfile);
+        string search = r == null ? "" :
+            $"\nSearch: start {r.StartingBaseSens:0.000} · recommendation {r.RecommendedBaseSens:0.000} · best {r.BestObservedBaseSens:0.000}\n" +
+            $"Near-best {r.NearBestRangeMinBaseSens:0.000}–{r.NearBestRangeMaxBaseSens:0.000} · change {r.ChangePercent:+0.0;-0.0}% · decisive {r.DecisiveSteps}/{r.SearchSteps} · flips {r.DirectionFlips}\n" +
+            $"Confirmed {r.Confirmed} at {r.ConfirmationT:0.000}s · at limit {r.AtSearchLimit} · aborted {r.Aborted} · reason {r.AbortReason}\n" +
+            $"Flick best {r.FlickBestBaseSens:0.000} · Micro best {r.MicroBestBaseSens:0.000}";
+        string compare = c == null ? "" :
+            $"\nPair compare: {c.SensA:0.000} vs {c.SensB:0.000} · suggested {c.SuggestedBaseSens:0.000} · winner {c.Winner} · strength {c.Strength}\n" +
+            $"t {c.TStatistic:0.000} · difference {c.Difference:0.000} · SE {c.StandardError:0.000} · Flick/Micro/Track t {c.FlickT:0.000}/{c.MicroT:0.000}/{c.TrackT:0.000} · {c.Confidence} · aborted {c.Aborted}";
+        return profile + search + compare;
+    }
+
     static string RawAccelProfileTooltip(RawAccelProfileSnapshot? p)
     {
         if (p == null) return "";
@@ -529,7 +546,8 @@ public partial class ProfileScreen
             $"Y: {RawAxisText(p, true)}\n" +
             $"Input: {p.InputMode} · domain {p.DomainX:0.###}/{p.DomainY:0.###} · range {p.RangeX:0.###}/{p.RangeY:0.###} · Lp {p.LpNorm:0.###}\n" +
             $"Output: {p.OutputDpi:0.###} DPI · Y/X {p.YxOutputDpiRatio:0.###} · L/R {p.LrOutputDpiRatio:0.###} · U/D {p.UdOutputDpiRatio:0.###}\n" +
-            $"Input cap {p.InputSpeedCap:0.###} · half-lives {p.InputSmoothHalfLife:0.###}/{p.ScaleSmoothHalfLife:0.###}/{p.OutputSmoothHalfLife:0.###} ms";
+            $"Input cap {p.InputSpeedCap:0.###} · floor assumption: {p.InputSpeedFloorAssumption}\n" +
+            $"Half-lives: {p.InputSmoothHalfLife:0.###}/{p.ScaleSmoothHalfLife:0.###}/{p.OutputSmoothHalfLife:0.###} ms";
     }
 
     static string SensText(SensHistory.Bucket b) => b.Sens.ToString("0.000", Inv);

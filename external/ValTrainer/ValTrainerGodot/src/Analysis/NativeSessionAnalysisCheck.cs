@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Diagnostics;
 using ValTrainer.Core;
 using ValTrainer.Game;
+using ValTrainer.Game.Replay;
 using ValTrainer.Modes;
 
 namespace ValTrainer.Analysis;
@@ -202,6 +203,9 @@ public static class NativeSessionAnalysisCheck
                 && Math.Abs(replayCandidate.ReplayStartTimeSeconds!.Value - 0.11) < 0.0001
                 && replayCandidate.MedianFlickOvershootDegrees > 0
                 && replayCandidate.MedianMicroUndershootDegrees > 0);
+            Check("Standard and Raw Accel Sens Finder both request full 3D Rewind",
+                ReplayFile.SupportFor("sensfinder") == ReplaySupport.Full
+                && ReplayFile.SupportFor("rawaccel_sensfinder") == ReplaySupport.Full);
 
             var profileForCheck = new RawAccelSyncProfile
             {
@@ -257,7 +261,7 @@ public static class NativeSessionAnalysisCheck
                 && contextReport.RawAccelInitialMaximumBaseSens == 0.62f);
 
             Console.WriteLine("[native-session-e2e] phase: save session");
-            session.SetNativeAnalysisReport(report);
+            session.SetNativeAnalysisReport(contextReport);
             string? telemetryPath = session.Save();
             Console.WriteLine("[native-session-e2e] phase: save session complete");
             Check("session telemetry is saved as a compressed file",
@@ -277,9 +281,11 @@ public static class NativeSessionAnalysisCheck
             var loaded = NativeSessionAnalyzer.LoadRecent(20)
                 .FirstOrDefault(x => x.SessionId == session.SessionId);
             Console.WriteLine("[native-session-e2e] phase: load recent complete");
-            Check("recent-report loader reads back the paired Sens Finder report",
+            Check("recent-report loader reads back the paired Sens Finder report and Raw Accel snapshot",
                 loaded != null && loaded.DataQuality.RawInputEventCount == dxValues.Length
-                && loaded.SensFinderPerformance?.Candidates.Count == 4);
+                && loaded.SensFinderPerformance?.Candidates.Count == 4
+                && loaded.RawAccelProfile?.Name == profileForCheck.Name
+                && loaded.RawAccelTelemetryFilePath == "synthetic-rawaccel-test.json");
 
             Console.WriteLine("[native-session-e2e] phase: export ZIP");
             string exportDir = Paths.DataSubDir("native-analysis-check-export");
