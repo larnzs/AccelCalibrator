@@ -171,6 +171,13 @@ public partial class ReplaysScreen : ScreenBase
         entries.Sort((a, b) => b.Run.When.CompareTo(a.Run.When));
     }
 
+    static string ModeTitle(string mode) => mode switch
+    {
+        "sensfinder" => L.T("SENS FINDER"),
+        "rawaccel_sensfinder" => L.T("RAW ACCEL SENS FINDER"),
+        _ => L.Upper(RewindData.ModeName(mode)),
+    };
+
     void FillRows()
     {
         if (rows == null || !IsInstanceValid(rows)) return;
@@ -186,7 +193,7 @@ public partial class ReplaysScreen : ScreenBase
             if (selectedFilter == Filter.ThreeD && !e.Has3D) return false;
             if (selectedFilter == Filter.Timeline && e.Has3D) return false;
             if (q.Length == 0) return true;
-            string haystack = $"{e.Run.Mode} {RewindData.ModeName(e.Run.Mode)} {e.Run.Map} {e.Run.Weapon} {e.Run.SessionId}";
+            string haystack = $"{e.Run.Mode} {ModeTitle(e.Run.Mode)} {e.Run.Map} {e.Run.Weapon} {e.Run.SessionId}";
             return haystack.Contains(q, StringComparison.OrdinalIgnoreCase);
         }).ToList();
 
@@ -215,7 +222,7 @@ public partial class ReplaysScreen : ScreenBase
             row.CustomMinimumSize = new Vector2(0, 50 * K);
             panel.AddChild(row);
 
-            var mode = Lbl(L.Upper(RewindData.ModeName(entry.Run.Mode)), UiTheme.Display, 18, UiTheme.Text);
+            var mode = Lbl(ModeTitle(entry.Run.Mode), UiTheme.Display, 18, UiTheme.Text);
             mode.CustomMinimumSize = new Vector2(220 * K, 0);
             mode.SizeFlagsHorizontal = SizeFlags.ExpandFill;
             row.AddChild(mode);
@@ -224,7 +231,8 @@ public partial class ReplaysScreen : ScreenBase
             details.SizeFlagsHorizontal = SizeFlags.ExpandFill;
             string when = entry.Run.When.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
             string dpi = entry.Run.Dpi > 0 ? $"{entry.Run.Dpi} DPI" : "DPI —";
-            string sens = entry.Run.Sens > 0 ? $"SENS {entry.Run.Sens:0.000}" : "SENS —";
+            string sensLabel = entry.Run.Mode == "rawaccel_sensfinder" ? "BASE SENS" : "SENS";
+            string sens = entry.Run.Sens > 0 ? $"{sensLabel} {entry.Run.Sens:0.000}" : $"{sensLabel} —";
             string duration = $"{entry.Run.Duration:0.0}s";
             details.AddChild(Lbl(when, UiTheme.Body, 13, UiTheme.Text));
             details.AddChild(Lbl($"{sens} · {dpi} · {entry.Run.Weapon} · {entry.Run.Map} · {duration}",
