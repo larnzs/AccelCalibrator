@@ -241,6 +241,7 @@ public partial class SettingsScreen : ScreenBase
         v.AddChild(NoteRow(() => CrosshairList.CurrentEntry.Source == CrosshairSource.Valorant && App.Valorant.Found ? App.Valorant.CrosshairNote : null));
         v.AddChild(CrosshairInfoRow());
         v.AddChild(new CrosshairPreview { K = k, BoxHeight = 120, Backdrop = CrosshairBackdrop });
+        v.AddChild(NativeCrosshairEditor());
         v.AddChild(CrosshairHintRow());
         v.AddChild(CodeRow("Code of the crosshair ValTrainer uses now", () => CrosshairCode.EffectiveCode));
         if (!string.IsNullOrWhiteSpace(St.LastFinderCrosshairCode))
