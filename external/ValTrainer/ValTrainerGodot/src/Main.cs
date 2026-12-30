@@ -73,6 +73,7 @@ public partial class Main : Node
 
     public override void _Ready()
     {
+        MetricTooltipScanner.Install(this);
         I = this;
         Boot.InstallCrashHandlers();
         var startArgs = OS.GetCmdlineUserArgs().Concat(OS.GetCmdlineArgs()).ToArray();
