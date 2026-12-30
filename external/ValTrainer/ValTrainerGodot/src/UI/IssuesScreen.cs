@@ -46,17 +46,42 @@ public partial class IssuesScreen : ScreenBase
     Task<ReplayOpen?>? replayTask;
     VButton? pendingReplayButton;
     readonly Dictionary<string, RunMetricsOverview?> runMetricsCache = new(StringComparer.Ordinal);
-    List<Occurrence> occurrenceIndex = new();
-    Dictionary<string, List<Occurrence>> occurrencesByCode = new(StringComparer.Ordinal);
-    int runsWithIssuesCount;
+    Task<Dictionary<string, RunMetricsOverview?>>? sampleMetricsTask;
+    static readonly object MetricsCacheGate = new();
+    static readonly Dictionary<string, RunMetricsOverview?> SharedRunMetricsCache = new(StringComparer.Ordinal);
 
     RunMetricsOverview? MetricsFor(string replayFile)
     {
-        if (string.IsNullOrWhiteSpace(replayFile) || !File.Exists(replayFile)) return null;
+        if (string.IsNullOrWhiteSpace(replayFile)) return null;
         if (runMetricsCache.TryGetValue(replayFile, out var cached)) return cached;
-        var loaded = RunMetricsStore.LoadOverview(replayFile);
-        runMetricsCache[replayFile] = loaded;
-        return loaded;
+        lock (MetricsCacheGate)
+        {
+            if (SharedRunMetricsCache.TryGetValue(replayFile, out cached))
+            {
+                runMetricsCache[replayFile] = cached;
+                return cached;
+            }
+        }
+        return null;
+    }
+
+    void RequestSampleMetrics()
+    {
+        if (archives == null || sampleMetricsTask != null) return;
+        var files = occurrenceIndex.Select(x => x.Run.ReplayFile)
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        sampleMetricsTask = Task.Run(() =>
+        {
+            var loaded = new Dictionary<string, RunMetricsOverview?>(StringComparer.Ordinal);
+            foreach (string file in files)
+            {
+                if (!File.Exists(file)) continue;
+                loaded[file] = RunMetricsStore.LoadOverview(file);
+            }
+            return loaded;
+        });
     }
 
     public override void _Ready()
@@ -88,6 +113,24 @@ public partial class IssuesScreen : ScreenBase
             }
             historyTask = null;
             RebuildOccurrenceIndex();
+            if (selectedTab == IssueTab.Samples) RequestSampleMetrics();
+            changed = true;
+        }
+
+        if (sampleMetricsTask is { IsCompleted: true } metricsLoad)
+        {
+            try
+            {
+                var loaded = metricsLoad.GetAwaiter().GetResult();
+                foreach (var item in loaded) runMetricsCache[item.Key] = item.Value;
+                lock (MetricsCacheGate)
+                {
+                    foreach (var item in loaded) SharedRunMetricsCache[item.Key] = item.Value;
+                    if (SharedRunMetricsCache.Count > 1200) SharedRunMetricsCache.Clear();
+                }
+            }
+            catch (Exception ex) { Log.Error($"[issues] sample metrics preload failed: {ex.Message}"); }
+            sampleMetricsTask = null;
             changed = true;
         }
 
@@ -227,7 +270,12 @@ public partial class IssuesScreen : ScreenBase
             FontPx = 12,
             CustomMinimumSize = new Vector2(108 * K, 34 * K),
         };
-        button.Pressed += () => { selectedTab = value; Rebuild(); };
+        button.Pressed += () =>
+        {
+            selectedTab = value;
+            if (value == IssueTab.Samples) RequestSampleMetrics();
+            Rebuild();
+        };
         return button;
     }
 
@@ -272,6 +320,8 @@ public partial class IssuesScreen : ScreenBase
         archives = null;
         occurrenceIndex.Clear();
         occurrencesByCode.Clear();
+        runMetricsCache.Clear();
+        sampleMetricsTask = null;
         historyTask = RequestArchiveLoad(force: true);
         Rebuild();
     }
@@ -384,6 +434,8 @@ public partial class IssuesScreen : ScreenBase
             destination.AddChild(Lbl("NO SAMPLES FOUND FOR THIS FILTER", UiTheme.Display, 20, UiTheme.Faint));
             return;
         }
+        if (sampleMetricsTask != null)
+            destination.AddChild(Lbl("LOADING REPLAY METADATA IN THE BACKGROUND…", UiTheme.Body, 11, UiTheme.Dim));
 
         foreach (var group in sampleGroups.OrderByDescending(x => x.Items.Count).ThenBy(x => x.Code, StringComparer.Ordinal))
         {
