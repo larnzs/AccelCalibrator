@@ -549,6 +549,35 @@ public static class NativeSessionAnalysisCheck
                 && genericMetricsLoaded.RawAccelEvents.Count == 0
                 && genericMetricsLoaded.RawAccelSensFinderProfile == null
                 && genericMetricsLoaded.RawAccelSearchResult == null);
+            if (rawTelemetryFile != null && genericRawAccelFile != null)
+            {
+                string archiveDirectory = Path.Combine(Path.GetTempPath(), "rawaccel-history-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(archiveDirectory);
+                try
+                {
+                    string archivedSensFinder = Path.Combine(archiveDirectory, "sensfinder.ratt.json");
+                    string archivedGeneric = Path.Combine(archiveDirectory, "generic-flick.ratt.json");
+                    File.Copy(rawTelemetryFile, archivedSensFinder);
+                    File.Copy(genericRawAccelFile, archivedGeneric);
+                    var archiveEntries = RawAccelSensHistoryStore.LoadAll(archiveDirectory, out int unreadableArchiveFiles);
+                    Check("Raw Accel archive indexes every Sens Finder sidecar without mixing in generic drill traces",
+                        archiveEntries.Count == 1
+                        && archiveEntries[0].FilePath == archivedSensFinder
+                        && archiveEntries[0].RunStatus == "completed"
+                        && unreadableArchiveFiles == 0
+                        && File.Exists(archivedSensFinder)
+                        && File.Exists(archivedGeneric));
+                }
+                finally
+                {
+                    try { Directory.Delete(archiveDirectory, recursive: true); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        Log.Error($"[native-check] temporary Raw Accel history fixture cleanup failed: {ex.Message}");
+                    }
+                }
+            }
+
             var genericReplayHeader = RunTelemetry.ReadHeader(genericReplayFile);
             Check("Replay VTT header persists the compact Raw Accel session identity and capture-quality metadata",
                 genericReplayHeader?.RawAccelRunTelemetry?.Mode == "flick"
