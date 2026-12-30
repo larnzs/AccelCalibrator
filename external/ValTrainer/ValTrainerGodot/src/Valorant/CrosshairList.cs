@@ -11,6 +11,8 @@ public enum CrosshairSource
     Custom,
     /// <summary>A code saved in ValTrainer (<see cref="AppSettings.SavedCrosshairs"/>).</summary>
     Saved,
+    /// <summary>A ValTrainer-owned editable profile; no VALORANT account or code import is required.</summary>
+    BuiltIn,
 }
 
 /// <summary>One crosshair of the switcher.</summary>
@@ -30,6 +32,7 @@ public sealed record CrosshairEntry(CrosshairSource Source, int Index, string Na
     /// <summary><see cref="Tag"/> in the UI language (built now, so a language switch shows at once).</summary>
     public string DisplayTag => TagOf <= 0 ? L.T(Tag)
         : Source == CrosshairSource.Saved ? L.F($"Saved {TagNum}/{TagOf}")
+        : Source == CrosshairSource.BuiltIn ? L.T("ValTrainer built-in")
         : ActiveInValorant ? L.F($"VALORANT {TagNum}/{TagOf} · active in VALORANT") : L.F($"VALORANT {TagNum}/{TagOf}");
 }
 
@@ -50,7 +53,7 @@ public static class CrosshairList
 
     // ---------------- cache ----------------
 
-    static object? kValorant, kFinder, kSettings, kSaved, kChoice;
+    static object? kValorant, kFinder, kSettings, kSaved, kChoice, kNative;
     static bool kUseFinder;
     static int kRev = -1;
     static List<CrosshairEntry> all = new();
@@ -65,16 +68,18 @@ public static class CrosshairList
         var app = Main.I;
         if (app == null)
         {
-            if (all.Count == 0) all = Build(new ValorantProfile(), null, null);
+            if (all.Count == 0) all = Build(new ValorantProfile(), null, null, new NativeCrosshairSettings());
             return;
         }
         var v = app.Valorant;
         var st = app.Settings;
         var f = CrosshairCode.Finder;
         if (ReferenceEquals(v, kValorant) && ReferenceEquals(f, kFinder) && ReferenceEquals(st, kSettings) && ReferenceEquals(st.SavedCrosshairs, kSaved)
-            && ReferenceEquals(st.CrosshairChoice, kChoice) && st.UseFinderCrosshair == kUseFinder && Revision == kRev && all.Count > 0) return;
-        (kValorant, kFinder, kSettings, kSaved, kChoice, kUseFinder, kRev) = (v, f, st, st.SavedCrosshairs, st.CrosshairChoice, st.UseFinderCrosshair, Revision);
-        all = Build(v, f, st.SavedCrosshairs);
+            && ReferenceEquals(st.CrosshairChoice, kChoice) && ReferenceEquals(st.NativeCrosshair, kNative)
+            && st.UseFinderCrosshair == kUseFinder && Revision == kRev && all.Count > 0) return;
+        (kValorant, kFinder, kSettings, kSaved, kChoice, kNative, kUseFinder, kRev) =
+            (v, f, st, st.SavedCrosshairs, st.CrosshairChoice, st.NativeCrosshair, st.UseFinderCrosshair, Revision);
+        all = Build(v, f, st.SavedCrosshairs, st.NativeCrosshair);
         (current, picked) = Resolve(all, v, st);
     }
 
@@ -119,6 +124,19 @@ public static class CrosshairList
     /// <summary>The next (<paramref name="d"/> = 1) or previous (-1) crosshair; wraps both ways.</summary>
     public static CrosshairEntry Step(int d) => Select(Current + d);
 
+    /// <summary>Invalidate the renderer cache and persist a change to the built-in profile.</summary>
+    public static void SaveBuiltIn()
+    {
+        var st = Main.I.Settings;
+        st.NativeCrosshair ??= new NativeCrosshairSettings();
+        Revision++;
+        st.Save();
+    }
+
+    public static int BuiltInIndex => IndexOf(All, e => e.Source == CrosshairSource.BuiltIn);
+
+
+
     /// <summary><paramref name="i"/> wrapped into 0 … n-1 (both ways).</summary>
     internal static int WrapIndex(int i, int n) => n <= 0 ? 0 : ((i % n) + n) % n;
 
@@ -137,6 +155,10 @@ public static class CrosshairList
                 st.CrosshairChoice = st.SavedCrosshairs is { } sv && e.Index >= 0 && e.Index < sv.Count
                     ? new CrosshairChoice { Kind = "saved", Code = sv[e.Index].Code } : null;
                 break;
+            case CrosshairSource.BuiltIn:
+                st.UseFinderCrosshair = false;
+                st.CrosshairChoice = new CrosshairChoice { Kind = "builtin" };
+                break;
             default:
                 st.UseFinderCrosshair = false;
                 st.CrosshairChoice = e.ActiveInValorant || e.Index < 0 ? null
@@ -148,7 +170,8 @@ public static class CrosshairList
     // ---------------- building and resolving (pure: the self-tests call these directly) ----------------
 
     /// <summary>The list for this import, CUSTOM slot and saved codes.</summary>
-    internal static List<CrosshairEntry> Build(ValorantProfile v, CrosshairSettings? finder, IReadOnlyList<SavedCrosshair>? saved)
+    internal static List<CrosshairEntry> Build(ValorantProfile v, CrosshairSettings? finder,
+        IReadOnlyList<SavedCrosshair>? saved, NativeCrosshairSettings? native = null)
     {
         var list = new List<CrosshairEntry>();
         var profiles = v.CrosshairProfiles.Count > 0 ? v.CrosshairProfiles : new List<CrosshairSettings> { v.Crosshair };
@@ -163,6 +186,8 @@ public static class CrosshairList
             list.Add(new CrosshairEntry(CrosshairSource.Valorant, fromJson ? p.ProfileIndex : -1, names[i], tag, p, active)
                 { TagNum = fromJson ? i + 1 : 0, TagOf = fromJson ? profiles.Count : 0 });
         }
+        var nativeProfile = (native ?? new NativeCrosshairSettings()).ToRuntime();
+        list.Add(new CrosshairEntry(CrosshairSource.BuiltIn, -1, nativeProfile.Name, L.N("ValTrainer built-in · editable"), nativeProfile, false));
         if (finder != null) list.Add(new CrosshairEntry(CrosshairSource.Custom, -1, finder.Name, L.N("ValTrainer custom"), finder, false));
         if (saved is { Count: > 0 })
         {
@@ -204,7 +229,9 @@ public static class CrosshairList
         int active = Math.Max(0, IndexOf(list, e => e.Source == CrosshairSource.Valorant && e.ActiveInValorant));
         int at = -1;
         var c = st.CrosshairChoice;
-        if (c?.Kind == "saved" && !string.IsNullOrWhiteSpace(c.Code))
+        if (c?.Kind == "builtin")
+            at = IndexOf(list, e => e.Source == CrosshairSource.BuiltIn);
+        else if (c?.Kind == "saved" && !string.IsNullOrWhiteSpace(c.Code))
             at = IndexOf(list, e => e.Source == CrosshairSource.Saved && st.SavedCrosshairs is { } sv && e.Index < sv.Count
                                     && sv[e.Index].Code.Trim() == c.Code.Trim());
         else if (c?.Kind == "valorant" && c.Account == v.AccountId)
@@ -212,6 +239,9 @@ public static class CrosshairList
             at = IndexOf(list, e => e.Source == CrosshairSource.Valorant && e.Index == c.Index && e.Index >= 0 && e.Profile.Name == c.Name);
             if (at < 0) at = IndexOf(list, e => e.Source == CrosshairSource.Valorant && e.Index >= 0 && e.Profile.Name == c.Name);
         }
+        // When VALORANT isn't installed, the ValTrainer-owned editor is the default crosshair source.
+        if (at < 0 && c == null && !v.Found)
+            at = IndexOf(list, e => e.Source == CrosshairSource.BuiltIn);
         var pick = at >= 0 ? list[at].Profile : null;
         int cur = at >= 0 ? at : active;
         if (st.UseFinderCrosshair && IndexOf(list, e => e.Source == CrosshairSource.Custom) is var ci and >= 0) cur = ci;
@@ -345,6 +375,7 @@ public static class CrosshairList
         {
             CrosshairSource.Custom => "custom code" + (st.FinderCrosshairTab != null ? $" ({st.FinderCrosshairTab} tab)" : ""),
             CrosshairSource.Saved => $"saved code {All.Take(e.Position + 1).Count(x => x.Source == CrosshairSource.Saved)}/{ns}",
+            CrosshairSource.BuiltIn => "ValTrainer built-in",
             _ => st.CrosshairChoice == null ? "VALORANT active" : $"VALORANT profile {e.Position + 1}/{nv}",
         };
     }
