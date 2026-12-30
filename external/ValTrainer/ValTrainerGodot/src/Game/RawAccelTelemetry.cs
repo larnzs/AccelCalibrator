@@ -240,6 +240,49 @@ public sealed class RawAccelSessionTelemetry
     }
 }
 
+/// <summary>
+/// Compact header projection embedded into each Replay metrics report. High-rate movement remains in the
+/// .ratt.json sidecar and is loaded separately, so Coach / Issues can inspect session identity and capture quality
+/// without copying the entire trace into their lightweight overview.
+/// </summary>
+public sealed class RawAccelRunTelemetryInfo
+{
+    public int SchemaVersion { get; set; }
+    public string SessionId { get; set; } = "";
+    public string Mode { get; set; } = "";
+    public string ModeName { get; set; } = "";
+    public string ModeCategory { get; set; } = "";
+    public string SessionKind { get; set; } = "";
+    public string RunStatus { get; set; } = "";
+    public string? ExitReason { get; set; }
+    public bool FreePlay { get; set; }
+    public bool IsPractice { get; set; }
+    public bool IsRealRun { get; set; }
+    public int Tier { get; set; }
+    public string Weapon { get; set; } = "";
+    public string Map { get; set; } = "";
+    public DateTimeOffset StartedUtc { get; set; }
+    public DateTimeOffset? EndedUtc { get; set; }
+    public float DurationSeconds { get; set; }
+    public string ProfileName { get; set; } = "";
+    public string AccelMode { get; set; } = "";
+    public string InputMode { get; set; } = "";
+    public float StartingBaseSens { get; set; }
+    public int Dpi { get; set; }
+    public int PollingHzConfigured { get; set; }
+    public string AppliedInputSource { get; set; } = "";
+    public bool ActiveDriverProfileVerified { get; set; }
+    public bool ProfileManuallyConfirmed { get; set; }
+    public string ProfileSelectionStatus { get; set; } = "";
+    public bool HardwareMovementAvailable { get; set; }
+    public string HardwareMovementStatus { get; set; } = "";
+    public RawAccelSettingsService.Profile? SettingsProfile { get; set; }
+    public RawAccelSettingsService.Device? Device { get; set; }
+    public string RawAccelProfileStatus { get; set; } = "";
+    public RawAccelProfileSnapshot? Profile { get; set; }
+    public int DroppedAppliedMovementSamples { get; set; }
+}
+
 public sealed class RawAccelProfileSnapshot
 {
     public string Name { get; init; } = "";
