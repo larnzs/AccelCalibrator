@@ -393,8 +393,13 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
                 $"{block.TrackingOnPercent:0.0}% · {block.MeanErrorDeg:0.000}° · {block.MeanTargetRadiusDeg:0.000}°");
             AddRow(card, "Flick movement / flick samples", $"{block.MeanFlickMovementTimeMs:0.0} ms · {block.FlickSamples:N0}");
             AddRow(card, "Micro samples / settle", $"{block.MicroSamples:N0} · {block.MicroSettleMs:0.0} ms");
+            var microTrials = telemetry.Trials.Where(x => x.Scored
+                && x.StageIndex == block.StageIndex && x.BlockIndex == block.BlockIndex
+                && string.Equals(x.Task, "micro", StringComparison.OrdinalIgnoreCase)).ToList();
+            int classifiedUndershoots = microTrials.Count(x => x.Undershot == true);
+            int classifiedMicroSamples = microTrials.Count(x => x.Undershot.HasValue);
             AddRow(card, "Micro overshoots / undershoots / exits",
-                $"{block.MicroOvershoots:N0} / {block.MicroUndershoots:N0}/{block.MicroUndershootSamples:N0} / {block.MicroExits:N0}");
+                $"{block.MicroOvershoots:N0} / {classifiedUndershoots:N0}/{classifiedMicroSamples:N0} / {block.MicroExits:N0}");
             AddRow(card, "Composite block score", $"{block.Score:+0.000;-0.000}");
         }
     }
