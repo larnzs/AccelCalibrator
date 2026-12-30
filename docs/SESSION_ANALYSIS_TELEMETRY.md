@@ -12,10 +12,11 @@ Files use compressed JSON (.json.gz) under the ValTrainer data directory:
 
 | Session type | Folder |
 |---|---|
-| Standard Sens Finder | telemetry/sensfinder/ |
-| Ordinary completed drills | telemetry/drills/ |
-| Practice, Free Play, shortened or unranked runs | telemetry/practice/ |
-| Raw Accel per-run observed-input sidecar (all live modes) | rawaccel/telemetry/ (.ratt.json) |
+| Standard Sens Finder | telemetry/sensfinder/ (.json.gz) |
+| Ordinary completed drills | telemetry/drills/ (.json.gz) |
+| Practice, Free Play, shortened or unranked runs | telemetry/practice/ (.json.gz) |
+| Raw Accel Sens Finder game-session stream | rawaccel/telemetry/ (.json.gz) |
+| Generic Raw Accel observed-input sidecar (all live modes) | rawaccel/telemetry/ (.ratt.json) |
 | Raw Accel Sens Finder profile and experiment extension | rawaccel/telemetry/ (.ratt.json) |
 
 Each file name contains the UTC start time, mode key and a unique session identifier. Session Analysis, Raw Accel telemetry and Replay history are retained permanently; count-based pruning is disabled. Deletion is explicit and user-controlled.
