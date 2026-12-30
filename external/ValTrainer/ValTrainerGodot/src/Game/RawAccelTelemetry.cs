@@ -170,7 +170,7 @@ public sealed class RawAccelAppliedSample
     public int StageIndex { get; init; }
     public int BlockIndex { get; init; }
     public float BaseSens { get; init; }
-    public int TargetId { get; init; }
+    public int? TargetId { get; init; }
     public bool Clicked { get; init; }
     public float AppliedDx { get; init; }
     public float AppliedDy { get; init; }
