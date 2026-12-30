@@ -179,16 +179,18 @@ public static class IssueHistoryStore
                 var header = RunTelemetry.ReadHeader(file);
                 if (header == null) continue;
                 string id = StableSessionId(header.SessionId, file);
-                if (File.Exists(FileFor(id))) continue;
+                bool needsIssueIndex = !File.Exists(FileFor(id));
+                bool needsMetricReport = RunMetricsStore.Load(file) == null;
+                if (!needsIssueIndex && !needsMetricReport) continue;
 
                 var run = RunTelemetry.Load(file);
                 if (run == null) continue;
                 run.SessionId = id;
                 run.SourceFile = file;
                 var insights = RunInsights.Build(run);
-                if (Save(run, insights, file)) added++;
-                // Legacy Replays also receive a detailed metrics sidecar. This is intentionally backfilled off-thread by IssuesScreen.
-                if (RunMetricsStore.Load(file) == null)
+                if (needsIssueIndex && Save(run, insights, file)) added++;
+                // Earlier releases saved the issue index before the full metrics sidecar existed; backfill both independently.
+                if (needsMetricReport)
                 {
                     var metrics = RunMetricsStore.Build(run, insights, file);
                     RunMetricsStore.Save(metrics, file);
