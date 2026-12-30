@@ -311,8 +311,12 @@ public partial class IssuesScreen : ScreenBase
     {
         lock (ArchiveLoadGate)
         {
+            if (force)
+            {
+                sharedArchiveCache = null;
+                if (sharedArchiveTask?.IsCompleted == true) sharedArchiveTask = null;
+            }
             if (sharedArchiveTask != null) return sharedArchiveTask;
-            if (force) sharedArchiveCache = null;
             if (sharedArchiveCache != null
                 && DateTime.UtcNow - sharedArchiveCacheAtUtc < TimeSpan.FromSeconds(8))
                 return Task.FromResult(sharedArchiveCache);
