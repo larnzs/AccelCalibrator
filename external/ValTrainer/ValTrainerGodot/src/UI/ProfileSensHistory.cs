@@ -171,8 +171,7 @@ public partial class ProfileScreen
         body.AddChild(metrics);
 
         var profile = latest.RawAccelProfile;
-        string profileLine = L.F($"Profile: {profile?.Name ?? latest.UserSelectedRawAccelProfile ?? "unknown"} · " +
-            $"{result.AimingStyle} · {result.MousepadWidthCm} cm pad · {latest.Dpi} DPI");
+        string profileLine = L.F($"Profile: {profile?.Name ?? latest.UserSelectedRawAccelProfile ?? "unknown"} · {result.AimingStyle} · {result.MousepadWidthCm} cm pad · {latest.Dpi} DPI");
         body.AddChild(Para(profileLine, UiTheme.Body, 13, UiTheme.Faint));
         var note = Para(L.T("Saving this value changes only ValTrainer's stored Raw Accel Base Sens. It does not edit Raw Accel settings.json or assign a profile to the driver."),
             UiTheme.Body, 12, UiTheme.Warn);
