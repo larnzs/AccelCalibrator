@@ -85,9 +85,10 @@ public partial class RewindScreen : CanvasLayer
         if (StartAt >= 0) t = Mathf.Clamp(StartAt, 0, dur);
         else if (run.Frames.Count > 0) t = Mathf.Max(0, run.Frames[0].T);
         if (StartPaused) playing = false;
+        // Mark the Metrics tab as available before SetupMoments chooses the initial tab.
+        metricsTask = Task.Run(() => RunMetricsStore.LoadOrBuild(run));
         if (ins == null) insTask = RewindData.Insights(run);
         else SetupMoments();
-        metricsTask = Task.Run(() => RunMetricsStore.LoadOrBuild(run));
         Input.MouseMode = Input.MouseModeEnum.Visible;
         UiTheme.ClickSound();
     }
