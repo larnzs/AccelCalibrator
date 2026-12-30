@@ -23,6 +23,11 @@ public partial class RewindScreen : CanvasLayer
     readonly RunTelemetry run;
     RunInsights? ins;
     Task<RunInsights>? insTask;
+    RunMetricsReport? metrics;
+    Task<RunMetricsReport?>? metricsTask;
+    float metricsScroll, metricsContentHeight, metricsViewportHeight;
+    string? hoverHelpTitle, hoverHelpText;
+    Rect2? hoverHelpRect;
     /// <summary>Moment code this rewind is focused on (null = the whole run).</summary>
     readonly string? focusCode;
 
@@ -82,6 +87,7 @@ public partial class RewindScreen : CanvasLayer
         if (StartPaused) playing = false;
         if (ins == null) insTask = RewindData.Insights(run);
         else SetupMoments();
+        metricsTask = Task.Run(() => RunMetricsStore.LoadOrBuild(run));
         Input.MouseMode = Input.MouseModeEnum.Visible;
         UiTheme.ClickSound();
     }
@@ -114,6 +120,14 @@ public partial class RewindScreen : CanvasLayer
         {
             ins = task.IsCompletedSuccessfully ? task.Result : new RunInsights { Run = run };
             SetupMoments();
+        }
+        if (metrics == null && metricsTask is { IsCompleted: true } metricTask)
+        {
+            metrics = metricTask.IsCompletedSuccessfully ? metricTask.Result : null;
+            metricsTask = null;
+            if (metrics != null && metrics.SessionId != run.SessionId)
+                metrics = null; // never display a sidecar belonging to another run.
+            view?.QueueRedraw();
         }
         var size = view.GetViewportRect().Size;
         if (size != laidOut) Layout(size);
@@ -173,6 +187,16 @@ public partial class RewindScreen : CanvasLayer
         {
             GetViewport().SetInputAsHandled();
             mouse = mb.Position;
+            if (mb.ButtonIndex == MouseButton.WheelUp || mb.ButtonIndex == MouseButton.WheelDown)
+            {
+                if (tab == 3 && side.HasPoint(mouse))
+                {
+                    metricsScroll = Mathf.Clamp(metricsScroll + (mb.ButtonIndex == MouseButton.WheelUp ? -84 * k : 84 * k),
+                        0, Mathf.Max(0, metricsContentHeight - metricsViewportHeight));
+                    view.QueueRedraw();
+                }
+                return;
+            }
             if (mb.ButtonIndex != MouseButton.Left) return;
             if (!mb.Pressed) { dragging = false; return; }
             foreach (var (r, act) in buttons)
@@ -260,29 +284,30 @@ public partial class RewindScreen : CanvasLayer
         QueueFree();
     }
 
-    // ---- tabs: 0 shots, 1 time to hit, 2 flick directions (only those with data) ----
+    // ---- tabs: engagement views + complete per-run Metrics report ----
 
-    static readonly string[] TabNames = { L.N("SHOTS"), L.N("TIME TO HIT"), L.N("DIRECTIONS") };
+    static readonly string[] TabNames = { L.N("SHOTS"), L.N("TIME TO HIT"), L.N("DIRECTIONS"), L.N("METRICS") };
 
-    bool HasTab(int i) => ins != null && i switch
+    bool HasTab(int i) => i switch
     {
-        0 => ins.Scatter.Count > 0 || ins.Shots > 0,
-        1 => ins.Ttk.N > 0,
-        2 => ins.SectorN.Any(n => n > 0),
+        0 => ins != null && (ins.Scatter.Count > 0 || ins.Shots > 0),
+        1 => ins != null && ins.Ttk.N > 0,
+        2 => ins != null && ins.SectorN.Any(n => n > 0),
+        3 => metrics != null || metricsTask != null,
         _ => false,
     };
 
     int FirstTab()
     {
-        for (int i = 0; i < 3; i++) if (HasTab(i)) return i;
+        for (int i = 0; i < 4; i++) if (HasTab(i)) return i;
         return -1;
     }
 
     void NextTab()
     {
-        for (int d = 1; d <= 3; d++)
+        for (int d = 1; d <= 4; d++)
         {
-            int i = ((tab < 0 ? 0 : tab) + d) % 3;
+            int i = ((tab < 0 ? 0 : tab) + d) % 4;
             if (HasTab(i)) { tab = i; return; }
         }
     }
@@ -632,6 +657,7 @@ public partial class RewindScreen : CanvasLayer
             Name = "Rewind",
             StartAt = float.IsFinite(at) ? Math.Max(0, at) : -1f,
             StartPaused = true,
+            StartTab = 3,
         };
         ApplyDevArgs(r);
         parent.AddChild(r);

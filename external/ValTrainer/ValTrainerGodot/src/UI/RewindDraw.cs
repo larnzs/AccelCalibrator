@@ -321,6 +321,8 @@ public partial class RewindScreen
 
     void PaintSide()
     {
+        hoverHelpTitle = hoverHelpText = null;
+        hoverHelpRect = null;
         var sp = side;
         Gfx.Plate(view, sp, 18 * k, new Color(0.04f, 0.07f, 0.1f, 0.95f), new Color(UiTheme.Text, 0.12f));
         view.DrawRect(new Rect2(sp.Position, new Vector2(48 * k, 3 * k)), UiTheme.Accent);
@@ -361,11 +363,15 @@ public partial class RewindScreen
             float gap = 8 * k, tw = (w - 2 * gap) / 3, th = 64 * k;
             string Ms(float a, float b) => float.IsNaN(a) || float.IsNaN(b) || b < a ? "—" : $"{(b - a) * 1000f:0} ms";
             // captions and values reach the Text helpers through Tile (translated there)
-            Tile(new Rect2(x, y, tw, th), L.N("REACT"), Ms(tr.T0, tr.TOnset), null, UiTheme.Text);
-            Tile(new Rect2(x + tw + gap, y, tw, th), L.N("FLICK"), Ms(tr.TOnset, tr.TPrimEnd), null, UiTheme.Text);
-            Tile(new Rect2(x + 2 * (tw + gap), y, tw, th), L.N("SETTLE"), Ms(tr.TPrimEnd, tr.TOnTarget), null, UiTheme.Text);
+            Tile(new Rect2(x, y, tw, th), L.N("REACT"), Ms(tr.T0, tr.TOnset), null, UiTheme.Text,
+                "Reaction interval: target appearance to first purposeful movement. It is not the complete time to hit.");
+            Tile(new Rect2(x + tw + gap, y, tw, th), L.N("FLICK"), Ms(tr.TOnset, tr.TPrimEnd), null, UiTheme.Text,
+                "Primary flick interval: first purposeful movement to the end of the main movement, before later corrections.");
+            Tile(new Rect2(x + 2 * (tw + gap), y, tw, th), L.N("SETTLE"), Ms(tr.TPrimEnd, tr.TOnTarget), null, UiTheme.Text,
+                "Settle interval: time after the primary flick until aim stabilizes on the target.");
             float y2 = y + th + gap;
-            Tile(new Rect2(x, y2, tw, th), L.N("CLICK"), Ms(tr.TOnTarget, tr.THit), null, UiTheme.Text);
+            Tile(new Rect2(x, y2, tw, th), L.N("CLICK"), Ms(tr.TOnTarget, tr.THit), null, UiTheme.Text,
+                "Click interval: time from stable on-target aim to the recorded hit. A missing hit is not treated as zero.");
             string over = "—";
             var oc = UiTheme.Text;
             if (!float.IsNaN(tr.Gain))
@@ -374,7 +380,8 @@ public partial class RewindScreen
                 over = pct >= 0 ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"+{pct:0}%") : L.F($"{-pct:0}% short");
                 oc = Mathf.Abs(pct) <= 10 ? UiTheme.Good : pct > 0 ? UiTheme.Warn : UiTheme.Teal;
             }
-            Tile(new Rect2(x + tw + gap, y2, tw, th), L.N("OVERSHOOT"), over, null, oc);
+            Tile(new Rect2(x + tw + gap, y2, tw, th), L.N("OVERSHOOT"), over, null, oc,
+                "Flick gain = actual primary movement distance / required distance. Above 1.00 means the primary movement travelled too far; below 1.00 means it stopped short. Only stationary targets are classified this way.");
             string first = L.N("no shot");
             string? firstSub = null;
             var fc = UiTheme.Dim;
@@ -387,7 +394,8 @@ public partial class RewindScreen
                     if (!float.IsNaN(tr.FirstShotErrR)) firstSub = L.F($"{tr.FirstShotErrR:0.0}× radius off");
                 }
             }
-            Tile(new Rect2(x + 2 * (tw + gap), y2, tw, th), L.N("FIRST SHOT"), first, firstSub, fc);
+            Tile(new Rect2(x + 2 * (tw + gap), y2, tw, th), L.N("FIRST SHOT"), first, firstSub, fc,
+                "First-shot outcome and distance from target centre. Error in target radii normalizes the angle by target size; 1.0× radius is one target radius from centre.");
             y = y2 + th + 12 * k;
 
             // one line describing the engagement
@@ -404,7 +412,7 @@ public partial class RewindScreen
 
         // tabs
         y += 6 * k;
-        var tabs = Enumerable.Range(0, 3).Where(HasTab).ToList();
+        var tabs = Enumerable.Range(0, 4).Where(HasTab).ToList();
         if (ins == null) return;
         if (tabs.Count == 0)
         {
@@ -434,7 +442,244 @@ public partial class RewindScreen
             case 0: ShotsTab(content, tr); break;
             case 1: TtkTab(content, tr); break;
             case 2: DirsTab(content, tr); break;
+            case 3: MetricsTab(content); break;
         }
+        DrawMetricHoverTooltip();
+    }
+
+    // ---------------- full per-run metrics / Raw Accel reference ----------------
+
+    void MetricsTab(Rect2 c)
+    {
+        if (metrics == null)
+        {
+            metricsViewportHeight = c.Size.Y;
+            metricsContentHeight = c.Size.Y;
+            Gfx.Text(view, UiTheme.Body, "Building the detailed report…", c.Position.X, c.Position.Y + UiTheme.Fs(16, k), UiTheme.Fs(16, k), UiTheme.Dim);
+            Gfx.TextFit(view, UiTheme.Body, "The .vtt timeline remains complete. This report stores all available run metrics, per-frame camera / target kinematics and the read-only Raw Accel curve snapshot.",
+                c.Position.X, c.Position.Y + 44 * k, UiTheme.Fs(12, k), UiTheme.Faint, c.Size.X);
+            return;
+        }
+
+        float y = c.Position.Y - metricsScroll;
+        float x = c.Position.X;
+        float w = c.Size.X;
+        float rowH = 29 * k;
+        float groupH = 28 * k;
+        var definitions = RunMetricCatalog.For(metrics.Metrics).ToList();
+        var grouped = definitions.GroupBy(d => d.Family).ToList();
+        float contentHeight = 12 * k;
+
+        contentHeight += groupH;
+        contentHeight += 9 * rowH;
+        contentHeight += groupH + 10 * rowH;
+        foreach (var group in grouped)
+            contentHeight += groupH + group.Count() * rowH;
+        if (metrics.RawAccelProfile != null)
+            contentHeight += groupH + 14 * rowH + 96 * 4 * k;
+        metricsViewportHeight = c.Size.Y;
+        metricsContentHeight = contentHeight;
+        metricsScroll = Mathf.Clamp(metricsScroll, 0, Mathf.Max(0, contentHeight - c.Size.Y));
+        y = c.Position.Y - metricsScroll;
+
+        void HeadingRow(string title, string? note = null)
+        {
+            var r = new Rect2(x, y, w, groupH);
+            view.DrawRect(new Rect2(x, y + groupH - 1, w, 1), new Color(UiTheme.Text, 0.12f));
+            Gfx.Text(view, UiTheme.HudWide, title, x + 3 * k, y + 18 * k, UiTheme.Fs(12, k), UiTheme.Accent);
+            if (!string.IsNullOrEmpty(note))
+                Gfx.TextR(view, UiTheme.Body, note, x + w - 3 * k, y + 18 * k, UiTheme.Fs(10, k), UiTheme.Faint);
+            if (r.HasPoint(mouse))
+            {
+                hoverHelpTitle = title;
+                hoverHelpText = note ?? "Metric family. Values are calculated from the original full-rate Replay timeline.";
+                hoverHelpRect = r;
+            }
+            y += groupH;
+        }
+
+        void Row(string label, string value, string help, Rect2 r)
+        {
+            bool hovered = r.HasPoint(mouse);
+            if (hovered) view.DrawRect(r, new Color(UiTheme.Text, 0.055f));
+            view.DrawRect(new Rect2(r.Position, new Vector2(2 * k, r.Size.Y)), new Color(UiTheme.Text, hovered ? 0.65f : 0.13f));
+            Gfx.TextFit(view, UiTheme.Body, label, r.Position.X + 9 * k, r.Position.Y + 18 * k,
+                UiTheme.Fs(11.5f, k), hovered ? UiTheme.Text : UiTheme.Dim, r.Size.X * 0.66f);
+            Gfx.TextR(view, UiTheme.HudWide, value, r.End.X - 5 * k, r.Position.Y + 18 * k,
+                UiTheme.Fs(12, k), UiTheme.Text);
+            if (hovered)
+            {
+                hoverHelpTitle = label;
+                hoverHelpText = help;
+                hoverHelpRect = r;
+            }
+        }
+
+        HeadingRow("RUN SUMMARY", $"{metrics.Summary.FrameCount:N0} frames · {metrics.Summary.ShotCount} shots · {metrics.Moments.Count} moments");
+        var sm = metrics.Summary;
+        var summaryItems = new (string Label, string Value, string Help)[]
+        {
+            ("Observed mouse path", $"{sm.ObservedMousePathCounts:0.0} counts",
+                "Sum of magnitudes of per-frame Godot ScreenRelative movement. It may already include Raw Accel driver transformation; it is not physical hand travel."),
+            ("Input speed P95", sm.P95ObservedInputSpeedCountsPerSecond is { } iv ? $"{iv:0.0} counts/s" : "—",
+                "95th percentile of game-observed pointer delta / frame interval. It is not the mouse's pre-driver physical speed."),
+            ("Camera speed P95", sm.P95CameraAngularSpeedDegPerSecond is { } av ? $"{av:0.0}°/s" : "—",
+                "95th percentile of angular camera movement speed derived from adjacent yaw / pitch samples."),
+            ("Camera acceleration P95", sm.P95CameraAngularAccelerationDegPerSecond2 is { } aa ? $"{aa:0.0}°/s²" : "—",
+                "95th percentile of change in angular camera speed over time. It describes camera response, not direct hand acceleration."),
+            ("Camera jerk P95", sm.P95CameraAngularJerkDegPerSecond3 is { } aj ? $"{aj:0.0}°/s³" : "—",
+                "95th percentile of the rate of change of camera angular acceleration. High jerk can indicate abrupt changes in aim motion."),
+            ("On-target time", sm.OnTargetPercent is { } on ? $"{on:0.0}%" : "—",
+                "Share of frames with a valid target focus where angular crosshair error is inside the target radius."),
+            ("Target error P95", sm.P95TargetErrorDeg is { } te ? $"{te:0.000}°" : "—",
+                "95th percentile of crosshair-to-target-centre angular error, in degrees. This is measured in the game camera."),
+            ("X / Y reversals", $"{sm.ObservedXDirectionReversals} / {sm.ObservedYDirectionReversals}",
+                "Number of sign changes in non-zero game-observed mouse deltas by axis. It can expose oscillation, but is not a physical wrist-direction count."),
+            ("Static flick over / under", $"{sm.StaticTargetOvershoots} / {sm.StaticTargetUndershoots}",
+                "Counts from engagement analysis against stationary targets only. Moving-target tracking is analysed with lag, jitter and overrun metrics instead."),
+        };
+        foreach (var it in summaryItems)
+        {
+            var r = new Rect2(x, y, w, rowH);
+            Row(it.Label, it.Value, it.Help, r);
+            y += rowH;
+        }
+
+        foreach (var group in grouped)
+        {
+            HeadingRow(RunMetricCatalog.FamilyLabel(group.Key), $"{group.Count()} METRICS");
+            foreach (var def in group)
+            {
+                float value = metrics.Metrics[def.Key];
+                var r = new Rect2(x, y, w, rowH);
+                Row(def.Label, RunMetricCatalog.Format(def.Key, value),
+                    RunMetricCatalog.Tooltip(def.Key), r);
+                y += rowH;
+            }
+        }
+
+        if (metrics.RawAccelProfile is { } raw)
+        {
+            HeadingRow("RAW ACCEL PROFILE", $"{raw.Name} · {(raw.CombinedInput == true ? "WHOLE" : "BY COMPONENT")}");
+            string AxisName(RawAccelSettingsService.Axis axis) =>
+                $"{axis.Mode} · {(axis.GainEnabled == true ? "GAIN" : "LEGACY")} · Sync {axis.SyncSpeed:0.###} · Mot {axis.Motivity:0.###} · γ {axis.Gamma:0.###} · Jump {axis.JumpInput:0.###}/{axis.JumpOutput:0.###}";
+            var profileRows = new (string Label, string Value, string Help)[]
+            {
+                ("X / horizontal", AxisName(raw.Horizontal), "Selected horizontal / whole curve. Jump and Synchronous modes are evaluated with their official mathematical definitions; other curve modes are marked unsupported by this first math evaluator."),
+                ("Y / vertical", AxisName(raw.Vertical), "Independent vertical curve in By Component mode. In Whole mode Raw Accel uses the shared X curve for the whole input vector."),
+                ("Domain X / Y", $"{raw.DomainX:0.###} / {raw.DomainY:0.###}", "Domain scales the normalized input-speed component before curve evaluation. It changes where the curve is sampled, not the output multiplier directly."),
+                ("Range X / Y", $"{raw.RangeX:0.###} / {raw.RangeY:0.###}", "Range scales the acceleration delta: multiplier = 1 + (curve multiplier − 1) × range weight. In Whole mode the weight is interpolated by input-vector direction."),
+                ("Input / Scale / Output half-life", $"{raw.InputHalfLifeMs:0.###} / {raw.ScaleHalfLifeMs:0.###} / {raw.OutputHalfLifeMs:0.###} ms",
+                    "Three independent stateful filters. Input speed uses linear EMA with trend; scale uses simple EMA; output movement uses linear EMA with trend. Their live effect depends on prior input packets."),
+                ("Output DPI / YX ratio", $"{raw.OutputDpi:0.###} / {raw.YxOutputDpiRatio:0.###}", "Output DPI scales the final movement after acceleration and smoothing. Y/X ratio then multiplies the complete vertical output."),
+                ("Input speed cap", $"{raw.InputSpeedCap:0.###}", "Upper clamp of the normalized input-speed magnitude before Domain X/Y and curve evaluation. Zero means no cap."),
+                ("L/R · U/D output ratios", $"{raw.LrOutputDpiRatio:0.###} / {raw.UdOutputDpiRatio:0.###}", "Directional output ratios applied after acceleration. L/R affects negative X; U/D affects negative Y."),
+            };
+            foreach (var it in profileRows)
+            {
+                var r = new Rect2(x, y, w, rowH);
+                Row(it.Label, it.Value, it.Help, r);
+                y += rowH;
+            }
+            if (metrics.RawAccelTheoreticalCurve.Count > 0)
+            {
+                var xPoints = metrics.RawAccelTheoreticalCurve.Where(p => p.Axis == "X").ToList();
+                var yPoints = metrics.RawAccelTheoreticalCurve.Where(p => p.Axis == "Y").ToList();
+                float graphHeight = 92 * k;
+                var graphRect = new Rect2(x, y, w, graphHeight);
+                view.DrawRect(graphRect, new Color(1, 1, 1, 0.025f));
+                DrawCurve(xPoints, graphRect, new Color(0.94f, 0.53f, 0.28f));
+                DrawCurve(yPoints, graphRect, new Color(0.32f, 0.74f, 0.96f));
+                Gfx.Text(view, UiTheme.HudWide, "X", x + 8 * k, y + 14 * k, UiTheme.Fs(10, k), new Color(0.94f, 0.53f, 0.28f));
+                Gfx.Text(view, UiTheme.HudWide, "Y", x + 30 * k, y + 14 * k, UiTheme.Fs(10, k), new Color(0.32f, 0.74f, 0.96f));
+                if (graphRect.HasPoint(mouse))
+                {
+                    hoverHelpTitle = "THEORETICAL ACCELERATION CURVE";
+                    hoverHelpText = metrics.RawAccelCurveNote + " The horizontal axis is speed divided by Sync Speed (Synchronous) or Jump Input (Jump); the vertical axis is the curve multiplier.";
+                    hoverHelpRect = graphRect;
+                }
+                y += graphHeight + 4 * k;
+            }
+            var note = Lbl("The imported profile is a read-only settings snapshot. Actual active kernel-driver profile and physical pre-driver input are not verified by this run.",
+                UiTheme.Body, 10.5f, UiTheme.Warn);
+            // The Rewind side canvas stays lightweight; show the same caveat in the curve hover help and header.
+            y += 6 * k;
+        }
+        if (metrics.RawAccelProfile == null)
+        {
+            var r = new Rect2(x, y, w, 36 * k);
+            Row("Raw Accel profile", "No settings snapshot", metrics.RawAccelProfileStatus, r);
+            y += 36 * k;
+        }
+
+        metricsContentHeight = Math.Max(metricsContentHeight, y - (c.Position.Y - metricsScroll) + metricsScroll);
+        if (metricsContentHeight > c.Size.Y)
+        {
+            float trackH = c.Size.Y - 10 * k;
+            float thumbH = trackH * (c.Size.Y / metricsContentHeight);
+            float thumbY = c.Position.Y + 5 * k + (trackH - thumbH) *
+                (metricsScroll / Math.Max(1, metricsContentHeight - c.Size.Y));
+            view.DrawRect(new Rect2(c.End.X - 3 * k, c.Position.Y + 5 * k, 2 * k, trackH), new Color(UiTheme.Text, 0.09f));
+            view.DrawRect(new Rect2(c.End.X - 3 * k, thumbY, 2 * k, thumbH), new Color(UiTheme.Accent, 0.8f));
+        }
+
+        void DrawCurve(List<RawAccelCurveReference> points, Rect2 r, Color color)
+        {
+            if (points.Count < 2) return;
+            double min = points.Min(p => p.RangeAdjustedMultiplier), max = points.Max(p => p.RangeAdjustedMultiplier);
+            double span = Math.Max(0.001, max - min);
+            float px = r.Size.X / (points.Count - 1);
+            for (int i = 1; i < points.Count; i++)
+            {
+                float ax = r.Position.X + (i - 1) * px;
+                float bx = r.Position.X + i * px;
+                float ay = r.End.Y - 8 * k - (float)((points[i - 1].RangeAdjustedMultiplier - min) / span) * (r.Size.Y - 20 * k);
+                float by = r.End.Y - 8 * k - (float)((points[i].RangeAdjustedMultiplier - min) / span) * (r.Size.Y - 20 * k);
+                view.DrawLine(new Vector2(ax, ay), new Vector2(bx, by), color, 1.8f * k);
+            }
+        }
+    }
+
+    void DrawMetricHoverTooltip()
+    {
+        if (string.IsNullOrWhiteSpace(hoverHelpTitle) || string.IsNullOrWhiteSpace(hoverHelpText) || hoverHelpRect == null) return;
+        float width = Math.Min(280 * k, side.Size.X - 24 * k);
+        float height = 88 * k;
+        float x = mouse.X + 12 * k;
+        float y = mouse.Y + 12 * k;
+        if (x + width > side.End.X) x = mouse.X - width - 12 * k;
+        if (y + height > side.End.Y) y = mouse.Y - height - 12 * k;
+        x = Mathf.Clamp(x, side.Position.X + 8 * k, side.End.X - width - 8 * k);
+        y = Mathf.Clamp(y, side.Position.Y + 8 * k, side.End.Y - height - 8 * k);
+        var r = new Rect2(x, y, width, height);
+        Gfx.Plate(view, r, 8 * k, new Color(0.035f, 0.055f, 0.08f, 0.99f), new Color(UiTheme.Accent, 0.85f));
+        Gfx.TextFit(view, UiTheme.HudWide, hoverHelpTitle!, x + 10 * k, y + 18 * k,
+            UiTheme.Fs(11, k), UiTheme.Accent, width - 20 * k);
+        var lines = WrapHelp(hoverHelpText!, width - 20 * k, UiTheme.Fs(10.5f, k), 4);
+        for (int i = 0; i < lines.Count; i++)
+            Gfx.TextFit(view, UiTheme.Body, lines[i], x + 10 * k, y + (36 + 13 * i) * k,
+                UiTheme.Fs(10.5f, k), UiTheme.Text, width - 20 * k);
+    }
+
+    List<string> WrapHelp(string text, float width, int fontSize, int maxLines)
+    {
+        var lines = new List<string>();
+        string current = "";
+        foreach (string word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string candidate = current.Length == 0 ? word : current + " " + word;
+            if (current.Length > 0 && Gfx.TextW(UiTheme.Body, candidate, fontSize) > width)
+            {
+                lines.Add(current);
+                current = word;
+                if (lines.Count >= maxLines) break;
+            }
+            else current = candidate;
+        }
+        if (lines.Count < maxLines && current.Length > 0) lines.Add(current);
+        if (lines.Count == maxLines && lines[^1].Length > 3 && Gfx.TextW(UiTheme.Body, lines[^1] + "…", fontSize) > width)
+            lines[^1] = lines[^1][..Math.Max(1, lines[^1].Length - 2)] + "…";
+        return lines;
     }
 
     float Section(string title, string right, float x, float y, float w)
@@ -451,8 +696,14 @@ public partial class RewindScreen
         return y + 30 * k;
     }
 
-    void Tile(Rect2 r, string caption, string value, string? sub, Color vc)
+    void Tile(Rect2 r, string caption, string value, string? sub, Color vc, string? help = null)
     {
+        if (help != null && r.HasPoint(mouse))
+        {
+            hoverHelpTitle = caption;
+            hoverHelpText = help;
+            hoverHelpRect = r;
+        }
         view.DrawRect(r, new Color(1, 1, 1, 0.035f));
         view.DrawRect(new Rect2(r.Position, new Vector2(2 * k, r.Size.Y)), new Color(UiTheme.Text, 0.2f));
         int cs = UiTheme.Fs(11, k), vs = UiTheme.Fs(28, k), ss = UiTheme.Fs(11, k);
