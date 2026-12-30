@@ -373,49 +373,33 @@ public static class NativeSessionAnalysisCheck
                 Math.Abs(RawAccelCurveMath.EvaluateJump(10, 5, 2, 0, gain: true) - 1.5) < 1e-9
                 && Math.Abs(RawAccelCurveMath.EvaluateJump(100000, 5, 2, 1, gain: true) - 2) < 0.001);
 
-            var jumpProcessor = RawAccelCurveMath.CreateProcessor(jumpProfile, deviceDpi: 1000);
-            var jumpResult = jumpProcessor.Process(10, 10, elapsedMs: 1);
-            Check("Raw Accel By Component applies independent Jump X/Y curves",
-                jumpResult.Supported
-                && Math.Abs(jumpResult.OutputX - 20) < 1e-6
-                && double.IsFinite(jumpResult.OutputY)
-                && jumpResult.OutputY > 10);
+            // ValTrainer intentionally evaluates only theoretical curve multipliers. It does not emulate
+            // the external driver's packet processor or produce transformed mouse movement.
+            var jumpXCurve = RawAccelCurveMath.EvaluateAxis(jumpProfile, vertical: false,
+                domainWeightedInputSpeed: 10, rangeWeight: 1);
+            var jumpYCurve = RawAccelCurveMath.EvaluateAxis(jumpProfile, vertical: true,
+                domainWeightedInputSpeed: 10, rangeWeight: 1);
+            Check("Raw Accel By Component analysis evaluates independent Jump X/Y theoretical multipliers",
+                jumpXCurve.Supported && jumpYCurve.Supported
+                && Math.Abs(jumpXCurve.RangeAdjustedMultiplier - 2) < 1e-9
+                && jumpYCurve.RangeAdjustedMultiplier > 1
+                && jumpXCurve.Mode == "jump" && jumpYCurve.Mode == "jump");
 
             var jumpWholeProfile = jumpProfile with { CombinedInput = true };
-            var jumpWhole = RawAccelCurveMath.CreateProcessor(jumpWholeProfile, deviceDpi: 1000);
-            var wholeResult = jumpWhole.Process(0, 10, elapsedMs: 1);
-            Check("Raw Accel Whole mode uses the shared X curve on the complete input vector",
-                wholeResult.Supported
-                && Math.Abs(wholeResult.OutputY - 20) < 1e-6
-                && Math.Abs(wholeResult.XMultiplier - 2) < 1e-6);
+            var wholeCurve = RawAccelCurveMath.EvaluateAxis(jumpWholeProfile, vertical: true,
+                domainWeightedInputSpeed: 10, rangeWeight: 1);
+            Check("Raw Accel Whole mode analysis uses the shared horizontal curve for the complete-vector speed",
+                wholeCurve.Supported && Math.Abs(wholeCurve.RangeAdjustedMultiplier - 2) < 1e-9);
 
-            var syncLegacy = new RawAccelSettingsService.Axis(
-                Mode: "synchronous", GainEnabled: false, CapMode: "output", InputOffset: 0, OutputOffset: 0,
-                JumpInput: null, JumpOutput: null, Smooth: 0, Acceleration: null, DecayRate: null,
-                Gamma: 1, Motivity: 2, ExponentClassic: null, Scale: null, ExponentPower: null,
-                Limit: null, SyncSpeed: 5, LutPointCount: null);
-            var syncGain = syncLegacy with { GainEnabled = true, Motivity = 1.8, Gamma = 0.9, SyncSpeed = 4 };
-            var syncProfile = jumpProfile with
-            {
-                Name = "Synchronous formula check",
-                Horizontal = syncLegacy,
-                Vertical = syncGain,
-                CombinedInput = false,
-                InputHalfLifeMs = 1,
-                ScaleHalfLifeMs = 1,
-                OutputHalfLifeMs = 1,
-            };
-            Check("Raw Accel Synchronous LEGACY is unity at Sync Speed and clamps to Motivity outside its log range",
-                Math.Abs(RawAccelCurveMath.EvaluateSynchronous(5, 2, 1, 5, 0) - 1) < 1e-9
-                && Math.Abs(RawAccelCurveMath.EvaluateSynchronous(20, 2, 1, 5, 0) - 2) < 1e-9
-                && Math.Abs(RawAccelCurveMath.EvaluateSynchronous(1.25, 2, 1, 5, 0) - 0.5) < 1e-9);
-            Check("Raw Accel Synchronous GAIN LUT returns finite positive sensitivity",
-                double.IsFinite(RawAccelCurveMath.EvaluateSynchronousGain(10, 1.8, 0.9, 4, 0.2))
-                && RawAccelCurveMath.EvaluateSynchronousGain(10, 1.8, 0.9, 4, 0.2) > 0);
-            var syncProcessor = RawAccelCurveMath.CreateProcessor(syncProfile, deviceDpi: 1000);
-            var syncOutputs = Enumerable.Range(0, 32).Select(_ => syncProcessor.Process(8, -3, 1)).ToList();
-            Check("Raw Accel Synchronous Input / Scale / Output half-life EMA filters stay finite across a packet stream",
-                syncOutputs.All(x => x.Supported && double.IsFinite(x.OutputX) && double.IsFinite(x.OutputY)));
+            var syncXCurve = RawAccelCurveMath.EvaluateAxis(syncProfile, vertical: false,
+                domainWeightedInputSpeed: 5, rangeWeight: 1);
+            var syncYCurve = RawAccelCurveMath.EvaluateAxis(syncProfile, vertical: true,
+                domainWeightedInputSpeed: 4, rangeWeight: 1);
+            Check("Raw Accel Synchronous theoretical X/Y multipliers remain finite without processing packets",
+                syncXCurve.Supported && syncYCurve.Supported
+                && double.IsFinite(syncXCurve.RangeAdjustedMultiplier)
+                && double.IsFinite(syncYCurve.RangeAdjustedMultiplier)
+                && Math.Abs(syncXCurve.RangeAdjustedMultiplier - 1) < 1e-9);
 
             var deviceScaledProfile = jumpProfile with
             {
@@ -425,21 +409,18 @@ public static class NativeSessionAnalysisCheck
                 RangeY = 2,
                 DomainY = 2,
             };
-            var deviceScaled = RawAccelCurveMath.CreateProcessor(deviceScaledProfile, deviceDpi: 1000);
-            var deviceScaledResult = deviceScaled.Process(0, -10, elapsedMs: 1);
-
-            // DomainY=2 makes this packet's Y speed 20 before the Jump curve. The Y profile
-            // uses GAIN (Jump Output=4, Smooth=1), so its instantaneous multiplier is not 2.
-            // Derive the expected value from the exact curve, then apply Range, output DPI,
-            // Y/X and U/D in the same documented processor order.
-            double expectedCurveY = RawAccelCurveMath.EvaluateJump(20, 5, 4, 1, gain: true);
-            double expectedRangeMultiplierY = 1 + (expectedCurveY - 1) * 2;
-            double expectedOutputY = -10 * expectedRangeMultiplierY * 1.5 * 2 * 3;
-            Check("Raw Accel applies Domain / Range, output DPI, Y/X and directional ratios in driver order",
-                deviceScaledResult.Supported
-                && Math.Abs(deviceScaledResult.YMultiplier - expectedRangeMultiplierY) < 1e-9
-                && Math.Abs(deviceScaledResult.OutputDpiScale - 1.5) < 1e-9
-                && Math.Abs(deviceScaledResult.OutputY - expectedOutputY) < 1e-6);
+            var expectedCurveY = RawAccelCurveMath.EvaluateJump(20, 5, 4, 1, gain: true);
+            var expectedRangeMultiplierY = 1 + (expectedCurveY - 1) * 2;
+            var deviceScaledCurve = RawAccelCurveMath.EvaluateAxis(deviceScaledProfile, vertical: true,
+                domainWeightedInputSpeed: 20, rangeWeight: 2);
+            Check("Raw Accel analysis applies supplied Domain-weighted speed and Range only to the theoretical multiplier",
+                deviceScaledCurve.Supported
+                && Math.Abs(deviceScaledCurve.InputSpeed - 20) < 1e-9
+                && Math.Abs(deviceScaledCurve.RangeAdjustedMultiplier - expectedRangeMultiplierY) < 1e-9);
+            Check("Driver output-DPI and directional ratios remain imported profile metadata, not game movement transforms",
+                deviceScaledProfile.OutputDpi == 1500
+                && deviceScaledProfile.YxOutputDpiRatio == 2
+                && deviceScaledProfile.UdOutputDpiRatio == 3);
 
             const string profileModeFixture = """
             {
