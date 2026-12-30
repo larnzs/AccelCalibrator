@@ -17,7 +17,7 @@ public partial class MetricTooltipScanner : Node
         var scanner = new MetricTooltipScanner
         {
             Name = "MetricTooltipScanner",
-            ProcessMode = ProcessModeEnum.Always,
+            ProcessMode = Node.ProcessModeEnum.Always,
         };
         owner.AddChild(scanner);
     }
