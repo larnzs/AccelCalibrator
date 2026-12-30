@@ -214,7 +214,7 @@ public partial class SettingsScreen : ScreenBase
     {
         v.AddChild(new SectionLabel { Text = "LANGUAGE", K = K });
         v.AddChild(Selector("Application language", LanguageValue, StepLanguage, note: LanguageNote));
-        v.AddChild(Para(L.T("Auto follows VALORANT's language when available, then Windows, then English. The selected language applies throughout ValTrainer and never changes VALORANT's own settings."),
+        v.AddChild(Paragraph(L.T("Auto follows VALORANT's language when available, then Windows, then English. The selected language applies throughout ValTrainer and never changes VALORANT's own settings."),
             UiTheme.Body, 13, UiTheme.Dim));
     }
 
@@ -268,7 +268,7 @@ public partial class SettingsScreen : ScreenBase
         v.AddChild(Spacer(0, 6 * k));
         v.AddChild(new SectionLabel { Text = "RAW ACCEL", K = k });
         v.AddChild(RawAccelSettingsPanel());
-        v.AddChild(Para(L.T("Raw Accel is an external kernel-mode driver. This page only reads its settings snapshot; ValTrainer never applies its curve to mouse input or changes the driver's configuration."),
+        v.AddChild(Paragraph(L.T("Raw Accel is an external kernel-mode driver. This page only reads its settings snapshot; ValTrainer never applies its curve to mouse input or changes the driver's configuration."),
             UiTheme.Body, 13, UiTheme.Warn));
     }
 
