@@ -45,4 +45,5 @@ jobs:
         run: python -m pytest -q
 
       - name: Run retained Raw Accel reference tests (no GUI or packaging)
-        run: python -m pytest -c external/RawAccelStandalone/pytest.ini
+        working-directory: external/RawAccelStandalone
+        run: python -m pytest -q
