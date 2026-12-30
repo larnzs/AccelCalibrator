@@ -223,7 +223,7 @@ After curve evaluation and the configured temporal smoothing stages, the output 
 3. Left / Right output ratio on negative X movement.
 4. Up / Down output ratio on negative Y movement.
 
-The resulting output vector is the processor model's output for a supplied *pre-driver* input vector. ValTrainer does not presently claim to possess that vector during normal gameplay capture.
+The output DPI and directional-ratio values remain imported profile metadata. ValTrainer's in-game analyzer does not build an output vector or emulate this driver stage. It does not use these values to change camera movement.
 
 ## 6. Stateful smoothing
 
