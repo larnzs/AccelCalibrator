@@ -344,7 +344,8 @@ public sealed class SessionAnalysisTelemetry
                 throw new IOException("Could not write compressed session telemetry.");
             SavedFile = file;
             IsSaved = true;
-            Prune(dir);
+            // Calibration history is user research data: keep every Sens Finder run, not only the newest 200.
+            if (SessionKind is not ("sensfinder" or "rawaccel_sensfinder")) Prune(dir);
             return file;
         }
         catch (Exception ex)
