@@ -75,7 +75,7 @@ public partial class SensFinderHubScreen : ScreenBase
             settings.SensFinderMicro ? UiTheme.Good : UiTheme.Dim);
         AddRow(rows, "Saved Standard tests", reports.Count.ToString(Inv), UiTheme.Accent);
         body.AddChild(overview);
-        body.AddChild(Para(L.T("This path optimizes the normal in-game sensitivity. Its settings, tested candidates and history are filtered to ModeKey = sensfinder. It does not parse or apply a Raw Accel curve."),
+        body.AddChild(Paragraph(L.T("This path optimizes the normal in-game sensitivity. Its settings, tested candidates and history are filtered to ModeKey = sensfinder. It does not parse or apply a Raw Accel curve."),
             UiTheme.Body, 14, UiTheme.Dim));
         var actions = HBox(10 * k);
         var start = Btn("START STANDARD SENS FINDER", VButton.Look.Primary,
@@ -126,7 +126,7 @@ public partial class SensFinderHubScreen : ScreenBase
             settings.RawAccelSensFinderMicro ? UiTheme.Good : UiTheme.Dim);
         AddRow(rows, "Saved Raw Accel tests", reports.Count.ToString(Inv), UiTheme.Accent);
         body.AddChild(overview);
-        body.AddChild(Para(L.T("Raw Accel remains an external kernel-mode driver. ValTrainer reads a settings.json snapshot and uses theoretical curve multipliers only to explain performance. The game-observed mouse event is passed to the camera once; no Raw Accel curve is re-applied. The active kernel-driver profile is not programmatically verified."),
+        body.AddChild(Paragraph(L.T("Raw Accel remains an external kernel-mode driver. ValTrainer reads a settings.json snapshot and uses theoretical curve multipliers only to explain performance. The game-observed mouse event is passed to the camera once; no Raw Accel curve is re-applied. The active kernel-driver profile is not programmatically verified."),
             UiTheme.Body, 14, UiTheme.Warn));
         var actions = HBox(10 * k);
         var start = Btn("START RAW ACCEL SENS FINDER", VButton.Look.Primary,
