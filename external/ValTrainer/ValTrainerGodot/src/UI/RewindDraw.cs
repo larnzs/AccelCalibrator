@@ -787,6 +787,125 @@ public partial class RewindScreen
                 Row(it.Label, it.Value, it.Help, r);
                 y += rowH;
             }
+            if (metrics.RawAccelSensFinderProfile is { } sfp)
+            {
+                HeadingRow("RAW ACCEL SENS FINDER PROFILE", sfp.Name);
+                var rows = new (string Label, string Value, string Help)[]
+                {
+                    ("Curve X / Y", $"{sfp.ModeX} / {sfp.ModeY}", "Modes read from the exact profile snapshot used when this Raw Accel Sens Finder run started."),
+                    ("Motivity X / Y", $"{sfp.MotivityX:0.###} / {sfp.MotivityY:0.###}", "Motivity controls the lower and upper multiplier range of the Synchronous activation curve."),
+                    ("Gamma X / Y", $"{sfp.GammaX:0.###} / {sfp.GammaY:0.###}", "Gamma changes the logarithmic response shape around Sync Speed."),
+                    ("Sync Speed X / Y", $"{sfp.SyncSpeedX:0.###} / {sfp.SyncSpeedY:0.###}", "Reference input speed where the Synchronous legacy curve crosses multiplier 1.0, after Domain weighting."),
+                    ("Smooth X / Y", $"{sfp.SmoothX:0.###} / {sfp.SmoothY:0.###}", "Synchronous activation shape sharpness. This is separate from the three time-based half-life filters."),
+                    ("Gain X / Y", $"{(sfp.GainX ? "ON" : "OFF")} / {(sfp.GainY ? "ON" : "OFF")}", "Gain mode integrates the activation curve and divides the integral by speed. Legacy uses the activation curve directly."),
+                };
+                foreach (var item in rows)
+                {
+                    Row(item.Label, item.Value, item.Help, new Rect2(x, y, w, rowH));
+                    y += rowH;
+                }
+            }
+
+            if (metrics.RawAccelSearchResult is { } search)
+            {
+                HeadingRow("RAW ACCEL BASE SENS SEARCH", search.Confidence);
+                var rows = new (string Label, string Value, string Help)[]
+                {
+                    ("Start / recommended Base Sens", $"{search.StartingBaseSens:0.000} / {search.RecommendedBaseSens:0.000}", "Acceleration makes effective sensitivity velocity-dependent; this recommendation is Base Sens, not a fixed cm/360."),
+                    ("Best observed Base Sens", $"{search.BestObservedBaseSens:0.000}", "Best candidate observed in the tested conditions; not a guaranteed global optimum."),
+                    ("Near-best tested range", $"{search.NearBestRangeMinBaseSens:0.000}–{search.NearBestRangeMaxBaseSens:0.000}", "Range of tested candidates that met the near-best uncertainty criterion."),
+                    ("Candidates tested / competitive", $"{search.TestedBaseSens.Count} / {search.CompetitiveBaseSens.Count}", "Unique Base Sens candidates tested and those within the competitive range."),
+                    ("Search / decisive steps", $"{search.SearchSteps} / {search.DecisiveSteps}", "Total search steps and decisive comparisons."),
+                    ("Change / direction flips", $"{search.ChangePercent:0.0}% / {search.DirectionFlips}", "Recommended change from starting Base Sens and the number of times the search direction reversed."),
+                    ("Confirmation / search limit", $"{(search.Confirmed ? "CONFIRMED" : "NOT CONFIRMED")} / {(search.AtSearchLimit ? "AT LIMIT" : "WITHIN LIMIT")}", "Whether the final comparison was confirmed and whether configured limits were reached."),
+                    ("Style / usable pad width", $"{search.AimingStyle} / {search.MousepadWidthCm} cm", "User-selected Wrist / Hybrid / Arm style and usable pad width; these constrain Base Sens search, not the curve formula."),
+                };
+                foreach (var item in rows)
+                {
+                    Row(item.Label, item.Value, item.Help, new Rect2(x, y, w, rowH));
+                    y += rowH;
+                }
+            }
+
+            if (metrics.RawAccelComparison is { } comparison)
+            {
+                HeadingRow("FINAL BASE SENS COMPARISON", comparison.Confidence);
+                var rows = new (string Label, string Value, string Help)[]
+                {
+                    ("Compared A / B", $"{comparison.SensA:0.000} / {comparison.SensB:0.000}", "Two blind Base Sens candidates. The imported Raw Accel profile and DPI remain fixed during this comparison."),
+                    ("Suggested Base Sens", $"{comparison.SuggestedBaseSens:0.000}", "Recommendation from the paired final comparison; not an absolute effective sensitivity for every speed."),
+                    ("Winner / strength", $"{comparison.Winner} / {comparison.Strength}", "Winning blind condition and comparison-strength category."),
+                    ("Difference / standard error", $"{comparison.Difference:0.###} / {comparison.StandardError:0.###}", "Observed paired score difference and its standard error."),
+                    ("Flick / Micro / Tracking T", $"{comparison.FlickT:0.###} / {comparison.MicroT:0.###} / {comparison.TrackT:0.###}", "Task-specific comparison statistics. A win in one task does not guarantee a win in the others."),
+                };
+                foreach (var item in rows)
+                {
+                    Row(item.Label, item.Value, item.Help, new Rect2(x, y, w, rowH));
+                    y += rowH;
+                }
+            }
+
+            if (metrics.RawAccelAppliedMovement.Count > 0)
+            {
+                HeadingRow("RAW ACCEL PER-FRAME MOVEMENT", $"{metrics.RawAccelAppliedMovement.Count:N0} SAMPLES");
+                var currentRaw = FindRawAccelFrame(metrics.RawAccelAppliedMovement, t);
+                if (currentRaw != null)
+                {
+                    var rows = new (string Label, string Value, string Help)[]
+                    {
+                        ("Task / Base Sens", $"{currentRaw.Task} / {currentRaw.BaseSens:0.000}", "Task phase and Base Sens active for this exact Raw Accel Sens Finder sample."),
+                        ("Stage / block / target", $"{currentRaw.StageIndex + 1} / {currentRaw.BlockIndex + 1} / {currentRaw.TargetId}", "Search stage, randomized block and current target identifier."),
+                        ("Applied ΔX / ΔY", $"{currentRaw.AppliedDx:0.##} / {currentRaw.AppliedDy:0.##}", "Godot ScreenRelative values may already include Raw Accel transformation; they are not raw physical HID counts."),
+                        ("Observed delta speed", $"{currentRaw.AppliedDeltaMagnitudePerSecond:0.##} counts/s", "Observed in-game delta magnitude divided by wall-clock interval, not physical hand speed."),
+                        ("Target error / radius", $"{currentRaw.TargetErrorDeg:0.###}° / {currentRaw.FocusRadiusDeg:0.###}°", "Angular crosshair error and target radius at this exact frame."),
+                        ("On target / clicked", $"{(currentRaw.OnTarget ? "YES" : "NO")} / {(currentRaw.Clicked ? "YES" : "NO")}", "Whether aim was inside the target radius and whether a click was recorded."),
+                        ("FPS / real Δt", $"{currentRaw.ObservedFrameRateHz:0.0} Hz / {currentRaw.RealFrameDeltaSeconds * 1000:0.00} ms", "Observed frame rate and wall-clock interval measured with the high-resolution timer."),
+                    };
+                    foreach (var item in rows)
+                    {
+                        Row(item.Label, item.Value, item.Help, new Rect2(x, y, w, rowH));
+                        y += rowH;
+                    }
+                }
+            }
+
+            if (metrics.RawAccelBlocks.Count > 0)
+            {
+                HeadingRow("RAW ACCEL BLOCK HISTORY", $"{metrics.RawAccelBlocks.Count} BLOCKS");
+                foreach (var b in metrics.RawAccelBlocks.OrderBy(v => v.StageIndex).ThenBy(v => v.BlockIndex))
+                {
+                    Row($"S{b.StageIndex + 1} · B{b.BlockIndex + 1} · {b.BlindLabel}",
+                        $"Base {b.BaseSens:0.000} · score {b.Score:0.###}",
+                        $"Flick {b.FlickSamples} samples; Micro {b.MicroSamples}; Tracking on-target {b.TrackingOnPercent:0.0}%; mean error {b.MeanErrorDeg:0.###}°; target radius {b.MeanTargetRadiusDeg:0.###}°; flick movement time {b.MeanFlickMovementTimeMs:0.##} ms; Micro settle {b.MicroSettleMs:0.##} ms; Micro overshoots {b.MicroOvershoots}; Micro exits {b.MicroExits}; mirrored {b.Mirrored}.",
+                        new Rect2(x, y, w, rowH));
+                    y += rowH;
+                }
+            }
+            if (metrics.RawAccelTrials.Count > 0)
+            {
+                HeadingRow("RAW ACCEL TRIAL RESULTS", $"{metrics.RawAccelTrials.Count} TRIALS");
+                foreach (var trial in metrics.RawAccelTrials)
+                {
+                    Row($"{trial.Task.ToUpperInvariant()} · S{trial.StageIndex + 1} B{trial.BlockIndex + 1}",
+                        $"Base {trial.BaseSens:0.000} · {(trial.Hit ? "HIT" : "MISS")}",
+                        $"Condition {trial.Condition}; target amplitude {trial.TargetAmplitudeDeg:0.###}°; radius {trial.TargetRadiusDeg:0.###}°; movement {trial.MovementTimeSeconds:0.###} s; error {trial.ErrorInTargetRadii:0.###} target radii; scored {trial.Scored}; misses before hit {trial.MissesBeforeHit}; overshot {trial.Overshot}; exits {trial.Exits}.",
+                        new Rect2(x, y, w, rowH));
+                    y += rowH;
+                }
+            }
+            if (metrics.RawAccelStages.Count > 0)
+            {
+                HeadingRow("RAW ACCEL SEARCH STAGES", $"{metrics.RawAccelStages.Count} STAGES");
+                foreach (var stage in metrics.RawAccelStages)
+                {
+                    Row($"STEP {stage.Step} · {(stage.Confirm ? "CONFIRM" : stage.Compare ? "COMPARE" : "SEARCH")}",
+                        $"{stage.Sens0:0.000} / {stage.Sens1:0.000} · winner {stage.Winner}",
+                        $"Centre {stage.Centre:0.000}; half-width {stage.HalfWidth:0.000}; difference {stage.Difference:0.###}; SE {stage.StandardError:0.###}; T {stage.TStatistic:0.###}; Flick/Micro/Track T {stage.FlickT:0.###}/{stage.MicroT:0.###}/{stage.TrackT:0.###}; accuracy {stage.Accuracy:0.###}; samples F {stage.FlickN0}/{stage.FlickN1}, M {stage.MicroN0}/{stage.MicroN1}, T {stage.TrackN0}/{stage.TrackN1}.",
+                        new Rect2(x, y, w, rowH));
+                    y += rowH;
+                }
+            }
+
             if (metrics.RawAccelTheoreticalCurve.Count > 0)
             {
                 var xPoints = metrics.RawAccelTheoreticalCurve.Where(p => p.Axis == "X").ToList();
