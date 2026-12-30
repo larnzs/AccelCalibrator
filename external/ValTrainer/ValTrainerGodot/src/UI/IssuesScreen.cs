@@ -62,6 +62,7 @@ public partial class IssuesScreen : ScreenBase
     VButton? pendingReplayButton;
     readonly Dictionary<string, RunMetricsOverview?> runMetricsCache = new(StringComparer.Ordinal);
     Task<Dictionary<string, RunMetricsOverview?>>? sampleMetricsTask;
+    bool sampleMetricsRefreshPending;
     Dictionary<string, string> occurrenceSearchTextByCode = new(StringComparer.Ordinal);
     Dictionary<string, int> runsByCode = new(StringComparer.Ordinal);
     static readonly object MetricsCacheGate = new();
@@ -168,7 +169,11 @@ public partial class IssuesScreen : ScreenBase
                     sharedArchiveCacheAtUtc = DateTime.UtcNow;
                 }
             }
-            if (backfillSucceeded && selectedTab == IssueTab.Samples) RequestSampleMetrics();
+            if (backfillSucceeded && selectedTab == IssueTab.Samples)
+            {
+                if (sampleMetricsTask != null) sampleMetricsRefreshPending = true;
+                else RequestSampleMetrics();
+            }
             changed = true;
         }
 
@@ -186,6 +191,11 @@ public partial class IssuesScreen : ScreenBase
             }
             catch (Exception ex) { Log.Error($"[issues] sample metrics preload failed: {ex.Message}"); }
             sampleMetricsTask = null;
+            if (sampleMetricsRefreshPending)
+            {
+                sampleMetricsRefreshPending = false;
+                RequestSampleMetrics();
+            }
             changed = true;
         }
 
@@ -454,6 +464,7 @@ public partial class IssuesScreen : ScreenBase
         runsByCode.Clear();
         runMetricsCache.Clear();
         sampleMetricsTask = null;
+        sampleMetricsRefreshPending = false;
         historyTask = RequestArchiveLoad(force: true);
         Rebuild();
     }
