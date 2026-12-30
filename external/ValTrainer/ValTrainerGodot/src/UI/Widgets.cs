@@ -39,8 +39,22 @@ public partial class VButton : BaseButton
 
     public override void _Ready()
     {
-        MouseEntered += () => { if (!Disabled && !Silent) UiTheme.HoverSound(); };
-        Pressed += () => { if (!Silent) UiTheme.ClickSound(); flash = 1f; QueueRedraw(); };
+        // Most menu buttons are idle for the entire session. Animate only while hovered or flashing
+        // instead of running a per-button _Process callback every frame.
+        SetProcess(false);
+        MouseEntered += () =>
+        {
+            if (!Disabled && !Silent) UiTheme.HoverSound();
+            SetProcess(true);
+        };
+        MouseExited += () => SetProcess(true);
+        Pressed += () =>
+        {
+            if (!Silent) UiTheme.ClickSound();
+            flash = 1f;
+            SetProcess(true);
+            QueueRedraw();
+        };
     }
 
     /// <summary>Translated text can be longer than the English the width was designed for: outside English the button
@@ -71,12 +85,15 @@ public partial class VButton : BaseButton
     public override void _Process(double delta)
     {
         float target = IsHovered() && !Disabled ? 1f : 0f;
-        if (hover != target || flash > 0)
-        {
-            hover = Mathf.MoveToward(hover, target, (float)delta * 8f);
-            flash = Mathf.Max(0, flash - (float)delta * 5f);
+        float previousHover = hover, previousFlash = flash;
+        hover = Mathf.MoveToward(hover, target, (float)delta * 8f);
+        flash = Mathf.Max(0, flash - (float)delta * 5f);
+
+        if (!Mathf.IsEqualApprox(previousHover, hover) || !Mathf.IsEqualApprox(previousFlash, flash))
             QueueRedraw();
-        }
+
+        if (Mathf.IsEqualApprox(hover, target) && flash <= 0f)
+            SetProcess(false);
     }
 
     public override void _Draw()
