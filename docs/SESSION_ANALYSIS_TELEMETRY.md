@@ -4,7 +4,7 @@
 
 ValTrainer writes one detailed analysis file for every live training session, whether or not the run qualifies for stats or personal bests. This includes ordinary drills, Free Play / Practice, standard Sens Finder and Raw Accel Sens Finder.
 
-The new compressed JSON stream complements the existing binary .vtt files and Raw Accel .ratt.json stream. Neither existing format is replaced.
+The compressed JSON stream complements the existing binary .vtt files and Raw Accel .ratt.json sidecars. Neither existing format is replaced. Every non-demo live GameSession now writes one Raw Accel per-run sidecar, even when settings.json could not be discovered; in that case the file records the unavailable-profile status and still preserves the game-observed input timeline.
 
 ## Output folders
 
@@ -15,10 +15,10 @@ Files use compressed JSON (.json.gz) under the ValTrainer data directory:
 | Standard Sens Finder | telemetry/sensfinder/ |
 | Ordinary completed drills | telemetry/drills/ |
 | Practice, Free Play, shortened or unranked runs | telemetry/practice/ |
-| Raw Accel Sens Finder game-session stream | rawaccel/telemetry/ |
-| Raw Accel mode-specific profile and trial stream | rawaccel/telemetry/ (.ratt.json) |
+| Raw Accel per-run observed-input sidecar (all live modes) | rawaccel/telemetry/ (.ratt.json) |
+| Raw Accel Sens Finder profile and experiment extension | rawaccel/telemetry/ (.ratt.json) |
 
-Each file name contains the UTC start time, mode key and a unique session identifier. The latest 200 .json.gz files are retained in each folder. Existing .vtt retention and Coach history are unchanged.
+Each file name contains the UTC start time, mode key and a unique session identifier. Session Analysis, Raw Accel telemetry and Replay history are retained permanently; count-based pruning is disabled. Deletion is explicit and user-controlled.
 
 Every game session has a stable `SessionId`, independent from the AccelCalibrator recorder-session ID. When persistent data saving is enabled, ValTrainer emits small loopback UDP start, heartbeat (every two seconds), and end beacons. AccelCalibrator records the paired ID in `paired_game_sessions.json`; see [Session linking and clock synchronization](SESSION_LINKING_AND_CLOCK_SYNC.md).
 
@@ -52,13 +52,15 @@ The final result includes score, attempts, hits, kills, deaths, accuracy, Practi
 - Free Play saves one file per completed practice cycle before its automatic restart.
 - Runs which leave the scene before completion are saved synchronously as abandoned or interrupted, when persistent data writes are enabled.
 - Preview demos are not saved.
-- The standard .vtt and Raw Accel .ratt.json streams remain separate and continue to be written under their existing rules.
+- The standard .vtt and Raw Accel .ratt.json streams remain separate. Every live run receives one .ratt.json sidecar with the same SessionId as its .vtt / Session Analysis archive.
+- Raw Accel Sens Finder keeps its specialized profile / trial / block / stage payload. Its sidecar is finalized again at session end so the shared SessionId, final status, duration and exit reason are recorded; interrupted sessions are saved as partial traces.
+- Ordinary drills, normal Sens Finder, Free Play / Practice and other live modes store their per-frame observations and game events in the generic .ratt.json sidecar. The linked .metrics.json keeps compact session metadata and the theoretical curve; high-rate generic movement samples stay in .ratt.json to avoid copying large traces into another JSON archive.
 
 ## Sens Finder event joining
 
 For ordinary Sens Finder, frame samples can be joined to Flick / Micro trials by FocusId and timestamps. sens_set and sens_block_start identify the selected candidate, while sens_stage_start, sens_stage_candidates and sens_stage_result identify each search comparison. Tracking windows remain represented by per-frame target-relative and on-target samples.
 
-Raw Accel Sens Finder retains detailed trial / block / stage records in .ratt.json; this common session stream adds full game-loop frame coverage and session lifecycle context.
+Raw Accel Sens Finder retains detailed trial / block / stage records in its specialized .ratt.json extension; the same file also carries the shared SessionId and final session lifecycle status. Other live modes use the generic .ratt.json format for per-frame movement and event capture.
 
 ## Interpretation notes
 
