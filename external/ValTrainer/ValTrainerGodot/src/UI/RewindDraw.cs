@@ -571,7 +571,7 @@ public partial class RewindScreen
                     "Target error divided by the target's angular radius. 1.0× is exactly one target radius from centre."),
                 ("Target error reduction rate", cf.TargetErrorRateDegPerSecond is { } rate ? $"{rate:0.##}°/s" : "—",
                     "Positive values mean the target-relative angular error decreased between adjacent frames; negative values mean it increased."),
-                ("On target", cf.OnTarget is { } on ? (on ? "YES" : "NO") : "NO FOCUS",
+                ("On target", cf.OnTarget is { } isOnTarget ? (isOnTarget ? "YES" : "NO") : "NO FOCUS",
                     "YES means target-relative angular error was within the recorded target radius on this frame."),
                 ("Player movement speed", $"{cf.PlayerSpeedMetersPerSecond:0.##} m/s",
                     "In-game ground movement speed. It is independent of mouse movement speed."),
@@ -795,6 +795,8 @@ public partial class RewindScreen
                 ("Output DPI / YX ratio", $"{raw.OutputDpi:0.###} / {raw.YxOutputDpiRatio:0.###}", "Output DPI scales the final movement after acceleration and smoothing. Y/X ratio then multiplies the complete vertical output."),
                 ("Input speed cap", $"{raw.InputSpeedCap:0.###}", "Upper clamp of the normalized input-speed magnitude before Domain X/Y and curve evaluation. Zero means no cap."),
                 ("L/R · U/D output ratios", $"{raw.LrOutputDpiRatio:0.###} / {raw.UdOutputDpiRatio:0.###}", "Directional output ratios applied after acceleration. L/R affects negative X; U/D affects negative Y."),
+                ("Lp Norm / rotation / angle snap", $"{raw.LpNorm:0.###} / {raw.RotationDegrees:0.###}° / {raw.AngleSnappingDegrees:0.###}°",
+                    "Lp Norm controls how Whole / Combined mode combines the two axis speeds. Rotation transforms the input vector before curve evaluation; Angle Snap constrains near-horizontal or near-vertical movement."),
             };
             foreach (var it in profileRows)
             {
@@ -921,6 +923,19 @@ public partial class RewindScreen
                 }
             }
 
+            if (metrics.RawAccelEvents.Count > 0)
+            {
+                HeadingRow("RAW ACCEL EXPERIMENT EVENTS", $"{metrics.RawAccelEvents.Count} EVENTS");
+                foreach (var rawEvent in metrics.RawAccelEvents.OrderBy(x => x.T))
+                {
+                    Row($"{rawEvent.T:0.000}s · {rawEvent.Kind}",
+                        $"A {rawEvent.A:0.###} · B {rawEvent.B:0.###}",
+                        "Timestamped event from the Raw Accel Sens Finder experiment sidecar. A / B are the original numeric event payloads; their meaning depends on the event kind and is not reinterpreted here.",
+                        new Rect2(x, y, w, rowH));
+                    y += rowH;
+                }
+            }
+
             if (metrics.RawAccelTheoreticalCurve.Count > 0)
             {
                 var xPoints = metrics.RawAccelTheoreticalCurve.Where(p => p.Axis == "X").ToList();
@@ -941,18 +956,18 @@ public partial class RewindScreen
                 y += graphHeight + 4 * k;
             }
             // The read-only snapshot / driver-verification caveat is included in the profile and curve hover tooltips.
-            if (metrics.RawAccelSensFinderProfile is { } sfp)
+            if (metrics.RawAccelSensFinderProfile is { } sfpSnapshot)
             {
-                HeadingRow("RAW ACCEL SENS FINDER PROFILE SNAPSHOT", sfp.Name);
+                HeadingRow("RAW ACCEL SENS FINDER PROFILE SNAPSHOT", sfpSnapshot.Name);
                 var sfpRows = new (string Label, string Value, string Help)[]
                 {
-                    ("Curve mode X / Y", $"{sfp.ModeX} / {sfp.ModeY}", "Modes read from the exact profile snapshot used when this Raw Accel Sens Finder run started."),
-                    ("Motivity X / Y", $"{sfp.MotivityX:0.###} / {sfp.MotivityY:0.###}", "Motivity controls the lower and upper multiplier range of the Synchronous activation curve. It is not the final sensitivity by itself."),
-                    ("Gamma X / Y", $"{sfp.GammaX:0.###} / {sfp.GammaY:0.###}", "Gamma changes the logarithmic response shape around Sync Speed. It changes how quickly the curve moves between low-speed and high-speed gain."),
-                    ("Sync Speed X / Y", $"{sfp.SyncSpeedX:0.###} / {sfp.SyncSpeedY:0.###}", "Reference input speed where the Synchronous legacy curve crosses multiplier 1.0, after Domain weighting."),
-                    ("Smooth X / Y", $"{sfp.SmoothX:0.###} / {sfp.SmoothY:0.###}", "Synchronous activation shape sharpness. This is separate from the three time-based Input / Scale / Output half-life filters."),
-                    ("Gain X / Y", $"{(sfp.GainX ? "ON" : "OFF")} / {(sfp.GainY ? "ON" : "OFF")}", "Gain mode integrates the activation curve and divides the integral by speed. Legacy mode uses the activation curve directly."),
-                    ("Output DPI / YX", $"{sfp.OutputDpi:0.###} / {sfp.YxOutputDpiRatio:0.###}", "Global output DPI multiplier and vertical-to-horizontal output ratio from the imported profile."),
+                    ("Curve mode X / Y", $"{sfpSnapshot.ModeX} / {sfpSnapshot.ModeY}", "Modes read from the exact profile snapshot used when this Raw Accel Sens Finder run started."),
+                    ("Motivity X / Y", $"{sfpSnapshot.MotivityX:0.###} / {sfpSnapshot.MotivityY:0.###}", "Motivity controls the lower and upper multiplier range of the Synchronous activation curve. It is not the final sensitivity by itself."),
+                    ("Gamma X / Y", $"{sfpSnapshot.GammaX:0.###} / {sfpSnapshot.GammaY:0.###}", "Gamma changes the logarithmic response shape around Sync Speed. It changes how quickly the curve moves between low-speed and high-speed gain."),
+                    ("Sync Speed X / Y", $"{sfpSnapshot.SyncSpeedX:0.###} / {sfpSnapshot.SyncSpeedY:0.###}", "Reference input speed where the Synchronous legacy curve crosses multiplier 1.0, after Domain weighting."),
+                    ("Smooth X / Y", $"{sfpSnapshot.SmoothX:0.###} / {sfpSnapshot.SmoothY:0.###}", "Synchronous activation shape sharpness. This is separate from the three time-based Input / Scale / Output half-life filters."),
+                    ("Gain X / Y", $"{(sfpSnapshot.GainX ? "ON" : "OFF")} / {(sfpSnapshot.GainY ? "ON" : "OFF")}", "Gain mode integrates the activation curve and divides the integral by speed. Legacy mode uses the activation curve directly."),
+                    ("Output DPI / YX", $"{sfpSnapshot.OutputDpi:0.###} / {sfpSnapshot.YxOutputDpiRatio:0.###}", "Global output DPI multiplier and vertical-to-horizontal output ratio from the imported profile."),
                 };
                 foreach (var it in sfpRows)
                 {
@@ -962,26 +977,26 @@ public partial class RewindScreen
                 }
             }
 
-            if (metrics.RawAccelSearchResult is { } search)
+            if (metrics.RawAccelSearchResult is { } searchSnapshot)
             {
-                HeadingRow("RAW ACCEL BASE SENS SEARCH", search.Confidence);
+                HeadingRow("RAW ACCEL BASE SENS SEARCH", searchSnapshot.Confidence);
                 var searchRows = new (string Label, string Value, string Help)[]
                 {
-                    ("Starting / recommended Base Sens", $"{search.StartingBaseSens:0.000} / {search.RecommendedBaseSens:0.000}",
+                    ("Starting / recommended Base Sens", $"{searchSnapshot.StartingBaseSens:0.000} / {searchSnapshot.RecommendedBaseSens:0.000}",
                         "The starting and recommended Base Sens values. Acceleration makes effective sensitivity velocity-dependent; this is not a fixed cm/360."),
-                    ("Best observed Base Sens", search.BestObservedBaseSens.ToString("0.000", CultureInfo.InvariantCulture),
+                    ("Best observed Base Sens", searchSnapshot.BestObservedBaseSens.ToString("0.000", CultureInfo.InvariantCulture),
                         "Best candidate observed in the tested conditions. It is not a guaranteed global optimum."),
-                    ("Near-best tested Base Sens range", $"{search.NearBestRangeMinBaseSens:0.000}–{search.NearBestRangeMaxBaseSens:0.000}",
+                    ("Near-best tested Base Sens range", $"{searchSnapshot.NearBestRangeMinBaseSens:0.000}–{searchSnapshot.NearBestRangeMaxBaseSens:0.000}",
                         "Range of tested candidates within the search's near-best uncertainty criterion. This is a practical tested range, not a continuous guarantee."),
-                    ("Tested / competitive candidates", $"{search.TestedBaseSens.Count} / {search.CompetitiveBaseSens.Count}",
+                    ("Tested / competitive candidates", $"{searchSnapshot.TestedBaseSens.Count} / {searchSnapshot.CompetitiveBaseSens.Count}",
                         "Number of unique candidate Base Sens values tested and number that fell inside the competitive range."),
-                    ("Search blocks / decisive steps", $"{search.SearchSteps} / {search.DecisiveSteps}",
-                        "Number of search steps and steps that produced a decisive comparison."),
-                    ("Change / direction flips", $"{search.ChangePercent:0.0}% / {search.DirectionFlips}",
+                    ("Search blocks / decisive steps", $"{searchSnapshot.SearchSteps} / {searchSnapshot.DecisiveSteps}",
+                        "Number of search steps and steps that produced a decisive comparisonSnapshot."),
+                    ("Change / direction flips", $"{searchSnapshot.ChangePercent:0.0}% / {searchSnapshot.DirectionFlips}",
                         "Recommended change from starting Base Sens, and the number of times the search direction reversed."),
-                    ("Confirmation / search limit", $"{(search.Confirmed ? "CONFIRMED" : "NOT CONFIRMED")} / {(search.AtSearchLimit ? "AT LIMIT" : "WITHIN LIMIT")}",
+                    ("Confirmation / search limit", $"{(searchSnapshot.Confirmed ? "CONFIRMED" : "NOT CONFIRMED")} / {(searchSnapshot.AtSearchLimit ? "AT LIMIT" : "WITHIN LIMIT")}",
                         "Whether a final comparison was confirmed and whether the search reached configured bounds."),
-                    ("Aiming style / mousepad", $"{search.AimingStyle} / {search.MousepadWidthCm} cm",
+                    ("Aiming style / mousepad", $"{searchSnapshot.AimingStyle} / {searchSnapshot.MousepadWidthCm} cm",
                         "User-selected Wrist / Hybrid / Arm style and usable pad width. These constraints affect the Base Sens search domain, not the Raw Accel curve formula."),
                 };
                 foreach (var it in searchRows)
@@ -992,20 +1007,20 @@ public partial class RewindScreen
                 }
             }
 
-            if (metrics.RawAccelComparison is { } comparison)
+            if (metrics.RawAccelComparison is { } comparisonSnapshot)
             {
-                HeadingRow("FINAL BASE SENS COMPARISON", comparison.Confidence);
+                HeadingRow("FINAL BASE SENS COMPARISON", comparisonSnapshot.Confidence);
                 var comparisonRows = new (string Label, string Value, string Help)[]
                 {
-                    ("Compared Base Sens A / B", $"{comparison.SensA:0.000} / {comparison.SensB:0.000}",
-                        "Two Base Sens candidates in the final blind comparison. The imported Raw Accel profile and DPI remain fixed during this comparison."),
-                    ("Suggested Base Sens", comparison.SuggestedBaseSens.ToString("0.000", CultureInfo.InvariantCulture),
-                        "Base Sens suggested by the paired final comparison. It is not an absolute effective sensitivity for every movement speed."),
-                    ("Winner / strength", $"{comparison.Winner} / {comparison.Strength}",
+                    ("Compared Base Sens A / B", $"{comparisonSnapshot.SensA:0.000} / {comparisonSnapshot.SensB:0.000}",
+                        "Two Base Sens candidates in the final blind comparisonSnapshot. The imported Raw Accel profile and DPI remain fixed during this comparisonSnapshot."),
+                    ("Suggested Base Sens", comparisonSnapshot.SuggestedBaseSens.ToString("0.000", CultureInfo.InvariantCulture),
+                        "Base Sens suggested by the paired final comparisonSnapshot. It is not an absolute effective sensitivity for every movement speed."),
+                    ("Winner / strength", $"{comparisonSnapshot.Winner} / {comparisonSnapshot.Strength}",
                         "Winning blind condition and strength category returned by the comparison algorithm."),
-                    ("Difference / standard error", $"{comparison.Difference:0.###} / {comparison.StandardError:0.###}",
+                    ("Difference / standard error", $"{comparisonSnapshot.Difference:0.###} / {comparisonSnapshot.StandardError:0.###}",
                         "Observed paired score difference and its standard error. Wider uncertainty means the candidate ranking is less decisive."),
-                    ("Flick / Micro / Tracking T", $"{comparison.FlickT:0.###} / {comparison.MicroT:0.###} / {comparison.TrackT:0.###}",
+                    ("Flick / Micro / Tracking T", $"{comparisonSnapshot.FlickT:0.###} / {comparisonSnapshot.MicroT:0.###} / {comparisonSnapshot.TrackT:0.###}",
                         "Task-specific comparison statistics. A large value in one task does not imply the same candidate wins the other tasks."),
                 };
                 foreach (var it in comparisonRows)

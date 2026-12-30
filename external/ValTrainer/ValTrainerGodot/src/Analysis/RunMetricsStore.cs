@@ -146,6 +146,18 @@ public sealed class RunMetricsReport
     public List<RawAccelCurveReference> RawAccelTheoreticalCurve { get; set; } = new();
     public string RawAccelCurveNote { get; set; } =
         "Theoretical curve values are evaluated from the imported settings.json profile. Stateful smoothing depends on the preceding physical input stream; actual per-frame driver multipliers are not claimed without verified pre-driver input.";
+
+    // Raw Accel Sens Finder's dedicated sidecar is folded into this Replay-linked report.
+    // These are recorded experiment samples/results, not reconstructed physical HID input.
+    public RawAccelProfileSnapshot? RawAccelSensFinderProfile { get; set; }
+    public List<RawAccelCurvePoint> RawAccelSensFinderCurve { get; set; } = new();
+    public List<RawAccelAppliedSample> RawAccelAppliedMovement { get; set; } = new();
+    public List<RawAccelEvent> RawAccelEvents { get; set; } = new();
+    public List<RawAccelBlockResult> RawAccelBlocks { get; set; } = new();
+    public List<RawAccelTrialResult> RawAccelTrials { get; set; } = new();
+    public List<RawAccelStageResult> RawAccelStages { get; set; } = new();
+    public RawAccelSensFinderResult? RawAccelSearchResult { get; set; }
+    public RawAccelComparisonResult? RawAccelComparison { get; set; }
 }
 
 /// <summary>Lightweight summary read by Coach / Issues; it intentionally omits the high-rate frame arrays.</summary>
@@ -245,6 +257,11 @@ public static class RunMetricsStore
         BuildFrameMetrics(run, report);
         if (run.RawAccelProfile != null)
             report.RawAccelTheoreticalCurve = BuildRawAccelCurve(run.RawAccelProfile);
+
+        // Sens Finder stores its high-resolution experiment trace in a separate .ratt.json file.
+        // Fold it into the Replay's canonical .metrics.json so Replay / Coach / Issues consume one run report.
+        LoadRawAccelTelemetry(report.RawAccelTelemetryFile, report);
+
         report.FrameRateSampleCount = report.Frames.Count;
         return report;
     }

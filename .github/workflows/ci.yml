@@ -39,7 +39,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install pytest -r requirements.txt
-      - name: Run formula and analysis tests (no application build)
+      - name: Run repository formula and analysis tests (no application build)
         env:
           PYTHONPATH: src
         run: python -m pytest -q
+
+      - name: Run retained Raw Accel reference tests (no GUI or packaging)
+        run: python -m pytest -c external/RawAccelStandalone/pytest.ini

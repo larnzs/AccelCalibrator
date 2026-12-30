@@ -1,3 +1,9 @@
+import pytest
+
+# The native-event filter is a Qt integration point. Formula/analysis CI does not install
+# the optional PySide6 GUI dependency, so skip this one integration test when Qt is absent.
+pytest.importorskip("PySide6", reason="Windows native-event filter tests require optional PySide6")
+
 import adaptive_jump_recorder.windows_capture as windows_capture
 
 
@@ -14,4 +20,3 @@ def test_native_filter_does_not_decode_input_outside_recording(monkeypatch):
 
     assert result == (False, 0)
     assert callback_calls == []
-

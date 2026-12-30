@@ -91,6 +91,10 @@ public partial class ProfileScreen : ScreenBase
         });
         left.AddChild(SkillsPanel(p));
         right.AddChild(RankGapPanel(p));
+        right.AddChild(LatestRunMetricsPanel());
+        right.AddChild(RawAccelHistoryPanel());
+        if (RunMetricsStore.LoadRecentOverview(1).FirstOrDefault()?.RawAccelProfile != null)
+            right.AddChild(RawAccelProfilePanel());
         right.AddChild(CoachHistoryPanel(p));
         right.AddChild(StrengthsPanel(p));
         right.AddChild(SensPanel(p));
@@ -686,10 +690,18 @@ public partial class ProfileScreen : ScreenBase
             "Motivity controls low/high curve limits. A higher Motivity creates a wider acceleration/deceleration range.");
         Add("Gamma X / Y", $"{profile.Horizontal.Gamma:0.###} / {profile.Vertical.Gamma:0.###}",
             "Gamma changes the logarithmic Synchronous curve shape and how quickly it transitions around Sync Speed.");
-        Add("Jump Input / Output X",
-            string.Equals(profile.Horizontal.Mode, "jump", StringComparison.OrdinalIgnoreCase)
+        Add("Curve Smooth X / Y", $"{profile.Horizontal.Smooth:0.###} / {profile.Vertical.Smooth:0.###}",
+            "Curve Smooth controls the activation transition shape. It is distinct from Input / Scale / Output half-life time filters.");
+        Add("Jump Input / Output X", string.Equals(profile.Horizontal.Mode, "jump", StringComparison.OrdinalIgnoreCase)
                 ? $"{profile.Horizontal.JumpInput:0.###} / {profile.Horizontal.JumpOutput:0.###}" : "— (not a Jump curve)",
-            "Jump Input is the speed threshold; Jump Output is the high-speed multiplier plateau in LEGACY mode, or integrated gain limit in GAIN mode. This pair applies only when the imported X curve mode is Jump.");
+            "Jump Input is the transition threshold. Jump Output is the high-speed multiplier plateau in LEGACY mode or the asymptotic integrated gain limit in GAIN mode. This only applies when X is a Jump curve.");
+        Add("Jump Input / Output Y", string.Equals(profile.Vertical.Mode, "jump", StringComparison.OrdinalIgnoreCase)
+                ? $"{profile.Vertical.JumpInput:0.###} / {profile.Vertical.JumpOutput:0.###}" : "— (not a Jump curve)",
+            "The same Jump threshold / output pair for the independent Y curve. In Whole mode the X curve is shared for the whole input vector.");
+        Add("Lp Norm / input speed cap", $"{profile.LpNorm:0.###} / {profile.InputSpeedCap:0.###}",
+            "Lp Norm combines X/Y speed in Whole mode: p=2 is Euclidean magnitude and high p approaches the largest axis component. Input Speed Cap clamps the vector speed before Domain weighting.");
+        Add("Rotation / angle snap", $"{profile.RotationDegrees:0.###}° / {profile.AngleSnappingDegrees:0.###}°",
+            "Rotation transforms the input vector before curve evaluation. Angle Snap can constrain near-horizontal or near-vertical movement directions.");
         Add("Domain X / Y", $"{profile.DomainX:0.###} / {profile.DomainY:0.###}",
             "Domain weights scale input speed before evaluating the curve. They change where the curve is sampled.");
         Add("Range X / Y", $"{profile.RangeX:0.###} / {profile.RangeY:0.###}",
@@ -790,6 +802,131 @@ public partial class ProfileScreen : ScreenBase
             UiTheme.Body, 12.5f, UiTheme.Faint);
         note.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         row.AddChild(note);
+        return panel;
+    }
+
+    Control RawAccelBaseSensPanel(RunMetricsOverview latestRun)
+    {
+        float k = K;
+        var panel = new VPanel { Title = "RAW ACCEL · BASE SENS ANALYSIS", Caption = "SYNCHRONOUS PROFILE · RECORDED SEARCH · REPLAY-LINKED", K = k, Pad = 14 };
+        void Add(string label, string value, string help)
+        {
+            var row = HBox(10 * k);
+            var name = Lbl(label, UiTheme.Body, 11.5f, UiTheme.Dim);
+            name.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            name.TooltipText = help;
+            row.AddChild(name);
+            var result = Lbl(value, UiTheme.HudWide, 11.5f, UiTheme.Text);
+            result.TooltipText = help;
+            row.AddChild(result);
+            panel.AddChild(row);
+        }
+        if (latestRun.RawAccelSearchResult is { } search)
+        {
+            Add("Starting / recommended Base Sens", $"{search.StartingBaseSens:0.000} / {search.RecommendedBaseSens:0.000}",
+                "Base Sens is the game's starting sensitivity before the Raw Accel velocity-dependent curve. The recommendation is not one fixed effective cm/360.");
+            Add("Best observed Base Sens", search.BestObservedBaseSens.ToString("0.000", Inv),
+                "Best candidate observed in this experiment. It is not a guaranteed global optimum outside the tested conditions.");
+            Add("Near-best tested range", $"{search.NearBestRangeMinBaseSens:0.000}–{search.NearBestRangeMaxBaseSens:0.000}",
+                "Range of candidates considered near-best under the search's uncertainty rule. It only describes tested candidates.");
+            Add("Candidates tested / competitive", $"{search.TestedBaseSens.Count} / {search.CompetitiveBaseSens.Count}",
+                "Unique Base Sens candidates tested and the subset that remained within the competitive score range.");
+            Add("Search / decisive steps", $"{search.SearchSteps} / {search.DecisiveSteps}",
+                "Search stages completed and comparisons that produced a decisive result.");
+            Add("Change / direction flips", $"{search.ChangePercent:+0.0;-0.0;0.0}% / {search.DirectionFlips}",
+                "Percentage change from the starting Base Sens and the number of times the search reversed direction.");
+            Add("Confidence / confirmation", $"{search.Confidence} · {(search.Confirmed ? "CONFIRMED" : "NOT CONFIRMED")}",
+                "Confidence is based on observed comparisons. A recommendation that was not confirmed should be treated as provisional.");
+            Add("Bounds / status", $"{search.MinimumBaseSens:0.000}–{search.MaximumBaseSens:0.000} · {(search.AtSearchLimit ? "LIMIT REACHED" : search.Aborted ? "ABORTED" : "WITHIN LIMIT")}",
+                "The allowed Base Sens search bounds and whether the search stopped at a boundary or was aborted.");
+        }
+        else panel.AddChild(Lbl("The Replay-linked Raw Accel experiment report is not available for this run.", UiTheme.Body, 12, UiTheme.Dim));
+
+        if (latestRun.RawAccelSensFinderProfile is { } snapshot)
+        {
+            Add("Curve / input mode", $"{snapshot.InputMode} · X {snapshot.ModeX} · Y {snapshot.ModeY}",
+                "Exact curve and Whole / By Component mode captured when this Raw Accel Sens Finder run started.");
+            Add("Gain X / Y", $"{(snapshot.GainX ? "ON" : "OFF")} / {(snapshot.GainY ? "ON" : "OFF")}",
+                "Gain integrates the lower-speed curve response and divides by current speed. It is distinct from Legacy's instantaneous activation multiplier.");
+            Add("Sync Speed X / Y", $"{snapshot.SyncSpeedX:0.###} / {snapshot.SyncSpeedY:0.###}",
+                "Reference input speeds where the Synchronous Legacy curve crosses multiplier 1.0, after Domain weighting.");
+            Add("Motivity X / Y", $"{snapshot.MotivityX:0.###} / {snapshot.MotivityY:0.###}",
+                "Motivity sets the lower and upper response range of the Synchronous curve.");
+            Add("Gamma / Smooth X", $"{snapshot.GammaX:0.###} / {snapshot.SmoothX:0.###}",
+                "Gamma shapes the logarithmic transition around Sync Speed. Curve Smooth controls activation sharpness and is separate from time-based smoothing.");
+            Add("Domain X / Y", $"{snapshot.DomainX:0.###} / {snapshot.DomainY:0.###}",
+                "Domain scales input speed before evaluating the curve; it changes where a given input speed lands on the curve.");
+            Add("Range X / Y", $"{snapshot.RangeX:0.###} / {snapshot.RangeY:0.###}",
+                "Range scales the acceleration delta: 1 + (curve multiplier − 1) × range weight.");
+            Add("Input / Scale / Output half-life", $"{snapshot.InputSmoothHalfLife:0.###} / {snapshot.ScaleSmoothHalfLife:0.###} / {snapshot.OutputSmoothHalfLife:0.###} ms",
+                "Three stateful time filters used at different stages. These values do not describe the separate curve Smooth parameter.");
+            Add("Output DPI / YX ratio", $"{snapshot.OutputDpi:0.###} / {snapshot.YxOutputDpiRatio:0.###}",
+                "Output DPI scaling and vertical-to-horizontal output ratio from the imported settings.json profile.");
+        }
+        if (latestRun.RawAccelComparison is { } comparison)
+        {
+            Add("Final A / B Base Sens", $"{comparison.SensA:0.000} / {comparison.SensB:0.000}",
+                "Two blind Base Sens values compared in the final paired comparison; the Raw Accel profile and DPI remain fixed.");
+            Add("Final suggestion / winner", $"{comparison.SuggestedBaseSens:0.000} · {comparison.Winner}",
+                "Suggested Base Sens and the winning blind condition from the final comparison.");
+            Add("Difference / standard error", $"{comparison.Difference:0.###} / {comparison.StandardError:0.###}",
+                "Observed paired score difference and its standard error. Large uncertainty makes a small difference inconclusive.");
+            Add("Flick / Micro / Tracking T", $"{comparison.FlickT:0.###} / {comparison.MicroT:0.###} / {comparison.TrackT:0.###}",
+                "Task-specific comparison statistics. A candidate can perform differently across Flick, Micro and Tracking.");
+        }
+        var note = Lbl("Only the imported settings snapshot and recorded in-game samples are shown. ScreenRelative movement may already be Raw Accel-transformed; this report does not pretend it is pre-driver physical HID input.",
+            UiTheme.Body, 10.5f, UiTheme.Faint);
+        note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        note.TooltipText = "The active kernel-driver profile is not programmatically verified. Configured DPI / polling values are not hardware read-back, and game-observed mouse deltas are not guaranteed raw HID counts.";
+        panel.AddChild(note);
+        var footer = HBox(8 * k);
+        footer.AddChild(Spacer(8 * k, 0));
+        footer.AddChild(Btn("OPEN THIS RUN IN REPLAY", VButton.Look.Secondary, () => OpenLatestMetricsReplay(latestRun.ReplayFile), 190, 36, 12));
+        panel.AddChild(footer);
+        return panel;
+    }
+
+    Control RawAccelHistoryPanel()
+    {
+        float k = K;
+        var runs = RunMetricsStore.LoadRecentOverview(100)
+            .Where(x => x.Mode == "rawaccel_sensfinder" && x.RawAccelSearchResult != null)
+            .OrderByDescending(x => x.When).ToList();
+        var panel = new VPanel
+        {
+            Title = "RAW ACCEL · BASE SENS HISTORY",
+            Caption = $"{runs.Count} RECORDED SENS FINDER RUNS · OPEN ANY ORIGINAL REPLAY",
+            K = k,
+            Pad = 14,
+        };
+        if (runs.Count == 0)
+        {
+            panel.AddChild(Lbl("Completed Raw Accel Sens Finder runs will appear here with their tested Base Sens and original Replay.",
+                UiTheme.Body, 12, UiTheme.Dim));
+            return panel;
+        }
+        var list = VBox(6 * k);
+        foreach (var run in runs)
+        {
+            var search = run.RawAccelSearchResult!;
+            var row = HBox(10 * k);
+            var info = VBox(2 * k);
+            info.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            var summary = Lbl($"{run.When.ToLocalTime():yyyy-MM-dd HH:mm} · BASE {search.StartingBaseSens:0.000} → {search.RecommendedBaseSens:0.000} · {search.Confidence}",
+                UiTheme.HudWide, 11, UiTheme.Text);
+            summary.TooltipText = "Starting and recommended Base Sens from the saved Raw Accel Sens Finder report. This is the game's base value before the velocity-dependent curve.";
+            info.AddChild(summary);
+            var detail = Lbl($"BEST {search.BestObservedBaseSens:0.000} · RANGE {search.NearBestRangeMinBaseSens:0.000}–{search.NearBestRangeMaxBaseSens:0.000} · {search.TestedBaseSens.Count} CANDIDATES · {(search.Confirmed ? "CONFIRMED" : "UNCONFIRMED")}",
+                UiTheme.Body, 10.5f, UiTheme.Dim);
+            detail.TooltipText = "Best observed candidate, near-best tested interval, number of unique candidates, and whether the final recommendation passed confirmation.";
+            info.AddChild(detail);
+            row.AddChild(info);
+            var replay = Btn("REPLAY", VButton.Look.Secondary, () => OpenLatestMetricsReplay(run.ReplayFile), 92, 34, 11);
+            replay.Disabled = string.IsNullOrWhiteSpace(run.ReplayFile) || !File.Exists(run.ReplayFile);
+            row.AddChild(replay);
+            list.AddChild(row);
+        }
+        panel.AddChild(list);
         return panel;
     }
 

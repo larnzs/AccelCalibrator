@@ -37,6 +37,16 @@ public partial class IssuesScreen : ScreenBase
     Task<IReadOnlyList<IssueRunArchive>>? historyTask;
     Task<ReplayOpen?>? replayTask;
     VButton? pendingReplayButton;
+    readonly Dictionary<string, RunMetricsOverview?> runMetricsCache = new(StringComparer.Ordinal);
+
+    RunMetricsOverview? MetricsFor(string replayFile)
+    {
+        if (string.IsNullOrWhiteSpace(replayFile) || !File.Exists(replayFile)) return null;
+        if (runMetricsCache.TryGetValue(replayFile, out var cached)) return cached;
+        var loaded = RunMetricsStore.LoadOverview(replayFile);
+        runMetricsCache[replayFile] = loaded;
+        return loaded;
+    }
 
     public override void _Ready()
     {
@@ -352,8 +362,10 @@ public partial class IssuesScreen : ScreenBase
     Control OccurrenceRow(Occurrence occurrence)
     {
         float k = K;
+        var runMetrics = MetricsFor(occurrence.Run.ReplayFile);
+        bool hasRawAccel = runMetrics?.RawAccelProfile != null || runMetrics?.RawAccelSensFinderProfile != null;
         var row = HBox(12 * k);
-        row.CustomMinimumSize = new Vector2(0, 52 * k);
+        row.CustomMinimumSize = new Vector2(0, (hasRawAccel ? 92 : 52) * k);
         row.AddChild(new DrawBox
         {
             CustomMinimumSize = new Vector2(3 * k, 40 * k),
@@ -369,6 +381,35 @@ public partial class IssuesScreen : ScreenBase
             UiTheme.Body, 12.5f, UiTheme.Text));
         text.AddChild(Lbl($"{occurrence.Moment.T0:0.00}s – {occurrence.Moment.T1:0.00}s  ·  {occurrence.Moment.Label}",
             UiTheme.Body, 12, UiTheme.Dim));
+
+        if (runMetrics?.RawAccelSensFinderProfile is { } rawSnapshot)
+        {
+            string xMode = $"{rawSnapshot.ModeX} · {(rawSnapshot.GainX ? "GAIN" : "LEGACY")}";
+            string yMode = $"{rawSnapshot.ModeY} · {(rawSnapshot.GainY ? "GAIN" : "LEGACY")}";
+            var profileLine = Lbl($"RAW ACCEL · {rawSnapshot.InputMode} · X {xMode} · Y {yMode}",
+                UiTheme.Body, 10.5f, UiTheme.Warn);
+            profileLine.TooltipText = "Exact Raw Accel profile snapshot captured when this Sens Finder run started. It does not prove which kernel-driver profile was active.";
+            text.AddChild(profileLine);
+            var responseLine = Lbl(
+                $"SYNC {rawSnapshot.SyncSpeedX:0.###}/{rawSnapshot.SyncSpeedY:0.###} · MOT {rawSnapshot.MotivityX:0.###}/{rawSnapshot.MotivityY:0.###} · γ {rawSnapshot.GammaX:0.###}/{rawSnapshot.GammaY:0.###} · DOMAIN {rawSnapshot.DomainX:0.###}/{rawSnapshot.DomainY:0.###} · RANGE {rawSnapshot.RangeX:0.###}/{rawSnapshot.RangeY:0.###}",
+                UiTheme.Body, 10, UiTheme.Dim);
+            responseLine.TooltipText = "Sync Speed is the reference speed of the Synchronous curve; Motivity sets its gain range; Gamma shapes the logarithmic transition; Domain scales speed before curve evaluation; Range scales the acceleration delta.";
+            text.AddChild(responseLine);
+        }
+        else if (runMetrics?.RawAccelProfile is { } rawProfile)
+        {
+            string xMode = $"{rawProfile.Horizontal.Mode} · {(rawProfile.Horizontal.GainEnabled == true ? "GAIN" : "LEGACY")}";
+            string yMode = $"{rawProfile.Vertical.Mode} · {(rawProfile.Vertical.GainEnabled == true ? "GAIN" : "LEGACY")}";
+            var profileLine = Lbl($"RAW ACCEL · {(rawProfile.CombinedInput == true ? "WHOLE" : "BY COMPONENT")} · X {xMode} · Y {yMode}",
+                UiTheme.Body, 10.5f, UiTheme.Warn);
+            profileLine.TooltipText = "Read-only settings.json profile captured at the start of this run. Driver assignment is not programmatically verified.";
+            text.AddChild(profileLine);
+            var responseLine = Lbl(
+                $"SYNC {rawProfile.Horizontal.SyncSpeed:0.###}/{rawProfile.Vertical.SyncSpeed:0.###} · MOT {rawProfile.Horizontal.Motivity:0.###}/{rawProfile.Vertical.Motivity:0.###} · γ {rawProfile.Horizontal.Gamma:0.###}/{rawProfile.Vertical.Gamma:0.###} · DOMAIN {rawProfile.DomainX:0.###}/{rawProfile.DomainY:0.###} · RANGE {rawProfile.RangeX:0.###}/{rawProfile.RangeY:0.###}",
+                UiTheme.Body, 10, UiTheme.Dim);
+            responseLine.TooltipText = "These are the X / Y profile parameters saved with this historical run. Sync Speed is the curve reference; Motivity and Gamma shape the response; Domain changes sampled input speed; Range scales the acceleration delta.";
+            text.AddChild(responseLine);
+        }
         row.AddChild(text);
 
         VButton? open = null;
