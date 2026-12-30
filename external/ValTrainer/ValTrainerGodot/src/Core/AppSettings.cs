@@ -13,6 +13,11 @@ public sealed class AppSettings
     /// <summary>Mouse polling rate in Hz as the player entered it (ValTrainer can't read it from the mouse); 0 = not set.
     /// Saved with every run so the coach's sens history can compare setups (ESC menu or Settings → General).</summary>
     public int PollingHz = 0;
+    /// <summary>Physical mousepad dimensions entered by the player, centimetres.</summary>
+    public float MousepadWidthCm = 122f;
+    public float MousepadHeightCm = 61f;
+    /// <summary>Global aiming style: 0 = Hybrid, 1 = Arm Only, 2 = Wrist Only.</summary>
+    public int MousePlaystyle = MousePlaystyle.Hybrid;
     public bool SensFinderShort = false; // Sens Finder: the short test (3 steps, lighter rounds; toggled with Q on its intro screen)
     public bool SensFinderMicro = true; // Sens Finder: include the micro-adjustment test in every round (toggled with M on its intro screen)
     public int SensFinderStyle = 1;     // Sens Finder: aiming style 0 wrist, 1 hybrid, 2 arm (Modes.SfStyle; T on its intro screen)
