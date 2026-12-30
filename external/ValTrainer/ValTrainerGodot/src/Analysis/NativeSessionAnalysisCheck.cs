@@ -84,7 +84,24 @@ public static class NativeSessionAnalysisCheck
             {
                 session.AddEvent(0.02f, "sens_block_performance", sens, one, sens);
                 session.AddEvent(0.03f, "sens_block_performance", sens, two, sens);
+                session.AddEvent(0.02f, "rawaccel_block_performance", sens, one, sens);
+                session.AddEvent(0.03f, "rawaccel_block_performance", sens, two, sens);
             }
+            session.AddEvent(0.01f, "rawaccel_sens_stage_start", 1, 1.4f, 0.25f);
+
+            // Two scored micro trials: one directional undershoot, one deliberately unclassifiable.
+            session.AddEvent(0.10f, "rawaccel_micro_identity", 17, 1, 0.25f);
+            session.AddEvent(0.12f, "rawaccel_micro", 3, -1500, 0.25f);
+            session.AddEvent(0.13f, "rawaccel_micro_detail", 17, 1, 0.25f);
+            session.AddEvent(0.14f, "rawaccel_micro_overshoot", 17, 0, 0.25f);
+            session.AddEvent(0.15f, "rawaccel_micro_undershoot", 17, 1, 0.25f);
+            session.AddEvent(0.16f, "rawaccel_micro_exits", 17, 2, 0.25f);
+            session.AddEvent(0.17f, "rawaccel_micro_identity", 18, 1, 0.25f);
+            session.AddEvent(0.18f, "rawaccel_micro", 3, -1500, 0.25f);
+            session.AddEvent(0.19f, "rawaccel_micro_detail", 18, 1, 0.25f);
+            session.AddEvent(0.20f, "rawaccel_micro_overshoot", 18, 0, 0.25f);
+            session.AddEvent(0.21f, "rawaccel_micro_undershoot", 18, -1, 0.25f);
+            session.AddEvent(0.22f, "rawaccel_micro_exits", 18, 1, 0.25f);
             session.AddFrame(new FrameSample
             {
                 T = 0.01f,
@@ -134,6 +151,18 @@ public static class NativeSessionAnalysisCheck
             Check("native analyzer builds the Sens Finder near-best candidate band",
                 report.SensFinderPerformance is { Candidates.Count: 4, HasCompetitiveRange: true }
                 && Math.Abs(report.SensFinderPerformance.BestObservedSensitivity - 0.25f) < 0.0005f);
+
+            var rawSensFinder = NativeSensFinderAnalyzer.Analyze(session.Events, session.Frames, session.Dpi, rawAccelMode: true);
+            var rawCandidate = rawSensFinder?.Candidates.FirstOrDefault(x => Math.Abs(x.Sensitivity - 0.25f) < 0.0005f);
+            Check("Raw Accel candidate history counts classified micro undershoots and exits separately",
+                rawCandidate is
+                {
+                    MicroTrials: 2,
+                    MicroUndershoots: 1,
+                    MicroUndershootSamples: 1,
+                    MicroOvershoots: 0,
+                    MicroExits: 3,
+                });
 
             var hybridRange = RawAccelSfBaseSensRange.For(RawAccelSfStyle.Hybrid, 0, 800);
             var wristRange = RawAccelSfBaseSensRange.For(RawAccelSfStyle.Wrist, 0, 800);
