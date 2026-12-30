@@ -337,7 +337,7 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
         {
             var card = LedgerCard(parent, $"TRIAL {i + 1:00000} · {trial.Task.ToUpperInvariant()} · BASE {trial.BaseSens:0.000}");
             AddRow(card, "Target ID / stage / block / condition",
-                $"{trial.TargetId} · {trial.StageIndex + 1} · {trial.BlockIndex + 1} · {trial.Condition}");
+                $"{trial.TargetId?.ToString(Inv) ?? "—"} · {trial.StageIndex + 1} · {trial.BlockIndex + 1} · {trial.Condition}");
             AddRow(card, "Amplitude / target radius", $"{trial.TargetAmplitudeDeg:0.000}° / {trial.TargetRadiusDeg:0.000}°");
             AddRow(card, "Movement / settle / click error",
                 $"{trial.MovementTimeSeconds * 1000f:0.0} ms / {Fmt(trial.SettleMilliseconds)} ms / {trial.ErrorInTargetRadii:0.000} radii");
