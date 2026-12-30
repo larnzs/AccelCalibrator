@@ -190,7 +190,7 @@ public static class NativeSessionAnalysisCheck
             rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro_undershoot", A = 102, B = 1, CurrentSensitivity = 0.25f });
             rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro_exits", A = 102, B = 2, CurrentSensitivity = 0.25f });
             // A second scored micro trial is deliberately unclassifiable; it contributes to exits but not the undershoot denominator.
-            rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro_identity", A = 103, B = 1, CurrentSensitivity = 0.25f });
+            rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro_identity", A = 103, B = 1, CurrentSensitivity = 0.25f, T = 0.36f });
             rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro", B = -1, CurrentSensitivity = 0.25f });
             rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro_detail", A = 103, B = 1, CurrentSensitivity = 0.25f });
             rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro_overshoot", A = 103, B = 0, CurrentSensitivity = 0.25f });
