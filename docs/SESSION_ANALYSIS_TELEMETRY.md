@@ -55,7 +55,7 @@ The final result includes score, attempts, hits, kills, deaths, accuracy, Practi
 - Preview demos are not saved.
 - The standard .vtt and Raw Accel .ratt.json streams remain separate. Every live run receives one .ratt.json sidecar with the same SessionId as its .vtt / Session Analysis archive.
 - Raw Accel Sens Finder keeps its specialized profile / trial / block / stage payload. Its sidecar is finalized again at session end so the shared SessionId, final status, duration and exit reason are recorded; interrupted sessions are saved as partial traces.
-- Ordinary drills, normal Sens Finder, Free Play / Practice and other live modes store their per-frame observations and game events in the generic .ratt.json sidecar. The linked .metrics.json keeps compact session metadata and the theoretical curve; high-rate generic movement samples stay in .ratt.json to avoid copying large traces into another JSON archive.
+- Ordinary drills, normal Sens Finder, Free Play / Practice and other live modes store their per-frame observations and game events in the generic .ratt.json sidecar. The linked .metrics.json keeps compact session metadata and the theoretical curve; high-rate generic movement samples stay in .ratt.json to avoid copying large traces into another JSON archive. When a Replay is opened, Rewind lazily reads the matching sidecar in memory and exposes the playhead's nearest movement sample and timestamped session events. This on-demand view does not rewrite or duplicate the high-rate arrays in .metrics.json; a SessionId mismatch causes the sidecar to be ignored.
 
 ## Sens Finder event joining
 
