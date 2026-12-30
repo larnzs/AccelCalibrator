@@ -497,7 +497,7 @@ public partial class ProfileScreen : ScreenBase
 
         int rank = ActualRank.Value;
         bool set = rank >= 0, ranked = CoachData.HasOverall(p);
-        var identity = new HFlowContainer();
+        var identity = new HFlowContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         identity.AddThemeConstantOverride("h_separation", (int)(9 * k));
         identity.AddThemeConstantOverride("v_separation", (int)(5 * k));
         var cap = Lbl("YOUR VALORANT RANK", UiTheme.HudWide, 13, UiTheme.Dim);
@@ -531,7 +531,7 @@ public partial class ProfileScreen : ScreenBase
             content.AddChild(Para(msg, UiTheme.Body, 15, UiTheme.Dim));
         }
 
-        var actions = new HFlowContainer();
+        var actions = new HFlowContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         actions.AddThemeConstantOverride("h_separation", (int)(8 * k));
         actions.AddThemeConstantOverride("v_separation", (int)(6 * k));
         var setBtn = Btn(set ? "CHANGE RANK" : "SET YOUR RANK",
@@ -824,6 +824,7 @@ public partial class ProfileScreen : ScreenBase
             {
                 var definition = RunMetricCatalog.Get(key);
                 var row = HBox(10 * k);
+                row.SizeFlagsHorizontal = SizeFlags.ExpandFill;
                 var name = Para(definition.Label, UiTheme.Body, 12.5f, UiTheme.Text);
                 name.SizeFlagsHorizontal = SizeFlags.ExpandFill;
                 RunMetricCatalog.Attach(name, key);
@@ -839,7 +840,9 @@ public partial class ProfileScreen : ScreenBase
             panel.AddChild(grid);
         }
 
-        var footer = HBox(8 * k);
+        var footer = HFlowContainer();
+        footer.AddThemeConstantOverride("h_separation", (int)(8 * k));
+        footer.AddThemeConstantOverride("v_separation", (int)(6 * k));
         footer.AddChild(Spacer(8 * k, 0));
         footer.AddChild(Btn("VIEW ALL METRICS IN REPLAY", VButton.Look.Secondary,
             () => OpenLatestMetricsReplay(latest.ReplayFile), 230, 36, 12));
@@ -884,7 +887,7 @@ public partial class ProfileScreen : ScreenBase
             return panel;
         }
 
-        var top = Lbl($"{profile.Name}  ·  {(profile.CombinedInput == true ? "WHOLE / COMBINED" : "BY COMPONENT")}",
+        var top = Para($"{profile.Name}  ·  {(profile.CombinedInput == true ? "WHOLE / COMBINED" : "BY COMPONENT")}",
             UiTheme.Display, 16, UiTheme.Text);
         top.TooltipText = "Exact profile selected from settings.json when the run started. It is not proof that this profile was active in the kernel driver.";
         panel.AddChild(top);
