@@ -1403,6 +1403,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         yield return (L.F($"Try {S3(recommendation)} as Raw Accel Base Sens"), () =>
         {
             Main.I.Settings.RawAccelBaseSens = recommendation;
+            Main.I.Settings.SensOverride = recommendation;
+            Main.I.Settings.UseSensOverride = true;
             Main.I.Settings.Save();
         });
     }
