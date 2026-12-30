@@ -420,7 +420,9 @@ public static class NativeSessionAnalysisCheck
                 && componentJumpImported.Y.Mode == "noaccel"
                 && Math.Abs(componentJumpImported.X.JumpInput - 5) < 1e-9
                 && Math.Abs(componentJumpImported.X.JumpOutput - 2) < 1e-9
-                && !double.IsFinite(componentJumpImported.X.Motivity)
+                && componentJumpImported.X.Motivity == 0
+                && componentJumpImported.X.Gamma == 0
+                && componentJumpImported.X.SyncSpeed == 0
                 && componentJumpImported.EvaluateAxisMultiplier(6, vertical: true) == 1);
             Check("Raw Accel parser supports independent Synchronous X and Jump Y modes",
                 !mixedImported.Combined
