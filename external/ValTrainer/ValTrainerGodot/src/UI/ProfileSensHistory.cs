@@ -137,7 +137,8 @@ public partial class ProfileScreen
     {
         float k = K;
         var latest = NativeSessionAnalyzer.LoadSensFinderHistory()
-            .Where(x => x.ModeKey == "rawaccel_sensfinder" && x.RawAccelSearchResult != null)
+            .Where(x => x.ModeKey == "rawaccel_sensfinder"
+                && x.RawAccelSearchResult is { Aborted: false, RecommendedBaseSens: > 0 })
             .OrderByDescending(x => x.StartedAtUtc)
             .FirstOrDefault();
         if (latest?.RawAccelSearchResult is not { } result) return null;
