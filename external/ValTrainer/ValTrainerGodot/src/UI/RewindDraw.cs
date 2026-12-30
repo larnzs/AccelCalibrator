@@ -557,7 +557,7 @@ public partial class RewindScreen
                     "Per-frame Godot ScreenRelative values. With Raw Accel active they may already be driver-transformed; these are not verified pre-driver HID counts."),
                 ("Observed input speed", cf.InputSpeedObservedCountsPerSecond is { } ispd ? $"{ispd:0.##} counts/s" : "—",
                     "Magnitude of this frame's ScreenRelative delta divided by elapsed frame time. It is an observed in-game pointer rate, not physical hand speed."),
-                ("Camera ΔYaw / ΔPitch", $"{Fmt(cf.CameraDeltaYawDeg)}° / {Fmt(cf.CameraDeltaPitchDeg)}°",
+                ("Camera ΔYaw / ΔPitch", $"{MetricFmt(cf.CameraDeltaYawDeg)}° / {MetricFmt(cf.CameraDeltaPitchDeg)}°",
                     "Difference between this frame and the previous recorded camera yaw / pitch. Yaw is wrap-corrected across ±180°."),
                 ("Camera angular speed", cf.CameraAngularSpeedDegPerSecond is { } asp ? $"{asp:0.##}°/s" : "—",
                     "Angular distance travelled by the camera during this frame divided by real frame time."),
@@ -637,7 +637,7 @@ public partial class RewindScreen
             {
                 ("Best lag", correlation.BestLagMilliseconds is { } lag ? $"{lag} ms" : "—",
                     "Time offset between passive Raw Input and camera-applied input that maximizes their correlation."),
-                ("Horizontal / vertical correlation", $"{Fmt(correlation.HorizontalPearson)} / {Fmt(correlation.VerticalPearson)}",
+                ("Horizontal / vertical correlation", $"{MetricFmt(correlation.HorizontalPearson)} / {MetricFmt(correlation.VerticalPearson)}",
                     "Pearson correlation between the two observable input streams. High correlation suggests a consistent mapping, but does not prove which stream is pre-driver."),
                 ("Multiple physical devices", correlation.MultiplePhysicalDevices ? "YES" : "NO",
                     "Indicates whether more than one mouse / HID device contributed Raw Input packets during this run."),
@@ -653,11 +653,11 @@ public partial class RewindScreen
             HeadingRow("CAMERA RESPONSE MODEL", camera.Available ? $"{camera.HorizontalSamples + camera.VerticalSamples} AXIS SAMPLES" : camera.Status);
             var cameraRows = new (string Label, string Value, string Help)[]
             {
-                ("Expected / observed yaw per count", $"{Fmt(camera.ExpectedDegreesPerCount)} / {Fmt(camera.ObservedYawDegreesPerCount)}°",
+                ("Expected / observed yaw per count", $"{MetricFmt(camera.ExpectedDegreesPerCount)} / {MetricFmt(camera.ObservedYawDegreesPerCount)}°",
                     "Expected camera rotation from the current sensitivity and DPI compared with observed yaw rotation per captured count."),
-                ("Observed pitch per count", Fmt(camera.ObservedPitchDegreesPerCount) + "°",
+                ("Observed pitch per count", MetricFmt(camera.ObservedPitchDegreesPerCount) + "°",
                     "Observed vertical camera rotation per captured count."),
-                ("Horizontal / vertical RMSE", $"{Fmt(camera.HorizontalRootMeanSquareErrorDegrees)}° / {Fmt(camera.VerticalRootMeanSquareErrorDegrees)}°",
+                ("Horizontal / vertical RMSE", $"{MetricFmt(camera.HorizontalRootMeanSquareErrorDegrees)}° / {MetricFmt(camera.VerticalRootMeanSquareErrorDegrees)}°",
                     "Root-mean-square error between expected and observed camera transform on each axis. A high value can signal a mismatched input source or non-linear response."),
                 ("Transform consistent", camera.TransformConsistent is { } consistent ? (consistent ? "YES" : "NO") : "UNKNOWN",
                     "Whether the measured camera response is sufficiently close to the expected linear transform for this run."),
@@ -673,13 +673,13 @@ public partial class RewindScreen
             HeadingRow("TARGET PERFORMANCE EPISODES", target.Available ? $"{target.EpisodeCount} EPISODES" : target.Status);
             var targetRows = new (string Label, string Value, string Help)[]
             {
-                ("On-target / mean error", $"{Fmt(target.OnTargetPercentage)}% / {Fmt(target.MeanAngularErrorDegrees)}°",
+                ("On-target / mean error", $"{MetricFmt(target.OnTargetPercentage)}% / {MetricFmt(target.MeanAngularErrorDegrees)}°",
                     "Aggregate target focus time inside target radius and average angular distance to target centre across focus episodes."),
-                ("RMS / P95 angular error", $"{Fmt(target.RootMeanSquareAngularErrorDegrees)}° / {Fmt(target.P95AngularErrorDegrees)}°",
+                ("RMS / P95 angular error", $"{MetricFmt(target.RootMeanSquareAngularErrorDegrees)}° / {MetricFmt(target.P95AngularErrorDegrees)}°",
                     "RMS emphasizes large errors; P95 describes the 95th-percentile worst error while reducing sensitivity to one extreme outlier."),
-                ("Normalized error", Fmt(target.MeanNormalizedAngularError) + "× radius",
+                ("Normalized error", MetricFmt(target.MeanNormalizedAngularError) + "× radius",
                     "Angular target error divided by target radius; comparable across different target sizes."),
-                ("Final residual / acquisition", $"{Fmt(target.MedianFinalResidualErrorDegrees)}° / {Fmt(target.MedianAcquisitionMilliseconds)} ms",
+                ("Final residual / acquisition", $"{MetricFmt(target.MedianFinalResidualErrorDegrees)}° / {MetricFmt(target.MedianAcquisitionMilliseconds)} ms",
                     "Median remaining error when the engagement settles, and median time required to reach the target."),
                 ("Reversals / stable settles", $"{target.ApproachDirectionReversals} / {target.StableSettleEpisodes}",
                     "Number of approach-direction reversals and episodes that met the stable-settle condition."),
@@ -740,8 +740,8 @@ public partial class RewindScreen
                 var a = item.Axis;
                 var r = new Rect2(x, y, w, rowH);
                 Row($"{item.AxisName} model · {a.PreferredModel}",
-                    $"{a.Samples} samples · gain {Fmt(a.MeanNormalizedGain)}",
-                    $"Speed band {Fmt(a.MinimumSpeedCountsPerSecond)}–{Fmt(a.MaximumSpeedCountsPerSecond)} counts/s; {a.DistinctLogSpeedBands} log-speed bands; BIC constant {Fmt(a.ConstantBic)}, smooth-log {Fmt(a.SmoothLogSpeedBic)}, slope {Fmt(a.SlopePerLogSpeed)}. Driver curve identifiable: {a.DriverCurveIdentifiable}. {a.Status}",
+                    $"{a.Samples} samples · gain {MetricFmt(a.MeanNormalizedGain)}",
+                    $"Speed band {MetricFmt(a.MinimumSpeedCountsPerSecond)}–{MetricFmt(a.MaximumSpeedCountsPerSecond)} counts/s; {a.DistinctLogSpeedBands} log-speed bands; BIC constant {MetricFmt(a.ConstantBic)}, smooth-log {MetricFmt(a.SmoothLogSpeedBic)}, slope {MetricFmt(a.SlopePerLogSpeed)}. Driver curve identifiable: {a.DriverCurveIdentifiable}. {a.Status}",
                     r);
                 y += rowH;
             }
@@ -764,13 +764,13 @@ public partial class RewindScreen
                 {
                     string label = sf.IsRawAccel ? $"BASE SENS {candidate.Sensitivity:0.000}" : $"SENS {candidate.Sensitivity:0.000}";
                     string value =
-                        $"Flick {candidate.FlickHits}/{candidate.FlickTrials} · Micro {candidate.MicroHits}/{candidate.MicroTrials} · Track {Fmt(candidate.TrackingOnTargetPercent)}%";
+                        $"Flick {candidate.FlickHits}/{candidate.FlickTrials} · Micro {candidate.MicroHits}/{candidate.MicroTrials} · Track {MetricFmt(candidate.TrackingOnTargetPercent)}%";
                     string help =
                         $"Blocks {candidate.Blocks}, stages {candidate.Stages}, composite {candidate.MeanBlockScore:0.###} ± {candidate.BlockScoreStandardError:0.###}. " +
                         $"Flick Replay over/under {candidate.FlickReplayOvershoots}/{candidate.FlickReplayUndershoots}; " +
                         $"Micro Replay over/under {candidate.MicroReplayOvershoots}/{candidate.MicroReplayUndershoots}. " +
-                        $"Median replay depth over/under: Flick {Fmt(candidate.MedianFlickOvershootDegrees)}/{Fmt(candidate.MedianFlickUndershootDegrees)}°; " +
-                        $"Micro {Fmt(candidate.MedianMicroOvershootDegrees)}/{Fmt(candidate.MedianMicroUndershootDegrees)}°. " +
+                        $"Median replay depth over/under: Flick {MetricFmt(candidate.MedianFlickOvershootDegrees)}/{MetricFmt(candidate.MedianFlickUndershootDegrees)}°; " +
+                        $"Micro {MetricFmt(candidate.MedianMicroOvershootDegrees)}/{MetricFmt(candidate.MedianMicroUndershootDegrees)}°. " +
                         $"Replay frames analysed {candidate.ReplayFramesAnalyzed}.";
                     var r = new Rect2(x, y, w, rowH);
                     Row(label, value, help, r);
@@ -1185,7 +1185,7 @@ public partial class RewindScreen
         return samples[lo];
     }
 
-    static string Fmt(double? value) => value.HasValue && double.IsFinite(value.Value)
+    static string MetricFmt(double? value) => value.HasValue && double.IsFinite(value.Value)
         ? value.Value.ToString("0.###", CultureInfo.InvariantCulture) : "—";
 
     void DrawMetricHoverTooltip()
