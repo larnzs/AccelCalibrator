@@ -17,6 +17,7 @@ public partial class SettingsScreen
     static string CrosshairNote(CrosshairEntry e) => e.Source switch
     {
         CrosshairSource.Valorant => e.DisplayTag + (St.CrosshairChoice == null && e.ActiveInValorant && CrosshairList.All.Count > 1 ? " · " + L.T("follows VALORANT") : ""),
+        CrosshairSource.BuiltIn => L.T("Built-in editor profile · saved in ValTrainer · independent of VALORANT"),
         CrosshairSource.Custom => L.T(CrosshairCode.IsFinderResult(St.FinderCrosshairCode) ? "Crosshair Finder result" : "Custom code") + " · " + L.T("ValTrainer only"),
         _ => e.DisplayTag + " · " + L.T("ValTrainer only"),
     };
@@ -45,7 +46,7 @@ public partial class SettingsScreen
             var b = vp.Binds;
             string keys = b.IsBound(GameAction.CrosshairPrev) || b.IsBound(GameAction.CrosshairNext)
                 ? " · " + L.F($"switch in drills with {b.Short(GameAction.CrosshairPrev)} / {b.Short(GameAction.CrosshairNext)}") : "";
-            string t = from + " · " + L.P(ns, $"{ns} saved code", $"{ns} saved codes") + keys; // a Godot Label: translated here
+            string t = from + " · " + L.P(ns, $"{ns} saved code", $"{ns} saved codes") + " · " + L.T("ValTrainer built-in editor available") + keys; // a Godot Label: translated here
             if (lbl.Text != t) lbl.Text = t;
         }
         Refresh();
@@ -86,6 +87,204 @@ public partial class SettingsScreen
         refreshers.Add(() => save.Disabled = CrosshairList.CurrentEntry.Source == CrosshairSource.Saved);
         row.AddChild(save);
         return row;
+    }
+
+    /// <summary>ValTrainer's native crosshair editor. This profile is stored in settings.json and never reads
+    /// or writes VALORANT's crosshair files. Changes are live in the training renderer.</summary>
+    Control NativeCrosshairEditor()
+    {
+        float k = K;
+        var root = VBox(10 * k);
+        root.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        root.AddChild(new SectionLabel
+        {
+            Text = "BUILT-IN CROSSHAIR EDITOR",
+            Note = "SOURCE-STYLE INNER / OUTER ARMS · DOT · OUTLINE · INDEPENDENT OF VALORANT",
+            K = k,
+        });
+
+        var actions = HBox(8 * k);
+        var use = Btn("USE BUILT-IN", VButton.Look.Primary, () =>
+        {
+            CrosshairList.Select(CrosshairList.BuiltInIndex);
+            Changed();
+        }, 175, 38, 15);
+        use.TooltipText = L.T("Use the ValTrainer-owned crosshair in every drill. It is saved locally and does not require VALORANT.");
+        var reset = Btn("RESET PROFILE", VButton.Look.Secondary, () =>
+        {
+            St.NativeCrosshair ??= new NativeCrosshairSettings();
+            St.NativeCrosshair.Reset();
+            CrosshairList.SaveBuiltIn();
+            RefreshAll();
+        }, 150, 38, 15);
+        reset.TooltipText = L.T("Restore the built-in profile's default appearance.");
+        actions.AddChild(use);
+        actions.AddChild(reset);
+        root.AddChild(actions);
+
+        var preview = new CrosshairPreview
+        {
+            K = k,
+            BoxHeight = 112,
+            Caption = true,
+            TabsOnlyWhenSplit = true,
+            Source = () => (St.NativeCrosshair ??= new NativeCrosshairSettings()).ToRuntime(),
+        };
+        root.AddChild(preview);
+        root.AddChild(NoteRow(() => CrosshairList.CurrentEntry.Source == CrosshairSource.BuiltIn
+            ? L.N("The built-in profile is active. Its appearance is edited below; VALORANT does not need to be installed.")
+            : L.N("Edit and preview the built-in profile below, then press USE BUILT-IN to make it the active crosshair.")));
+
+        var style = St.NativeCrosshair ??= new NativeCrosshairSettings();
+        root.AddChild(new SectionLabel { Text = "GENERAL", K = k });
+        root.AddChild(NativeCrosshairToggle("Scale with resolution", () => style.ScaleToResolution,
+            value => style.ScaleToResolution = value, "Scale every dimension proportionally with the render resolution."));
+        root.AddChild(NativeCrosshairColor("Crosshair color", () => NativeColor(style.ColorR, style.ColorG, style.ColorB, style.ColorA),
+            color => { style.ColorR = color.R; style.ColorG = color.G; style.ColorB = color.B; style.ColorA = color.A; }));
+        root.AddChild(NativeCrosshairToggle("Outline", () => style.OutlineEnabled, value => style.OutlineEnabled = value,
+            "Draw an outline around every visible crosshair component."));
+        root.AddChild(NativeCrosshairColor("Outline color", () => NativeColor(style.OutlineR, style.OutlineG, style.OutlineB, style.OutlineA),
+            color => { style.OutlineR = color.R; style.OutlineG = color.G; style.OutlineB = color.B; style.OutlineA = color.A; }));
+        root.AddChild(NativeCrosshairSlider("Outline thickness", () => style.OutlineThickness, value => style.OutlineThickness = value, 0, 8, 0.1f));
+        root.AddChild(NativeCrosshairSlider("Outline opacity", () => style.OutlineOpacity, value => style.OutlineOpacity = value, 0, 1, 0.01f));
+        root.AddChild(NativeCrosshairToggle("Center dot", () => style.CenterDotEnabled, value => style.CenterDotEnabled = value,
+            "Show or hide the centre dot independently of the four line groups."));
+        root.AddChild(NativeCrosshairSlider("Center dot size", () => style.CenterDotSize, value => style.CenterDotSize = value, 0, 20, 0.25f));
+        root.AddChild(NativeCrosshairSlider("Center dot opacity", () => style.CenterDotOpacity, value => style.CenterDotOpacity = value, 0, 1, 0.01f));
+
+        AddNativeCrosshairLineGroup(root, "INNER LINES", style.Inner);
+        AddNativeCrosshairLineGroup(root, "OUTER LINES", style.Outer);
+        return root;
+    }
+
+    static Color NativeColor(float r, float g, float b, float a) =>
+        new(Mathf.Clamp(r, 0f, 1f), Mathf.Clamp(g, 0f, 1f), Mathf.Clamp(b, 0f, 1f), Mathf.Clamp(a, 0f, 1f));
+
+    Control NativeCrosshairToggle(string label, Func<bool> get, Action<bool> set, string help)
+    {
+        float k = K;
+        var row = HBox(10 * k);
+        row.AddChild(Margins(Lbl(label, UiTheme.Body, 14, UiTheme.Text), 10 * k, 0, 0, 0));
+        var toggle = new CheckBox
+        {
+            ButtonPressed = get(),
+            Text = get() ? L.N("ON") : L.N("OFF"),
+            CustomMinimumSize = new Vector2(90 * k, 34 * k),
+            TooltipText = L.T(help),
+            FocusMode = Control.FocusModeEnum.None,
+        };
+        toggle.Toggled += value =>
+        {
+            set(value);
+            toggle.Text = value ? L.N("ON") : L.N("OFF");
+            CrosshairList.SaveBuiltIn();
+        };
+        row.AddChild(Spacer(1, 0));
+        row.AddChild(toggle);
+        refreshers.Add(() =>
+        {
+            if (!toggle.HasFocus())
+            {
+                toggle.SetPressedNoSignal(get());
+                toggle.Text = get() ? L.N("ON") : L.N("OFF");
+            }
+        });
+        return row;
+    }
+
+    Control NativeCrosshairSlider(string label, Func<float> get, Action<float> set,
+        double min, double max, double step)
+    {
+        float k = K;
+        var box = VBox(3 * k);
+        var header = HBox(8 * k);
+        var title = Lbl(label, UiTheme.Body, 13, UiTheme.Dim);
+        title.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        var valueLabel = Lbl(get().ToString("0.##", Inv), UiTheme.HudWide, 13, UiTheme.Text);
+        valueLabel.HorizontalAlignment = HorizontalAlignment.Right;
+        header.AddChild(title);
+        header.AddChild(valueLabel);
+        box.AddChild(header);
+        var slider = new HSlider
+        {
+            MinValue = min,
+            MaxValue = max,
+            Step = step,
+            Value = Math.Clamp(get(), (float)min, (float)max),
+            CustomMinimumSize = new Vector2(0, 22 * k),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            TooltipText = L.T($"Adjust {label.ToLowerInvariant()} for the built-in crosshair."),
+        };
+        slider.ValueChanged += raw =>
+        {
+            float value = (float)raw;
+            set(value);
+            valueLabel.Text = value.ToString("0.##", Inv);
+            CrosshairList.SaveBuiltIn();
+        };
+        box.AddChild(slider);
+        refreshers.Add(() =>
+        {
+            if (!slider.HasFocus())
+            {
+                double value = Math.Clamp(get(), (float)min, (float)max);
+                if (Math.Abs(slider.Value - value) > step / 2) slider.SetValueNoSignal(value);
+                valueLabel.Text = get().ToString("0.##", Inv);
+            }
+        });
+        return box;
+    }
+
+    Control NativeCrosshairColor(string label, Func<Color> get, Action<Color> set)
+    {
+        float k = K;
+        var row = HBox(8 * k);
+        var title = Lbl(label, UiTheme.Body, 13, UiTheme.Dim);
+        title.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        row.AddChild(title);
+        var picker = new ColorPickerButton
+        {
+            Color = get(),
+            EditAlpha = true,
+            CustomMinimumSize = new Vector2(74 * k, 34 * k),
+            TooltipText = L.T("Choose color and opacity for this crosshair component."),
+        };
+        picker.ColorChanged += color =>
+        {
+            set(color);
+            CrosshairList.SaveBuiltIn();
+        };
+        row.AddChild(picker);
+        refreshers.Add(() =>
+        {
+            var color = get();
+            if (!picker.HasFocus() && picker.Color != color) picker.Color = color;
+        });
+        return row;
+    }
+
+    void AddNativeCrosshairLineGroup(VBoxContainer parent, string title, NativeCrosshairLineSettings line)
+    {
+        float k = K;
+        parent.AddChild(Spacer(0, 4 * k));
+        parent.AddChild(new SectionLabel { Text = title, K = k });
+        parent.AddChild(NativeCrosshairToggle("Show this line group", () => line.Show, value => line.Show = value,
+            "Enable or disable this group without changing its saved dimensions."));
+        parent.AddChild(NativeCrosshairSlider("Thickness", () => line.Thickness, value => line.Thickness = value, 0, 20, 0.25f));
+        parent.AddChild(NativeCrosshairSlider("Horizontal length", () => line.Length, value => line.Length = value, 0, 40, 0.25f));
+        parent.AddChild(NativeCrosshairToggle("Separate vertical length", () => line.SeparateVerticalLength,
+            value => line.SeparateVerticalLength = value, "When ON, vertical arm length is independently controlled."));
+        parent.AddChild(NativeCrosshairSlider("Vertical length", () => line.LengthVertical, value => line.LengthVertical = value, 0, 40, 0.25f));
+        parent.AddChild(NativeCrosshairSlider("Gap / offset", () => line.Gap, value => line.Gap = value, 0, 40, 0.25f));
+        parent.AddChild(NativeCrosshairSlider("Opacity", () => line.Opacity, value => line.Opacity = value, 0, 1, 0.01f));
+        parent.AddChild(NativeCrosshairToggle("Movement error spread", () => line.MovementError,
+            value => line.MovementError = value, "Allow this line group to spread when movement error is supplied by a drill."));
+        parent.AddChild(NativeCrosshairSlider("Movement error scale", () => line.MovementErrorScale,
+            value => line.MovementErrorScale = value, 0, 5, 0.05f));
+        parent.AddChild(NativeCrosshairToggle("Shooting error spread", () => line.ShootingError,
+            value => line.ShootingError = value, "Allow this line group to spread when firing error is supplied by a drill."));
+        parent.AddChild(NativeCrosshairSlider("Shooting error scale", () => line.FiringErrorScale,
+            value => line.FiringErrorScale = value, 0, 5, 0.05f));
     }
 
     /// <summary>The saved codes, one row each, in cycle order. Rebuilt when the list or the pick changes.</summary>

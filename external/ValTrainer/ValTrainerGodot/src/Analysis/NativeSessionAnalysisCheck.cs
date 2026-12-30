@@ -5,6 +5,8 @@ using ValTrainer.Core;
 using ValTrainer.Game;
 using ValTrainer.Game.Replay;
 using ValTrainer.Modes;
+using ValTrainer.UI;
+using ValTrainer.Valorant;
 
 namespace ValTrainer.Analysis;
 
@@ -25,6 +27,55 @@ public static class NativeSessionAnalysisCheck
 
         try
         {
+            var nativeCrosshairSettings = new NativeCrosshairSettings
+            {
+                Name = "Test native",
+                ColorR = 0.1f, ColorG = 0.8f, ColorB = 0.35f, ColorA = 0.9f,
+                OutlineEnabled = true, OutlineThickness = 1.5f, OutlineOpacity = 0.6f,
+                CenterDotEnabled = true, CenterDotSize = 3f, CenterDotOpacity = 0.75f,
+                Inner = new NativeCrosshairLineSettings
+                {
+                    Show = true, Thickness = 2f, Length = 5f, LengthVertical = 7f, Gap = 2f, Opacity = 0.8f,
+                },
+                Outer = new NativeCrosshairLineSettings
+                {
+                    Show = true, Thickness = 1f, Length = 3f, LengthVertical = 4f, Gap = 11f, Opacity = 0.5f,
+                },
+            };
+            var nativeCrosshairRuntime = nativeCrosshairSettings.ToRuntime();
+            var noValorantProfile = new ValorantProfile { Found = false };
+            var nativeEntries = CrosshairList.Build(noValorantProfile, null, null, nativeCrosshairSettings);
+            var defaultNativePick = CrosshairList.Resolve(nativeEntries, noValorantProfile, new AppSettings
+            {
+                NativeCrosshair = nativeCrosshairSettings,
+            });
+            var builtinEntry = nativeEntries.FirstOrDefault(x => x.Source == CrosshairSource.BuiltIn);
+            Check("ValTrainer built-in crosshair renders from local settings without any VALORANT profile",
+                builtinEntry != null
+                && nativeEntries.Count(x => x.Source == CrosshairSource.BuiltIn) == 1
+                && defaultNativePick.Picked != null
+                && nativeEntries[defaultNativePick.Current].Source == CrosshairSource.BuiltIn
+                && nativeCrosshairRuntime.Name == "Test native"
+                && Math.Abs(nativeCrosshairRuntime.Primary.Color.G - 0.8f) < 0.001f
+                && nativeCrosshairRuntime.Primary.CenterDot
+                && Math.Abs(nativeCrosshairRuntime.Primary.CenterDotSize - 3f) < 0.001f
+                && Math.Abs(nativeCrosshairRuntime.Primary.Inner.Length - 5f) < 0.001f
+                && Math.Abs(nativeCrosshairRuntime.Primary.Inner.LengthVertical - 7f) < 0.001f
+                && Math.Abs(nativeCrosshairRuntime.Primary.Outer.Offset - 11f) < 0.001f);
+
+            var explicitNativePickState = new AppSettings
+            {
+                NativeCrosshair = nativeCrosshairSettings,
+                CrosshairChoice = new CrosshairChoice { Kind = "builtin" },
+            };
+            var explicitNativePick = CrosshairList.Resolve(nativeEntries, noValorantProfile, explicitNativePickState);
+            CrosshairList.Apply(builtinEntry!, explicitNativePickState, noValorantProfile);
+            Check("Built-in crosshair choice persists independently of VALORANT and the Crosshair Finder slot",
+                explicitNativePick.Picked != null
+                && nativeEntries[explicitNativePick.Current].Source == CrosshairSource.BuiltIn
+                && explicitNativePickState.CrosshairChoice?.Kind == "builtin"
+                && !explicitNativePickState.UseFinderCrosshair);
+
             long now = Stopwatch.GetTimestamp();
             var session = new SessionAnalysisTelemetry
             {
