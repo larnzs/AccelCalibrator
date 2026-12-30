@@ -62,6 +62,8 @@ public partial class IssuesScreen : ScreenBase
     VButton? pendingReplayButton;
     readonly Dictionary<string, RunMetricsOverview?> runMetricsCache = new(StringComparer.Ordinal);
     Task<Dictionary<string, RunMetricsOverview?>>? sampleMetricsTask;
+    Dictionary<string, string> occurrenceSearchTextByCode = new(StringComparer.Ordinal);
+    Dictionary<string, int> runsByCode = new(StringComparer.Ordinal);
     static readonly object MetricsCacheGate = new();
     static readonly Dictionary<string, RunMetricsOverview?> SharedRunMetricsCache = new(StringComparer.Ordinal);
 
@@ -448,6 +450,8 @@ public partial class IssuesScreen : ScreenBase
         archives = null;
         occurrenceIndex.Clear();
         occurrencesByCode.Clear();
+        occurrenceSearchTextByCode.Clear();
+        runsByCode.Clear();
         runMetricsCache.Clear();
         sampleMetricsTask = null;
         historyTask = RequestArchiveLoad(force: true);
