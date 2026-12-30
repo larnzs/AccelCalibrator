@@ -378,7 +378,7 @@ public partial class ProfileScreen
             var session = new VPanel
             {
                 Title = $"{mode} · {date}",
-                Caption = $"{$"{(candidates?.Count ?? 0):N0} CANDIDATE(S)"} · SESSION {id} · {status}",
+                Caption = $"{(candidates?.Count ?? 0):N0} CANDIDATE(S) · SESSION {id} · {status}",
                 K = k,
                 Pad = 12,
                 Fill = new Color(0.055f, 0.085f, 0.12f, 0.95f),
@@ -472,9 +472,6 @@ public partial class ProfileScreen
                 string rank = candidate == null ? "NO CANDIDATE DATA"
                     : Math.Abs(candidate.Sensitivity - (perf?.BestObservedSensitivity ?? float.NaN)) < 0.0005f
                         ? "BEST" : candidate.WithinOneStandardError ? "NEAR BEST" : "TESTED";
-                Color rankColor = rank == "BEST" ? UiTheme.Good
-                    : rank == "NEAR BEST" ? UiTheme.Teal : candidate == null ? UiTheme.Dim : UiTheme.Faint;
-
                 var candidateCard = new VPanel
                 {
                     Title = candidate == null ? "CANDIDATE SUMMARY UNAVAILABLE" : $"CANDIDATE {candidate.Sensitivity:0.000}",
