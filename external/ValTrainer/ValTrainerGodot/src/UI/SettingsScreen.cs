@@ -17,10 +17,10 @@ namespace ValTrainer.UI;
 /// </summary>
 public partial class SettingsScreen : ScreenBase
 {
-    public enum Page { General, Keybinds, About }
+    public enum Page { Aim, RawAccel, Crosshair, Video, ValorantImport, Keybinds, About }
 
     /// <summary>Page the next settings screen opens on (dev: --screen about / --screen keybinds).</summary>
-    public static Page StartPage = Page.General;
+    public static Page StartPage = Page.Aim;
 
     Page page;
     bool stacked;
@@ -30,7 +30,7 @@ public partial class SettingsScreen : ScreenBase
     public SettingsScreen()
     {
         page = StartPage;
-        StartPage = Page.General;
+        StartPage = Page.Aim;
     }
 
     // English data (also logic keys / the bug-report payload): translated where shown
@@ -67,11 +67,9 @@ public partial class SettingsScreen : ScreenBase
     {
         refreshers.Clear();
         float k = K;
-        // Column content width (3 panels, ratios 1 : 1 : 1.05, minus padding and scrollbar) in 1080p design units:
-        // below ~480 the label + 250-wide selector side by side would cut labels off, so stack them.
         float vw = GetViewportRect().Size.X;
-        stacked = ((vw - 140 * k) / 3.05f - 54 * k) / k < 480;
-        var root = Margins(VBox(18 * k), 48 * k, 30 * k, 48 * k, 34 * k);
+        stacked = vw < 920 * k;
+        var root = Margins(VBox(14 * k), 48 * k, 26 * k, 48 * k, 30 * k);
         root.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         AddChild(root);
         var col = (VBoxContainer)root.GetChild(0);
@@ -80,54 +78,90 @@ public partial class SettingsScreen : ScreenBase
         var title = VBox(2 * k);
         title.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         title.AddChild(Lbl("SETTINGS", UiTheme.Display, 64, UiTheme.Text));
-        var sub = Lbl(page switch
-            {
-                Page.General => L.N("CHANGES APPLY IMMEDIATELY AND ARE SAVED · ANYTHING LEFT ON \"VALORANT\" FOLLOWS YOUR GAME"),
-                Page.Keybinds => L.N("IMPORTED FROM VALORANT · CHANGE ANY BIND FOR VALTRAINER · BINDS YOU DON'T CHANGE FOLLOW YOUR GAME"),
-                _ => L.N("VERSION · UPDATES · FOLDERS · OPEN-SOURCE LICENSES"),
-            }, UiTheme.HudWide, 15, UiTheme.Dim);
-        sub.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis; // never pushes the tabs / BACK off screen
-        sub.ClipText = true;
-        title.AddChild(sub);
-        head.AddChild(title);
-        var tabs = HBox(6 * k);
-        tabs.SizeFlagsVertical = SizeFlags.ShrinkCenter;
-        foreach (var (pg, name) in new[] { (Page.General, L.N("GENERAL")), (Page.Keybinds, L.N("KEYBINDS")), (Page.About, L.N("ABOUT")) })
+        var subtitle = Lbl(page switch
         {
-            var b = new VButton { Kind = VButton.Look.Select, K = k, Label = name, FontPx = 18, Selected = page == pg, CustomMinimumSize = new Vector2(150 * k, 46 * k) };
-            b.Pressed += () => { if (page != pg) { page = pg; Rebuild(); } };
-            tabs.AddChild(b);
-        }
-        head.AddChild(tabs);
-        head.AddChild(Spacer(10 * k, 0));
-        var back = Btn("BACK", VButton.Look.Primary, Main.I.ShowMenu, 180, 52, 22);
+            Page.Aim => L.N("MOUSE · SENSITIVITY · MOUSEPAD · PLAYSTYLE"),
+            Page.RawAccel => L.N("EXTERNAL DRIVER · READ-ONLY PROFILE · CURVE ANALYSIS"),
+            Page.Crosshair => L.N("BUILT-IN CROSSHAIR · SAVED PROFILES · VALORANT IMPORTS"),
+            Page.Video => L.N("DISPLAY · GRAPHICS · GAMEPLAY"),
+            Page.ValorantImport => L.N("READ-ONLY VALORANT ACCOUNT AND CONFIGURATION"),
+            Page.Keybinds => L.N("CHANGE BINDS FOR VALTRAINER · UNCHANGED BINDS FOLLOW VALORANT"),
+            _ => L.N("VERSION · UPDATES · FOLDERS · OPEN-SOURCE LICENSES"),
+        }, UiTheme.HudWide, 14, UiTheme.Dim);
+        subtitle.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+        subtitle.ClipText = true;
+        title.AddChild(subtitle);
+        head.AddChild(title);
+        var back = Btn("BACK", VButton.Look.Primary, Main.I.ShowMenu, 150, 48, 19);
         back.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         head.AddChild(back);
         col.AddChild(head);
+
+        var navScroll = new ScrollContainer
+        {
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Auto,
+            VerticalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0, 48 * k),
+        };
+        var tabs = HBox(6 * k);
+        foreach (var (pg, name) in new[]
+        {
+            (Page.Aim, L.N("AIM & MOUSE")),
+            (Page.RawAccel, L.N("RAW ACCEL")),
+            (Page.Crosshair, L.N("CROSSHAIR")),
+            (Page.Video, L.N("VIDEO & GAMEPLAY")),
+            (Page.ValorantImport, L.N("VALORANT")),
+            (Page.Keybinds, L.N("KEYBINDS")),
+            (Page.About, L.N("ABOUT")),
+        })
+        {
+            var button = new VButton
+            {
+                Kind = VButton.Look.Select,
+                K = k,
+                Label = name,
+                FontPx = 15,
+                Selected = page == pg,
+                CustomMinimumSize = new Vector2(148 * k, 42 * k),
+            };
+            button.Pressed += () => { if (page != pg) { page = pg; Rebuild(); } };
+            tabs.AddChild(button);
+        }
+        navScroll.AddChild(tabs);
+        col.AddChild(navScroll);
 
         var cols = HBox(22 * k);
         cols.SizeFlagsVertical = SizeFlags.ExpandFill;
         col.AddChild(cols);
 
-        if (page == Page.About)
+        switch (page)
         {
-            BuildAbout(cols);
-            col.AddChild(Lbl("Esc — back to menu   ·   ValTrainer is free software (GPL-3.0)   ·   fan-made, not affiliated with or endorsed by Riot Games",
-                UiTheme.Body, 13, UiTheme.Faint));
-        }
-        else if (page == Page.Keybinds)
-        {
-            BuildKeybinds(cols); // SettingsKeybinds.cs
-            col.AddChild(Lbl("Click a bind, then press a key or mouse button   ·   Esc cancels   ·   Backspace / Delete — back to VALORANT's   ·   right-click — unbind",
-                UiTheme.Body, 13, UiTheme.Faint));
-        }
-        else
-        {
-            BuildAim(Column(cols, L.N("AIM & ACCOUNT"), null, 1f));
-            BuildVideo(Column(cols, L.N("VIDEO & GAMEPLAY"), null, 1f));
-            BuildImported(cols);
-            col.AddChild(Lbl("Esc — back to menu   ·   F11 — toggle windowed / borderless   ·   Shift-click the custom sensitivity arrows for ±0.001",
-                UiTheme.Body, 13, UiTheme.Faint));
+            case Page.Aim:
+                BuildAim(Column(cols, L.N("AIM & MOUSE"), L.N("Sensitivity, DPI, physical pad and aiming style"), 1f));
+                break;
+            case Page.RawAccel:
+                BuildRawAccel(Column(cols, L.N("RAW ACCEL"), L.N("Read-only external driver snapshot and theoretical curve details"), 1f));
+                break;
+            case Page.Crosshair:
+                BuildCrosshair(Column(cols, L.N("CROSSHAIR"), L.N("ValTrainer-owned profiles are independent of VALORANT"), 1f));
+                break;
+            case Page.Video:
+                BuildVideo(Column(cols, L.N("VIDEO & GAMEPLAY"), null, 1f));
+                break;
+            case Page.ValorantImport:
+                BuildImported(cols);
+                break;
+            case Page.Keybinds:
+                BuildKeybinds(cols); // SettingsKeybinds.cs
+                col.AddChild(Lbl("Click a bind, then press a key or mouse button   ·   Esc cancels   ·   Backspace / Delete — back to VALORANT's   ·   right-click — unbind",
+                    UiTheme.Body, 13, UiTheme.Faint));
+                break;
+            case Page.About:
+                BuildAbout(cols);
+                col.AddChild(Lbl("Esc — back to menu   ·   ValTrainer is free software (GPL-3.0)   ·   fan-made, not affiliated with or endorsed by Riot Games",
+                    UiTheme.Body, 13, UiTheme.Faint));
+                break;
         }
         updateRev = UpdateCheck.Revision;
         RefreshAll();
@@ -139,7 +173,7 @@ public partial class SettingsScreen : ScreenBase
         if (copyFlash > 0) { copyFlash -= dt; RefreshAll(); }
         if (updateRev != UpdateCheck.Revision) { updateRev = UpdateCheck.Revision; RefreshAll(); }
         TickKeybinds(dt);
-        if (page == Page.General)
+        if (page == Page.RawAccel)
         {
             rawAccelPollSeconds += dt;
             if (rawAccelPollSeconds >= 5f) { rawAccelPollSeconds = 0; RefreshRawAccelData(); }
@@ -227,9 +261,7 @@ public partial class SettingsScreen : ScreenBase
             },
             note: () => L.N("Hybrid uses both arm and wrist; Arm Only emphasizes larger shoulder / elbow motion; Wrist Only emphasizes wrist-led movement. Saved with every run.")));
         v.AddChild(SensSummary());
-        v.AddChild(Spacer(0, 6 * k));
-        v.AddChild(new SectionLabel { Text = "RAW ACCEL", K = k });
-        v.AddChild(RawAccelSettingsPanel());
+
 
         v.AddChild(Spacer(0, 6 * k));
         v.AddChild(new SectionLabel { Text = "ENEMIES", K = k });
@@ -243,6 +275,21 @@ public partial class SettingsScreen : ScreenBase
             i => St.TargetStyle = i == 1 ? Target.StyleClassic : Target.StyleValorant,
             note: () => St.TargetStyle == Target.StyleClassic ? L.N("Solid spheres in the highlight colour") : L.N("Dark body + highlight outline, like VALORANT enemies")));
 
+    }
+
+    void BuildRawAccel(VBoxContainer v)
+    {
+        float k = K;
+        v.AddChild(Spacer(0, 6 * k));
+        v.AddChild(new SectionLabel { Text = "RAW ACCEL", K = k });
+        v.AddChild(RawAccelSettingsPanel());
+        v.AddChild(Para(L.T("Raw Accel is an external kernel-mode driver. This page only reads its settings snapshot; ValTrainer never applies its curve to mouse input or changes the driver's configuration."),
+            UiTheme.Body, 13, UiTheme.Warn));
+    }
+
+    void BuildCrosshair(VBoxContainer v)
+    {
+        float k = K;
         // Crosshair: the switcher (every VALORANT profile on this PC, the Crosshair Finder's result, codes saved in
         // ValTrainer; SettingsCrosshair.cs). ValTrainer only: VALORANT is never changed.
         v.AddChild(Spacer(0, 6 * k));
