@@ -455,11 +455,14 @@ public static class RunMetricsStore
                 : mode == "jump" ? axis.JumpInput ?? 0 : 1;
             if (reference <= 0) reference = 1;
             double range = vertical ? profile.RangeY ?? 1 : profile.RangeX ?? 1;
+            double domain = Math.Max(1e-9, vertical ? profile.DomainY ?? 1 : profile.DomainX ?? 1);
             for (int i = 0; i <= 96; i++)
             {
                 double ratio = 0.125 * Math.Pow(2, i / 8.0);
-                double speed = reference * ratio;
-                var evaluated = RawAccelCurveMath.EvaluateAxis(profile, vertical, speed, range);
+                // Sync Speed / Jump Input are compared after Domain weighting; convert the reference ratio back
+                // to the normalized pre-Domain input before calling the shared evaluator.
+                double inputSpeed = reference * ratio / domain;
+                var evaluated = RawAccelCurveMath.EvaluateAxis(profile, vertical, inputSpeed, range);
                 if (!evaluated.Supported) continue;
                 result.Add(new RawAccelCurveReference
                 {
@@ -467,7 +470,7 @@ public static class RunMetricsStore
                     Mode = mode,
                     SpeedReference = mode == "synchronous" ? "Sync Speed" : mode == "jump" ? "Jump Input" : "No Accel",
                     SpeedRatio = ratio,
-                    InputSpeedAfterDomain = speed,
+                    InputSpeedAfterDomain = inputSpeed * domain,
                     CurveMultiplier = evaluated.CurveMultiplier,
                     RangeAdjustedMultiplier = evaluated.RangeAdjustedMultiplier,
                     OutputDpiRatio = (profile.OutputDpi ?? 1000) / 1000.0 * (vertical ? profile.YxOutputDpiRatio ?? 1 : 1),
