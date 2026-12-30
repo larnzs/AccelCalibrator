@@ -417,6 +417,73 @@ public static class NativeSessionAnalysisCheck
                 && persistedOverview.RawAccelSearchResult?.RecommendedBaseSens == 0.46f
                 && persistedOverview.RawAccelComparison?.Winner == 1);
 
+            // Generic per-run telemetry is independent from the dedicated Sens Finder payload and
+            // must round-trip mixed Jump / Gain profile data for every normal drill.
+            var genericRawAccel = RawAccelSessionTelemetry.Create(
+                jumpProfile, 0.425f, 1600, 1000, "flick", "generic-rawaccel-session",
+                null, "Read-only synthetic settings.json profile; active driver assignment not verified.",
+                "Flick", "Coach", 2, "Vandal", "range", false);
+            genericRawAccel.RunStatus = "completed";
+            genericRawAccel.IsPractice = false;
+            genericRawAccel.IsRealRun = true;
+            genericRawAccel.DurationSeconds = 1.25f;
+            genericRawAccel.EndedUtc = DateTimeOffset.UtcNow;
+            genericRawAccel.AddObservedFrame(
+                0.25f, "flick", "Running", 1f / 60f, 1f / 60f, 0.425f,
+                targetId: 7, clicked: true, dx: 3, dy: -2, playerMovementSpeed: 0,
+                viewYaw: 1.5f, viewPitch: -0.5f, focusYaw: 2f, focusPitch: 0.25f,
+                focusRadiusDeg: 0.5f, targetErrorDeg: 2.1f);
+            genericRawAccel.AddEvent(0.25f, "target_hit", 7, 0.42f);
+            string? genericRawAccelFile = genericRawAccel.Save();
+            var genericRun = new RunTelemetry
+            {
+                SessionId = "generic-rawaccel-session",
+                Mode = "flick",
+                Sens = 0.425f,
+                Dpi = 1600,
+                RawAccelProfile = jumpProfile,
+                RawAccelTelemetryFile = genericRawAccelFile,
+            };
+            genericRun.Frames.Add(new FrameSample { T = 0, Yaw = 0, Pitch = 0 });
+            genericRun.Frames.Add(new FrameSample { T = 0.25f, Yaw = 1.5f, Pitch = -0.5f, Dx = 3, Dy = -2 });
+            string genericReplayFile = genericRun.Save(Paths.DataDir);
+            var genericMetrics = RunMetricsStore.Build(genericRun, replayFile: genericReplayFile);
+            bool genericMetricsSaved = genericRawAccelFile != null
+                && RunMetricsStore.Save(genericMetrics, genericReplayFile) != null;
+            var genericMetricsLoaded = genericMetricsSaved ? RunMetricsStore.Load(genericReplayFile) : null;
+            var genericOverview = genericMetricsSaved ? RunMetricsStore.LoadOverview(genericReplayFile) : null;
+            Check("Universal Raw Accel run telemetry round-trips profile, 97-point theoretical curve and observed movement",
+                genericMetricsLoaded?.RawAccelRunTelemetry?.Mode == "flick"
+                && genericMetricsLoaded.RawAccelRunTelemetry.SessionId == "generic-rawaccel-session"
+                && genericMetricsLoaded.RawAccelRunTelemetry.RunStatus == "completed"
+                && genericMetricsLoaded.RawAccelRunTelemetry.Profile?.ModeX == "jump"
+                && genericMetricsLoaded.RawAccelRunCurve.Count == 97
+                && genericMetricsLoaded.RawAccelAppliedMovement.Count == 1
+                && genericMetricsLoaded.RawAccelAppliedMovement[0].GameState == "Running"
+                && genericMetricsLoaded.RawAccelEvents.Count == 1
+                && genericMetricsLoaded.RawAccelSensFinderProfile == null
+                && genericMetricsLoaded.RawAccelSearchResult == null);
+            Check("Coach / Issues overview exposes universal Raw Accel session metadata without loading high-rate arrays",
+                genericOverview?.RawAccelRunTelemetry?.Mode == "flick"
+                && genericOverview.RawAccelRunTelemetry.SessionId == "generic-rawaccel-session"
+                && genericOverview.RawAccelRunTelemetry.Profile?.ModeX == "jump");
+
+            var missingProfileCapture = RawAccelSessionTelemetry.Create(
+                null, 0.32f, 800, 1000, "reaction", "rawaccel-profile-unavailable",
+                null, "Raw Accel settings.json was not found; telemetry capture remains available.",
+                "Reaction Test", "Skill", 1, "Classic", "range", true);
+            missingProfileCapture.AddObservedFrame(
+                0.1f, "reaction", "Running", 1f / 60f, 1f / 60f, 0.32f,
+                targetId: 0, clicked: false, dx: -1, dy: 2, playerMovementSpeed: 0,
+                viewYaw: 0, viewPitch: 0, focusYaw: 0, focusPitch: 0,
+                focusRadiusDeg: 0, targetErrorDeg: 0);
+            Check("Universal Raw Accel run capture remains usable when no settings.json profile can be discovered",
+                missingProfileCapture.ProfileName == ""
+                && missingProfileCapture.AccelMode == "unavailable"
+                && missingProfileCapture.TheoreticalCurve.Count == 0
+                && missingProfileCapture.AppliedMovement.Count == 1
+                && missingProfileCapture.SessionKind == "practice");
+
             session.SetRawAccelDetails(rawTelemetry.Profile, rawTelemetry.SearchResult,
                 rawTelemetry.Comparison, "synthetic-rawaccel-test.json");
             var contextReport = NativeSessionAnalyzer.Analyze(session);
