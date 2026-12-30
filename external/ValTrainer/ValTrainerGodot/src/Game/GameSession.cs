@@ -1170,6 +1170,8 @@ public partial class GameSession : Node3D, IGame
                     replayTelemetry.SessionId = data.SessionId;
                     replayTelemetry.Sens = data.StartingSensitivity;
                     replayTelemetry.Dpi = data.Dpi;
+                    if (Mode is RawAccelSensFinderMode rawAccelMode)
+                        replayTelemetry.RawAccelTelemetryFile = rawAccelMode.TelemetryFile;
                     try
                     {
                         // One permanent .vtt / .vtr pair for each run. Career and non-Career sessions use separate folders.
