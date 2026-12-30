@@ -65,6 +65,10 @@ public sealed class RunTelemetry
     public float HFov = PlayerView.HipHFov;
     /// <summary>Valorant's ADS/scoped sensitivity multiplier for this run's weapon (zoomed look = sens × mult / zoom).</summary>
     public float ZoomSensMult = 1f;
+    /// <summary>Read-only Raw Accel settings.json snapshot captured when this run began; does not prove active driver assignment.</summary>
+    public RawAccelSettingsService.Profile? RawAccelProfile;
+    public RawAccelSettingsService.Device? RawAccelDevice;
+    public string RawAccelProfileStatus = "Raw Accel settings have not been read for this run.";
     public readonly List<FrameSample> Frames = new(16384);
     public readonly List<ShotSample> Shots = new(512);
     public readonly List<TelemetryEvent> Events = new(256);
@@ -103,7 +107,8 @@ public sealed class RunTelemetry
         using (var bw = new BinaryWriter(File.Create(file)))
         {
             bw.Write(Magic);
-            var meta = JsonSerializer.Serialize(new { SessionId, Mode, Tier, Sens, Dpi, Weapon, Map, When, Duration, HFov, ZoomSensMult });
+            var meta = JsonSerializer.Serialize(new { SessionId, Mode, Tier, Sens, Dpi, Weapon, Map, When, Duration, HFov, ZoomSensMult,
+                RawAccelProfile, RawAccelDevice, RawAccelProfileStatus });
             bw.Write(meta);
             bw.Write(Frames.Count);
             foreach (var f in Frames)
@@ -160,6 +165,13 @@ public sealed class RunTelemetry
                 Duration = m.GetProperty("Duration").GetSingle(),
                 HFov = m.TryGetProperty("HFov", out var hf) ? hf.GetSingle() : PlayerView.HipHFov,
                 ZoomSensMult = m.TryGetProperty("ZoomSensMult", out var zm) ? zm.GetSingle() : 1f,
+                RawAccelProfile = m.TryGetProperty("RawAccelProfile", out var rp) && rp.ValueKind == JsonValueKind.Object
+                    ? JsonSerializer.Deserialize<RawAccelSettingsService.Profile>(rp.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+                    : null,
+                RawAccelDevice = m.TryGetProperty("RawAccelDevice", out var rd) && rd.ValueKind == JsonValueKind.Object
+                    ? JsonSerializer.Deserialize<RawAccelSettingsService.Device>(rd.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+                    : null,
+                RawAccelProfileStatus = m.TryGetProperty("RawAccelProfileStatus", out var rs) ? rs.GetString() ?? "" : "No Raw Accel profile snapshot exists in this legacy Replay.",
                 SourceFile = file, // its .vtr sidecar (3D Rewind) sits next to it
             };
             int n = br.ReadInt32();
@@ -234,6 +246,13 @@ public sealed class RunTelemetry
                 Duration = m.GetProperty("Duration").GetSingle(),
                 HFov = m.TryGetProperty("HFov", out var hf) ? hf.GetSingle() : PlayerView.HipHFov,
                 ZoomSensMult = m.TryGetProperty("ZoomSensMult", out var zm) ? zm.GetSingle() : 1f,
+                RawAccelProfile = m.TryGetProperty("RawAccelProfile", out var rp) && rp.ValueKind == JsonValueKind.Object
+                    ? JsonSerializer.Deserialize<RawAccelSettingsService.Profile>(rp.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+                    : null,
+                RawAccelDevice = m.TryGetProperty("RawAccelDevice", out var rd) && rd.ValueKind == JsonValueKind.Object
+                    ? JsonSerializer.Deserialize<RawAccelSettingsService.Device>(rd.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+                    : null,
+                RawAccelProfileStatus = m.TryGetProperty("RawAccelProfileStatus", out var rs) ? rs.GetString() ?? "" : "No Raw Accel profile snapshot exists in this legacy Replay.",
                 SourceFile = file,
             };
         }

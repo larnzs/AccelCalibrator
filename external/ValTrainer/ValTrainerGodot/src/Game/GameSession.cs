@@ -354,6 +354,33 @@ public partial class GameSession : Node3D, IGame
             ZoomSensMult = ZoomSensMultFor(Weapons.Get(Mode.ActiveWeapon)),
         };
         analysisShotTimestampTicks.Clear();
+        // Capture the same read-only settings snapshot shown in Settings → Raw Accel for every live run.
+        // This is a profile-file snapshot only; it cannot verify which profile the kernel driver has active.
+        try
+        {
+            var rawState = RawAccelSettingsService.Load(Main.I.Settings.RawAccelSettingsPath);
+            var profiles = rawState.Profiles;
+            RawAccelSettingsService.Profile? selected = null;
+            if (profiles.Count > 0)
+            {
+                int selectedIndex = !string.IsNullOrWhiteSpace(Main.I.Settings.RawAccelSelectedProfile)
+                    ? profiles.ToList().FindIndex(p => string.Equals(p.Name, Main.I.Settings.RawAccelSelectedProfile, StringComparison.Ordinal))
+                    : -1;
+                selected = profiles[selectedIndex >= 0 ? selectedIndex : 0];
+            }
+            Telemetry.RawAccelProfile = selected;
+            Telemetry.RawAccelDevice = selected == null ? null
+                : rawState.Devices.FirstOrDefault(d => d.Disabled != true
+                    && string.Equals(d.ProfileName, selected.Name, StringComparison.Ordinal));
+            Telemetry.RawAccelProfileStatus = selected == null
+                ? $"{rawState.ParseStatus}: {rawState.Discovery.Detail}"
+                : $"Read-only {rawState.ParseStatus} settings.json snapshot; selected '{selected.Name}'. " +
+                  "Active kernel-driver assignment is not programmatically verified.";
+        }
+        catch (Exception ex)
+        {
+            Telemetry.RawAccelProfileStatus = $"Raw Accel settings snapshot unavailable: {ex.Message}";
+        }
         sessionAnalysis = Demo ? null : SessionAnalysisTelemetry.Create(Mode, Tier, Telemetry.Sens,
             Main.I.Settings.Dpi, Main.I.Settings.PollingHz, Mode.ActiveWeapon.ToString(), Mode.Map?.Key ?? "range",
             FreePlay, Main.I.Settings.UseSensOverride, Mode.UsesStandardRunHistory, PlayerView.HipHFov, Telemetry.ZoomSensMult,
