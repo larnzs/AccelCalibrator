@@ -17,6 +17,7 @@ public partial class ProfileScreen : ScreenBase
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
     SkillProfile? profile;
+    public bool StandaloneSensitivity { get; set; }
     readonly HashSet<string> expanded = new();
     bool expandInit;
     DrawBox? spinner;
@@ -53,14 +54,21 @@ public partial class ProfileScreen : ScreenBase
         root.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         AddChild(root);
         var col = (VBoxContainer)root.GetChild(0);
-        col.AddChild(HeaderRow());
+        col.AddChild(StandaloneSensitivity ? SensitivityHeaderRow() : HeaderRow());
 
         if (profile == null)
         {
-            col.AddChild(Loading());
+            col.AddChild(Loading(StandaloneSensitivity ? "LOADING SENSITIVITY DATA…" : "ANALYSING YOUR RUNS…"));
             return;
         }
         var p = profile;
+        if (StandaloneSensitivity)
+        {
+            var sensitivity = SensPanel(p);
+            sensitivity.SizeFlagsVertical = SizeFlags.ExpandFill;
+            col.AddChild(sensitivity);
+            return;
+        }
         if (!expandInit)
         {
             expandInit = true;
@@ -99,6 +107,19 @@ public partial class ProfileScreen : ScreenBase
 
     // ---------------- header / loading ----------------
 
+    Control SensitivityHeaderRow()
+    {
+        float k = K;
+        var head = HBox(16 * k);
+        var title = Heading("SENSITIVITY", "SENS FINDER · RECOMMENDATION · YOUR SENS HISTORY · COMPLETE TEST LOG");
+        title.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        head.AddChild(title);
+        var back = Btn("BACK", VButton.Look.Primary, Main.I.ShowMenu, 150, 52, 20);
+        back.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        head.AddChild(back);
+        return head;
+    }
+
     Control HeaderRow()
     {
         float k = K;
@@ -118,7 +139,7 @@ public partial class ProfileScreen : ScreenBase
         return head;
     }
 
-    Control Loading()
+    Control Loading(string message = "ANALYSING YOUR RUNS…")
     {
         var panel = new VPanel { K = K, SizeFlagsVertical = SizeFlags.ExpandFill };
         spinner = new DrawBox
@@ -128,7 +149,7 @@ public partial class ProfileScreen : ScreenBase
             {
                 var c = d.Size / 2;
                 CoachDraw.Spinner(d, c - new Vector2(0, 24 * K), 26 * K, K, spinT);
-                Gfx.TextC(d, UiTheme.HudWide, "ANALYSING YOUR RUNS…", c.X, c.Y + 40 * K, UiTheme.Fs(15, K), UiTheme.Dim);
+                Gfx.TextC(d, UiTheme.HudWide, message, c.X, c.Y + 40 * K, UiTheme.Fs(15, K), UiTheme.Dim);
             },
         };
         panel.AddChild(spinner);

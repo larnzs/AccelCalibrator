@@ -1,6 +1,7 @@
 using Godot;
 using ValTrainer.Analysis;
 using ValTrainer.Core;
+using ValTrainer.Game;
 
 namespace ValTrainer.UI;
 
@@ -17,6 +18,9 @@ public partial class ProfileScreen
 
     /// <summary>True when the detailed per-test Sens Finder log is selected.</summary>
     static bool showSensTestLog;
+
+    enum SensTestFilter { All, Standard, RawAccel }
+    static SensTestFilter sensTestFilter;
 
     /// <summary>What the history compares (dev "--sens-history-by dpi|polling|setup" for screenshots).</summary>
     static SensHistory.By historyBy = (Main.I?.Dev == true ? Core.CmdLine.DevAfter("--sens-history-by") : null) switch
@@ -97,7 +101,7 @@ public partial class ProfileScreen
         v.AddChild(Lbl(head, UiTheme.Display, 24, col));
         if (HistoryText(h) is { Length: > 0 } text) v.AddChild(Para(text, UiTheme.Body, 15, new Color(UiTheme.Text, 0.85f)));
 
-        var rows = HistoryRowsOf(h);
+        var rows = HistoryRowsOf(h, StandaloneSensitivity);
         if (rows.Count >= 2)
         {
             v.AddChild(new DrawBox { CustomMinimumSize = new Vector2(0, (24 + 40 * rows.Count) * k), OnDraw = d => DrawHistory(d, h, rows) });
@@ -130,19 +134,27 @@ public partial class ProfileScreen
     Control SensFinderTestHistoryPanel()
     {
         float k = K;
-        var reports = NativeSessionAnalyzer.LoadSensFinderHistory();
+        var allReports = NativeSessionAnalyzer.LoadSensFinderHistory();
+        var reports = allReports.Where(r => sensTestFilter switch
+        {
+            SensTestFilter.Standard => r.ModeKey == "sensfinder",
+            SensTestFilter.RawAccel => r.ModeKey == "rawaccel_sensfinder",
+            _ => true,
+        }).ToList();
         int candidateRows = reports.Sum(r => Math.Max(1, r.SensFinderPerformance?.Candidates.Count ?? 0));
+        int replayCount = reports.Count(HasReplay);
         var panel = new VPanel
         {
             Title = "SENS FINDER TEST LOG",
-            Caption = L.F($"{reports.Count} saved test(s) · {candidateRows} candidate row(s)"),
+            Caption = L.F($"{reports.Count} saved test(s) · {candidateRows} candidate row(s) · {replayCount} Rewind(s)"),
             K = k,
             SizeFlagsVertical = SizeFlags.ExpandFill,
         };
         var v = VBox(9 * k);
         panel.AddChild(v);
         v.AddChild(SensTabs(true, true));
-        v.AddChild(Para(L.T("One row per tested sensitivity candidate. Session-level target diagnostics repeat across that test's candidate rows. The list includes standard Sens Finder and Raw Accel Sens Finder tests."),
+        v.AddChild(TestLogFilterRow());
+        v.AddChild(Para(L.T("One row per tested sensitivity candidate. Flick and Micro over/undershoots come from the full-rate target-relative replay path. Use REPLAY to open the 3D Rewind at that candidate's first recorded trial."),
             UiTheme.Body, 13, UiTheme.Dim));
 
         if (reports.Count == 0)
@@ -153,7 +165,7 @@ public partial class ProfileScreen
             return panel;
         }
 
-        const float totalWidth = 2600;
+        const float totalWidth = 3900;
         var tableScroll = new ScrollContainer
         {
             CustomMinimumSize = new Vector2(0, 420 * k),
@@ -184,6 +196,17 @@ public partial class ProfileScreen
         Head("SESSION ID", 78);
         Head("MODE", 92);
         Head("PROFILE", 130);
+        Head("RAW STYLE / PAD", 118);
+        Head("BASE RANGE", 112);
+        Head("INITIAL RANGE", 112);
+        Head("RECOMMENDED", 100);
+        Head("FINDER STATE", 150);
+        Head("X AXIS PROFILE", 178);
+        Head("Y AXIS PROFILE", 178);
+        Head("INPUT DOMAIN", 104);
+        Head("INPUT RANGE", 104);
+        Head("OUTPUT / RATIOS", 156);
+        Head("FILTERING", 165);
         Head("START SENS", 86);
         Head("DPI", 54);
         Head("POLLING", 72);
@@ -199,6 +222,11 @@ public partial class ProfileScreen
         Head("MICRO SETTLE", 84);
         Head("MICRO ERROR R", 84);
         Head("MICRO OVERS", 78);
+        Head("FLICK REPLAY OVER", 100);
+        Head("FLICK REPLAY UNDER", 104);
+        Head("MICRO REPLAY OVER", 104);
+        Head("MICRO REPLAY UNDER", 108);
+        Head("REPLAY FRAMES", 88);
         Head("TRACK ON %", 78);
         Head("TRACK ERROR °", 86);
         Head("TARGET OVER", 80, "Conservative target-relative overshoot proxy episodes; not a physical-hand classification.");
@@ -208,6 +236,7 @@ public partial class ProfileScreen
         Head("MEAN / P95 °", 96);
         Head("DURATION", 72);
         Head("STATUS", 92);
+        Head("REPLAY", 90);
         table.AddChild(header);
         table.AddChild(new HSeparator());
 
@@ -238,6 +267,7 @@ public partial class ProfileScreen
                 ? candidates.Cast<NativeSensFinderCandidateSummary?>()
                 : new NativeSensFinderCandidateSummary?[] { null };
 
+            bool replayButtonAdded = false;
             foreach (var candidate in rows)
             {
                 var line = HBox(3 * k);
@@ -245,7 +275,30 @@ public partial class ProfileScreen
                 Cell(line, id, 78, UiTheme.Faint, report.SessionId);
                 Cell(line, mode, 92, mode == "RAW ACCEL" ? UiTheme.Teal : UiTheme.Accent);
                 Cell(line, report.ModeKey == "rawaccel_sensfinder"
-                    ? report.UserSelectedRawAccelProfile ?? "—" : "—", 130, UiTheme.Teal);
+                    ? report.UserSelectedRawAccelProfile ?? "—" : "—", 130, UiTheme.Teal,
+                    RawAccelProfileTooltip(report.RawAccelProfile));
+                var rawResult = report.RawAccelSearchResult;
+                var rawProfile = report.RawAccelProfile;
+                Cell(line, rawResult != null
+                    ? $"{rawResult.AimingStyle} · {rawResult.MousepadWidthCm} cm" : "—", 118, UiTheme.Teal);
+                Cell(line, rawResult != null
+                    ? $"{rawResult.MinimumBaseSens:0.000}–{rawResult.MaximumBaseSens:0.000}" : "—", 112, UiTheme.Text);
+                Cell(line, rawResult != null
+                    ? $"{rawResult.InitialMinimumBaseSens:0.000}–{rawResult.InitialMaximumBaseSens:0.000}" : "—", 112, UiTheme.Text);
+                Cell(line, rawResult != null ? rawResult.RecommendedBaseSens.ToString("0.000", Inv) : "—", 100, UiTheme.Good);
+                Cell(line, rawResult != null
+                    ? $"{rawResult.Confidence} · {rawResult.SearchSteps} steps · {(rawResult.ShortProtocol ? "SHORT" : "FULL")} · {(rawResult.MicroEnabled ? "MICRO" : "NO MICRO")}{(rawResult.Aborted ? " · ABORTED" : "")}"
+                    : report.RawAccelComparison != null ? "PAIR COMPARE" : "—", 150, rawResult?.Aborted == true ? UiTheme.Warn : UiTheme.Text);
+                Cell(line, RawAxisText(rawProfile, false), 178, UiTheme.Teal, RawAccelProfileTooltip(rawProfile));
+                Cell(line, RawAxisText(rawProfile, true), 178, UiTheme.Warn, RawAccelProfileTooltip(rawProfile));
+                Cell(line, rawProfile != null ? $"{rawProfile.DomainX:0.###} / {rawProfile.DomainY:0.###}" : "—", 104, UiTheme.Text);
+                Cell(line, rawProfile != null ? $"{rawProfile.RangeX:0.###} / {rawProfile.RangeY:0.###}" : "—", 104, UiTheme.Text);
+                Cell(line, rawProfile != null
+                    ? $"{rawProfile.OutputDpi:0} · Y/X {rawProfile.YxOutputDpiRatio:0.##} · L/R {rawProfile.LrOutputDpiRatio:0.##} · U/D {rawProfile.UdOutputDpiRatio:0.##}"
+                    : "—", 156, UiTheme.Text, RawAccelProfileTooltip(rawProfile));
+                Cell(line, rawProfile != null
+                    ? $"{rawProfile.InputSmoothHalfLife:0.#}/{rawProfile.ScaleSmoothHalfLife:0.#}/{rawProfile.OutputSmoothHalfLife:0.#} ms · cap {rawProfile.InputSpeedCap:0.##}"
+                    : "—", 165, UiTheme.Text, RawAccelProfileTooltip(rawProfile));
                 Cell(line, StartSens(report), 86, UiTheme.Text);
                 Cell(line, dpi > 0 ? dpi.ToString(Inv) : "—", 54, UiTheme.Text);
                 Cell(line, report.PollingRateHzConfigured > 0
@@ -270,6 +323,15 @@ public partial class ProfileScreen
                 Cell(line, Number(candidate?.MeanMicroClickErrorRadii, "0.00"), 84, UiTheme.Text);
                 Cell(line, candidate?.MicroOvershoots.ToString(Inv) ?? "—", 78,
                     candidate is { MicroOvershoots: > 0 } ? UiTheme.Warn : UiTheme.Text);
+                Cell(line, candidate?.FlickReplayOvershoots.ToString(Inv) ?? "—", 100,
+                    candidate is { FlickReplayOvershoots: > 0 } ? UiTheme.Warn : UiTheme.Text);
+                Cell(line, candidate?.FlickReplayUndershoots.ToString(Inv) ?? "—", 104,
+                    candidate is { FlickReplayUndershoots: > 0 } ? UiTheme.Accent : UiTheme.Text);
+                Cell(line, candidate?.MicroReplayOvershoots.ToString(Inv) ?? "—", 104,
+                    candidate is { MicroReplayOvershoots: > 0 } ? UiTheme.Warn : UiTheme.Text);
+                Cell(line, candidate?.MicroReplayUndershoots.ToString(Inv) ?? "—", 108,
+                    candidate is { MicroReplayUndershoots: > 0 } ? UiTheme.Accent : UiTheme.Text);
+                Cell(line, candidate?.ReplayFramesAnalyzed.ToString("N0", Inv) ?? "—", 88, UiTheme.Text);
                 Cell(line, Number(candidate?.TrackingOnTargetPercent, "0") + (candidate?.TrackingOnTargetPercent.HasValue == true ? "%" : ""),
                     78, UiTheme.Text);
                 Cell(line, Number(candidate?.MeanTrackingAngularErrorDegrees, "0.00"), 86, UiTheme.Text);
@@ -287,14 +349,31 @@ public partial class ProfileScreen
                 string status = string.IsNullOrWhiteSpace(report.Status) ? "—" : report.Status.Replace('_', ' ').ToUpperInvariant();
                 Cell(line, status, 92, report.Status.Contains("complete", StringComparison.OrdinalIgnoreCase)
                     ? UiTheme.Good : UiTheme.Warn, report.Status);
+                if (!replayButtonAdded)
+                {
+                    if (HasReplay(report))
+                    {
+                        var replayButton = Btn("REPLAY", VButton.Look.Secondary,
+                            () => OpenTestReplay(report, candidate), 90, 30, 12);
+                        replayButton.CustomMinimumSize = new Vector2(90 * k, 30 * k);
+                        replayButton.TooltipText = candidate?.ReplayStartTimeSeconds is { } replayStart && double.IsFinite(replayStart)
+                            ? L.F($"Open 3D Rewind at {replayStart:0.00}s, the first trial for this candidate")
+                            : L.T("Open the full 3D Rewind for this test");
+                        line.AddChild(replayButton);
+                    }
+                    else Cell(line, "NO REPLAY", 90, UiTheme.Dim,
+                        L.T("This older test has no saved full-rate Rewind recording."));
+                    replayButtonAdded = true;
+                }
+                else Cell(line, "·", 90, UiTheme.Faint);
                 table.AddChild(line);
                 rowIndex++;
             }
         }
 
-        v.AddChild(Para(L.F($"{reports.Count} sessions · {rowIndex} candidate rows · full saved history, newest first."),
+        v.AddChild(Para(L.F($"{reports.Count} sessions · {rowIndex} candidate rows · {replayCount} Rewind recordings · newest first."),
             UiTheme.Body, 12, UiTheme.Faint));
-        v.AddChild(Para(L.T("TARGET OVER / UNDER are conservative target-relative geometry proxies, not classifications of physical hand movement. MICRO OVERS are counted from scored micro-adjustment trials. Blank cells mean that metric was not captured in that session."),
+        v.AddChild(Para(L.T("FLICK/MICRO REPLAY OVER and UNDER are calculated from the full-rate target-relative aim path; TARGET OVER/UNDER remain session-level proxies. Raw Accel profile columns show the exact imported X/Y settings snapshot, not a claim that the driver profile was independently verified. Blank cells mean that metric or snapshot was not captured."),
             UiTheme.Body, 12, UiTheme.Warn));
         return panel;
     }
@@ -316,7 +395,95 @@ public partial class ProfileScreen
     {
         showSensHistory = true;
         showSensTestLog = true;
-        Main.I.ShowProfile();
+        Main.I.ShowSensFinderHistory();
+    }
+
+    Control TestLogFilterRow()
+    {
+        float k = K;
+        var row = HBox(7 * k);
+        var caption = Lbl(L.T("TEST TYPE"), UiTheme.HudWide, 11, UiTheme.Dim);
+        caption.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        row.AddChild(caption);
+        row.AddChild(Spacer(5 * k, 0));
+        void Option(string label, SensTestFilter filter, float width)
+        {
+            var button = new VButton
+            {
+                Label = label,
+                Kind = VButton.Look.Select,
+                Selected = sensTestFilter == filter,
+                K = k,
+                FontPx = 12,
+                CustomMinimumSize = new Vector2(width * k, 30 * k),
+            };
+            button.Pressed += () =>
+            {
+                if (sensTestFilter == filter) return;
+                sensTestFilter = filter;
+                Rebuild();
+            };
+            row.AddChild(button);
+        }
+        Option(L.N("ALL TESTS"), SensTestFilter.All, 108);
+        Option(L.N("STANDARD"), SensTestFilter.Standard, 104);
+        Option(L.N("RAW ACCEL"), SensTestFilter.RawAccel, 104);
+        return row;
+    }
+
+    static bool HasReplay(NativeSessionAnalysisReport report)
+    {
+        if (string.IsNullOrWhiteSpace(report.ReplayFilePath) || !File.Exists(report.ReplayFilePath)) return false;
+        try { return ReplayFile.SupportFor(report.ModeKey) != ReplaySupport.None; }
+        catch { return false; }
+    }
+
+    void OpenTestReplay(NativeSessionAnalysisReport report, NativeSensFinderCandidateSummary? candidate)
+    {
+        string? file = report.ReplayFilePath;
+        if (string.IsNullOrWhiteSpace(file) || !File.Exists(file))
+        {
+            GD.PushWarning("This Sens Finder session has no saved Rewind file.");
+            return;
+        }
+
+        var run = RunTelemetry.Load(file);
+        if (run == null || !RewindData.CanRewind(run))
+        {
+            GD.PushWarning("The saved Rewind file could not be loaded or has no target frames.");
+            return;
+        }
+
+        var replay = new RewindScreen(run)
+        {
+            StartPaused = true,
+            StartAt = candidate?.ReplayStartTimeSeconds is { } start && double.IsFinite(start)
+                ? (float)start : -1f,
+        };
+        Main.I.AddChild(replay);
+    }
+
+    static string RawAxisText(RawAccelProfileSnapshot? p, bool vertical)
+    {
+        if (p == null) return "—";
+        string mode = vertical ? p.ModeY : p.ModeX;
+        bool gain = vertical ? p.GainY : p.GainX;
+        double sync = vertical ? p.SyncSpeedY : p.SyncSpeedX;
+        double motivity = vertical ? p.MotivityY : p.MotivityX;
+        double gamma = vertical ? p.GammaY : p.GammaX;
+        double smooth = vertical ? p.SmoothY : p.SmoothX;
+        return $"{mode} · {sync:0.###}/{motivity:0.###}/{gamma:0.###}/{smooth:0.###} · {(gain ? "GAIN" : "VELOCITY")}";
+    }
+
+    static string RawAccelProfileTooltip(RawAccelProfileSnapshot? p)
+    {
+        if (p == null) return "";
+        return
+            $"X: {RawAxisText(p, false)}\n" +
+            $"Y: {RawAxisText(p, true)}\n" +
+            $"Input: {p.InputMode} · domain {p.DomainX:0.###}/{p.DomainY:0.###} · range {p.RangeX:0.###}/{p.RangeY:0.###} · Lp {p.LpNorm:0.###}\n" +
+            $"Output: {p.OutputDpi:0.###} DPI · Y/X {p.YxOutputDpiRatio:0.###} · L/R {p.LrOutputDpiRatio:0.###} · U/D {p.UdOutputDpiRatio:0.###}\n" +
+            $"Input cap {p.InputSpeedCap:0.###} · half-lives {p.InputSmoothHalfLife:0.###}/{p.ScaleSmoothHalfLife:0.###}/{p.OutputSmoothHalfLife:0.###} ms";
     }
 
     static string SensText(SensHistory.Bucket b) => b.Sens.ToString("0.000", Inv);
@@ -494,15 +661,15 @@ public partial class ProfileScreen
         return m;
     }
 
-    /// <summary>The rows of the table: the buckets with the most runs (the top one and the current one always), in
-    /// value order, then the unknown bucket (if any) as an extra last row.</summary>
-    static List<SensHistory.Bucket> HistoryRowsOf(SensHistory h)
+    /// <summary>The coach card keeps a short shortlist; the standalone Sens Finder workspace can show every saved bucket.</summary>
+    static List<SensHistory.Bucket> HistoryRowsOf(SensHistory h, bool all = false)
     {
         var known = h.Buckets.Where(b => !b.Unknown).ToList();
         if (known.Count < 2) return new();
-        var rows = known.Take(HistoryRows).ToList();
-        foreach (var must in new[] { h.Top, known.FirstOrDefault(b => b.Current) })
-            if (must != null && !rows.Contains(must)) rows[^1] = must;
+        var rows = all ? known.ToList() : known.Take(HistoryRows).ToList();
+        if (!all)
+            foreach (var must in new[] { h.Top, known.FirstOrDefault(b => b.Current) })
+                if (must != null && !rows.Contains(must) && rows.Count > 0) rows[^1] = must;
         rows = h.Grouping switch
         {
             SensHistory.By.Dpi => rows.Distinct().OrderBy(b => b.Dpi).ToList(),

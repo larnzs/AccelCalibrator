@@ -462,6 +462,7 @@ public partial class Main : Node
     public void ShowStats() => SetScreen(new StatsScreen());
     public void ShowSessionAnalysis() => SetScreen(new SessionAnalysisScreen());
     public void ShowProfile() => SetScreen(new ProfileScreen());
+    public void ShowSensFinderHistory() => SetScreen(new ProfileScreen { StandaloneSensitivity = true });
     /// <summary>Progress: level, stars, challenges, next unlocks, the level track (menu account strip).</summary>
     public void ShowProgress() => SetScreen(new ProgressScreen());
     /// <summary>The Lock-In setup screen (menu LOCK IN).</summary>

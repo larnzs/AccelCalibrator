@@ -316,6 +316,11 @@ public partial class MenuScreen : ScreenBase
         var strip = new AccountStrip { K = k, BarW = compact ? 140 : 200 };
         strip.CustomMinimumSize = new Vector2(strip.Need(), 22 * k);
         status.AddChild(strip);
+        var history = Btn("TEST HISTORY", VButton.Look.Secondary,
+            Main.I.ShowSensFinderHistory, 142, 30, 13);
+        history.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        history.TooltipText = L.T("Open the full Sens Finder workspace: recommendations, all sensitivity history and every recorded test with 3D Rewind.");
+        status.AddChild(history);
         coachHint = new CoachHint { K = k, CustomMinimumSize = new Vector2(0, 22 * k), Visible = false, SizeFlagsHorizontal = SizeFlags.ExpandFill };
         coachHint.Pressed += Main.I.ShowProfile;
         status.AddChild(coachHint);
@@ -839,7 +844,7 @@ public partial class MenuScreen : ScreenBase
         note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         content.AddChild(note);
 
-        var history = Btn("OPEN SENS FINDER TEST HISTORY", VButton.Look.Secondary,
+        var history = Btn("TEST HISTORY", VButton.Look.Secondary,
             ProfileScreen.OpenSensTestHistory, 0, 38, 15);
         history.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         content.AddChild(history);
