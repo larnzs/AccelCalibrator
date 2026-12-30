@@ -426,6 +426,24 @@ public static class NativeSessionAnalysisCheck
             Check("Raw Accel Whole mode analysis uses the shared horizontal curve for the complete-vector speed",
                 wholeCurve.Supported && Math.Abs(wholeCurve.RangeAdjustedMultiplier - 2) < 1e-9);
 
+            // Keep direct theoretical Synchronous curve coverage after removing the packet processor.
+            var syncLegacy = new RawAccelSettingsService.Axis(
+                Mode: "synchronous", GainEnabled: false, CapMode: "output", InputOffset: 0, OutputOffset: 0,
+                JumpInput: null, JumpOutput: null, Smooth: 0, Acceleration: null, DecayRate: null,
+                Gamma: 1, Motivity: 2, ExponentClassic: null, Scale: null, ExponentPower: null,
+                Limit: null, SyncSpeed: 5, LutPointCount: null);
+            var syncGain = syncLegacy with { GainEnabled = true, Motivity = 1.8, Gamma = 0.9, SyncSpeed = 4 };
+            var syncProfile = jumpProfile with
+            {
+                Name = "Synchronous formula check",
+                Horizontal = syncLegacy,
+                Vertical = syncGain,
+                CombinedInput = false,
+                InputHalfLifeMs = 1,
+                ScaleHalfLifeMs = 1,
+                OutputHalfLifeMs = 1,
+            };
+
             var syncXCurve = RawAccelCurveMath.EvaluateAxis(syncProfile, vertical: false,
                 domainWeightedInputSpeed: 5, rangeWeight: 1);
             var syncYCurve = RawAccelCurveMath.EvaluateAxis(syncProfile, vertical: true,
