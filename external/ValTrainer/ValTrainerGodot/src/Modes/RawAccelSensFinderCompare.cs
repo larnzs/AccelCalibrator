@@ -430,11 +430,15 @@ public sealed partial class RawAccelSensFinderMode
         yield return (label, () =>
         {
             Main.I.Settings.RawAccelBaseSens = v;
+            Main.I.Settings.SensOverride = v;
+            Main.I.Settings.UseSensOverride = true;
             Main.I.Settings.Save();
         });
         yield return (L.N("Keep my starting Base Sens"), () =>
         {
             Main.I.Settings.RawAccelBaseSens = currentBaseSens;
+            Main.I.Settings.SensOverride = currentBaseSens;
+            Main.I.Settings.UseSensOverride = true;
             Main.I.Settings.Save();
         });
     }
