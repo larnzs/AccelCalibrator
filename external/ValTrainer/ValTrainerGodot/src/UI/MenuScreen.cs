@@ -8,10 +8,9 @@ using ValTrainer.Modes;
 namespace ValTrainer.UI;
 
 /// <summary>
-/// Main menu: VALORANT-styled lobby. Left: tier selector (with the map selector on its caption row) and the drill
-/// cards, grouped by category (PB at the current tier, best rank badge ever) and packed into balanced columns so the
-/// whole list fits without scrolling on 16:9 screens. Agent drills live on the Agents screen; a link card stands in for
-/// them. Right: everything imported from Valorant plus a live crosshair preview. Top-right: Lock in / Agents / Coach /
+/// Main menu: training lobby. Left: tier selector (with the map selector on its caption row) and the drill cards,
+/// grouped by category (PB at the current tier, best rank badge ever) and packed into balanced columns. Right: a
+/// read-only Raw Accel configuration and game-independent Base Sens dashboard. Top-right: Lock in / Agents / Coach /
 /// Settings / Stats / Quit.
 /// </summary>
 public partial class MenuScreen : ScreenBase
@@ -637,7 +636,7 @@ public partial class MenuScreen : ScreenBase
         tierInfo?.QueueRedraw();
     }
 
-    // ---------------- right: imported settings + crosshair ----------------
+    // ---------------- right: Raw Accel + sensitivity dashboard ----------------
 
     void BuildRight(VBoxContainer right)
     {
