@@ -8,13 +8,14 @@ using ValTrainer.Modes;
 namespace ValTrainer.UI;
 
 /// <summary>
-/// Main menu: training lobby. Left: tier selector (with the map selector on its caption row) and the drill cards,
-/// grouped by category (PB at the current tier, best rank badge ever) and packed into balanced columns. Right: a
-/// read-only Raw Accel configuration and game-independent Base Sens dashboard. Top-right: Lock in / Agents / Coach /
-/// Settings / Stats / Quit.
+/// Main landing page: read-only Raw Accel profile and current Base Sens workspace. The optional TrainingLobby
+/// view preserves the original tier / map / drill browser as a separate destination.
 /// </summary>
 public partial class MenuScreen : ScreenBase
 {
+    /// <summary>Open the legacy training lobby instead of the Raw Accel-first landing page.</summary>
+    public bool TrainingLobby { get; init; }
+
     /// <summary>Category of the per-agent drills: listed on the Agents screen, not in the menu grid.</summary>
     public const string AgentsCategory = "Agents";
 
@@ -39,14 +40,14 @@ public partial class MenuScreen : ScreenBase
     {
         tierButtons.Clear(); cards.Clear();
         mapSel = null;
-        coachHint = null; coachHintDone = false;
+        coachHint = null; coachHintDone = !TrainingLobby;
         float k = K;
         var root = Margins(VBox(0), 48 * k, 26 * k, 48 * k, 34 * k);
         root.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         AddChild(root);
         var col = (VBoxContainer)root.GetChild(0);
 
-        col.AddChild(Header());
+        col.AddChild(Header(TrainingLobby));
         col.AddChild(new DrawBox
         {
             CustomMinimumSize = new Vector2(0, 22 * k),
@@ -84,6 +85,24 @@ public partial class MenuScreen : ScreenBase
         else ShowSupportIfDue();
         RendererToast.ShowIfDue(this, k); // "switched to DirectX 12 after a graphics crash" once
         LanguageToast.ShowIfDue(this, k); // "ValTrainer is now in Français …" once, when Auto picked a language
+
+        if (!TrainingLobby)
+        {
+            // The default Home is deliberately independent from VALORANT / agent / tier progression.
+            // The old drill browser remains intact behind the explicit TRAINING destination.
+            var dashboard = VBox(16 * k);
+            dashboard.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            dashboard.SizeFlagsVertical = SizeFlags.ExpandFill;
+            col.AddChild(dashboard);
+            dashboard.AddChild(new SectionLabel
+            {
+                Text = "RAW ACCEL & SENSITIVITY",
+                Note = "CURRENT BASE SENS · READ-ONLY DRIVER PROFILE · GAME-INDEPENDENT",
+                K = k,
+            });
+            BuildRight(dashboard);
+            return;
+        }
 
         var body = HBox(34 * k);
         body.SizeFlagsVertical = SizeFlags.ExpandFill;
@@ -256,7 +275,7 @@ public partial class MenuScreen : ScreenBase
 
     // ---------------- header ----------------
 
-    Control Header()
+    Control Header(bool trainingLobby)
     {
         float k = K;
         // Compact nav buttons so the nine main destinations (including Coach / Issues / Replays) fit at 4:3 and 16:9.
@@ -292,16 +311,28 @@ public partial class MenuScreen : ScreenBase
         right.Alignment = BoxContainer.AlignmentMode.Center;
         var nav = HBox(12 * k);
         nav.Alignment = BoxContainer.AlignmentMode.End;
-        var warm = Btn("LOCK IN", VButton.Look.Primary, Main.I.ShowLockIn, 176 * bw, 48, fpx);
-        warm.TooltipText = L.T("Lock-In: about 12 minutes before ranked. A check-in, aim drills that adapt to you, a deathmatch, then your goal and cue");
-        nav.AddChild(warm);
-        var agents = Btn("AGENTS", VButton.Look.Secondary, Main.I.ShowAgents, 156 * bw, 48, fpx);
-        agents.TooltipText = L.T("Agent training: every agent's abilities, signature drills with their own utility, role drills and a 10-minute agent Lock-In");
-        nav.AddChild(agents);
-        var skins = Btn("SKINS", VButton.Look.Secondary, () => SkinPicker.Open(this, K), 140 * bw, 48, fpx);
-        skins.TooltipText = L.T("Gun skins: original finishes made for ValTrainer, per gun or on every gun (cosmetic, your gun only)");
-        skins.AddChild(new UnseenDot { K = k }); // new unlocks not looked at yet
-        nav.AddChild(skins);
+        if (trainingLobby)
+        {
+            var warm = Btn("LOCK IN", VButton.Look.Primary, Main.I.ShowLockIn, 176 * bw, 48, fpx);
+            warm.TooltipText = L.T("Lock-In: about 12 minutes before ranked. A check-in, aim drills that adapt to you, a deathmatch, then your goal and cue");
+            nav.AddChild(warm);
+            var agents = Btn("AGENTS", VButton.Look.Secondary, Main.I.ShowAgents, 156 * bw, 48, fpx);
+            agents.TooltipText = L.T("Agent training: every agent's abilities, signature drills with their own utility, role drills and a 10-minute agent Lock-In");
+            nav.AddChild(agents);
+            var skins = Btn("SKINS", VButton.Look.Secondary, () => SkinPicker.Open(this, K), 140 * bw, 48, fpx);
+            skins.TooltipText = L.T("Gun skins: original finishes made for ValTrainer, per gun or on every gun (cosmetic, your gun only)");
+            skins.AddChild(new UnseenDot { K = k });
+            nav.AddChild(skins);
+            var rawAccel = Btn("RAW ACCEL", VButton.Look.Secondary, Main.I.ShowMenu, 150 * bw, 48, fpx);
+            rawAccel.TooltipText = L.T("Return to the game-independent Raw Accel and Base Sens workspace");
+            nav.AddChild(rawAccel);
+        }
+        else
+        {
+            var training = Btn("TRAINING", VButton.Look.Primary, Main.I.ShowTraining, 170 * bw, 48, fpx);
+            training.TooltipText = L.T("Open the separate drill, map and difficulty lobby");
+            nav.AddChild(training);
+        }
         var coach = Btn("COACH", VButton.Look.Secondary, Main.I.ShowProfile, 146 * bw, 48, fpx);
         coach.TooltipText = L.T("Your estimated aim rank, skill breakdown, sensitivity advice and long-term Coach history");
         nav.AddChild(coach);
@@ -315,21 +346,38 @@ public partial class MenuScreen : ScreenBase
         // on the left, the coach's rank and top problem on the right (its text is cut first when the row is narrow)
         var status = HBox(16 * k);
         status.CustomMinimumSize = new Vector2(0, 22 * k);
-        var strip = new AccountStrip { K = k, BarW = compact ? 140 : 200 };
-        strip.CustomMinimumSize = new Vector2(strip.Need(), 22 * k);
-        status.AddChild(strip);
+        if (trainingLobby)
+        {
+            var strip = new AccountStrip { K = k, BarW = compact ? 140 : 200 };
+            strip.CustomMinimumSize = new Vector2(strip.Need(), 22 * k);
+            status.AddChild(strip);
+        }
+        else
+        {
+            var homeStatus = Lbl("RAW ACCEL · EXTERNAL DRIVER · READ-ONLY SETTINGS SNAPSHOT",
+                UiTheme.HudWide, 10, UiTheme.Dim);
+            homeStatus.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            homeStatus.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+            status.AddChild(homeStatus);
+        }
         var history = Btn("TEST HISTORY", VButton.Look.Secondary,
             ProfileScreen.OpenSensTestHistory, 142, 30, 13);
         history.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         history.TooltipText = L.T("Open the full Sens Finder workspace: recommendations, all sensitivity history and every recorded test with 3D Rewind.");
         status.AddChild(history);
-        coachHint = new CoachHint { K = k, CustomMinimumSize = new Vector2(0, 22 * k), Visible = false, SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        coachHint.Pressed += Main.I.ShowProfile;
-        status.AddChild(coachHint);
+        if (trainingLobby)
+        {
+            coachHint = new CoachHint { K = k, CustomMinimumSize = new Vector2(0, 22 * k), Visible = false, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            coachHint.Pressed += Main.I.ShowProfile;
+            status.AddChild(coachHint);
+        }
         right.AddChild(status);
         var foot = HBox(14 * k);
         foot.Alignment = BoxContainer.AlignmentMode.End;
-        var fan = Lbl("Fan-made trainer · not endorsed by or affiliated with Riot Games", UiTheme.Body, 13, UiTheme.Faint, HorizontalAlignment.Right);
+        var fan = Lbl(trainingLobby
+            ? "Fan-made trainer · not endorsed by or affiliated with Riot Games"
+            : "Raw Accel remains an external driver · profile import is read-only",
+            UiTheme.Body, 13, UiTheme.Faint, HorizontalAlignment.Right);
         fan.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         // wraps onto two lines when the buttons leave too little room (small windows) instead of running under the tagline
         fan.AutowrapMode = TextServer.AutowrapMode.WordSmart;
@@ -363,7 +411,7 @@ public partial class MenuScreen : ScreenBase
     public override void _Ready()
     {
         CoachData.Request(); // background: ready by the time the player looks at the header
-        CheckMatchPrompt(false);
+        if (TrainingLobby) CheckMatchPrompt(false);
         ProgressToasts.Ensure(); // unlock / level-up toasts (queued while playing, shown on menus and results)
         base._Ready();
         if (devScreenDone || !Main.I.Dev) return;
@@ -382,7 +430,7 @@ public partial class MenuScreen : ScreenBase
         if (i >= 0 && i + 1 < a.Length && a[i + 1].Equals("bugreport", StringComparison.OrdinalIgnoreCase))
             GetTree().CreateTimer(0.5).Timeout += () => { if (IsInstanceValid(this) && IsInsideTree()) ShowBugReport(); };
         // Dev-only: "--preview <drill key>" opens that drill's preview popup (screenshots of the live demo).
-        if (CmdLine.DevAfter("--preview") is { } pk && ModeRegistry.Find(pk) is { } pmake)
+        if (TrainingLobby && CmdLine.DevAfter("--preview") is { } pk && ModeRegistry.Find(pk) is { } pmake)
             GetTree().CreateTimer(0.5).Timeout += () => { if (IsInstanceValid(this) && IsInsideTree()) DrillPreview.Open(this, K, pmake, g => Main.I.StartMode(pmake, false, g), freePlay: g => Main.I.StartMode(pmake, true, g)); };
         // Dev-only: "--screen skins" opens the gun skin picker over the menu (+ --skins-gun, --skins-skin, --skins-view, --skins-apply).
         if (i >= 0 && i + 1 < a.Length && a[i + 1].Equals("skins", StringComparison.OrdinalIgnoreCase))
@@ -390,8 +438,8 @@ public partial class MenuScreen : ScreenBase
         // Dev-only: "--screen suggest" opens the Suggest a feature panel (same --bugreport-* flags).
         if (i >= 0 && i + 1 < a.Length && a[i + 1].Equals("suggest", StringComparison.OrdinalIgnoreCase))
             GetTree().CreateTimer(0.5).Timeout += () => { if (IsInstanceValid(this) && IsInsideTree()) ShowSuggest(); };
-        // Dev-only: "--map-picker" opens the map pop-up once the layout has settled (screenshots).
-        if (a.Contains("--map-picker"))
+        // Dev-only: "--map-picker" opens the training-lobby map pop-up once the layout has settled (screenshots).
+        if (TrainingLobby && a.Contains("--map-picker"))
             GetTree().CreateTimer(0.5).Timeout += () => { if (IsInstanceValid(this) && IsInsideTree()) mapSel?.Open(); };
     }
 
@@ -400,13 +448,13 @@ public partial class MenuScreen : ScreenBase
         if (!coachHintDone) UpdateCoachHint();
         if (bannerRev != UpdateCheck.Revision) RefreshBanner();
         // the menu may stay open while the player is in VALORANT: look again now and then
-        if ((matchRecheck -= dt) <= 0) CheckMatchPrompt(true);
+        if (TrainingLobby && (matchRecheck -= dt) <= 0) CheckMatchPrompt(true);
     }
 
     public override void _Notification(int what)
     {
         base._Notification(what);
-        if (what == NotificationApplicationFocusIn && IsInsideTree()) CheckMatchPrompt(true); // back from VALORANT
+        if (TrainingLobby && what == NotificationApplicationFocusIn && IsInsideTree()) CheckMatchPrompt(true); // back from VALORANT
     }
 
     // ---------------- match log (Lock-In) ----------------

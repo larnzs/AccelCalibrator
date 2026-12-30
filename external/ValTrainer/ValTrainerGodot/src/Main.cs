@@ -459,6 +459,9 @@ public partial class Main : Node
         SetScreen(new MenuScreen());
     }
 
+    /// <summary>Open the legacy training browser without changing the Raw Accel-first Home destination.</summary>
+    public void ShowTraining() => SetScreen(new MenuScreen { TrainingLobby = true });
+
     public void ShowAgents() => SetScreen(new AgentsScreen());
 
     public void ShowSettings() => SetScreen(new SettingsScreen());
