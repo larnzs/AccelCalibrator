@@ -630,7 +630,10 @@ public sealed class RawAccelSensFinderResult
     public float? FlickBestBaseSens { get; init; }
     public float? MicroBestBaseSens { get; init; }
     public string AimingStyle { get; init; } = "Hybrid";
-    public int MousepadWidthCm { get; init; }
+    public float MousepadWidthCm { get; init; }
+    public float MousepadHeightCm { get; init; }
+    /// <summary>Maximum horizontal range used by the Sens Finder base-sensitivity bounds (cm).</summary>
+    public int BaseSensRangePadCm { get; init; }
     public float MinimumBaseSens { get; init; }
     public float MaximumBaseSens { get; init; }
     public float InitialMinimumBaseSens { get; init; }
