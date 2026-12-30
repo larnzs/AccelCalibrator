@@ -252,6 +252,14 @@ public static class RunMetricCatalog
     {
         if (string.IsNullOrWhiteSpace(label)) return null;
         string value = label.Trim().ToUpperInvariant();
+        if (value.Contains("AIM ACCURACY") || value.Contains("TARGET-HITBOX"))
+            return "Time-weighted share of valid same-target Replay intervals where the recorded aim-ray centre is inside the target's angular hitbox. Each interval is weighted by its elapsed time; frame count alone is not used. The crosshair artwork itself is not rasterized, so this measures centre-ray inclusion rather than visual line / dot overlap.";
+        if (value.Contains("CENTERING QUALITY"))
+            return "Time-weighted mean of max(0, 1 − target-normalized error) × 100. A target-normalized error of 0 is at target centre and 1.0 is the hitbox edge. Unlike hit rate, this rewards how centrally the aim ray is placed.";
+        if (value.Contains("LONGEST CONTINUOUS LOCK"))
+            return "Longest uninterrupted time the aim-ray centre remained inside one target hitbox. Target changes, invalid timestamps and frame gaps above 250 ms break the streak.";
+        if (value.Contains("REACQUISITION"))
+            return "Counts re-entries into the same target hitbox after leaving it. For tracking this describes regained lock; for other drills it is presented alongside first acquisition delay.";
         if ((value.Contains("MICRO") && (value.Contains("UNDER") || value.Contains("OVER"))) || value.Contains("RAW ACCEL MICRO UNDER"))
             return "Raw Accel Micro undershoot is a directional target-geometry proxy from the game-space aim path. It is not physical hand movement or Raw Accel pre-driver input. The rate uses scored trials whose direction could be classified; a hit is classified as not undershot, while ambiguous / overshot misses are excluded.";
         if (value.Contains("EXTRA INFORMATION") || value.Contains("ULRAWMOUSE"))
