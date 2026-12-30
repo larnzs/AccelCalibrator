@@ -181,7 +181,7 @@ public partial class ProfileScreen : ScreenBase
             try { sensFinderReports = sensLoad.GetAwaiter().GetResult(); }
             catch (Exception ex)
             {
-                sensFinderReports = Array.Empty<NativeSessionAnalysisReport>();
+                sensFinderReports ??= Array.Empty<NativeSessionAnalysisReport>();
                 Log.Error($"[native-analysis] Sens Finder legacy history scan failed: {ex.Message}");
             }
             sensFinderReportsTask = null;
