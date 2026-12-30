@@ -218,6 +218,13 @@ public sealed class RawAccelSyncAxis
         "noaccel" => 1,
         _ => double.NaN,
     };
+    public string ReferenceLabel => Mode.ToLowerInvariant() switch
+    {
+        "synchronous" => "Sync Speed",
+        "jump" => "Jump Input",
+        "noaccel" => "Unity",
+        _ => "Unsupported reference",
+    };
     public bool CurveSupported => Mode.Equals("noaccel", StringComparison.OrdinalIgnoreCase)
         || Mode.Equals("jump", StringComparison.OrdinalIgnoreCase)
         || Mode.Equals("synchronous", StringComparison.OrdinalIgnoreCase);
