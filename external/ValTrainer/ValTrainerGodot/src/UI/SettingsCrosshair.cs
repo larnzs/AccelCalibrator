@@ -176,7 +176,7 @@ public partial class SettingsScreen
         {
             if (CrosshairList.NativeProfiles.Count <= 1)
             {
-                Notice(L.N("Keep at least one native crosshair profile."));
+                GD.PushWarning("At least one native crosshair profile must remain.");
                 return;
             }
             ulong now = Time.GetTicksMsec();
