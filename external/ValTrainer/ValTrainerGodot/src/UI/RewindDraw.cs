@@ -1497,7 +1497,7 @@ public partial class RewindScreen
 
         // numbers
         float sx = stack ? c.Position.X : box.End.X + 22 * k, sy = stack ? ly + 18 * k : c.Position.Y, sw = stack ? c.Size.X : c.End.X - sx;
-        int hits = I.Scatter.Count(s => s.Hit);
+        int hits = cachedScatterHitCount;
         float fb = I.FirstBulletAcc * 100f;
         if (stack)
         {
