@@ -278,9 +278,9 @@ public partial class MenuScreen : ScreenBase
     Control Header(bool trainingLobby)
     {
         float k = K;
-        // Compact nav buttons so the nine main destinations (including Coach / Issues / Replays) fit at 4:3 and 16:9.
+        // The navigation wraps when space is tight; retain readable button widths and font sizes instead of compressing labels.
         bool compact = GetViewportRect().Size.X / k - 96 < 2260;
-        float bw = compact ? 0.58f : 0.84f, fpx = compact ? 13 : 17;
+        float bw = compact ? 0.78f : 0.88f, fpx = compact ? 14 : 17;
         var h = HBox(20 * k);
         // Translated nav buttons grow to fit their labels (VButton): outside English the title box may shrink to the
         // logo's width so they still fit (the tagline is then fitted to the box).
