@@ -89,6 +89,9 @@ public partial class IssuesScreen : ScreenBase
         });
     }
 
+    /// <summary>Preloads the compact issue index while the main menu is visible; legacy backfill remains deferred.</summary>
+    public static void Preload() => _ = RequestArchiveLoad();
+
     public override void _Ready()
     {
         CoachData.Request();
