@@ -26,6 +26,10 @@ public partial class RewindScreen : CanvasLayer
     RunMetricsReport? metrics;
     Task<RunMetricsReport?>? metricsTask;
     float metricsScroll, metricsContentHeight, metricsViewportHeight;
+    List<IGrouping<string, RunMetricDefinition>>? cachedMetricGroups;
+    List<int>? sortedRawAccelEventIndices;
+    bool[] timelineHitBins = Array.Empty<bool>();
+    bool[] timelineMissBins = Array.Empty<bool>();
     string? hoverHelpTitle, hoverHelpText;
     Rect2? hoverHelpRect;
     /// <summary>Moment code this rewind is focused on (null = the whole run).</summary>
@@ -122,10 +126,15 @@ public partial class RewindScreen : CanvasLayer
 
     public override void _Process(double delta)
     {
+        bool redraw = false;
+        bool redrawEye = false;
+
         if (ins == null && insTask is { IsCompleted: true } task)
         {
             ins = task.IsCompletedSuccessfully ? task.Result : new RunInsights { Run = run };
             SetupMoments();
+            redraw = true;
+            redrawEye = true;
         }
         if (metrics == null && metricsTask is { IsCompleted: true } metricTask)
         {
@@ -133,13 +142,33 @@ public partial class RewindScreen : CanvasLayer
             metricsTask = null;
             if (metrics != null && metrics.SessionId != run.SessionId)
                 metrics = null; // never display a sidecar belonging to another run.
-            view?.QueueRedraw();
+            if (metrics != null)
+            {
+                cachedMetricGroups = RunMetricCatalog.For(metrics.Metrics)
+                    .GroupBy(definition => definition.Family)
+                    .ToList();
+                sortedRawAccelEventIndices = metrics.RawAccelEvents
+                    .Select((item, index) => (item.T, index))
+                    .OrderBy(item => item.T)
+                    .Select(item => item.index)
+                    .ToList();
+            }
+            redraw = true;
         }
-        var size = view.GetViewportRect().Size;
-        if (size != laidOut) Layout(size);
 
+        var size = view.GetViewportRect().Size;
+        if (size != laidOut)
+        {
+            Layout(size);
+            BuildTimelineShotBins();
+            redraw = true;
+            redrawEye = true;
+        }
+
+        float previousTime = t;
+        bool wasLoading3D = Loading3D;
         float dt = (float)Mathf.Min(delta, 0.1);
-        // while the 3D replay loads the playhead waits (the controls look disabled), unless the user switched to 2D
+        // Playback updates at frame rate, but paused screens are only redrawn when something changes.
         if (playing && !dragging && !Loading3D)
         {
             if (hold > 0)
@@ -152,7 +181,6 @@ public partial class RewindScreen : CanvasLayer
                 t += dt * speed;
                 if (loop && mi >= 0 && mi < moments.Count && t >= moments[mi].T1)
                 {
-                    // hold the end of the moment for a beat, then replay it
                     t = moments[mi].T1;
                     hold = 0.6f;
                     restartAt = moments[mi].T0;
@@ -160,11 +188,50 @@ public partial class RewindScreen : CanvasLayer
                 else if (t >= dur) { t = dur; playing = false; }
             }
         }
-        if (!Focused) mi = MomentAt(t);
+        if (Mathf.Abs(t - previousTime) > 0.00001f)
+        {
+            redraw = true;
+            redrawEye = true;
+        }
+        if (!Focused)
+        {
+            int nextMoment = MomentAt(t);
+            if (nextMoment != mi) { mi = nextMoment; redraw = true; }
+        }
+
         Process3D(dt);
-        view.QueueRedraw();
-        if (eye.Visible) eye.QueueRedraw();
-        over.QueueRedraw();
+        if (wasLoading3D != Loading3D) redraw = true;
+        if (redraw)
+        {
+            view.QueueRedraw();
+            if (redrawEye && eye.Visible) eye.QueueRedraw();
+            over.QueueRedraw();
+        }
+    }
+
+    void BuildTimelineShotBins()
+    {
+        int count = run.Shots.Count;
+        int bins = Math.Clamp((int)MathF.Ceiling(Math.Max(1f, track.Size.X) * 1.25f), 128, 4096);
+        bins = Math.Min(bins, Math.Max(1, count));
+        timelineHitBins = new bool[bins];
+        timelineMissBins = new bool[bins];
+        if (count == 0) return;
+
+        foreach (var shot in run.Shots)
+        {
+            int index = Math.Clamp((int)(Mathf.Clamp(shot.T / dur, 0f, 1f) * bins), 0, bins - 1);
+            if (shot.Hit) timelineHitBins[index] = true;
+            else timelineMissBins[index] = true;
+        }
+    }
+
+    void QueueVisuals(bool redrawEye = false)
+    {
+        if (!IsInsideTree()) return;
+        view?.QueueRedraw();
+        if (redrawEye && eye.Visible) eye.QueueRedraw();
+        over?.QueueRedraw();
     }
 
     public override void _Input(InputEvent e)
@@ -176,7 +243,7 @@ public partial class RewindScreen : CanvasLayer
             if (!key.Pressed || key.Echo) return;
             switch (key.Keycode)
             {
-                case Key.Escape: Close(); break;
+                case Key.Escape: Close(); return;
                 case Key.Space: if (!Loading3D) TogglePlay(); break;
                 case Key.Key1 or Key.Kp1: SetSpeed(0.25f); break;
                 case Key.Key2 or Key.Kp2: SetSpeed(0.5f); break;
@@ -188,6 +255,7 @@ public partial class RewindScreen : CanvasLayer
                 case Key.Tab: NextTab(); break;
                 case Key.Home: Seek(0); break;
             }
+            QueueVisuals(redrawEye: true);
         }
         else if (e is InputEventMouseButton mb)
         {
@@ -199,21 +267,22 @@ public partial class RewindScreen : CanvasLayer
                 {
                     metricsScroll = Mathf.Clamp(metricsScroll + (mb.ButtonIndex == MouseButton.WheelUp ? -84 * k : 84 * k),
                         0, Mathf.Max(0, metricsContentHeight - metricsViewportHeight));
-                    view.QueueRedraw();
+                    QueueVisuals();
                 }
                 return;
             }
             if (mb.ButtonIndex != MouseButton.Left) return;
             if (!mb.Pressed) { dragging = false; return; }
             foreach (var (r, act) in buttons)
-                if (r.HasPoint(mb.Position)) { UiTheme.ClickSound(); act(); return; }
-            if (TrackHit(mb.Position)) { dragging = true; SeekX(mb.Position.X); }
+                if (r.HasPoint(mb.Position)) { UiTheme.ClickSound(); act(); QueueVisuals(redrawEye: true); return; }
+            if (TrackHit(mb.Position)) { dragging = true; SeekX(mb.Position.X); QueueVisuals(redrawEye: true); }
         }
         else if (e is InputEventMouseMotion mm)
         {
             GetViewport().SetInputAsHandled();
             mouse = mm.Position;
             if (dragging) SeekX(mm.Position.X);
+            QueueVisuals(redrawEye: dragging);
         }
         else if (e is not InputEventJoypadMotion) GetViewport().SetInputAsHandled();
     }
@@ -492,8 +561,16 @@ public partial class RewindScreen : CanvasLayer
             }
         // shots: small ticks along the bottom
         float sy = tr.Position.Y + tr.Size.Y * 0.62f, sh = tr.Size.Y * 0.3f;
-        foreach (var s in run.Shots)
-            view.DrawRect(new Rect2(X(s.T) - 0.5f, sy, Mathf.Max(1, 1.2f * k), sh), s.Hit ? new Color(RewindData.HitColor, 0.8f) : new Color(RewindData.MissColor, 0.8f));
+        // Pre-bucketed timeline density: preserve every shot in memory without submitting one draw call per bullet.
+        float tickW = Mathf.Max(1f, 1.2f * k);
+        for (int i = 0; i < timelineHitBins.Length; i++)
+        {
+            float bx = tr.Position.X + (i + 0.5f) * tr.Size.X / timelineHitBins.Length;
+            if (timelineHitBins[i])
+                view.DrawRect(new Rect2(bx, sy, tickW, sh), new Color(RewindData.HitColor, 0.85f));
+            if (timelineMissBins[i])
+                view.DrawRect(new Rect2(bx, sy + sh * 0.45f, tickW, sh * 0.55f), new Color(RewindData.MissColor, 0.85f));
+        }
         view.DrawRect(tr, new Color(UiTheme.Text, 0.18f), false, 1f);
 
         // moment markers above the track (kills and deaths from the events if the insights have none)
