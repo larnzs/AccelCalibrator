@@ -30,6 +30,7 @@ public partial class RewindScreen : CanvasLayer
     List<int>? sortedRawAccelEventIndices;
     bool[] timelineHitBins = Array.Empty<bool>();
     bool[] timelineMissBins = Array.Empty<bool>();
+    int cachedScatterHitCount;
     string? hoverHelpTitle, hoverHelpText;
     Rect2? hoverHelpRect;
     /// <summary>Moment code this rewind is focused on (null = the whole run).</summary>
@@ -105,6 +106,7 @@ public partial class RewindScreen : CanvasLayer
     void SetupMoments()
     {
         if (ins == null) return;
+        cachedScatterHitCount = ins.Scatter.Count(shot => shot.Hit);
         moments = ins.Moments.Where(m => focusCode == null || m.Code == focusCode).OrderBy(m => m.T0).ToList();
         if (tab < 0) tab = StartTab >= 0 && HasTab(StartTab) ? StartTab : FirstTab();
         if (!Focused) return;
@@ -199,8 +201,13 @@ public partial class RewindScreen : CanvasLayer
             if (nextMoment != mi) { mi = nextMoment; redraw = true; }
         }
 
+        float previousFade = fade3D;
         Process3D(dt);
-        if (wasLoading3D != Loading3D) redraw = true;
+        if (wasLoading3D != Loading3D || !Mathf.IsEqualApprox(previousFade, fade3D) || Loading3D)
+        {
+            redraw = true;
+            redrawEye = true;
+        }
         if (redraw)
         {
             view.QueueRedraw();
