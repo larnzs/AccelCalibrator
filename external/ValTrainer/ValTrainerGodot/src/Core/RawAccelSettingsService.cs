@@ -98,7 +98,9 @@ public static class RawAccelSettingsService
         /// </summary>
         public (Profile? Profile, Device? Device, string Source) ResolveSelectedProfile(string? preferredName = null)
         {
-            var byName = Profiles.ToDictionary(x => x.Name, StringComparer.OrdinalIgnoreCase);
+            var byName = Profiles
+                .GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
             var assigned = Devices
                 .Where(x => x.Disabled != true && !string.IsNullOrWhiteSpace(x.ProfileName)
                     && byName.ContainsKey(x.ProfileName!))
@@ -147,7 +149,11 @@ public static class RawAccelSettingsService
         JsonElement root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object)
             throw new JsonException("The settings root must be a JSON object.");
-        JsonElement profilesElement = Get(root, "profiles");
+        return ReadProfiles(Get(root, "profiles"));
+    }
+
+    static IReadOnlyList<Profile> ReadProfiles(JsonElement profilesElement)
+    {
         if (profilesElement.ValueKind != JsonValueKind.Array)
             throw new JsonException("The settings file does not contain a profiles array.");
         var profiles = new List<Profile>();
@@ -188,7 +194,7 @@ public static class RawAccelSettingsService
 
             JsonElement defaultConfig = Get(root, "defaultDeviceConfig");
             JsonElement devicesElement = Get(root, "devices");
-            var profiles = ParseProfiles(File.ReadAllText(discovery.SettingsPath));
+            var profiles = ReadProfiles(Get(root, "profiles"));
 
             var devices = new List<Device>();
             if (devicesElement.ValueKind == JsonValueKind.Array)
