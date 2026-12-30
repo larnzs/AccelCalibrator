@@ -414,7 +414,7 @@ public partial class GameSession : Node3D, IGame
             rawAccelRunTelemetry = null;
             // Raw Accel Sens Finder keeps its dedicated experiment trace. Every other live run gets a generic
             // profile + input timeline, including normal drills, normal Sens Finder and Free Play sessions.
-            if (Main.I.SavesData && Mode is not RawAccelSensFinderMode)
+            if (Main.I.SavesData)
             {
                 try
                 {
@@ -433,6 +433,8 @@ public partial class GameSession : Node3D, IGame
             }
         }
         Mode.Begin(this);
+        if (Mode is RawAccelSensFinderMode rawAccelFinder && rawAccelFinder.HasTelemetryCapture)
+            rawAccelRunTelemetry = null; // The specialized capture owns this Sens Finder run.
         sessionAnalysis?.SetStartingSensitivity(CurrentSens);
         Mark("begin");
         if (Main.I.Dev && !Demo) DevAdsArgs(); // --force-ads (AdsSession.cs)
@@ -1177,11 +1179,15 @@ public partial class GameSession : Node3D, IGame
         sessionLink = null;
         try
         {
-            if (Mode is RawAccelSensFinderMode rawAccel)
+            if (Mode is RawAccelSensFinderMode rawAccel && rawAccel.HasTelemetryCapture)
             {
+                string? rawAccelPath = rawAccel.FinalizeTelemetry(
+                    data.SessionId, status, isPractice, isRealRun, FreePlay, Telemetry.Duration, exitReason);
                 data.SetRawAccelDetails(rawAccel.ProfileSnapshot, rawAccel.SearchResult,
-                    rawAccel.ComparisonResult, rawAccel.TelemetryFile);
-                Telemetry.RawAccelTelemetryFile = rawAccel.TelemetryFile;
+                    rawAccel.ComparisonResult, rawAccelPath);
+                Telemetry.RawAccelTelemetryFile = rawAccelPath;
+                if (rawAccelPath == null)
+                    Log.Error($"[rawaccel] Sens Finder telemetry sidecar was not saved for {sessionModeKey}");
             }
             else if (rawAccelRunTelemetry is { } rawAccelRun)
             {
