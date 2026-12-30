@@ -89,16 +89,16 @@ public sealed class RawAccelSessionTelemetry
     /// the Synchronous-only overload below remains for the dedicated Raw Accel Sens Finder experiment.
     /// </summary>
     public static RawAccelSessionTelemetry Create(
-        RawAccelSettingsService.Profile profile, float baseSens, int dpi, int pollingHz,
+        RawAccelSettingsService.Profile? profile, float baseSens, int dpi, int pollingHz,
         string mode, string sessionId, RawAccelSettingsService.Device? device,
         string? profileSelectionStatus, string modeName, string modeCategory,
         int tier, string weapon, string map, bool freePlay)
     {
-        ArgumentNullException.ThrowIfNull(profile);
-        var yAxis = profile.CombinedInput == true ? profile.Horizontal : profile.Vertical;
-        string modeX = (profile.Horizontal.Mode ?? "").Trim().ToLowerInvariant();
-        string modeY = (yAxis.Mode ?? "").Trim().ToLowerInvariant();
-        string accelMode = modeX == modeY ? modeX : $"{modeX}/{modeY}";
+        var yAxis = profile == null ? null : profile.CombinedInput == true ? profile.Horizontal : profile.Vertical;
+        string modeX = (profile?.Horizontal.Mode ?? "").Trim().ToLowerInvariant();
+        string modeY = (yAxis?.Mode ?? "").Trim().ToLowerInvariant();
+        string accelMode = profile == null ? "unavailable"
+            : modeX == modeY ? modeX : $"{modeX}/{modeY}";
         var t = new RawAccelSessionTelemetry
         {
             SessionId = sessionId,
@@ -111,41 +111,44 @@ public sealed class RawAccelSessionTelemetry
             Tier = Math.Clamp(tier, 0, 4),
             Weapon = weapon ?? "",
             Map = map ?? "",
-            ProfileName = profile.Name,
+            ProfileName = profile?.Name ?? "",
             AccelMode = accelMode,
-            InputMode = profile.CombinedInput == true ? "Combined" : "By Component",
+            InputMode = profile == null ? "unknown" : profile.CombinedInput == true ? "Combined" : "By Component",
             StartingBaseSens = baseSens,
             Dpi = dpi,
             PollingHzConfigured = Math.Max(0, pollingHz),
             SettingsProfile = profile,
             Device = device,
             RawAccelProfileStatus = string.IsNullOrWhiteSpace(profileSelectionStatus)
-                ? "Read-only settings.json profile snapshot; active kernel-driver assignment is not programmatically verified."
+                ? "No Raw Accel settings profile was available for this run."
                 : profileSelectionStatus,
-            Profile = RawAccelProfileSnapshot.From(profile),
+            Profile = profile == null ? new RawAccelProfileSnapshot() : RawAccelProfileSnapshot.From(profile),
         };
 
-        // Each axis is plotted against its own configured reference speed: Sync Speed for Synchronous,
-        // Jump Input for Jump, and 1 for No Accel. These are theoretical curve values, never physical samples.
-        for (int i = 0; i <= 96; i++)
+        // Each axis is plotted against its configured reference speed: Sync Speed, Jump Input,
+        // or a unity reference for No Accel. These are theoretical values, never physical samples.
+        if (profile != null && yAxis != null)
         {
-            double ratio = 0.125 * Math.Pow(2, i / 8.0);
             var (referenceX, labelX) = ReferenceSpeed(profile.Horizontal);
             var (referenceY, labelY) = ReferenceSpeed(yAxis);
-            var x = RawAccelCurveMath.EvaluateAxis(profile, vertical: false,
-                referenceX * ratio, profile.RangeX ?? 1);
-            var y = RawAccelCurveMath.EvaluateAxis(profile, vertical: true,
-                referenceY * ratio, profile.RangeY ?? 1);
-            t.TheoreticalCurve.Add(new RawAccelCurvePoint
+            for (int i = 0; i <= 96; i++)
             {
-                InputSpeedSyncRatio = ratio,
-                HorizontalMultiplier = x.Supported ? x.RangeAdjustedMultiplier : 1,
-                VerticalMultiplier = y.Supported ? y.RangeAdjustedMultiplier : 1,
-                HorizontalSupported = x.Supported,
-                VerticalSupported = y.Supported,
-                HorizontalSpeedReference = labelX,
-                VerticalSpeedReference = labelY,
-            });
+                double ratio = 0.125 * Math.Pow(2, i / 8.0);
+                var x = RawAccelCurveMath.EvaluateAxis(profile, vertical: false,
+                    referenceX * ratio, profile.RangeX ?? 1);
+                var y = RawAccelCurveMath.EvaluateAxis(profile, vertical: true,
+                    referenceY * ratio, profile.RangeY ?? 1);
+                t.TheoreticalCurve.Add(new RawAccelCurvePoint
+                {
+                    InputSpeedSyncRatio = ratio,
+                    HorizontalMultiplier = x.Supported ? x.RangeAdjustedMultiplier : 1,
+                    VerticalMultiplier = y.Supported ? y.RangeAdjustedMultiplier : 1,
+                    HorizontalSupported = x.Supported,
+                    VerticalSupported = y.Supported,
+                    HorizontalSpeedReference = labelX,
+                    VerticalSpeedReference = labelY,
+                });
+            }
         }
         return t;
     }
