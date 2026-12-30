@@ -153,7 +153,7 @@ public partial class ProfileScreen
             return panel;
         }
 
-        const float totalWidth = 2240;
+        const float totalWidth = 2600;
         var tableScroll = new ScrollContainer
         {
             CustomMinimumSize = new Vector2(0, 420 * k),
@@ -183,8 +183,10 @@ public partial class ProfileScreen
         Head("DATE / TIME", 136);
         Head("SESSION ID", 78);
         Head("MODE", 92);
+        Head("PROFILE", 130);
         Head("START SENS", 86);
         Head("DPI", 54);
+        Head("POLLING", 72);
         Head("CANDIDATE", 88);
         Head("RANK", 72);
         Head("BEST OBSERVED", 92);
@@ -215,7 +217,8 @@ public partial class ProfileScreen
             trials > 0 ? $"{hits}/{trials} · {Number(percent, "0")}%" : "—";
         string StartSens(NativeSessionAnalysisReport report)
         {
-            float value = report.UserConfiguredRawAccelBaseSensitivity is > 0
+            float value = report.ModeKey == "rawaccel_sensfinder"
+                && report.UserConfiguredRawAccelBaseSensitivity is > 0
                 ? report.UserConfiguredRawAccelBaseSensitivity.Value
                 : report.StartingSensitivity;
             return value > 0 ? value.ToString("0.000", Inv) : "—";
@@ -241,8 +244,12 @@ public partial class ProfileScreen
                 Cell(line, date, 136, UiTheme.Text);
                 Cell(line, id, 78, UiTheme.Faint, report.SessionId);
                 Cell(line, mode, 92, mode == "RAW ACCEL" ? UiTheme.Teal : UiTheme.Accent);
+                Cell(line, report.ModeKey == "rawaccel_sensfinder"
+                    ? report.UserSelectedRawAccelProfile ?? "—" : "—", 130, UiTheme.Teal);
                 Cell(line, StartSens(report), 86, UiTheme.Text);
                 Cell(line, dpi > 0 ? dpi.ToString(Inv) : "—", 54, UiTheme.Text);
+                Cell(line, report.PollingRateHzConfigured > 0
+                    ? report.PollingRateHzConfigured.ToString(Inv) + " Hz" : "—", 72, UiTheme.Text);
                 Cell(line, candidate?.Sensitivity.ToString("0.000", Inv) ?? "—", 88, UiTheme.Good);
                 string rank = candidate == null ? "—"
                     : Math.Abs(candidate.Sensitivity - (perf?.BestObservedSensitivity ?? float.NaN)) < 0.0005f
