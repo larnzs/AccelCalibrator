@@ -345,7 +345,6 @@ public partial class ProfileScreen
                 ? candidates.Cast<NativeSensFinderCandidateSummary?>()
                 : new NativeSensFinderCandidateSummary?[] { null };
 
-            bool replayButtonAdded = false;
             bool rawDataButtonAdded = false;
             foreach (var candidate in rows)
             {
@@ -440,23 +439,18 @@ public partial class ProfileScreen
                 string status = string.IsNullOrWhiteSpace(report.Status) ? "—" : report.Status.Replace('_', ' ').ToUpperInvariant();
                 Cell(line, status, 92, report.Status.Contains("complete", StringComparison.OrdinalIgnoreCase)
                     ? UiTheme.Good : UiTheme.Warn, report.Status);
-                if (!replayButtonAdded)
+                if (HasReplay(report))
                 {
-                    if (HasReplay(report))
-                    {
-                        var replayButton = Btn("REPLAY", VButton.Look.Secondary,
-                            () => OpenTestReplay(report, candidate), 90, 30, 12);
-                        replayButton.CustomMinimumSize = new Vector2(90 * k, 30 * k);
-                        replayButton.TooltipText = candidate?.ReplayStartTimeSeconds is { } replayStart && double.IsFinite(replayStart)
-                            ? L.F($"Open 3D Rewind at {replayStart:0.00}s, the first trial for this candidate")
-                            : L.T("Open the full 3D Rewind for this test");
-                        line.AddChild(replayButton);
-                    }
-                    else Cell(line, "NO REPLAY", 90, UiTheme.Dim,
-                        L.T("This older test has no saved full-rate Rewind recording."));
-                    replayButtonAdded = true;
+                    var replayButton = Btn("REPLAY", VButton.Look.Secondary,
+                        () => OpenTestReplay(report, candidate), 90, 30, 12);
+                    replayButton.CustomMinimumSize = new Vector2(90 * k, 30 * k);
+                    replayButton.TooltipText = candidate?.ReplayStartTimeSeconds is { } replayStart && double.IsFinite(replayStart)
+                        ? L.F($"Open 3D Rewind at {replayStart:0.00}s, the first trial for this candidate")
+                        : L.T("Open the full 3D Rewind for this test");
+                    line.AddChild(replayButton);
                 }
-                else Cell(line, "·", 90, UiTheme.Faint);
+                else Cell(line, "NO REPLAY", 90, UiTheme.Dim,
+                    L.T("This older test has no saved full-rate Rewind recording."));
                 if (!rawDataButtonAdded)
                 {
                     if (report.ModeKey == "rawaccel_sensfinder"
