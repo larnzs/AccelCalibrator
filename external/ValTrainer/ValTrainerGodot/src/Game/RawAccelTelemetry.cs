@@ -184,13 +184,17 @@ public sealed class RawAccelSessionTelemetry
         {
             var (referenceX, labelX) = ReferenceSpeed(profile.Horizontal);
             var (referenceY, labelY) = ReferenceSpeed(yAxis);
+            double domainX = Math.Max(1e-9, profile.DomainX ?? 1);
+            double domainY = Math.Max(1e-9, profile.DomainY ?? 1);
             for (int i = 0; i <= 96; i++)
             {
                 double ratio = 0.125 * Math.Pow(2, i / 8.0);
+                // Raw Accel's reference speeds are compared after Domain weighting. EvaluateAxis accepts
+                // the pre-Domain speed, so convert the desired reference ratio back through each Domain.
                 var x = RawAccelCurveMath.EvaluateAxis(profile, vertical: false,
-                    referenceX * ratio, profile.RangeX ?? 1);
+                    referenceX * ratio / domainX, profile.RangeX ?? 1);
                 var y = RawAccelCurveMath.EvaluateAxis(profile, vertical: true,
-                    referenceY * ratio, profile.RangeY ?? 1);
+                    referenceY * ratio / domainY, profile.RangeY ?? 1);
                 t.TheoreticalCurve.Add(new RawAccelCurvePoint
                 {
                     InputSpeedSyncRatio = ratio,
