@@ -76,6 +76,46 @@ public static class NativeSessionAnalysisCheck
                 && explicitNativePickState.CrosshairChoice?.Kind == "builtin"
                 && !explicitNativePickState.UseFinderCrosshair);
 
+            var accuracyFrames = new List<RunMetricFrame>
+            {
+                new() { T = 0.00f, FocusId = 7, TargetErrorRadii = 1.2f },
+                new() { T = 0.05f, FocusId = 7, TargetErrorRadii = 0.5f },
+                new() { T = 0.15f, FocusId = 7, TargetErrorRadii = 1.5f },
+                new() { T = 0.20f, FocusId = 7, TargetErrorRadii = 0.8f },
+                new() { T = 0.30f, FocusId = 7, TargetErrorRadii = 0.2f },
+            };
+            var flickAccuracy = AimAccuracyMetrics.Build(accuracyFrames, "flick");
+            Check("Aim accuracy is time-weighted by real frame intervals rather than frame count",
+                flickAccuracy.TaskKind == "target acquisition"
+                && flickAccuracy.FocusIntervals == 4
+                && Math.Abs(flickAccuracy.TargetObservedSeconds - 0.30f) < 0.001f
+                && Math.Abs((flickAccuracy.OnTargetTimePercent ?? 0) - 66.6667f) < 0.02f
+                && Math.Abs((flickAccuracy.CenterHalfRadiusTimePercent ?? 0) - 50f) < 0.02f);
+            Check("Aim accuracy reports target acquisition delay, reacquisition and continuous lock streak",
+                flickAccuracy.AcquiredTargets == 1
+                && flickAccuracy.Reacquisitions == 1
+                && Math.Abs((flickAccuracy.MeanAcquisitionDelayMilliseconds ?? 0) - 50f) < 0.2f
+                && Math.Abs(flickAccuracy.LongestOnTargetStreakSeconds - 0.15f) < 0.001f);
+            var trackingAccuracy = AimAccuracyMetrics.Build(accuracyFrames, "tracking");
+            Check("Tracking accuracy is labelled separately and retains target pursuit continuity",
+                trackingAccuracy.TaskKind == "tracking pursuit"
+                && trackingAccuracy.OnTargetTimePercent == flickAccuracy.OnTargetTimePercent
+                && trackingAccuracy.Reacquisitions == 1);
+            var gapFrames = new List<RunMetricFrame>
+            {
+                new() { T = 0f, FocusId = 3, TargetErrorRadii = 0.2f },
+                new() { T = 0.05f, FocusId = 3, TargetErrorRadii = 0.2f },
+                new() { T = 0.80f, FocusId = 3, TargetErrorRadii = 0.2f },
+                new() { T = 0.85f, FocusId = 3, TargetErrorRadii = 2f },
+            };
+            var gapAccuracy = AimAccuracyMetrics.Build(gapFrames, "tracking");
+            Check("Aim accuracy excludes long frame gaps and breaks lock streaks instead of inventing on-target time",
+                gapAccuracy.FocusIntervals == 2
+                && gapAccuracy.InvalidIntervals == 1
+                && Math.Abs(gapAccuracy.TargetObservedSeconds - 0.10f) < 0.001f
+                && Math.Abs(gapAccuracy.OnTargetTimePercent.GetValueOrDefault() - 50f) < 0.02f
+                && Math.Abs(gapAccuracy.LongestOnTargetStreakSeconds - 0.05f) < 0.001f);
+
             long now = Stopwatch.GetTimestamp();
             var session = new SessionAnalysisTelemetry
             {
