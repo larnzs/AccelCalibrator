@@ -1019,7 +1019,7 @@ public partial class RewindScreen
                     Row($"{rawEvent.T:0.000}s · {rawEvent.Kind}",
                         $"A {rawEvent.A:0.###} · B {rawEvent.B:0.###}",
                         "Timestamped event from the linked per-run Raw Accel .ratt.json sidecar. A / B are the original numeric payloads; their meaning depends on the event kind and is not reinterpreted here.",
-                        new Rect2(x, y + (eventIndex - firstVisibleEvent) * rowH, w, rowH));
+                        new Rect2(x, y + eventIndex * rowH, w, rowH));
                 }
                 y += eventOrder.Count * rowH;
             }
@@ -1235,7 +1235,7 @@ public partial class RewindScreen
                 for (int eventIndex = firstVisibleEvent; eventIndex < lastVisibleEvent; eventIndex++)
                 {
                     var rawEvent = metrics.RawAccelEvents[eventOrder[eventIndex]];
-                    var r = new Rect2(x, y + (eventIndex - firstVisibleEvent) * rowH, w, rowH);
+                    var r = new Rect2(x, y + eventIndex * rowH, w, rowH);
                     Row($"{rawEvent.T:0.000}s · {rawEvent.Kind}", $"A {rawEvent.A:0.###} · B {rawEvent.B:0.###}",
                         "Original timestamped event payload from the per-run Raw Accel sidecar.", r);
                 }
@@ -1265,7 +1265,16 @@ public partial class RewindScreen
             y += 36 * k;
         }
 
-        metricsContentHeight = Math.Max(metricsContentHeight, y - (c.Position.Y - metricsScroll) + metricsScroll);
+        // y is the absolute content end after applying the current scroll offset. Undo that offset once
+        // to recover the stable full content height; adding it again makes the scroll range grow while scrolling.
+        metricsContentHeight = Math.Max(c.Size.Y, y - (c.Position.Y - metricsScroll));
+        float maxMetricsScroll = Math.Max(0, metricsContentHeight - c.Size.Y);
+        float clampedMetricsScroll = Mathf.Clamp(metricsScroll, 0, maxMetricsScroll);
+        if (!Mathf.IsEqualApprox(clampedMetricsScroll, metricsScroll))
+        {
+            metricsScroll = clampedMetricsScroll;
+            view.QueueRedraw();
+        }
         if (metricsContentHeight > c.Size.Y)
         {
             float trackH = c.Size.Y - 10 * k;
