@@ -35,14 +35,18 @@ public partial class ProfileScreen : ScreenBase
     IReadOnlyList<CoachHistorySnapshot>? allCoachHistory;
     Task<IReadOnlyList<CoachHistorySnapshot>>? allCoachHistoryTask;
     IReadOnlyList<NativeSessionAnalysisReport>? sensFinderReports;
+    Task<IReadOnlyList<NativeSessionAnalysisReport>>? sensFinderIndexTask;
     Task<IReadOnlyList<NativeSessionAnalysisReport>>? sensFinderReportsTask;
+    bool sensFinderHistoryComplete;
     static readonly object ArchiveCacheGate = new();
     static ProfileArchiveData? sharedArchiveData;
     static Task<ProfileArchiveData>? sharedArchiveDataTask;
     static DateTime sharedArchiveDataAtUtc;
     static IReadOnlyList<NativeSessionAnalysisReport>? sharedSensFinderReports;
+    static Task<IReadOnlyList<NativeSessionAnalysisReport>>? sharedSensFinderIndexTask;
     static Task<IReadOnlyList<NativeSessionAnalysisReport>>? sharedSensFinderReportsTask;
     static DateTime sharedSensFinderReportsAtUtc;
+    static bool sharedSensFinderReportsComplete;
 
     // sensitivity state before "Try it" (restored by undo; static so it survives leaving and reopening the screen)
     static bool? prevUse;
@@ -82,18 +86,31 @@ public partial class ProfileScreen : ScreenBase
 
     void RequestSensFinderHistory()
     {
+        if (sensFinderReports != null || sensFinderIndexTask != null || sensFinderReportsTask != null) return;
         lock (ArchiveCacheGate)
         {
-            if (sensFinderReports != null || sensFinderReportsTask != null) return;
             if (sharedSensFinderReports != null
                 && DateTime.UtcNow - sharedSensFinderReportsAtUtc < TimeSpan.FromSeconds(8))
             {
                 sensFinderReports = sharedSensFinderReports;
+                sensFinderHistoryComplete = sharedSensFinderReportsComplete;
+                if (sensFinderHistoryComplete) return;
+
+                sharedSensFinderReportsTask ??= Task.Run(
+                    () => NativeSessionAnalyzer.LoadSensFinderHistory(includeLegacySidecars: true));
+                sensFinderReportsTask = sharedSensFinderReportsTask;
                 return;
             }
 
-            sharedSensFinderReportsTask ??= Task.Run(NativeSessionAnalyzer.LoadSensFinderHistory);
-            sensFinderReportsTask = sharedSensFinderReportsTask;
+            if (sharedSensFinderReportsTask != null)
+            {
+                sensFinderReportsTask = sharedSensFinderReportsTask;
+                return;
+            }
+
+            sharedSensFinderIndexTask ??= Task.Run(
+                () => NativeSessionAnalyzer.LoadSensFinderHistory(includeLegacySidecars: false));
+            sensFinderIndexTask = sharedSensFinderIndexTask;
         }
     }
 
@@ -137,19 +154,43 @@ public partial class ProfileScreen : ScreenBase
             changed = true;
         }
 
+        if (sensFinderIndexTask is { IsCompleted: true } indexLoad)
+        {
+            try { sensFinderReports = indexLoad.GetAwaiter().GetResult(); }
+            catch (Exception ex)
+            {
+                sensFinderReports = Array.Empty<NativeSessionAnalysisReport>();
+                Log.Error($"[native-analysis] Sens Finder history index preload failed: {ex.Message}");
+            }
+            sensFinderIndexTask = null;
+            lock (ArchiveCacheGate)
+            {
+                sharedSensFinderReports = sensFinderReports;
+                sharedSensFinderReportsAtUtc = DateTime.UtcNow;
+                sharedSensFinderReportsComplete = false;
+                if (ReferenceEquals(sharedSensFinderIndexTask, indexLoad)) sharedSensFinderIndexTask = null;
+                sharedSensFinderReportsTask ??= Task.Run(
+                    () => NativeSessionAnalyzer.LoadSensFinderHistory(includeLegacySidecars: true));
+                sensFinderReportsTask = sharedSensFinderReportsTask;
+            }
+            changed = true;
+        }
+
         if (sensFinderReportsTask is { IsCompleted: true } sensLoad)
         {
             try { sensFinderReports = sensLoad.GetAwaiter().GetResult(); }
             catch (Exception ex)
             {
                 sensFinderReports = Array.Empty<NativeSessionAnalysisReport>();
-                Log.Error($"[native-analysis] Sens Finder history preload failed: {ex.Message}");
+                Log.Error($"[native-analysis] Sens Finder legacy history scan failed: {ex.Message}");
             }
             sensFinderReportsTask = null;
+            sensFinderHistoryComplete = true;
             lock (ArchiveCacheGate)
             {
                 sharedSensFinderReports = sensFinderReports;
                 sharedSensFinderReportsAtUtc = DateTime.UtcNow;
+                sharedSensFinderReportsComplete = true;
                 if (ReferenceEquals(sharedSensFinderReportsTask, sensLoad)) sharedSensFinderReportsTask = null;
             }
             changed = true;
