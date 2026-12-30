@@ -113,6 +113,9 @@ public static class NativeSessionAnalysisCheck
                 grounded: true, alive: true, moveSpeedScale: 1, engineTimeScale: 1,
                 monotonicTimestampTicks: now + Stopwatch.Frequency / 30);
 
+            session.AddEvent(0.04f, "rawaccel_sensfinder_range", 0, 32, 0.425f);
+            session.AddEvent(0.04f, "rawaccel_sensfinder_base_range", 0.31f, 0.78f, 0.425f);
+            session.AddEvent(0.04f, "rawaccel_sensfinder_initial_base_range", 0.36f, 0.62f, 0.425f);
             session.Complete("calibration_completed", null, 0.02f,
                 isPractice: false, isRealRun: true, score: 0, shots: 0, hits: 0, kills: 0, deaths: 0,
                 resultLines: Array.Empty<(string Label, string Value)>());
@@ -245,9 +248,6 @@ public static class NativeSessionAnalysisCheck
                 && Math.Abs(rawTelemetry.Profile.OutputDpi - 1600) < 0.00001);
             session.SetRawAccelDetails(rawTelemetry.Profile, rawTelemetry.SearchResult,
                 rawTelemetry.Comparison, "synthetic-rawaccel-test.json");
-            session.AddEvent(0.04f, "rawaccel_sensfinder_range", 0, 32, 0.425f);
-            session.AddEvent(0.04f, "rawaccel_sensfinder_base_range", 0.31f, 0.78f, 0.425f);
-            session.AddEvent(0.04f, "rawaccel_sensfinder_initial_base_range", 0.36f, 0.62f, 0.425f);
             var contextReport = NativeSessionAnalyzer.Analyze(session);
             Check("Native Sens Finder history keeps the full Raw Accel profile, JSON path, style, pad and Base Sens bounds",
                 contextReport.RawAccelProfile?.Name == profileForCheck.Name
