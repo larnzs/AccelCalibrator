@@ -110,6 +110,9 @@ public partial class ProfileScreen
             finder.Disabled = !CoachData.HasDrill("sensfinder");
             row.AddChild(finder);
         }
+        var rawHistory = Btn("RAW ACCEL TEST ARCHIVE", VButton.Look.Secondary, Main.I.ShowRawAccelHistory, 230, 44, 14);
+        rawHistory.TooltipText = L.T("Open every saved Raw Accel Sens Finder run with full stage, block, trial, overshoot and undershoot details");
+        row.AddChild(rawHistory);
         string noteText = L.F($"Each drill is compared only with your own runs of the same drill, difficulty and gun. A sens needs {SensHistory.MinRuns} runs over {SensHistory.MinDrills} drills before it's judged.");
         if (h.Grouping != SensHistory.By.Sens)
             noteText = L.F($"Each drill is compared only with your own runs of the same drill, difficulty and gun. A setup needs {SensHistory.MinRuns} runs over {SensHistory.MinDrills} drills before it's judged; runs without the value aren't compared.");
