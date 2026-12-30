@@ -395,11 +395,11 @@ public static class NativeSessionAnalysisCheck
                 RawAccelProfile = runProfile,
                 RawAccelTelemetryFile = rawTelemetryFile,
             };
-            string replayFile = metricsRun.Save(Paths.DataDir);
-            var metricsReport = RunMetricsStore.Build(metricsRun, replayFile: replayFile);
-            bool metricsSaved = rawTelemetryFile != null && RunMetricsStore.Save(metricsReport, replayFile) != null;
-            var persistedMetrics = metricsSaved ? RunMetricsStore.Load(replayFile) : null;
-            var persistedOverview = metricsSaved ? RunMetricsStore.LoadOverview(replayFile) : null;
+            string rawAccelReplayFile = metricsRun.Save(Paths.DataDir);
+            var metricsReport = RunMetricsStore.Build(metricsRun, replayFile: rawAccelReplayFile);
+            bool metricsSaved = rawTelemetryFile != null && RunMetricsStore.Save(metricsReport, rawAccelReplayFile) != null;
+            var persistedMetrics = metricsSaved ? RunMetricsStore.Load(rawAccelReplayFile) : null;
+            var persistedOverview = metricsSaved ? RunMetricsStore.LoadOverview(rawAccelReplayFile) : null;
             Check("Replay metrics absorb every Raw Accel Sens Finder payload from the .ratt.json sidecar",
                 persistedMetrics?.RawAccelSensFinderProfile?.Name == profileForCheck.Name
                 && persistedMetrics.RawAccelSensFinderCurve.Count == rawTelemetry.TheoreticalCurve.Count
