@@ -36,6 +36,7 @@ public partial class ReplaysScreen : ScreenBase
     // Replay archive discovery and summary reads are intentionally kept off the UI thread.
     static List<Entry>? sharedEntries;
     static DateTime sharedEntriesAtUtc;
+    static Task<List<Entry>>? sharedEntriesTask;
     Task<List<Entry>>? entriesTask;
     bool entriesReady;
     string? entriesError;
@@ -186,7 +187,8 @@ public partial class ReplaysScreen : ScreenBase
 
         entriesReady = false;
         entriesError = null;
-        entriesTask = Task.Run(LoadEntriesWorker);
+        sharedEntriesTask ??= Task.Run(LoadEntriesWorker);
+        entriesTask = sharedEntriesTask;
     }
 
     protected override void Tick(float dt)
@@ -200,11 +202,13 @@ public partial class ReplaysScreen : ScreenBase
             sharedEntries = entries.ToList();
             sharedEntriesAtUtc = DateTime.UtcNow;
             entriesError = null;
+            if (ReferenceEquals(sharedEntriesTask, completed)) sharedEntriesTask = null;
         }
         catch (Exception ex)
         {
             entries.Clear();
             entriesError = "The replay archive could not be read. Use REFRESH to try again.";
+            if (ReferenceEquals(sharedEntriesTask, completed)) sharedEntriesTask = null;
             Log.Error($"[replay-archive] background load failed: {ex.Message}");
         }
         entriesReady = true;
