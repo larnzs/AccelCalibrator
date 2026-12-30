@@ -577,6 +577,10 @@ public static class RunMetricsStore
         }
     }
 
+    /// <summary>Cheap existence check for background archive backfill; avoids deserializing full reports just to test for a sidecar.</summary>
+    public static bool HasFile(string replayFile) =>
+        !string.IsNullOrWhiteSpace(replayFile) && File.Exists(FileFor(replayFile));
+
     public static RunMetricsReport? Load(string replayFile)
     {
         string path = FileFor(replayFile);
