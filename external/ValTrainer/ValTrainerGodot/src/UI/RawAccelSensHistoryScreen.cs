@@ -175,7 +175,7 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
             detailBody.AddChild(Lbl("SELECT A TEST", UiTheme.Display, 26, UiTheme.Text));
             detailBody.AddChild(Lbl("The original telemetry could not be loaded. The file remains untouched; use REFRESH after checking its path and permissions.",
                 UiTheme.Body, 14, UiTheme.Warn));
-            if (entry != null) AddText(detailBody, entry.FilePath);
+            if (entry != null) AddNote(detailBody, entry.FilePath, UiTheme.Faint);
             return;
         }
 
@@ -260,7 +260,7 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
         AddRow(parent, "Input / scale / output half-life",
             $"{profile.InputSmoothHalfLife:0.###} / {profile.ScaleSmoothHalfLife:0.###} / {profile.OutputSmoothHalfLife:0.###} ms");
         AddRow(parent, "Rotation / angle snapping",
-            $"{profile.RotationDegrees:0.###}° / {profile.AngleSnappingDegrees:0.###}°");
+            "NOT STORED IN THIS TELEMETRY SNAPSHOT", UiTheme.Warn);
         AddAxis(parent, "X", profile.ModeX, profile.GainX, profile.SyncSpeedX, profile.MotivityX, profile.GammaX,
             profile.SmoothX, profile.DomainX, profile.RangeX, UiTheme.Teal);
         AddAxis(parent, "Y", profile.ModeY, profile.GainY, profile.SyncSpeedY, profile.MotivityY, profile.GammaY,
