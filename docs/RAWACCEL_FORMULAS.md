@@ -18,7 +18,39 @@ The Replay-linked `.metrics.json` contains:
 
 **Important:** Godot's `InputEventMouseMotion.ScreenRelative` values may already have been transformed by Raw Accel. The game records those as *game-observed input*, not as pre-driver physical HID counts. The theoretical evaluator must not be fed post-driver values and then described as a measurement of the actual driver curve. The active kernel profile and device assignment are also not independently verified merely because a settings file was read.
 
-## 2. Jump curve
+## 2. Runtime boundary: no double processing
+
+The runtime path is intentionally one-way:
+
+```text
+Windows / external driver pipeline (Raw Accel may filter here)
+        |
+        v
+Godot InputEventMouseMotion.ScreenRelative
+        |
+        v
+GameSession._Input
+        |
+        v
+PlayerView.Look (game sensitivity / zoom mapping)
+        |
+        v
+UpdateCamera
+```
+
+ValTrainer does not install, emulate, or reapply Raw Accel. The game consumes the mouse-motion delta received from Godot and maps it to the camera once. Since an external driver may already have transformed the stream, `ScreenRelative` is game-observed input, **not** a verified pre-driver HID delta.
+
+`RawAccelCurveMath` is limited to pure theoretical evaluation of a selected profile's curve. It can answer questions such as how a configured multiplier changes across hypothetical speed ratios, or which parts of the curve may explain a player's tracking difficulty. It has no stateful packet processor and no API that accepts mouse deltas or emits replacement movement. Do not feed live `AppliedDx/AppliedDy` into the curve as pre-driver input, and do not use theoretical curve output to change camera movement.
+
+The correct diagnostic interpretation is:
+
+- **Observed performance:** read the game's resulting aim / camera / target-relative telemetry.
+- **Profile explanation:** inspect the imported profile snapshot and evaluate theoretical curve multipliers at clearly labelled hypothetical speed ratios.
+- **Recommendation:** correlate those two evidence sets to explain likely sensitivity behavior. A settings snapshot or theoretical curve is not proof of the driver's active profile or actual pre-driver hand motion.
+
+This boundary is a hard architectural rule: the Raw Accel analysis path must never sit between `InputEventMouseMotion` and `PlayerView.Look`.
+
+## 3. Jump curve
 
 Let:
 
@@ -79,7 +111,7 @@ The S-shaped case uses the analytic antiderivative of the logistic step. The imp
 - At high speed, LEGACY approaches Jump Output.
 - GAIN approaches Jump Output progressively; it does not jump immediately to the plateau.
 
-## 3. Synchronous curve
+## 4. Synchronous curve
 
 Let:
 
@@ -133,7 +165,7 @@ M_{S,G}(v) = rac{1}{v}int_0^v M_{S}(u),du
 
 The upstream implementation computes this integral on a logarithmic lookup table from (2^{-3}) through (2^9), with eight intervals per octave, then linearly interpolates the integral and divides by speed. ValTrainer retains that table-based method instead of replacing it with a different approximation.
 
-## 4. Domain, Range, vector mode and output order
+## 5. Domain, Range, vector mode and output order
 
 ### Domain
 
@@ -193,7 +225,7 @@ After curve evaluation and the configured temporal smoothing stages, the output 
 
 The resulting output vector is the processor model's output for a supplied *pre-driver* input vector. ValTrainer does not presently claim to possess that vector during normal gameplay capture.
 
-## 5. Stateful smoothing
+## 6. Stateful smoothing
 
 Raw Accel exposes three distinct half-life parameters; they are not interchangeable:
 
