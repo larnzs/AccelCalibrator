@@ -135,6 +135,7 @@ public sealed class RunMetricsReport
     public List<RunMetricFrame> Frames { get; set; } = new();
     public List<RunMetricTrial> Trials { get; set; } = new();
     public List<RunMetricMoment> Moments { get; set; } = new();
+    public NativeSessionAnalysisReport? NativeAnalysis { get; set; }
     public RawAccelSettingsService.Profile? RawAccelProfile { get; set; }
     public RawAccelSettingsService.Device? RawAccelDevice { get; set; }
     public string RawAccelProfileStatus { get; set; } = "";
@@ -158,7 +159,8 @@ public static class RunMetricsStore
 
     public static string FileFor(string replayFile) => Path.ChangeExtension(replayFile, ".metrics.json");
 
-    public static RunMetricsReport Build(RunTelemetry run, RunInsights? insights = null, string? replayFile = null)
+    public static RunMetricsReport Build(RunTelemetry run, RunInsights? insights = null, string? replayFile = null,
+        NativeSessionAnalysisReport? nativeAnalysis = null)
     {
         ArgumentNullException.ThrowIfNull(run);
         insights ??= RunInsights.Build(run);
@@ -176,6 +178,7 @@ public static class RunMetricsStore
             Weapon = run.Weapon,
             Map = run.Map,
             Metrics = metrics,
+            NativeAnalysis = nativeAnalysis,
             RawAccelProfile = run.RawAccelProfile,
             RawAccelDevice = run.RawAccelDevice,
             RawAccelProfileStatus = run.RawAccelProfileStatus,

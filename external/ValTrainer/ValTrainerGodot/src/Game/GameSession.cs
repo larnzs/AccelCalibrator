@@ -1179,24 +1179,25 @@ public partial class GameSession : Node3D, IGame
                     {
                         Log.Error($"[replay-archive] save failed for {sessionModeKey}: {ex.Message}");
                     }
-                    if (replayPath != null)
-                    {
-                        try
-                        {
-                            var issueInsights = RunInsights.Build(replayTelemetry);
-                            if (!IssueHistoryStore.Save(replayTelemetry, issueInsights, replayPath))
-                                Log.Error($"[issues] history sidecar was not saved for {sessionModeKey}");
-
-                            var metricsReport = RunMetricsStore.Build(replayTelemetry, issueInsights, replayPath);
-                            if (RunMetricsStore.Save(metricsReport, replayPath) == null)
-                                Log.Error($"[run-metrics] detailed metric sidecar was not saved for {sessionModeKey}");
-                        }
-                        catch (Exception ex) { Log.Error($"[run-metrics/issues] analysis failed for {sessionModeKey}: {ex.Message}"); }
-                    }
-                }
                 var nativeReport = NativeSessionAnalyzer.Analyze(data);
                 nativeReport.ReplayFilePath = replayPath;
                 data.SetNativeAnalysisReport(nativeReport);
+
+                if (replayPath != null)
+                {
+                    replayTelemetry.SourceFile = replayPath;
+                    try
+                    {
+                        var issueInsights = RunInsights.Build(replayTelemetry);
+                        if (!IssueHistoryStore.Save(replayTelemetry, issueInsights, replayPath))
+                            Log.Error($"[issues] history sidecar was not saved for {sessionModeKey}");
+
+                        var metricsReport = RunMetricsStore.Build(replayTelemetry, issueInsights, replayPath, nativeReport);
+                        if (RunMetricsStore.Save(metricsReport, replayPath) == null)
+                            Log.Error($"[run-metrics] detailed metric sidecar was not saved for {sessionModeKey}");
+                    }
+                    catch (Exception ex) { Log.Error($"[run-metrics/issues] analysis failed for {sessionModeKey}: {ex.Message}"); }
+                }
                 string? path = data.Save();
                 if (path != null)
                 {
