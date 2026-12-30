@@ -28,6 +28,8 @@ public sealed record CrosshairEntry(CrosshairSource Source, int Index, string Na
     /// <summary>The "2/4" in the tag: the entry's number among its source's entries and their count (0 = no number).</summary>
     public int TagNum { get; init; }
     public int TagOf { get; init; }
+    /// <summary>Stable identity for a ValTrainer-owned native profile; null for imported/code profiles.</summary>
+    public string? NativeProfileId { get; init; }
 
     /// <summary><see cref="Tag"/> in the UI language (built now, so a language switch shows at once).</summary>
     public string DisplayTag => TagOf <= 0 ? L.T(Tag)
@@ -53,7 +55,7 @@ public static class CrosshairList
 
     // ---------------- cache ----------------
 
-    static object? kValorant, kFinder, kSettings, kSaved, kChoice, kNative;
+    static object? kValorant, kFinder, kSettings, kSaved, kChoice, kNative, kNativeProfiles;
     static bool kUseFinder;
     static int kRev = -1;
     static List<CrosshairEntry> all = new();
@@ -76,10 +78,11 @@ public static class CrosshairList
         var f = CrosshairCode.Finder;
         if (ReferenceEquals(v, kValorant) && ReferenceEquals(f, kFinder) && ReferenceEquals(st, kSettings) && ReferenceEquals(st.SavedCrosshairs, kSaved)
             && ReferenceEquals(st.CrosshairChoice, kChoice) && ReferenceEquals(st.NativeCrosshair, kNative)
+            && ReferenceEquals(st.NativeCrosshairProfiles, kNativeProfiles)
             && st.UseFinderCrosshair == kUseFinder && Revision == kRev && all.Count > 0) return;
-        (kValorant, kFinder, kSettings, kSaved, kChoice, kNative, kUseFinder, kRev) =
-            (v, f, st, st.SavedCrosshairs, st.CrosshairChoice, st.NativeCrosshair, st.UseFinderCrosshair, Revision);
-        all = Build(v, f, st.SavedCrosshairs, st.NativeCrosshair);
+        (kValorant, kFinder, kSettings, kSaved, kChoice, kNative, kNativeProfiles, kUseFinder, kRev) =
+            (v, f, st, st.SavedCrosshairs, st.CrosshairChoice, st.NativeCrosshair, st.NativeCrosshairProfiles, st.UseFinderCrosshair, Revision);
+        all = BuildWithNativeProfiles(v, f, st.SavedCrosshairs, GetNativeProfiles(st));
         (current, picked) = Resolve(all, v, st);
     }
 
@@ -124,16 +127,128 @@ public static class CrosshairList
     /// <summary>The next (<paramref name="d"/> = 1) or previous (-1) crosshair; wraps both ways.</summary>
     public static CrosshairEntry Step(int d) => Select(Current + d);
 
-    /// <summary>Invalidate the renderer cache and persist a change to the built-in profile.</summary>
+    /// <summary>All named ValTrainer profiles; legacy settings are exposed as a one-item list until migration is needed.</summary>
+    public static IReadOnlyList<NativeCrosshairSettings> NativeProfiles => GetNativeProfiles(Main.I.Settings);
+
+    static List<NativeCrosshairSettings> GetNativeProfiles(AppSettings st)
+    {
+        if (st.NativeCrosshairProfiles is { Count: > 0 } profiles) return profiles;
+        st.NativeCrosshair ??= new NativeCrosshairSettings();
+        return new List<NativeCrosshairSettings> { st.NativeCrosshair };
+    }
+
+    /// <summary>Promotes the legacy singleton into the named profile collection without changing its appearance or identity.</summary>
+    static List<NativeCrosshairSettings> EnsureNativeProfiles(AppSettings st)
+    {
+        if (st.NativeCrosshairProfiles is not { Count: > 0 })
+        {
+            st.NativeCrosshair ??= new NativeCrosshairSettings();
+            st.NativeCrosshairProfiles = new List<NativeCrosshairSettings> { st.NativeCrosshair };
+        }
+        st.NativeCrosshair ??= st.NativeCrosshairProfiles[0];
+        return st.NativeCrosshairProfiles;
+    }
+
+    public static NativeCrosshairSettings EditingNativeProfile
+    {
+        get
+        {
+            var st = Main.I.Settings;
+            var profiles = GetNativeProfiles(st);
+            string? id = st.CrosshairChoice?.Kind == "builtin" ? st.CrosshairChoice.NativeProfileId : null;
+            return profiles.FirstOrDefault(p => p.Id == id) ?? profiles[0];
+        }
+    }
+
+    public const int MaxNativeProfiles = 20;
+
+    /// <summary>Invalidate the renderer cache and persist a change to the currently selected native profile.</summary>
     public static void SaveBuiltIn()
     {
         var st = Main.I.Settings;
-        st.NativeCrosshair ??= new NativeCrosshairSettings();
+        var profiles = EnsureNativeProfiles(st);
+        var editing = EditingNativeProfile;
+        if (!profiles.Any(p => p.Id == editing.Id)) profiles[0] = editing;
+        st.NativeCrosshair = profiles[0];
         Revision++;
         st.Save();
     }
 
     public static int BuiltInIndex => IndexOf(All, e => e.Source == CrosshairSource.BuiltIn);
+    public static int NativeProfileIndex(string id) => IndexOf(All, e => e.Source == CrosshairSource.BuiltIn && e.NativeProfileId == id);
+
+    public static CrosshairEntry SelectNativeProfile(string id)
+    {
+        int index = NativeProfileIndex(id);
+        if (index < 0) throw new ArgumentException("Native crosshair profile was not found.", nameof(id));
+        return Select(index);
+    }
+
+    public static NativeCrosshairSettings CreateNativeProfile(bool duplicateCurrent)
+    {
+        var st = Main.I.Settings;
+        var profiles = EnsureNativeProfiles(st);
+        if (profiles.Count >= MaxNativeProfiles) throw new InvalidOperationException($"At most {MaxNativeProfiles} native crosshair profiles can be saved.");
+        var source = EditingNativeProfile;
+        var created = duplicateCurrent ? source.Clone(UniqueNativeName(profiles, source.Name + " Copy"))
+            : new NativeCrosshairSettings { Name = UniqueNativeName(profiles, "Crosshair " + (profiles.Count + 1)) };
+        profiles.Add(created);
+        st.NativeCrosshair = profiles[0];
+        st.CrosshairChoice = new CrosshairChoice { Kind = "builtin", NativeProfileId = created.Id, Name = created.Name };
+        st.UseFinderCrosshair = false;
+        ChangedNativeProfiles(st);
+        return created;
+    }
+
+    public static bool RenameNativeProfile(string id, string? name)
+    {
+        var profiles = EnsureNativeProfiles(Main.I.Settings);
+        var profile = profiles.FirstOrDefault(p => p.Id == id);
+        var clean = CleanName(name);
+        if (profile == null || clean == null) return false;
+        profile.Name = UniqueNativeName(profiles, clean, id);
+        if (Main.I.Settings.CrosshairChoice is { Kind: "builtin" } choice && choice.NativeProfileId == id)
+            choice.Name = profile.Name;
+        ChangedNativeProfiles(Main.I.Settings);
+        return true;
+    }
+
+    public static bool DeleteNativeProfile(string id)
+    {
+        var st = Main.I.Settings;
+        var profiles = EnsureNativeProfiles(st);
+        if (profiles.Count <= 1) return false;
+        int index = profiles.FindIndex(p => p.Id == id);
+        if (index < 0) return false;
+        var removed = profiles[index];
+        profiles.RemoveAt(index);
+        if (ReferenceEquals(st.NativeCrosshair, removed)) st.NativeCrosshair = profiles[0];
+        if (st.CrosshairChoice is { Kind: "builtin" } choice && choice.NativeProfileId == id)
+            st.CrosshairChoice = new CrosshairChoice { Kind = "builtin", NativeProfileId = profiles[0].Id, Name = profiles[0].Name };
+        ChangedNativeProfiles(st);
+        return true;
+    }
+
+    static string UniqueNativeName(List<NativeCrosshairSettings> profiles, string candidate, string? exceptId = null)
+    {
+        string baseName = CleanName(candidate) ?? "Crosshair";
+        string name = baseName;
+        int suffix = 2;
+        while (profiles.Any(p => p.Id != exceptId && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            string ending = " (" + suffix++ + ")";
+            name = CleanName(baseName[..Math.Min(baseName.Length, MaxName - ending.Length)] + ending) ?? "Crosshair";
+        }
+        return name;
+    }
+
+    static void ChangedNativeProfiles(AppSettings st)
+    {
+        Revision++;
+        st.Save();
+    }
+
+
 
 
 
@@ -157,7 +272,12 @@ public static class CrosshairList
                 break;
             case CrosshairSource.BuiltIn:
                 st.UseFinderCrosshair = false;
-                st.CrosshairChoice = new CrosshairChoice { Kind = "builtin" };
+                st.CrosshairChoice = new CrosshairChoice
+                {
+                    Kind = "builtin",
+                    NativeProfileId = e.NativeProfileId,
+                    Name = e.Name,
+                };
                 break;
             default:
                 st.UseFinderCrosshair = false;
@@ -169,9 +289,14 @@ public static class CrosshairList
 
     // ---------------- building and resolving (pure: the self-tests call these directly) ----------------
 
-    /// <summary>The list for this import, CUSTOM slot and saved codes.</summary>
+    /// <summary>Compatibility builder for a single legacy native profile (also used by older self-checks).</summary>
     internal static List<CrosshairEntry> Build(ValorantProfile v, CrosshairSettings? finder,
-        IReadOnlyList<SavedCrosshair>? saved, NativeCrosshairSettings? native = null)
+        IReadOnlyList<SavedCrosshair>? saved, NativeCrosshairSettings? native = null) =>
+        BuildWithNativeProfiles(v, finder, saved, new[] { native ?? new NativeCrosshairSettings() });
+
+    /// <summary>The full crosshair switcher: VALORANT profiles, every named native profile, custom result and saved codes.</summary>
+    internal static List<CrosshairEntry> BuildWithNativeProfiles(ValorantProfile v, CrosshairSettings? finder,
+        IReadOnlyList<SavedCrosshair>? saved, IReadOnlyList<NativeCrosshairSettings> nativeProfiles)
     {
         var list = new List<CrosshairEntry>();
         var profiles = v.CrosshairProfiles.Count > 0 ? v.CrosshairProfiles : new List<CrosshairSettings> { v.Crosshair };
@@ -186,8 +311,15 @@ public static class CrosshairList
             list.Add(new CrosshairEntry(CrosshairSource.Valorant, fromJson ? p.ProfileIndex : -1, names[i], tag, p, active)
                 { TagNum = fromJson ? i + 1 : 0, TagOf = fromJson ? profiles.Count : 0 });
         }
-        var nativeProfile = (native ?? new NativeCrosshairSettings()).ToRuntime();
-        list.Add(new CrosshairEntry(CrosshairSource.BuiltIn, -1, nativeProfile.Name, L.N("ValTrainer built-in · editable"), nativeProfile, false));
+        var nativeNames = Distinct(nativeProfiles.Select(p => p.Name).ToList());
+        for (int i = 0; i < nativeProfiles.Count; i++)
+        {
+            var native = nativeProfiles[i];
+            var runtime = native.ToRuntime();
+            list.Add(new CrosshairEntry(CrosshairSource.BuiltIn, i, nativeNames[i],
+                $"ValTrainer native {i + 1}/{nativeProfiles.Count} · editable", runtime, false)
+                { TagNum = i + 1, TagOf = nativeProfiles.Count, NativeProfileId = native.Id });
+        }
         if (finder != null) list.Add(new CrosshairEntry(CrosshairSource.Custom, -1, finder.Name, L.N("ValTrainer custom"), finder, false));
         if (saved is { Count: > 0 })
         {
@@ -230,7 +362,8 @@ public static class CrosshairList
         int at = -1;
         var c = st.CrosshairChoice;
         if (c?.Kind == "builtin")
-            at = IndexOf(list, e => e.Source == CrosshairSource.BuiltIn);
+            at = IndexOf(list, e => e.Source == CrosshairSource.BuiltIn
+                && (string.IsNullOrWhiteSpace(c.NativeProfileId) || e.NativeProfileId == c.NativeProfileId));
         else if (c?.Kind == "saved" && !string.IsNullOrWhiteSpace(c.Code))
             at = IndexOf(list, e => e.Source == CrosshairSource.Saved && st.SavedCrosshairs is { } sv && e.Index < sv.Count
                                     && sv[e.Index].Code.Trim() == c.Code.Trim());
@@ -375,7 +508,7 @@ public static class CrosshairList
         {
             CrosshairSource.Custom => "custom code" + (st.FinderCrosshairTab != null ? $" ({st.FinderCrosshairTab} tab)" : ""),
             CrosshairSource.Saved => $"saved code {All.Take(e.Position + 1).Count(x => x.Source == CrosshairSource.Saved)}/{ns}",
-            CrosshairSource.BuiltIn => "ValTrainer built-in",
+            CrosshairSource.BuiltIn => "ValTrainer native · " + e.Name,
             _ => st.CrosshairChoice == null ? "VALORANT active" : $"VALORANT profile {e.Position + 1}/{nv}",
         };
     }

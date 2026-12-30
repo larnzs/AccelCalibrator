@@ -35,7 +35,7 @@ Every live GameSession frame is sampled, including modes which opt out of standa
 - View yaw / pitch, focus ID, target-relative yaw / pitch, target radius, target error and whether the crosshair is inside that angular target radius.
 - Player ground speed, firing / ADS / crouch / alive / grounded flags, movement speed scale and engine time scale.
 
-AppliedDx and AppliedDy are collected from Godot InputEventMouseMotion.ScreenRelative. They may already have been transformed by Raw Accel or another system driver. They are not raw USB/HID counts and must not be interpreted as physical hand movement.
+AppliedDx and AppliedDy are collected from Godot InputEventMouseMotion.ScreenRelative after that event reaches the game. They may already have been transformed by Raw Accel or another system driver. They are not raw USB/HID counts and must not be interpreted as physical hand movement. The game passes this event to `PlayerView.Look` once; it does not apply `RawAccelCurveMath` to it. The curve evaluator is analysis-only and produces theoretical multipliers, not camera movement or transformed mouse deltas.
 
 Every frame also has a QPC timestamp in both raw Stopwatch ticks and nanoseconds, with the QPC frequency recorded in the session header. The `AppliedInputEvents` stream records each captured mouse-motion event at the point where `View.Look` applies it, including its own QPC timestamp, frame index, sensitivity, zoom multiplier, and resulting view yaw/pitch. The stream has a one-million-event safety cap; `DroppedAppliedInputEvents` reports any samples beyond that cap. A capped or incomplete stream must not be treated as lossless.
 

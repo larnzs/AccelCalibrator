@@ -380,6 +380,12 @@ public partial class Main : Node
         switch (Dev ? CmdLine.After("--screen")?.ToLowerInvariant() : null)
         {
             case "settings": Callable.From(ShowSettings).CallDeferred(); break;
+            case "general": SettingsScreen.StartPage = SettingsScreen.Page.General; Callable.From(ShowSettings).CallDeferred(); break;
+            case "aim": SettingsScreen.StartPage = SettingsScreen.Page.Aim; Callable.From(ShowSettings).CallDeferred(); break;
+            case "rawaccel": SettingsScreen.StartPage = SettingsScreen.Page.RawAccel; Callable.From(ShowSettings).CallDeferred(); break;
+            case "crosshair": SettingsScreen.StartPage = SettingsScreen.Page.Crosshair; Callable.From(ShowSettings).CallDeferred(); break;
+            case "video": SettingsScreen.StartPage = SettingsScreen.Page.Video; Callable.From(ShowSettings).CallDeferred(); break;
+            case "valorant": SettingsScreen.StartPage = SettingsScreen.Page.ValorantImport; Callable.From(ShowSettings).CallDeferred(); break;
             case "about": SettingsScreen.StartPage = SettingsScreen.Page.About; Callable.From(ShowSettings).CallDeferred(); break;
             case "keybinds": SettingsScreen.StartPage = SettingsScreen.Page.Keybinds; Callable.From(ShowSettings).CallDeferred(); break;
             case "stats": Callable.From(ShowStats).CallDeferred(); break;
@@ -470,7 +476,11 @@ public partial class Main : Node
     public void ShowIssues() => SetScreen(new IssuesScreen());
     public void ShowSessionAnalysis() => SetScreen(new SessionAnalysisScreen());
     public void ShowProfile() => SetScreen(new ProfileScreen());
-    public void ShowSensFinderHistory() => SetScreen(new ProfileScreen { StandaloneSensitivity = true });
+    public void ShowSensFinderHistory(ProfileScreen.SensFinderHistoryScope? scope = null) =>
+        SetScreen(new ProfileScreen { StandaloneSensitivity = true, SensFinderHistoryScopeFilter = scope });
+    public void ShowStandardSensFinderHistory() => ProfileScreen.OpenStandardSensFinderHistory();
+    public void ShowStandardSensFinder() => SetScreen(new SensFinderHubScreen());
+    public void ShowRawAccelSensFinder() => SetScreen(new SensFinderHubScreen { RawAccel = true });
     public void ShowRawAccelHistory() => SetScreen(new RawAccelSensHistoryScreen());
     /// <summary>Progress: level, stars, challenges, next unlocks, the level track (menu account strip).</summary>
     public void ShowProgress() => SetScreen(new ProgressScreen());
@@ -532,7 +542,8 @@ public partial class Main : Node
         }
         if (devRenderSize) return;
         // Everything (3D, HUD, crosshair, menus) lays out and renders at the render size: viewport sizes read by the
-        // crosshair / HUD scale and the camera aspect are that size, and the mouse look uses raw counts (ScreenRelative).
+        // crosshair / HUD scale and camera aspect are that size; mouse look uses the game-observed ScreenRelative delta,
+        // which an external driver may already have transformed (it is not verified pre-driver HID).
         var root = GetTree().Root;
         RenderSize = render;
         if (render is { } rs)

@@ -18,6 +18,8 @@ public partial class ProfileScreen : ScreenBase
 
     SkillProfile? profile;
     public bool StandaloneSensitivity { get; set; }
+    public enum SensFinderHistoryScope { Standard, RawAccel }
+    public SensFinderHistoryScope? SensFinderHistoryScopeFilter { get; init; }
     DrawBox? spinner;
     float spinT;
     // sensitivity state before "Try it" (restored by undo; static so it survives leaving and reopening the screen)
@@ -114,7 +116,12 @@ public partial class ProfileScreen : ScreenBase
     {
         float k = K;
         var head = HBox(16 * k);
-        var title = Heading("SENSITIVITY", "SENS FINDER · RECOMMENDATION · YOUR SENS HISTORY · COMPLETE TEST LOG");
+        var title = SensFinderHistoryScopeFilter switch
+        {
+            SensFinderHistoryScope.Standard => Heading("STANDARD SENS FINDER HISTORY", "STANDARD SENSITIVITY TESTS ONLY · INDEPENDENT OF RAW ACCEL"),
+            SensFinderHistoryScope.RawAccel => Heading("RAW ACCEL SENS FINDER HISTORY", "BASE SENS TESTS ONLY · IMPORTED DRIVER PROFILE · SEPARATE ARCHIVE"),
+            _ => Heading("SENSITIVITY", "SENS FINDER · RECOMMENDATION · YOUR SENS HISTORY · COMPLETE TEST LOG"),
+        };
         title.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         head.AddChild(title);
         var back = Btn("BACK", VButton.Look.Primary, Main.I.ShowMenu, 150, 52, 20);

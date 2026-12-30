@@ -27,6 +27,13 @@ public static class NativeSessionAnalysisCheck
 
         try
         {
+            Check("Raw Accel math is analysis-only and exposes no movement processor API",
+                !typeof(RawAccelCurveMath).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+                    .Any(method => method.Name.Contains("Process", StringComparison.OrdinalIgnoreCase)
+                        || method.Name.Contains("CreateProcessor", StringComparison.OrdinalIgnoreCase))
+                && !typeof(RawAccelCurveMath).GetNestedTypes(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
+                    .Any(type => type.Name == "Processor"));
+
             var overshootGuidance = IssueGuidanceCatalog.Get("OVERSHOOT");
             var trackingGuidance = IssueGuidanceCatalog.Get("TRACK_BEHIND");
             var historicalGuidance = IssueGuidanceCatalog.Get("HESITATE");
@@ -86,6 +93,41 @@ public static class NativeSessionAnalysisCheck
                 && nativeEntries[explicitNativePick.Current].Source == CrosshairSource.BuiltIn
                 && explicitNativePickState.CrosshairChoice?.Kind == "builtin"
                 && !explicitNativePickState.UseFinderCrosshair);
+
+            var secondNativeProfile = nativeCrosshairSettings.Clone("Test native duplicate");
+            var nativeProfileEntries = CrosshairList.BuildWithNativeProfiles(noValorantProfile, null, null,
+                new[] { nativeCrosshairSettings, secondNativeProfile });
+            var namedNativeState = new AppSettings
+            {
+                NativeCrosshair = nativeCrosshairSettings,
+                NativeCrosshairProfiles = new List<NativeCrosshairSettings> { nativeCrosshairSettings, secondNativeProfile },
+                CrosshairChoice = new CrosshairChoice { Kind = "builtin", NativeProfileId = secondNativeProfile.Id },
+            };
+            var namedNativeResolved = CrosshairList.Resolve(nativeProfileEntries, noValorantProfile, namedNativeState);
+            var secondNativeEntry = nativeProfileEntries.FirstOrDefault(x =>
+                x.Source == CrosshairSource.BuiltIn && x.NativeProfileId == secondNativeProfile.Id);
+            CrosshairList.Apply(secondNativeEntry!, namedNativeState, noValorantProfile);
+            Check("Named native crosshair profiles keep stable identities through selection, resolve and persistence",
+                nativeProfileEntries.Count(x => x.Source == CrosshairSource.BuiltIn) == 2
+                && secondNativeEntry != null
+                && namedNativeResolved.Picked?.Name == "Test native duplicate"
+                && nativeProfileEntries[namedNativeResolved.Current].NativeProfileId == secondNativeProfile.Id
+                && namedNativeState.CrosshairChoice?.NativeProfileId == secondNativeProfile.Id
+                && nativeProfileEntries.Any(x => x.NativeProfileId == nativeCrosshairSettings.Id));
+            Check("Duplicating a native crosshair deeply copies appearance but creates a new identity",
+                secondNativeProfile.Id != nativeCrosshairSettings.Id
+                && secondNativeProfile.Inner != nativeCrosshairSettings.Inner
+                && secondNativeProfile.Outer != nativeCrosshairSettings.Outer
+                && Math.Abs(secondNativeProfile.ColorG - nativeCrosshairSettings.ColorG) < 0.001f
+                && Math.Abs(secondNativeProfile.Outer.Gap - nativeCrosshairSettings.Outer.Gap) < 0.001f);
+            Check("Legacy native crosshair settings remain the first profile when the named list is absent",
+                namedNativeState.NativeCrosshairProfiles.Count == 2
+                && nativeEntries[defaultNativePick.Current].Source == CrosshairSource.BuiltIn
+                && CrosshairList.Resolve(nativeEntries, noValorantProfile, new AppSettings
+                {
+                    NativeCrosshair = nativeCrosshairSettings,
+                    CrosshairChoice = new CrosshairChoice { Kind = "builtin" },
+                }).Picked?.Name == nativeCrosshairSettings.Name);
 
             Check("Aim accuracy glossary distinguishes time-weighted target-hitbox inclusion from crosshair artwork overlap",
                 RunMetricCatalog.TooltipForVisibleText("AIM ACCURACY")?.Contains("weighted by its elapsed time") == true
@@ -366,22 +408,25 @@ public static class NativeSessionAnalysisCheck
                 Math.Abs(RawAccelCurveMath.EvaluateJump(10, 5, 2, 0, gain: true) - 1.5) < 1e-9
                 && Math.Abs(RawAccelCurveMath.EvaluateJump(100000, 5, 2, 1, gain: true) - 2) < 0.001);
 
-            var jumpProcessor = RawAccelCurveMath.CreateProcessor(jumpProfile, deviceDpi: 1000);
-            var jumpResult = jumpProcessor.Process(10, 10, elapsedMs: 1);
-            Check("Raw Accel By Component applies independent Jump X/Y curves",
-                jumpResult.Supported
-                && Math.Abs(jumpResult.OutputX - 20) < 1e-6
-                && double.IsFinite(jumpResult.OutputY)
-                && jumpResult.OutputY > 10);
+            // ValTrainer intentionally evaluates only theoretical curve multipliers. It does not emulate
+            // the external driver's packet processor or produce transformed mouse movement.
+            var jumpXCurve = RawAccelCurveMath.EvaluateAxis(jumpProfile, vertical: false,
+                domainWeightedInputSpeed: 10, rangeWeight: 1);
+            var jumpYCurve = RawAccelCurveMath.EvaluateAxis(jumpProfile, vertical: true,
+                domainWeightedInputSpeed: 10, rangeWeight: 1);
+            Check("Raw Accel By Component analysis evaluates independent Jump X/Y theoretical multipliers",
+                jumpXCurve.Supported && jumpYCurve.Supported
+                && Math.Abs(jumpXCurve.RangeAdjustedMultiplier - 2) < 1e-9
+                && jumpYCurve.RangeAdjustedMultiplier > 1
+                && jumpXCurve.Mode == "jump" && jumpYCurve.Mode == "jump");
 
             var jumpWholeProfile = jumpProfile with { CombinedInput = true };
-            var jumpWhole = RawAccelCurveMath.CreateProcessor(jumpWholeProfile, deviceDpi: 1000);
-            var wholeResult = jumpWhole.Process(0, 10, elapsedMs: 1);
-            Check("Raw Accel Whole mode uses the shared X curve on the complete input vector",
-                wholeResult.Supported
-                && Math.Abs(wholeResult.OutputY - 20) < 1e-6
-                && Math.Abs(wholeResult.XMultiplier - 2) < 1e-6);
+            var wholeCurve = RawAccelCurveMath.EvaluateAxis(jumpWholeProfile, vertical: true,
+                domainWeightedInputSpeed: 10, rangeWeight: 1);
+            Check("Raw Accel Whole mode analysis uses the shared horizontal curve for the complete-vector speed",
+                wholeCurve.Supported && Math.Abs(wholeCurve.RangeAdjustedMultiplier - 2) < 1e-9);
 
+            // Keep direct theoretical Synchronous curve coverage after removing the packet processor.
             var syncLegacy = new RawAccelSettingsService.Axis(
                 Mode: "synchronous", GainEnabled: false, CapMode: "output", InputOffset: 0, OutputOffset: 0,
                 JumpInput: null, JumpOutput: null, Smooth: 0, Acceleration: null, DecayRate: null,
@@ -398,17 +443,16 @@ public static class NativeSessionAnalysisCheck
                 ScaleHalfLifeMs = 1,
                 OutputHalfLifeMs = 1,
             };
-            Check("Raw Accel Synchronous LEGACY is unity at Sync Speed and clamps to Motivity outside its log range",
-                Math.Abs(RawAccelCurveMath.EvaluateSynchronous(5, 2, 1, 5, 0) - 1) < 1e-9
-                && Math.Abs(RawAccelCurveMath.EvaluateSynchronous(20, 2, 1, 5, 0) - 2) < 1e-9
-                && Math.Abs(RawAccelCurveMath.EvaluateSynchronous(1.25, 2, 1, 5, 0) - 0.5) < 1e-9);
-            Check("Raw Accel Synchronous GAIN LUT returns finite positive sensitivity",
-                double.IsFinite(RawAccelCurveMath.EvaluateSynchronousGain(10, 1.8, 0.9, 4, 0.2))
-                && RawAccelCurveMath.EvaluateSynchronousGain(10, 1.8, 0.9, 4, 0.2) > 0);
-            var syncProcessor = RawAccelCurveMath.CreateProcessor(syncProfile, deviceDpi: 1000);
-            var syncOutputs = Enumerable.Range(0, 32).Select(_ => syncProcessor.Process(8, -3, 1)).ToList();
-            Check("Raw Accel Synchronous Input / Scale / Output half-life EMA filters stay finite across a packet stream",
-                syncOutputs.All(x => x.Supported && double.IsFinite(x.OutputX) && double.IsFinite(x.OutputY)));
+
+            var syncXCurve = RawAccelCurveMath.EvaluateAxis(syncProfile, vertical: false,
+                domainWeightedInputSpeed: 5, rangeWeight: 1);
+            var syncYCurve = RawAccelCurveMath.EvaluateAxis(syncProfile, vertical: true,
+                domainWeightedInputSpeed: 4, rangeWeight: 1);
+            Check("Raw Accel Synchronous theoretical X/Y multipliers remain finite without processing packets",
+                syncXCurve.Supported && syncYCurve.Supported
+                && double.IsFinite(syncXCurve.RangeAdjustedMultiplier)
+                && double.IsFinite(syncYCurve.RangeAdjustedMultiplier)
+                && Math.Abs(syncXCurve.RangeAdjustedMultiplier - 1) < 1e-9);
 
             var deviceScaledProfile = jumpProfile with
             {
@@ -418,21 +462,18 @@ public static class NativeSessionAnalysisCheck
                 RangeY = 2,
                 DomainY = 2,
             };
-            var deviceScaled = RawAccelCurveMath.CreateProcessor(deviceScaledProfile, deviceDpi: 1000);
-            var deviceScaledResult = deviceScaled.Process(0, -10, elapsedMs: 1);
-
-            // DomainY=2 makes this packet's Y speed 20 before the Jump curve. The Y profile
-            // uses GAIN (Jump Output=4, Smooth=1), so its instantaneous multiplier is not 2.
-            // Derive the expected value from the exact curve, then apply Range, output DPI,
-            // Y/X and U/D in the same documented processor order.
-            double expectedCurveY = RawAccelCurveMath.EvaluateJump(20, 5, 4, 1, gain: true);
-            double expectedRangeMultiplierY = 1 + (expectedCurveY - 1) * 2;
-            double expectedOutputY = -10 * expectedRangeMultiplierY * 1.5 * 2 * 3;
-            Check("Raw Accel applies Domain / Range, output DPI, Y/X and directional ratios in driver order",
-                deviceScaledResult.Supported
-                && Math.Abs(deviceScaledResult.YMultiplier - expectedRangeMultiplierY) < 1e-9
-                && Math.Abs(deviceScaledResult.OutputDpiScale - 1.5) < 1e-9
-                && Math.Abs(deviceScaledResult.OutputY - expectedOutputY) < 1e-6);
+            var expectedCurveY = RawAccelCurveMath.EvaluateJump(20, 5, 4, 1, gain: true);
+            var expectedRangeMultiplierY = 1 + (expectedCurveY - 1) * 2;
+            var deviceScaledCurve = RawAccelCurveMath.EvaluateAxis(deviceScaledProfile, vertical: true,
+                domainWeightedInputSpeed: 20, rangeWeight: 2);
+            Check("Raw Accel analysis applies supplied Domain-weighted speed and Range only to the theoretical multiplier",
+                deviceScaledCurve.Supported
+                && Math.Abs(deviceScaledCurve.InputSpeed - 20) < 1e-9
+                && Math.Abs(deviceScaledCurve.RangeAdjustedMultiplier - expectedRangeMultiplierY) < 1e-9);
+            Check("Driver output-DPI and directional ratios remain imported profile metadata, not game movement transforms",
+                deviceScaledProfile.OutputDpi == 1500
+                && deviceScaledProfile.YxOutputDpiRatio == 2
+                && deviceScaledProfile.UdOutputDpiRatio == 3);
 
             const string profileModeFixture = """
             {
