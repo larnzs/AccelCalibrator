@@ -373,8 +373,31 @@ public static class NativeSessionAnalysisCheck
                 SensA = 0.425f, SensB = 0.46f, SuggestedBaseSens = 0.46f, Winner = 1, Confidence = "High",
             };
 
-            // Exercise the new .ratt.json -> Replay .metrics.json -> Coach / Issues overview path.
+            // Exercise Sens Finder's results-screen save followed by GameSession finalization. Both saves
+            // must update one sidecar and preserve the common Replay SessionId.
+            rawTelemetry.SessionId = "rawaccel-sensfinder-session";
+            rawTelemetry.ModeName = "Sens Finder with Raw Accel";
+            rawTelemetry.ModeCategory = "Raw Accel";
+            rawTelemetry.SessionKind = "rawaccel_sensfinder";
+            rawTelemetry.RunStatus = "running";
+            string? partialRawTelemetryFile = rawTelemetry.Save();
+            rawTelemetry.RunStatus = "completed";
+            rawTelemetry.DurationSeconds = 12.5f;
+            rawTelemetry.EndedUtc = DateTimeOffset.UtcNow;
             string? rawTelemetryFile = rawTelemetry.Save();
+            bool specializedFinalizationPassed = false;
+            if (rawTelemetryFile != null)
+            {
+                using var finalizedJson = JsonDocument.Parse(File.ReadAllText(rawTelemetryFile));
+                specializedFinalizationPassed = partialRawTelemetryFile == rawTelemetryFile
+                    && finalizedJson.RootElement.GetProperty("SessionId").GetString() == "rawaccel-sensfinder-session"
+                    && finalizedJson.RootElement.GetProperty("RunStatus").GetString() == "completed"
+                    && Math.Abs(finalizedJson.RootElement.GetProperty("DurationSeconds").GetSingle() - 12.5f) < 0.0001f;
+            }
+            Check("Sens Finder finalization overwrites its partial sidecar and records the shared SessionId / final status",
+                specializedFinalizationPassed);
+
+            // Exercise the new .ratt.json -> Replay .metrics.json -> Coach / Issues overview path.
             var runProfile = jumpProfile with
             {
                 Name = profileForCheck.Name,
@@ -389,6 +412,7 @@ public static class NativeSessionAnalysisCheck
             };
             var metricsRun = new RunTelemetry
             {
+                SessionId = "rawaccel-sensfinder-session",
                 Mode = "rawaccel_sensfinder",
                 Sens = 0.425f,
                 Dpi = 1600,
