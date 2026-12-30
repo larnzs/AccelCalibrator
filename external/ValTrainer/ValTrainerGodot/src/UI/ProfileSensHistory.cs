@@ -48,6 +48,7 @@ public partial class ProfileScreen
                 if (showSensHistory == toHistory && showSensTestLog == toTestLog) return;
                 showSensHistory = toHistory;
                 showSensTestLog = toTestLog;
+                if (toTestLog) RequestSensFinderHistory();
                 Rebuild();
             };
             return b;
@@ -136,7 +137,13 @@ public partial class ProfileScreen
     Control? RawAccelRecommendationPanel()
     {
         float k = K;
-        var latest = NativeSessionAnalyzer.LoadSensFinderHistory()
+        if (sensFinderReports == null)
+        {
+            var loading = new VPanel { Title = "RAW ACCEL BASE SENS", Caption = "LOADING SAVED TEST HISTORY", K = k, Pad = 14 };
+            loading.AddChild(Lbl("Reading Sens Finder reports in the background…", UiTheme.Body, 12, UiTheme.Dim));
+            return loading;
+        }
+        var latest = sensFinderReports
             .Where(x => x.ModeKey == "rawaccel_sensfinder"
                 && x.RawAccelSearchResult is { Aborted: false, RecommendedBaseSens: > 0 })
             .OrderByDescending(x => x.StartedAtUtc)
@@ -205,7 +212,13 @@ public partial class ProfileScreen
     Control SensFinderTestHistoryPanel()
     {
         float k = K;
-        var allReports = NativeSessionAnalyzer.LoadSensFinderHistory();
+        if (sensFinderReports == null)
+        {
+            var loading = new VPanel { Title = "SENS FINDER TEST LOG", Caption = "LOADING SAVED TEST HISTORY", K = k, SizeFlagsVertical = SizeFlags.ExpandFill };
+            loading.AddChild(Lbl("Reading saved Sens Finder reports in the background…", UiTheme.Body, 15, UiTheme.Dim));
+            return loading;
+        }
+        var allReports = sensFinderReports;
         var reports = allReports.Where(r => SensFinderHistoryScopeFilter switch
         {
             ProfileScreen.SensFinderHistoryScope.Standard => r.ModeKey == "sensfinder",
