@@ -47,6 +47,10 @@ public sealed class SessionAnalysisTelemetry
     public int RawInputCaptureCallbackErrors { get; private set; }
     public int RawInputCaptureReadErrors { get; private set; }
     public int RawInputDistinctDeviceCount => rawInputDevicePaths.Count;
+    /// <summary>Number of WM_INPUT packets with non-zero ExtraInformation; this is a candidate count, not a trusted HID count.</summary>
+    public int RawInputExtraInformationCandidateCount => RawInputEvents.Count(x => x.ExtraInformation != 0);
+    public string RawInputExtraInformationInterpretation { get; init; } =
+        "Raw ulExtraInformation is retained unverified. Raw Accel may store original signed X/Y here only when enabled for the matching device; arbitrary devices / filters may use it differently. No physical-input claim is made.";
     public List<RawInputMouseSample> RawInputEvents { get; } = new(4096);
     public int DroppedRawInputEvents { get; private set; }
     [JsonIgnore] readonly HashSet<string> rawInputDevicePaths = new(StringComparer.OrdinalIgnoreCase);
