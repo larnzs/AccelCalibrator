@@ -247,6 +247,7 @@ public sealed class RawAccelComparisonResult
 public sealed class RawAccelTrialResult
 {
     public string Task { get; init; } = "";
+    public int TargetId { get; init; }
     public int StageIndex { get; init; }
     public int BlockIndex { get; init; }
     public int Condition { get; init; }
@@ -254,6 +255,7 @@ public sealed class RawAccelTrialResult
     public float TargetAmplitudeDeg { get; init; }
     public float TargetRadiusDeg { get; init; }
     public float MovementTimeSeconds { get; init; }
+    public float? SettleMilliseconds { get; init; }
     public float ErrorInTargetRadii { get; init; }
     public bool Hit { get; init; }
     public bool Scored { get; init; }
