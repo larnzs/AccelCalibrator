@@ -34,6 +34,8 @@ public partial class ProfileScreen
     };
 
     const int HistoryRows = 4;
+    const int SensTestRowsPageSize = 30;
+    static int sensTestRowsLimit = SensTestRowsPageSize;
 
     /// <summary>RECOMMENDATION | YOUR SENS HISTORY | TEST LOG tabs on top of the sensitivity panel.</summary>
     Control SensTabs(bool history, bool testLog = false)
@@ -394,6 +396,7 @@ public partial class ProfileScreen
             bool rawDataButtonAdded = false;
             foreach (var candidate in rows)
             {
+                if (rowIndex >= sensTestRowsLimit) break;
                 var line = HBox(3 * k);
                 Cell(line, date, 136, UiTheme.Text);
                 Cell(line, id, 78, UiTheme.Faint, report.SessionId);
@@ -527,9 +530,21 @@ public partial class ProfileScreen
                 table.AddChild(line);
                 rowIndex++;
             }
+            if (rowIndex >= sensTestRowsLimit) break;
         }
 
-        v.AddChild(Para(L.F($"{reports.Count} sessions · {rowIndex} candidate rows · {replayCount} Rewind recordings · newest first."),
+        if (rowIndex < candidateRows)
+        {
+            int remaining = candidateRows - rowIndex;
+            int next = Math.Min(SensTestRowsPageSize, remaining);
+            v.AddChild(Btn($"LOAD NEXT {next} TEST ROWS · {remaining} REMAINING", VButton.Look.Secondary, () =>
+            {
+                sensTestRowsLimit += SensTestRowsPageSize;
+                Rebuild();
+            }, 300, 38, 12));
+        }
+
+        v.AddChild(Para(L.F($"{reports.Count} sessions · {rowIndex} candidate rows shown · {replayCount} Rewind recordings · newest first."),
             UiTheme.Body, 12, UiTheme.Faint));
         v.AddChild(Para(L.T("FLICK/MICRO REPLAY OVER and UNDER are calculated from the full-rate target-relative aim path; TARGET OVER/UNDER remain session-level proxies. Raw Accel MICRO UNDER is a directional target-geometry proxy, not physical hand movement; unclassifiable misses are excluded from its denominator and older sessions remain blank. MICRO EXITS counts exits from the micro target before the scored result. Raw Accel profile columns show the exact imported X/Y settings snapshot, not a claim that the driver profile was independently verified. Blank cells mean that metric or snapshot was not captured."),
             UiTheme.Body, 12, UiTheme.Warn));
@@ -587,6 +602,7 @@ public partial class ProfileScreen
             {
                 if (sensTestFilter == filter) return;
                 sensTestFilter = filter;
+                sensTestRowsLimit = SensTestRowsPageSize;
                 Rebuild();
             };
             row.AddChild(button);
