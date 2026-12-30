@@ -39,8 +39,12 @@ public partial class ReplaysScreen : ScreenBase
     static List<Entry>? sharedEntries;
     static DateTime sharedEntriesAtUtc;
     static Task<List<Entry>>? sharedEntriesTask;
+    static bool sharedEntriesMetricsReady;
+    static Task<Dictionary<string, AimAccuracyReport?>>? sharedMetricsTask;
     Task<List<Entry>>? entriesTask;
+    Task<Dictionary<string, AimAccuracyReport?>>? metricsTask;
     bool entriesReady;
+    bool metricsReady;
     string? entriesError;
 
     protected override void Build()
@@ -193,7 +197,9 @@ public partial class ReplaysScreen : ScreenBase
         if (force)
         {
             sharedEntries = null;
+            sharedEntriesMetricsReady = false;
             if (sharedEntriesTask?.IsCompleted == true) sharedEntriesTask = null;
+            if (sharedMetricsTask?.IsCompleted == true) sharedMetricsTask = null;
         }
 
         if (!force && sharedEntries != null
@@ -203,6 +209,8 @@ public partial class ReplaysScreen : ScreenBase
             entries.AddRange(sharedEntries);
             entriesError = null;
             entriesReady = true;
+            metricsReady = sharedEntriesMetricsReady;
+            if (!metricsReady) StartMetricsLoad();
             return;
         }
 
@@ -214,26 +222,99 @@ public partial class ReplaysScreen : ScreenBase
 
     protected override void Tick(float dt)
     {
-        if (entriesTask is not { IsCompleted: true } completed) return;
-        entriesTask = null;
-        try
+        bool changed = false;
+        if (entriesTask is { IsCompleted: true } completed)
         {
-            entries.Clear();
-            entries.AddRange(completed.GetAwaiter().GetResult());
-            sharedEntries = entries.ToList();
-            sharedEntriesAtUtc = DateTime.UtcNow;
-            entriesError = null;
-            if (ReferenceEquals(sharedEntriesTask, completed)) sharedEntriesTask = null;
+            entriesTask = null;
+            try
+            {
+                entries.Clear();
+                entries.AddRange(completed.GetAwaiter().GetResult());
+                sharedEntries = entries.ToList();
+                sharedEntriesAtUtc = DateTime.UtcNow;
+                entriesError = null;
+                if (ReferenceEquals(sharedEntriesTask, completed)) sharedEntriesTask = null;
+                entriesReady = true;
+                metricsReady = false;
+                StartMetricsLoad();
+            }
+            catch (Exception ex)
+            {
+                entries.Clear();
+                entriesError = "The replay archive could not be read. Use REFRESH to try again.";
+                entriesReady = true;
+                if (ReferenceEquals(sharedEntriesTask, completed)) sharedEntriesTask = null;
+                Log.Error($"[replay-archive] background load failed: {ex.Message}");
+            }
+            changed = true;
         }
-        catch (Exception ex)
+
+        if (metricsTask is { IsCompleted: true } metricLoad)
         {
-            entries.Clear();
-            entriesError = "The replay archive could not be read. Use REFRESH to try again.";
-            if (ReferenceEquals(sharedEntriesTask, completed)) sharedEntriesTask = null;
-            Log.Error($"[replay-archive] background load failed: {ex.Message}");
+            try
+            {
+                var loaded = metricLoad.GetAwaiter().GetResult();
+                bool missingEntries = false;
+                foreach (var entry in entries)
+                {
+                    if (loaded.TryGetValue(entry.File, out var accuracy))
+                        entry.AimAccuracy = accuracy;
+                    else
+                        missingEntries = true;
+                }
+
+                if (missingEntries)
+                {
+                    // A forced refresh may have added Replay files while a previous metadata scan was in flight.
+                    if (ReferenceEquals(sharedMetricsTask, metricLoad)) sharedMetricsTask = null;
+                    metricsTask = null;
+                    metricsReady = false;
+                    sharedEntriesMetricsReady = false;
+                    StartMetricsLoad();
+                }
+                else
+                {
+                    metricsReady = true;
+                    sharedEntries = entries.ToList();
+                    sharedEntriesAtUtc = DateTime.UtcNow;
+                    sharedEntriesMetricsReady = true;
+                    if (ReferenceEquals(sharedMetricsTask, metricLoad)) sharedMetricsTask = null;
+                    metricsTask = null;
+                }
+            }
+            catch (Exception ex)
+            {
+                metricsReady = true;
+                sharedEntriesMetricsReady = true;
+                if (ReferenceEquals(sharedMetricsTask, metricLoad)) sharedMetricsTask = null;
+                metricsTask = null;
+                Log.Error($"[replay-archive] compact metrics preload failed: {ex.Message}");
+            }
+            changed = true;
         }
-        entriesReady = true;
-        Rebuild();
+
+        if (changed) Rebuild();
+    }
+
+    void StartMetricsLoad()
+    {
+        if (metricsReady || metricsTask != null) return;
+        if (entries.Count == 0)
+        {
+            metricsReady = true;
+            sharedEntriesMetricsReady = true;
+            return;
+        }
+
+        var files = entries.Select(x => x.File).ToArray();
+        sharedMetricsTask ??= Task.Run(() =>
+        {
+            var result = new Dictionary<string, AimAccuracyReport?>(StringComparer.Ordinal);
+            foreach (string file in files)
+                result[file] = RunMetricsStore.LoadOverview(file)?.AimAccuracy;
+            return result;
+        });
+        metricsTask = sharedMetricsTask;
     }
 
     static List<Entry> LoadEntriesWorker()
@@ -253,11 +334,9 @@ public partial class ReplaysScreen : ScreenBase
                 if (File.Exists(sidecar)) bytes += new FileInfo(sidecar).Length;
             }
             catch { }
-            var metrics = RunMetricsStore.LoadOverview(file);
             loaded.Add(new Entry
             {
                 File = file, Run = header, Has3D = has3D, Bytes = bytes,
-                AimAccuracy = metrics?.AimAccuracy,
             });
         }
         loaded.Sort((a, b) => b.Run.When.CompareTo(a.Run.When));
@@ -340,8 +419,11 @@ public partial class ReplaysScreen : ScreenBase
             }
             else
             {
-                var accuracyLabel = Lbl("AIM ACCURACY —", UiTheme.HudWide, 10.5f, UiTheme.Faint);
-                accuracyLabel.TooltipText = L.T("No time-weighted target-hitbox accuracy report is available for this Replay, usually because it predates this metric or has no valid target-focused intervals.");
+                var accuracyLabel = Lbl(metricsReady ? "AIM ACCURACY —" : "AIM ACCURACY LOADING…",
+                    UiTheme.HudWide, 10.5f, UiTheme.Faint);
+                accuracyLabel.TooltipText = metricsReady
+                    ? L.T("No time-weighted target-hitbox accuracy report is available for this Replay, usually because it predates this metric or has no valid target-focused intervals.")
+                    : L.T("Compact metric sidecars are being enriched in the background. The Replay list is already available.");
                 details.AddChild(accuracyLabel);
             }
             row.AddChild(details);
