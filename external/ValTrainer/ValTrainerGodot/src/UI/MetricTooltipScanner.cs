@@ -25,9 +25,10 @@ public partial class MetricTooltipScanner : Node
     public override void _Process(double delta)
     {
         elapsed += delta;
-        if (elapsed < 0.35) return;
+        if (elapsed < 0.7) return;
         elapsed = 0;
-        var root = GetTree()?.Root;
+        var tree = GetTree();
+        var root = tree?.CurrentScene ?? tree?.Root;
         if (root != null) AttachDeep(root);
     }
 
