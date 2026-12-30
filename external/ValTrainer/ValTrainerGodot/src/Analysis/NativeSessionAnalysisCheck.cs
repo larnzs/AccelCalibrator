@@ -525,6 +525,29 @@ public static class NativeSessionAnalysisCheck
                 && genericMetricsLoaded.RawAccelEvents.Count == 0
                 && genericMetricsLoaded.RawAccelSensFinderProfile == null
                 && genericMetricsLoaded.RawAccelSearchResult == null);
+            var genericMetricsForReplay = genericMetricsLoaded
+                ?? throw new InvalidOperationException("Generic Raw Accel metrics were not persisted.");
+            RunMetricsStore.LoadRawAccelReplayDetails(genericMetricsForReplay, genericRun);
+            var genericMetricsAfterReplayOpen = RunMetricsStore.Load(genericReplayFile);
+            Check("Rewind lazily expands generic Raw Accel high-rate samples from the matching sidecar",
+                genericMetricsForReplay.RawAccelRunCurve.Count == 97
+                && genericMetricsForReplay.RawAccelAppliedMovement.Count == 1
+                && genericMetricsForReplay.RawAccelEvents.Count == 1
+                && genericMetricsForReplay.RawAccelSensFinderProfile == null
+                && genericMetricsForReplay.RawAccelSearchResult == null
+                && genericMetricsAfterReplayOpen?.RawAccelAppliedMovement.Count == 0
+                && genericMetricsAfterReplayOpen.RawAccelEvents.Count == 0);
+            var mismatchedReplayReport = new RunMetricsReport
+            {
+                SessionId = "different-session-id",
+                RawAccelTelemetryFile = genericRawAccelFile,
+            };
+            RunMetricsStore.LoadRawAccelReplayDetails(mismatchedReplayReport);
+            Check("Rewind refuses a Raw Accel sidecar belonging to a different SessionId",
+                mismatchedReplayReport.RawAccelAppliedMovement.Count == 0
+                && mismatchedReplayReport.RawAccelEvents.Count == 0
+                && mismatchedReplayReport.RawAccelRunTelemetry == null);
+
             var genericReplayHeader = RunTelemetry.ReadHeader(genericReplayFile);
             Check("Replay VTT header persists the compact Raw Accel session identity and capture-quality metadata",
                 genericReplayHeader?.RawAccelRunTelemetry?.Mode == "flick"

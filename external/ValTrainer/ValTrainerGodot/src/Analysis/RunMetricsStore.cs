@@ -420,22 +420,33 @@ public static class RunMetricsStore
         report.Summary.StaticTargetUndershoots = report.Trials.Count(t => t.Static && t.HasPrimary && t.Undershoot);
     }
 
-    static void LoadRawAccelTelemetry(string? path, RunMetricsReport report)
+    static void LoadRawAccelTelemetry(string? path, RunMetricsReport report, bool includeExperimentPayload = true)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
         try
         {
-            // This loader is only called for Raw Accel Sens Finder, whose experiment trace remains small enough
-            // to include in its Replay metrics. Generic all-mode .ratt files are never deserialized here.
+            // Generic high-rate arrays are read only when a Replay is opened. They are deliberately not
+            // copied into the persistent .metrics.json file; the .ratt.json remains the canonical source.
             using var document = JsonDocument.Parse(File.ReadAllText(path));
             var root = document.RootElement;
+            if (TryProperty(root, "SessionId", out var sidecarSession)
+                && sidecarSession.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(sidecarSession.GetString())
+                && !string.Equals(sidecarSession.GetString(), report.SessionId, StringComparison.Ordinal))
+            {
+                Log.Error("[run-metrics] Raw Accel detail file SessionId does not match the Replay; ignoring sidecar.");
+                return;
+            }
+
             report.RawAccelRunTelemetry ??= JsonSerializer.Deserialize<RawAccelRunTelemetryInfo>(
                 root.GetRawText(), Json);
             report.RawAccelRunCurve = ReadArray<RawAccelCurvePoint>(root, "TheoreticalCurve");
-            report.RawAccelSensFinderProfile = ReadObject<RawAccelProfileSnapshot>(root, "Profile");
-            report.RawAccelSensFinderCurve = report.RawAccelRunCurve;
             report.RawAccelAppliedMovement = ReadArray<RawAccelAppliedSample>(root, "AppliedMovement");
             report.RawAccelEvents = ReadArray<RawAccelEvent>(root, "Events");
+            if (!includeExperimentPayload) return;
+
+            report.RawAccelSensFinderProfile = ReadObject<RawAccelProfileSnapshot>(root, "Profile");
+            report.RawAccelSensFinderCurve = report.RawAccelRunCurve;
             report.RawAccelBlocks = ReadArray<RawAccelBlockResult>(root, "Blocks");
             report.RawAccelTrials = ReadArray<RawAccelTrialResult>(root, "Trials");
             report.RawAccelStages = ReadArray<RawAccelStageResult>(root, "Stages");
@@ -594,6 +605,31 @@ public static class RunMetricsStore
         if (!string.IsNullOrWhiteSpace(run.SourceFile) && File.Exists(run.SourceFile))
             Save(report, run.SourceFile);
         return report;
+    }
+
+    /// <summary>
+    /// Expands the linked .ratt.json high-rate trace for an open Replay. This mutates only the in-memory
+    /// report used by Rewind; it never writes the samples back into .metrics.json.
+    /// </summary>
+    public static void LoadRawAccelReplayDetails(RunMetricsReport report, RunTelemetry? run = null)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        if (run != null)
+        {
+            report.RawAccelProfile ??= run.RawAccelProfile;
+            report.RawAccelDevice ??= run.RawAccelDevice;
+            report.RawAccelRunTelemetry ??= run.RawAccelRunTelemetry;
+            if (string.IsNullOrWhiteSpace(report.RawAccelTelemetryFile))
+                report.RawAccelTelemetryFile = run.RawAccelTelemetryFile;
+            if (string.IsNullOrWhiteSpace(report.RawAccelProfileStatus))
+                report.RawAccelProfileStatus = run.RawAccelProfileStatus;
+        }
+
+        if (string.IsNullOrWhiteSpace(report.RawAccelTelemetryFile)) return;
+        bool dedicatedSensFinder =
+            string.Equals(report.RawAccelRunTelemetry?.SessionKind, "rawaccel_sensfinder", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(report.Mode, "rawaccel_sensfinder", StringComparison.OrdinalIgnoreCase);
+        LoadRawAccelTelemetry(report.RawAccelTelemetryFile, report, includeExperimentPayload: dedicatedSensFinder);
     }
 
     public static RunMetricsOverview? LoadOverview(string replayFile)

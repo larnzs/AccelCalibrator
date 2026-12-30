@@ -86,7 +86,12 @@ public partial class RewindScreen : CanvasLayer
         else if (run.Frames.Count > 0) t = Mathf.Max(0, run.Frames[0].T);
         if (StartPaused) playing = false;
         // Mark the Metrics tab as available before SetupMoments chooses the initial tab.
-        metricsTask = Task.Run(() => RunMetricsStore.LoadOrBuild(run));
+        metricsTask = Task.Run(() =>
+        {
+            var report = RunMetricsStore.LoadOrBuild(run);
+            if (report != null) RunMetricsStore.LoadRawAccelReplayDetails(report, run);
+            return report;
+        });
         if (ins == null) insTask = RewindData.Insights(run);
         else SetupMoments();
         Input.MouseMode = Input.MouseModeEnum.Visible;
