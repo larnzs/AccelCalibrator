@@ -14,6 +14,7 @@ namespace ValTrainer.UI;
 public partial class ProfileScreen : ScreenBase
 {
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+    static bool showAllCoachHistory;
 
     SkillProfile? profile;
     public bool StandaloneSensitivity { get; set; }
@@ -665,11 +666,13 @@ public partial class ProfileScreen : ScreenBase
     Control CoachHistoryPanel(SkillProfile p)
     {
         float k = K;
-        var history = CoachHistoryStore.LoadRecent(24);
+        int total = CoachHistoryStore.Count;
+        var history = showAllCoachHistory ? CoachHistoryStore.LoadAll() : CoachHistoryStore.LoadRecent(24);
+        var chartHistory = history.TakeLast(24).ToList();
         var panel = new VPanel
         {
             Title = "COACH HISTORY",
-            Caption = history.Count > 0 ? $"{history.Count} RECENT SNAPSHOTS · FULL HISTORY RETAINED" : "SAVED AFTER EACH NEW RUN-HISTORY REVISION",
+            Caption = total > 0 ? $"{total} SAVED SNAPSHOTS · FULL HISTORY RETAINED" : "SAVED AFTER EACH NEW RUN-HISTORY REVISION",
             K = k,
             Pad = 14,
         };
@@ -680,7 +683,7 @@ public partial class ProfileScreen : ScreenBase
             return panel;
         }
 
-        var valid = history.Where(x => CoachRank.Rated(x.OverallTier)).ToList();
+        var valid = chartHistory.Where(x => CoachRank.Rated(x.OverallTier)).ToList();
         panel.AddChild(new DrawBox
         {
             CustomMinimumSize = new Vector2(0, 94 * k),
@@ -724,10 +727,37 @@ public partial class ProfileScreen : ScreenBase
         summary.AddChild(Lbl($"{latest.ActiveIssueCount} ACTIVE ISSUES", UiTheme.HudWide, 11,
             latest.ActiveIssueCount > 0 ? UiTheme.Warn : UiTheme.Good));
         panel.AddChild(summary);
-        var note = Lbl("Each saved snapshot keeps its run count, setup, overall estimate and all 8 skill ratings. Older snapshots are never auto-deleted.",
+        var note = Lbl("Every snapshot keeps its run count, setup, overall estimate and all 8 skill ratings. Older snapshots are never auto-deleted.",
             UiTheme.Body, 11.5f, UiTheme.Faint);
         note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         panel.AddChild(note);
+
+        if (total > 24)
+            panel.AddChild(Btn(showAllCoachHistory ? "SHOW RECENT 24" : $"VIEW FULL HISTORY · {total}",
+                VButton.Look.Ghost, () => { showAllCoachHistory = !showAllCoachHistory; Rebuild(); }, 230, 36, 13));
+
+        if (showAllCoachHistory)
+        {
+            panel.AddChild(new SectionLabel { Text = "EVERY SAVED SNAPSHOT", K = k });
+            var list = VBox(5 * k);
+            foreach (var item in history.OrderByDescending(x => x.CapturedAtUtc))
+            {
+                var row = HBox(10 * k);
+                string date = item.CapturedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", Inv);
+                row.AddChild(Lbl(date, UiTheme.Body, 11.5f, UiTheme.Dim));
+                row.AddChild(Lbl(CoachRank.Title(item.OverallTier), UiTheme.HudWide, 12,
+                    CoachRank.Rated(item.OverallTier) ? CoachRank.Col(item.OverallTier) : UiTheme.Faint));
+                row.AddChild(Lbl($"{item.RunCount} RUNS · {item.ActiveIssueCount} ISSUES · {item.Dpi} DPI",
+                    UiTheme.Body, 11, UiTheme.Faint));
+                var skills = string.Join("  ·  ", item.Skills.OrderBy(x => x.Skill)
+                    .Select(x => $"{CoachSkills.Short(x.Skill)} {CoachRank.Title(x.Tier)}"));
+                var line = VBox(2 * k);
+                line.AddChild(row);
+                line.AddChild(Lbl(skills, UiTheme.Body, 10.5f, UiTheme.Dim));
+                list.AddChild(line);
+            }
+            panel.AddChild(list);
+        }
         return panel;
     }
 

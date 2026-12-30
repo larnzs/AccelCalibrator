@@ -44,6 +44,15 @@ public static class CoachHistoryStore
     static readonly object Gate = new();
     public static string Dir => Paths.DataSubDir("telemetry/coach-history");
 
+    public static int Count
+    {
+        get
+        {
+            try { return Directory.Exists(Dir) ? Directory.GetFiles(Dir, "*.coach.json", SearchOption.TopDirectoryOnly).Length : 0; }
+            catch { return 0; }
+        }
+    }
+
     static string Id(int runCount, DateTime latestWhen, string latestMode, float sensitivity, int dpi, int pollingHz) 
     {
         string key = string.Create(System.Globalization.CultureInfo.InvariantCulture,
