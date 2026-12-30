@@ -50,9 +50,10 @@ public partial class ProfileScreen : ScreenBase
 
     public override void _Ready()
     {
-        CoachData.Request();
+        bool testLogOnly = StandaloneSensitivity && showSensHistory && showSensTestLog;
+        if (!testLogOnly) CoachData.Request();
         profile = CoachData.Ready;
-        RequestArchiveData();
+        if (!StandaloneSensitivity) RequestArchiveData();
         if (StandaloneSensitivity || (showSensHistory && showSensTestLog))
             RequestSensFinderHistory();
         base._Ready();
@@ -181,6 +182,11 @@ public partial class ProfileScreen : ScreenBase
 
         if (profile == null)
         {
+            if (StandaloneSensitivity && showSensHistory && showSensTestLog)
+            {
+                col.AddChild(SensFinderTestHistoryPanel());
+                return;
+            }
             col.AddChild(Loading(StandaloneSensitivity ? "LOADING SENSITIVITY DATA…" : "ANALYSING YOUR RUNS…"));
             return;
         }
