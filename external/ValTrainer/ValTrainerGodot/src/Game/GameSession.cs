@@ -1081,8 +1081,8 @@ public partial class GameSession : Node3D, IGame
             try
             {
                 string dir = RunTelemetry.Dir;
+                // SaveAnalysisTelemetry writes the shared .vtt / .vtr pair once. This stable path is stored in stats.json.
                 Record.TelemetryFile = tel.FileIn(dir);
-                Task.Run(() => { try { tel.Save(dir, keep: int.MaxValue); } catch (Exception e) { Log.Error($"Saving telemetry failed: {e.Message}"); } });
             }
             catch { }
         }
@@ -1111,6 +1111,10 @@ public partial class GameSession : Node3D, IGame
         Telemetry.Replay ??= replay?.Finish(Now);
         replay = null;
         Telemetry.SessionId = data.SessionId;
+        bool useCareerTelemetryPath = Mode.UsesStandardRunHistory && !FreePlay
+            && status is "completed" or "practice_completed";
+        string replayDirectory = useCareerTelemetryPath ? RunTelemetry.Dir : RunTelemetry.ReplaysDir;
+        string sessionModeKey = data.ModeKey;
         sessionAnalysis = null; // the snapshot is now immutable; Restart can immediately create the next run
         sessionLink?.Finish(status, exitReason);
         sessionLink = null;
@@ -1129,29 +1133,24 @@ public partial class GameSession : Node3D, IGame
                 Mode.Hits, Mode.Kills, Mode.Deaths, lines);
             void Write()
             {
-                var nativeReport = NativeSessionAnalyzer.Analyze(data);
+                string? replayPath = null;
                 if (replayTelemetry.Frames.Count > 1)
                 {
                     replayTelemetry.SessionId = data.SessionId;
                     replayTelemetry.Sens = data.StartingSensitivity;
                     replayTelemetry.Dpi = data.Dpi;
-                    if (Mode.UsesStandardRunHistory)
+                    try
                     {
-                        // Career keeps its established telemetry path for Stats / Coach, but no longer prunes old runs.
-                        nativeReport.ReplayFilePath = replayTelemetry.FileIn(RunTelemetry.Dir);
+                        // One permanent .vtt / .vtr pair for each run. Career and non-Career sessions use separate folders.
+                        replayPath = replayTelemetry.Save(replayDirectory, keep: int.MaxValue);
                     }
-                    else
+                    catch (Exception ex)
                     {
-                        try
-                        {
-                            nativeReport.ReplayFilePath = replayTelemetry.Save(RunTelemetry.ReplaysDir, keep: int.MaxValue);
-                        }
-                        catch (Exception ex)
-                        {
-                            Log.Error($"[replay-archive] save failed for {data.ModeKey}: {ex.Message}");
-                        }
+                        Log.Error($"[replay-archive] save failed for {sessionModeKey}: {ex.Message}");
                     }
                 }
+                var nativeReport = NativeSessionAnalyzer.Analyze(data);
+                nativeReport.ReplayFilePath = replayPath;
                 data.SetNativeAnalysisReport(nativeReport);
                 string? path = data.Save();
                 if (path != null)
