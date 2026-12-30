@@ -51,6 +51,12 @@ public static class NativeSessionAnalyzer
             StartedAtUtc = session.StartedAtUtc,
             Status = session.Status,
             DurationSeconds = session.DurationSeconds,
+            StartingSensitivity = session.StartingSensitivity,
+            Dpi = session.Dpi,
+            PollingRateHzConfigured = session.PollingRateHzConfigured,
+            SensitivitySource = session.SensitivitySource,
+            UserSelectedRawAccelProfile = session.UserSelectedRawAccelProfile,
+            UserConfiguredRawAccelBaseSensitivity = session.UserConfiguredRawAccelBaseSensitivity,
             DataQuality = new NativeDataQualitySummary
             {
                 FrameCount = session.Frames.Count,
@@ -82,6 +88,30 @@ public static class NativeSessionAnalyzer
         };
     }
 
+    static readonly object SensFinderHistoryGate = new();
+
+    static bool IsSensFinderReport(NativeSessionAnalysisReport report) =>
+        report.ModeKey is "sensfinder" or "rawaccel_sensfinder";
+
+    static string SensFinderHistoryPath =>
+        Path.Combine(Paths.DataDir, "telemetry", "sensfinder-history.jsonl");
+
+    static void AppendSensFinderHistory(NativeSessionAnalysisReport report)
+    {
+        try
+        {
+            string path = SensFinderHistoryPath;
+            string? directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
+            lock (SensFinderHistoryGate)
+                File.AppendAllText(path, JsonSerializer.Serialize(report, ReportJson) + Environment.NewLine);
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"[native-analysis] could not append Sens Finder history: {ex.Message}");
+        }
+    }
+
     public static bool SaveSidecar(string telemetryPath, NativeSessionAnalysisReport report)
     {
         try
@@ -89,13 +119,79 @@ public static class NativeSessionAnalyzer
             string path = telemetryPath.EndsWith(".json.gz", StringComparison.OrdinalIgnoreCase)
                 ? telemetryPath[..^8] + ".analysis.json"
                 : telemetryPath + ".analysis.json";
-            return NativeSessionArtifactStore.SaveReport(path, JsonSerializer.Serialize(report, ReportJson));
+            if (!NativeSessionArtifactStore.SaveReport(path, JsonSerializer.Serialize(report, ReportJson)))
+                return false;
+            if (IsSensFinderReport(report)) AppendSensFinderHistory(report);
+            return true;
         }
         catch (Exception ex)
         {
             Log.Error($"[native-analysis] could not save report sidecar: {ex.Message}");
             return false;
         }
+    }
+
+    /// <summary>
+    /// Loads every saved Sens Finder summary (standard and Raw Accel). A compact append-only index keeps test rows
+    /// available even after the larger compressed session bundles age out of their per-folder retention window.
+    /// Existing sidecars are also scanned so history created before the index was introduced is backfilled.
+    /// </summary>
+    public static IReadOnlyList<NativeSessionAnalysisReport> LoadSensFinderHistory()
+    {
+        var reports = new Dictionary<string, NativeSessionAnalysisReport>(StringComparer.Ordinal);
+        void Add(NativeSessionAnalysisReport? report, string? reportPath = null)
+        {
+            if (report == null || !IsSensFinderReport(report) || string.IsNullOrWhiteSpace(report.SessionId)) return;
+            if (!string.IsNullOrWhiteSpace(reportPath)) report.ReportFilePath = reportPath;
+            if (!reports.TryGetValue(report.SessionId, out var existing)
+                || (existing.ReportFilePath == null && report.ReportFilePath != null))
+                reports[report.SessionId] = report;
+        }
+
+        string[] folders = { "telemetry/sensfinder", "rawaccel/telemetry" };
+        lock (SensFinderHistoryGate)
+        {
+            try
+            {
+                if (File.Exists(SensFinderHistoryPath))
+                {
+                    foreach (string line in File.ReadLines(SensFinderHistoryPath))
+                    {
+                        if (string.IsNullOrWhiteSpace(line)) continue;
+                        try { Add(JsonSerializer.Deserialize<NativeSessionAnalysisReport>(line)); }
+                        catch (JsonException ex) { Log.Error($"[native-analysis] skipped a malformed Sens Finder history row: {ex.Message}"); }
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Log.Error($"[native-analysis] Sens Finder history index could not be read: {ex.Message}");
+            }
+
+            foreach (string folder in folders)
+            {
+                string directory = Path.Combine(Paths.DataDir, folder);
+                if (!Directory.Exists(directory)) continue;
+                string[] files;
+                try { files = Directory.GetFiles(directory, "*.analysis.json", SearchOption.TopDirectoryOnly); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Log.Error($"[native-analysis] Sens Finder sidecar listing failed: {ex.Message}");
+                    continue;
+                }
+
+                foreach (string file in files.OrderByDescending(File.GetLastWriteTimeUtc))
+                {
+                    try { Add(JsonSerializer.Deserialize<NativeSessionAnalysisReport>(File.ReadAllText(file)), file); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+                    {
+                        Log.Error($"[native-analysis] skipped unreadable Sens Finder report {Path.GetFileName(file)}: {ex.Message}");
+                    }
+                }
+            }
+        }
+
+        return reports.Values.OrderByDescending(x => x.StartedAtUtc).ToList();
     }
 
     /// <summary>Exports a self-contained ZIP with this report and its original compressed session telemetry.</summary>
@@ -661,7 +757,7 @@ public static class NativeSessionAnalyzer
 public sealed class NativeSessionAnalysisReport
 {
     [JsonIgnore] public string? ReportFilePath { get; set; }
-    public int SchemaVersion { get; init; } = 1;
+    public int SchemaVersion { get; init; } = 2;
     public string SessionId { get; init; } = "";
     public string ModeKey { get; init; } = "";
     public string ModeName { get; init; } = "";
@@ -669,6 +765,12 @@ public sealed class NativeSessionAnalysisReport
     public DateTimeOffset StartedAtUtc { get; init; }
     public string Status { get; init; } = "";
     public float DurationSeconds { get; init; }
+    public float StartingSensitivity { get; init; }
+    public int Dpi { get; init; }
+    public int PollingRateHzConfigured { get; init; }
+    public string SensitivitySource { get; init; } = "";
+    public string? UserSelectedRawAccelProfile { get; init; }
+    public float? UserConfiguredRawAccelBaseSensitivity { get; init; }
     public NativeDataQualitySummary DataQuality { get; init; } = new();
     public NativeStreamCorrelationSummary StreamCorrelation { get; init; } = new();
     public NativeCameraResponseSummary CameraResponse { get; init; } = new();

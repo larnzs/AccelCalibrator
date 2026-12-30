@@ -642,76 +642,212 @@ public partial class MenuScreen : ScreenBase
     void BuildRight(VBoxContainer right)
     {
         float k = K;
-        var app = Main.I;
-        var v = app.Valorant;
+        var settings = Main.I.Settings;
+        var state = RawAccelSettingsService.Load(settings.RawAccelSettingsPath);
 
-        var panel = new VPanel { Title = "FROM VALORANT", K = k, Caption = v.Found ? "auto-imported" : "defaults" };
-        right.AddChild(panel);
-        // the match-log card goes between the two panels (the crosshair preview gives up the room)
-        matchSlot = VBox(0);
-        right.AddChild(matchSlot);
-        FillMatchSlot();
-        var rows = VBox(0);
-        panel.AddChild(rows);
-
-        rows.AddChild(new InfoRow
+        var scroll = new ScrollContainer
         {
-            K = k, H = 30, Label = "Source",
-            Value = () => v.Found ? v.SourceText(account: false) : L.N("Not found — set your sens in Settings"),
-            ValueColor = () => v.Found ? UiTheme.Good : UiTheme.Warn,
-        });
-        string Mode(int m) => m switch { 0 => L.N("Fullscreen"), 1 => L.N("Windowed Fullscreen"), _ => L.N("Windowed") };
-        int stripe = 0;
-        void Row(string label, Func<string> value, Func<Color>? color = null, Func<Color?>? swatch = null, Func<string?>? tag = null) =>
-            rows.AddChild(new InfoRow { K = k, Label = label, Value = value, ValueColor = color, Swatch = swatch, Tag = tag, Stripe = stripe++ % 2 == 0 });
-
-        var inv = CultureInfo.InvariantCulture;
-        Row("Sensitivity", () => app.Sens.ToString("0.###", inv), tag: () => app.Settings.UseSensOverride ? L.N("CUSTOM") : null);
-        Row("eDPI / cm per 360", () => L.F($"{app.Sens * app.Settings.Dpi:0} · {PlayerView.Cm360(app.Sens, app.Settings.Dpi):0.0} cm @ {app.Settings.Dpi} DPI"));
-        Row("Scoped / ADS multiplier", () => $"{v.ZoomedSensMult.ToString("0.###", inv)} / {v.AdsSensMult.ToString("0.###", inv)}");
-        Row("Enemy highlight", () => UiTheme.EnemyColorNames[Math.Clamp(app.EnemyColorIndex, 0, 3)], () => app.EnemyColor, () => app.EnemyColor,
-            () => app.Settings.EnemyColorOverride >= 0 ? L.N("OVERRIDE") : null);
-        Row("Resolution", () => $"{app.Resolution.X}×{app.Resolution.Y} · {L.T(Mode(app.WindowMode))} · #{app.Monitor + 1}",
-            tag: () => app.Settings.ResolutionOverride != null ? L.N("OVERRIDE") : null);
-        Row("FPS cap / VSync", () => $"{(app.FpsCap <= 0 ? L.T("Unlimited") : app.FpsCap.ToString(inv))} / {L.T(app.VSync ? "On" : "Off")}");
-        Row("Anti-aliasing", () => SettingsScreen.AaName(v.AntiAliasing));
-        // the crosshair name is the player's: never translated
-        Row("Crosshair profile", () => L.Raw($"{Valorant.CrosshairCode.Effective.Name} · {Valorant.CrosshairList.CountText}"));
-
-        // crosshair preview
-        var xp = new VPanel { Title = "CROSSHAIR", K = k, Caption = "real pixel size", SizeFlagsVertical = SizeFlags.ExpandFill };
-        right.AddChild(xp);
-        var col = new VBoxContainer { SizeFlagsVertical = SizeFlags.ExpandFill };
-        col.AddThemeConstantOverride("separation", (int)(8 * k));
-        xp.AddChild(col);
-        col.AddChild(CrosshairSwitchRow());
-        // PRIMARY / ADS / SNIPER tabs only for a split profile (own ADS crosshair or sniper dot): the menu is tight.
-        var preview = new CrosshairPreview
-        {
-            K = k, BoxHeight = matchSlot.Visible ? 80 : 130, Backdrop = DrawRange, TabsOnlyWhenSplit = true, Caption = false,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill,
-            TooltipText = L.T("Scroll the mouse wheel here to switch crosshairs (ValTrainer only)"),
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
         };
-        // the mouse wheel over the preview scrolls through the crosshairs, like the profile list in VALORANT
-        preview.GuiInput += e =>
+        right.SizeFlagsVertical = SizeFlags.ExpandFill;
+        right.AddChild(scroll);
+
+        var content = VBox(10 * k);
+        content.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        scroll.AddChild(content);
+
+        VBoxContainer Section(string title, string? caption = null)
         {
-            if (e is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.WheelUp or MouseButton.WheelDown } wh) return;
-            preview.AcceptEvent();
-            StepCrosshair(wh.ButtonIndex == MouseButton.WheelUp ? -1 : 1);
+            var panel = new VPanel
+            {
+                Title = L.N(title),
+                Caption = caption ?? "",
+                K = k,
+                Pad = 12,
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            };
+            var rows = VBox(0);
+            rows.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            panel.AddChild(rows);
+            content.AddChild(panel);
+            return rows;
+        }
+
+        void Field(VBoxContainer rows, string label, string value, Color tint, string? tag = null)
+        {
+            rows.AddChild(new InfoRow
+            {
+                K = k,
+                H = 31,
+                Label = L.N(label),
+                Value = () => value,
+                ValueColor = () => tint,
+                Tag = tag == null ? null : () => L.N(tag),
+                Stripe = rows.GetChildCount() % 2 == 0,
+            });
+        }
+
+        void Optional(VBoxContainer rows, string label, double? value, Color tint, string suffix = "")
+        {
+            if (value is { } number)
+                Field(rows, label, MenuRawNumber(number) + suffix, tint);
+        }
+
+        string baseSens = settings.RawAccelBaseSens > 0
+            ? settings.RawAccelBaseSens.ToString("0.000", CultureInfo.InvariantCulture)
+            : L.N("Not configured");
+        bool hasBaseSens = settings.RawAccelBaseSens > 0;
+        string style = settings.RawAccelSensFinderStyle switch
+        {
+            0 => "Wrist",
+            2 => "Arm",
+            _ => "Hybrid",
         };
-        col.AddChild(preview);
-        VButton? copy = null;
-        copy = Btn("COPY CROSSHAIR CODE", VButton.Look.Secondary, () =>
+
+        var sensRows = Section("SENSITIVITY IN USE", "RAW ACCEL BASE SENS · GAME-INDEPENDENT");
+        Field(sensRows, "Saved Base Sens", baseSens, hasBaseSens ? UiTheme.Good : UiTheme.Warn,
+            hasBaseSens ? "SAVED" : "NOT SET");
+        Field(sensRows, "Reference DPI", settings.Dpi > 0 ? settings.Dpi.ToString(CultureInfo.InvariantCulture) : "—", UiTheme.Teal);
+        Field(sensRows, "Reference polling rate", settings.PollingHz > 0
+            ? settings.PollingHz.ToString(CultureInfo.InvariantCulture) + " Hz" : L.N("Not set"), UiTheme.Teal);
+        Field(sensRows, "Sens Finder style", style, UiTheme.Text);
+        Field(sensRows, "Usable mousepad width", settings.RawAccelSensFinderPadCm > 0
+            ? settings.RawAccelSensFinderPadCm + " cm" : L.N("Not set"), UiTheme.Text);
+        Field(sensRows, "Micro-adjustment test", settings.RawAccelSensFinderMicro ? L.N("Enabled") : L.N("Disabled"),
+            settings.RawAccelSensFinderMicro ? UiTheme.Good : UiTheme.Dim);
+        Field(sensRows, "Protocol", settings.RawAccelSensFinderShort ? L.N("Short") : L.N("Full"), UiTheme.Text);
+
+        var statusRows = Section("RAW ACCEL SETTINGS FILE", state.Discovery.Found ? "READ-ONLY SNAPSHOT" : "NOT DETECTED");
+        Field(statusRows, "Detection", state.Discovery.Found ? L.N("Found") : L.N("Not found"),
+            state.Discovery.Found ? UiTheme.Good : UiTheme.Warn);
+        if (!string.IsNullOrWhiteSpace(state.FileVersion))
+            Field(statusRows, "Raw Accel version", state.FileVersion!, UiTheme.Text);
+        Field(statusRows, "Source", state.Discovery.Source, UiTheme.Text);
+        Field(statusRows, "Settings file", state.Discovery.SettingsPath ?? state.Discovery.Detail, UiTheme.Faint);
+        if (state.ParseStatus == "error")
+            Field(statusRows, "Read error", state.Error ?? L.N("Unknown error"), UiTheme.Warn);
+        else if (state.Discovery.Found)
+            Field(statusRows, "Profiles in file", state.Profiles.Count.ToString(CultureInfo.InvariantCulture), UiTheme.Text);
+
+        if (state.Profiles.Count > 0 && state.ParseStatus != "error")
         {
-            DisplayServer.ClipboardSet(Valorant.CrosshairCode.EffectiveCode);
-            copy!.Label = "COPIED ✓";
-            copy.QueueRedraw();
-            GetTree().CreateTimer(2.0).Timeout += () => { if (IsInstanceValid(copy)) { copy.Label = "COPY CROSSHAIR CODE"; copy.QueueRedraw(); } };
-        }, 0, 38, 15);
-        copy.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        copy.TooltipText = L.T("The VALORANT code of this crosshair: paste it in VALORANT → Settings → Crosshair → Import Profile Code");
-        col.AddChild(copy);
+            int selected = 0;
+            if (!string.IsNullOrWhiteSpace(settings.RawAccelSelectedProfile))
+            {
+                int match = state.Profiles.ToList().FindIndex(p =>
+                    string.Equals(p.Name, settings.RawAccelSelectedProfile, StringComparison.Ordinal));
+                if (match >= 0) selected = match;
+            }
+            var profile = state.Profiles[selected];
+
+            var profileRows = Section("PROFILE & OUTPUT", profile.Name);
+            Field(profileRows, "Profile name", profile.Name, UiTheme.Text);
+            Optional(profileRows, "Output DPI", profile.OutputDpi, UiTheme.Teal);
+            Optional(profileRows, "Y / X output ratio", profile.YxOutputDpiRatio, UiTheme.Teal);
+            Optional(profileRows, "Left / right output ratio", profile.LrOutputDpiRatio, UiTheme.Teal);
+            Optional(profileRows, "Up / down output ratio", profile.UdOutputDpiRatio, UiTheme.Teal);
+
+            var domainRows = Section("INPUT DOMAIN & RANGE");
+            Field(domainRows, "Input processing", profile.CombinedInput == true ? "Whole / combined"
+                : profile.CombinedInput == false ? "By component" : "Unknown", Color.Color8(130, 180, 245));
+            Optional(domainRows, "Domain X", profile.DomainX, UiTheme.Teal);
+            Optional(domainRows, "Domain Y", profile.DomainY, UiTheme.Warn);
+            Optional(domainRows, "Range X", profile.RangeX, UiTheme.Teal);
+            Optional(domainRows, "Range Y", profile.RangeY, UiTheme.Warn);
+            Optional(domainRows, "Lp norm", profile.LpNorm, UiTheme.Text);
+            Optional(domainRows, "Input speed cap", profile.InputSpeedCap, UiTheme.Text);
+
+            void Axis(string title, RawAccelSettingsService.Axis axis, Color tint)
+            {
+                var rows = Section(title);
+                string mode = axis.Mode ?? "";
+                Field(rows, "Mode", string.IsNullOrWhiteSpace(mode) ? L.N("Unknown") : mode, tint);
+                if (axis.GainEnabled is { } gain)
+                    Field(rows, "Processing", gain ? L.N("Gain") : L.N("Velocity"), tint);
+
+                if (mode.Contains("sync", StringComparison.OrdinalIgnoreCase))
+                {
+                    Optional(rows, "Sync Speed", axis.SyncSpeed, tint);
+                    Optional(rows, "Motivity", axis.Motivity, tint);
+                    Optional(rows, "Gamma", axis.Gamma, tint);
+                }
+                else if (mode.Contains("jump", StringComparison.OrdinalIgnoreCase))
+                {
+                    Optional(rows, "Jump input", axis.JumpInput, tint);
+                    Optional(rows, "Jump output", axis.JumpOutput, tint);
+                }
+
+                Optional(rows, "Smooth", axis.Smooth, tint);
+                if (!string.IsNullOrWhiteSpace(axis.CapMode)) Field(rows, "Cap mode", axis.CapMode!, tint);
+                Optional(rows, "Input offset", axis.InputOffset, tint);
+                Optional(rows, "Output offset", axis.OutputOffset, tint);
+                Optional(rows, "Acceleration", axis.Acceleration, tint);
+                Optional(rows, "Decay rate", axis.DecayRate, tint);
+                Optional(rows, "Classic exponent", axis.ExponentClassic, tint);
+                Optional(rows, "Scale", axis.Scale, tint);
+                Optional(rows, "Power exponent", axis.ExponentPower, tint);
+                Optional(rows, "Limit", axis.Limit, tint);
+                if (axis.LutPointCount is { } count)
+                    Field(rows, "LUT points", count.ToString(CultureInfo.InvariantCulture), tint);
+            }
+
+            Axis("X AXIS", profile.Horizontal, UiTheme.Teal);
+            Axis("Y AXIS", profile.Vertical, UiTheme.Warn);
+
+            var filterRows = Section("FILTERING & DEFAULT DEVICE");
+            Optional(filterRows, "Input half-life", profile.InputHalfLifeMs, UiTheme.Text, " ms");
+            Optional(filterRows, "Scale half-life", profile.ScaleHalfLifeMs, UiTheme.Text, " ms");
+            Optional(filterRows, "Output half-life", profile.OutputHalfLifeMs, UiTheme.Text, " ms");
+            Optional(filterRows, "Rotation", profile.RotationDegrees, UiTheme.Text, "°");
+            Optional(filterRows, "Angle snapping", profile.AngleSnappingDegrees, UiTheme.Text, "°");
+            Field(filterRows, "Default device status",
+                state.DefaultDeviceDisabled == true ? L.N("Disabled")
+                    : state.DefaultDeviceDisabled == false ? L.N("Enabled") : L.N("Not set"),
+                state.DefaultDeviceDisabled == true ? UiTheme.Warn : UiTheme.Text);
+            Field(filterRows, "Constant time interval",
+                state.DefaultConstantTimeInterval == true ? L.N("On")
+                    : state.DefaultConstantTimeInterval == false ? L.N("Off") : L.N("Not set"), UiTheme.Text);
+            Optional(filterRows, "Default device DPI", state.DefaultDpi, UiTheme.Text);
+            Optional(filterRows, "Default polling rate", state.DefaultPollingRateHz, UiTheme.Text, " Hz");
+
+            if (state.Devices.Count > 0)
+            {
+                var deviceRows = Section("DEVICE MAPPINGS", state.Devices.Count.ToString(CultureInfo.InvariantCulture) + " device(s)");
+                for (int i = 0; i < state.Devices.Count; i++)
+                {
+                    var device = state.Devices[i];
+                    Field(deviceRows, $"DEVICE {i + 1}", device.Name ?? device.Id ?? L.N("Unnamed device"), UiTheme.Text);
+                    Field(deviceRows, "Assigned profile", device.ProfileName ?? L.N("No profile"), UiTheme.Teal);
+                    Field(deviceRows, "Disabled", device.Disabled == true ? L.N("Yes")
+                        : device.Disabled == false ? L.N("No") : L.N("Not set"),
+                        device.Disabled == true ? UiTheme.Warn : UiTheme.Text);
+                    Optional(deviceRows, "Device DPI", device.Dpi, UiTheme.Text);
+                    Optional(deviceRows, "Device polling rate", device.PollingRateHz, UiTheme.Text, " Hz");
+                }
+            }
+        }
+        else if (state.Discovery.Found && state.ParseStatus != "error")
+        {
+            var emptyRows = Section("PROFILE DETAILS");
+            Field(emptyRows, "Profiles", L.N("No profile entries found in this settings file"), UiTheme.Warn);
+        }
+
+        var note = Lbl(L.N("This is a read-only settings.json snapshot. It cannot verify which profile the Raw Accel driver currently has assigned. Base Sens is shown separately; no game-specific eDPI or cm/360 is inferred."),
+            UiTheme.Body, 12, UiTheme.Warn);
+        note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        content.AddChild(note);
+
+        var history = Btn("OPEN SENS FINDER TEST HISTORY", VButton.Look.Secondary,
+            ProfileScreen.OpenSensTestHistory, 0, 38, 15);
+        history.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        content.AddChild(history);
     }
+
+    static string MenuRawNumber(double? value) =>
+        value?.ToString("0.###", CultureInfo.InvariantCulture) ?? "—";
 
     DrawBox? xhName;
 
