@@ -464,13 +464,15 @@ public static class RunMetricsStore
                 double inputSpeed = reference * ratio / domain;
                 var evaluated = RawAccelCurveMath.EvaluateAxis(profile, vertical, inputSpeed, range);
                 if (!evaluated.Supported) continue;
+                double cappedInputSpeed = profile.InputSpeedCap is > 0
+                    ? Math.Min(inputSpeed, profile.InputSpeedCap.Value) : inputSpeed;
                 result.Add(new RawAccelCurveReference
                 {
                     Axis = vertical ? "Y" : "X",
                     Mode = mode,
                     SpeedReference = mode == "synchronous" ? "Sync Speed" : mode == "jump" ? "Jump Input" : "No Accel",
                     SpeedRatio = ratio,
-                    InputSpeedAfterDomain = inputSpeed * domain,
+                    InputSpeedAfterDomain = cappedInputSpeed * domain,
                     CurveMultiplier = evaluated.CurveMultiplier,
                     RangeAdjustedMultiplier = evaluated.RangeAdjustedMultiplier,
                     OutputDpiRatio = (profile.OutputDpi ?? 1000) / 1000.0 * (vertical ? profile.YxOutputDpiRatio ?? 1 : 1),
