@@ -34,6 +34,8 @@ public partial class IssuesScreen : ScreenBase
     static IssueTab selectedTab;
     static string? selectedIssueCode;
     static string searchText = "";
+    const int IssueSamplePageSize = 80;
+    static int sampleRowsLimit = IssueSamplePageSize;
 
     static readonly object ArchiveLoadGate = new();
     static IReadOnlyList<IssueRunArchive>? sharedArchiveCache;
@@ -231,7 +233,12 @@ public partial class IssuesScreen : ScreenBase
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             ClearButtonEnabled = true,
         };
-        input.TextChanged += value => { searchText = value; FillIssues(body); };
+        input.TextChanged += value =>
+        {
+            searchText = value;
+            sampleRowsLimit = IssueSamplePageSize;
+            FillIssues(body);
+        };
         toolbar.AddChild(input);
         toolbar.AddChild(Btn("REFRESH", VButton.Look.Ghost, RefreshHistory, 104, 34, 13));
         body.AddChild(toolbar);
@@ -273,6 +280,7 @@ public partial class IssuesScreen : ScreenBase
         button.Pressed += () =>
         {
             selectedTab = value;
+            sampleRowsLimit = IssueSamplePageSize;
             if (value == IssueTab.Samples) RequestSampleMetrics();
             Rebuild();
         };
@@ -290,7 +298,12 @@ public partial class IssuesScreen : ScreenBase
             FontPx = 12,
             CustomMinimumSize = new Vector2(102 * K, 34 * K),
         };
-        button.Pressed += () => { filter = value; Rebuild(); };
+        button.Pressed += () =>
+        {
+            filter = value;
+            sampleRowsLimit = IssueSamplePageSize;
+            Rebuild();
+        };
         return button;
     }
 
@@ -418,7 +431,12 @@ public partial class IssuesScreen : ScreenBase
         var heading = Lbl(title, UiTheme.HudWide, 13, UiTheme.Accent);
         heading.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         header.AddChild(heading);
-        header.AddChild(Btn("ALL ISSUES", VButton.Look.Ghost, () => { selectedIssueCode = null; Rebuild(); }, 110, 32, 12));
+        header.AddChild(Btn("ALL ISSUES", VButton.Look.Ghost, () =>
+        {
+            selectedIssueCode = null;
+            sampleRowsLimit = IssueSamplePageSize;
+            Rebuild();
+        }, 110, 32, 12));
         destination.AddChild(header);
         destination.AddChild(Lbl("Each sample is a time-bounded occurrence from an original run. OPEN REPLAY seeks to its exact start time.",
             UiTheme.Body, 12, UiTheme.Dim));
@@ -427,7 +445,8 @@ public partial class IssuesScreen : ScreenBase
             ? visible
             : visible.Where(x => x.Code == selectedIssueCode).ToList();
         int count = sampleGroups.Sum(x => x.Items.Count);
-        destination.AddChild(Lbl($"{count:N0} RECORDED MOMENTS · {sampleGroups.Count:N0} ISSUE TYPES",
+        int visibleLimit = Math.Min(sampleRowsLimit, count);
+        destination.AddChild(Lbl($"SHOWING {visibleLimit:N0} OF {count:N0} RECORDED MOMENTS · {sampleGroups.Count:N0} ISSUE TYPES",
             UiTheme.HudWide, 11, UiTheme.Faint));
         if (count == 0)
         {
@@ -437,8 +456,10 @@ public partial class IssuesScreen : ScreenBase
         if (sampleMetricsTask != null)
             destination.AddChild(Lbl("LOADING REPLAY METADATA IN THE BACKGROUND…", UiTheme.Body, 11, UiTheme.Dim));
 
+        int rendered = 0;
         foreach (var group in sampleGroups.OrderByDescending(x => x.Items.Count).ThenBy(x => x.Code, StringComparer.Ordinal))
         {
+            if (rendered >= sampleRowsLimit) break;
             destination.AddChild(new SectionLabel
             {
                 Text = $"{group.Diagnosis?.Title ?? RewindData.CodeName(group.Code)}",
@@ -446,7 +467,22 @@ public partial class IssuesScreen : ScreenBase
                 K = K,
             });
             foreach (var occurrence in group.Items)
+            {
+                if (rendered >= sampleRowsLimit) break;
                 destination.AddChild(OccurrenceRow(occurrence));
+                rendered++;
+            }
+        }
+
+        if (rendered < count)
+        {
+            int remaining = count - rendered;
+            int next = Math.Min(IssueSamplePageSize, remaining);
+            destination.AddChild(Btn($"LOAD NEXT {next} SAMPLES · {remaining} REMAINING", VButton.Look.Secondary, () =>
+            {
+                sampleRowsLimit += IssueSamplePageSize;
+                Rebuild();
+            }, 280, 38, 12));
         }
     }
 
@@ -530,6 +566,8 @@ public partial class IssuesScreen : ScreenBase
         {
             selectedIssueCode = code;
             selectedTab = IssueTab.Samples;
+            sampleRowsLimit = IssueSamplePageSize;
+            RequestSampleMetrics();
             Rebuild();
         }, 142, 36, 12));
         content.AddChild(footer);
