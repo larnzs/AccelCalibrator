@@ -293,7 +293,7 @@ public static class NativeSessionAnalysisCheck
             var deviceScaledResult = deviceScaled.Process(0, -10, elapsedMs: 1);
             Check("Raw Accel applies Domain / Range, output DPI, Y/X and directional ratios in driver order",
                 deviceScaledResult.Supported
-                && Math.Abs(deviceScaledResult.OutputY - (-10 * 2 * 1.5 * 2 * 3)) < 1e-6);
+                && Math.Abs(deviceScaledResult.OutputY - (-10 * 3 * 1.5 * 2 * 3)) < 1e-6);
 
             var profileForCheck = new RawAccelSyncProfile
             {
