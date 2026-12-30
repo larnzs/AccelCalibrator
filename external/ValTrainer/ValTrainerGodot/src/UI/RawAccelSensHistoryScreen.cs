@@ -241,6 +241,8 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
         AddNote(detailBody, $"Tracking samples: {telemetry.AppliedMovement.Count(x => x.Task == "tracking"):N0} game-applied frames.");
 
         AddRawAccelProfile(detailBody, telemetry.Profile);
+        AddSearchDecision(detailBody, telemetry);
+        AddCurveLedger(detailBody, telemetry);
         AddStageLedger(detailBody, telemetry);
         AddBlockLedger(detailBody, telemetry);
         AddTrialLedger(detailBody, telemetry);
@@ -275,6 +277,76 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
         AddRow(parent, $"{axis} processing / Sync Speed", $"{(gain ? "Gain" : "Velocity")} · {syncSpeed:0.###}");
         AddRow(parent, "Motivity / Gamma / Smooth", $"{motivity:0.###} / {gamma:0.###} / {smooth:0.###}");
         AddRow(parent, "Domain / Range", $"{domain:0.###} / {range:0.###}");
+    }
+
+    void AddSearchDecision(VBoxContainer parent, RawAccelSessionTelemetry telemetry)
+    {
+        if (telemetry.SearchResult is { } result)
+        {
+            AddSection(parent, "SEARCH DECISION · BASE SENS", UiTheme.Accent);
+            AddRow(parent, "Starting / recommended / best observed",
+                $"{result.StartingBaseSens:0.000} / {result.RecommendedBaseSens:0.000} / {result.BestObservedBaseSens:0.000}");
+            AddRow(parent, "Initial Base Sens limits",
+                $"{result.InitialMinimumBaseSens:0.000}–{result.InitialMaximumBaseSens:0.000}");
+            AddRow(parent, "Overall Base Sens limits",
+                $"{result.MinimumBaseSens:0.000}–{result.MaximumBaseSens:0.000}");
+            AddRow(parent, "Every tested Base Sens",
+                result.TestedBaseSens.Count > 0
+                    ? string.Join(" · ", result.TestedBaseSens.Select(x => x.ToString("0.000", Inv)))
+                    : "NOT RECORDED");
+            AddRow(parent, "Near-best tested Base Sens values",
+                result.CompetitiveBaseSens.Count > 0
+                    ? string.Join(" · ", result.CompetitiveBaseSens.Select(x => x.ToString("0.000", Inv)))
+                    : "NOT RECORDED");
+            AddRow(parent, "Flick / Micro preferred Base Sens",
+                $"{Fmt(result.FlickBestBaseSens)} / {Fmt(result.MicroBestBaseSens)}");
+            AddRow(parent, "Search steps / decisive / direction flips",
+                $"{result.SearchSteps} / {result.DecisiveSteps} / {result.DirectionFlips}");
+            AddRow(parent, "Final confirmation",
+                result.Confirmed ? $"YES · t={Fmt(result.ConfirmationT)}σ" : "NOT CONFIRMED",
+                result.Confirmed ? UiTheme.Good : UiTheme.Warn);
+            AddRow(parent, "Search limit / Micro / protocol",
+                $"{(result.AtSearchLimit ? "AT LIMIT" : "WITHIN LIMIT")} · {(result.MicroEnabled ? "MICRO ON" : "MICRO OFF")} · {(result.ShortProtocol ? "SHORT" : "FULL")}");
+            AddRow(parent, "Aiming style / pad width",
+                $"{Value(result.AimingStyle)} · {(result.MousepadWidthCm > 0 ? $"{result.MousepadWidthCm} cm" : "not set")}");
+            if (result.Aborted) AddNote(parent, result.AbortReason, UiTheme.Warn);
+        }
+
+        if (telemetry.Comparison is { } compare)
+        {
+            AddSection(parent, "MANUAL TWO-VALUE COMPARISON", UiTheme.Teal);
+            AddRow(parent, "Base Sens A / B / suggestion",
+                $"{compare.SensA:0.000} / {compare.SensB:0.000} / {compare.SuggestedBaseSens:0.000}");
+            AddRow(parent, "Winner / confidence / t statistic",
+                $"{(compare.Winner < 0 ? "NO CLEAR WINNER" : compare.Winner == 0 ? "A" : "B")} · {Value(compare.Confidence)} · {compare.TStatistic:+0.00;-0.00}");
+            AddRow(parent, "Difference / standard error",
+                $"{compare.Difference:+0.000;-0.000} / {compare.StandardError:0.000}");
+            AddRow(parent, "Flick hit rate A / B",
+                $"{compare.FlickHitPercentA:0.0}% / {compare.FlickHitPercentB:0.0}%");
+            AddRow(parent, "Flick median movement A / B",
+                $"{compare.FlickMedianMsA:0.0} / {compare.FlickMedianMsB:0.0} ms");
+            AddRow(parent, "Micro hit rate A / B",
+                $"{compare.MicroHitPercentA:0.0}% / {compare.MicroHitPercentB:0.0}%");
+            AddRow(parent, "Micro settle A / B",
+                $"{compare.MicroSettleMsA:0.0} / {compare.MicroSettleMsB:0.0} ms");
+            AddRow(parent, "Tracking on-target A / B",
+                $"{compare.TrackingOnPercentA:0.0}% / {compare.TrackingOnPercentB:0.0}%");
+            if (compare.Aborted) AddNote(parent, "Comparison was aborted.", UiTheme.Warn);
+        }
+    }
+
+    void AddCurveLedger(VBoxContainer parent, RawAccelSessionTelemetry telemetry)
+    {
+        var curve = telemetry.TheoreticalCurve;
+        if (curve.Count == 0) return;
+        AddSection(parent, $"THEORETICAL SYNCHRONOUS CURVE · {curve.Count:N0} SAMPLES", UiTheme.Teal);
+        AddNote(parent, "Each X value is input speed divided by that axis's Sync Speed. These are calculated profile samples, not measured mouse movement.");
+        for (int i = 0; i < curve.Count; i++)
+        {
+            var point = curve[i];
+            AddRow(parent, $"CURVE {i + 1:000} · SPEED / SYNC {point.InputSpeedSyncRatio:0.000}",
+                $"X {point.HorizontalMultiplier:0.000}× · Y {point.VerticalMultiplier:0.000}×");
+        }
     }
 
     void AddStageLedger(VBoxContainer parent, RawAccelSessionTelemetry telemetry)
