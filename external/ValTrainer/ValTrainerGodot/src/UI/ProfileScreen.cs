@@ -540,20 +540,16 @@ public partial class ProfileScreen : ScreenBase
         actions.AddChild(setBtn);
         if (ranked)
         {
-            var copy = Btn("COPY CALIBRATION LINE", VButton.Look.Ghost, () =>
+            VButton? copy = null;
+            copy = Btn("COPY CALIBRATION LINE", VButton.Look.Ghost, () =>
             {
                 DisplayServer.ClipboardSet(CoachCalibration.Line(p, ActualRank.Value, ActualRank.SetOn));
-                copyLabel();
+                copy!.Label = "COPIED";
+                copy.QueueRedraw();
             }, 230, 34, 14);
             copy.TitleFont = UiTheme.HudWide;
             copy.TooltipText = L.T("Copies one anonymous line (your rank and skill numbers, no names) to paste in #coach-calibration on the ValTrainer Discord. It helps calibrate the rank estimate.");
             actions.AddChild(copy);
-
-            void copyLabel()
-            {
-                copy.Label = "COPIED";
-                copy.QueueRedraw();
-            }
         }
         content.AddChild(actions);
         return panel;
@@ -806,8 +802,8 @@ public partial class ProfileScreen : ScreenBase
 
         string mode = L.Upper(RewindData.ModeName(latest.Mode));
         string sensitivityLabel = latest.Mode == "rawaccel_sensfinder" ? "BASE SENS" : "SENS";
-        var meta = Lbl($"{mode}  ·  {latest.When.ToLocalTime():yyyy-MM-dd HH:mm}  ·  {sensitivityLabel} {latest.Sensitivity:0.000}  ·  {latest.Dpi} DPI",
-            UiTheme.HudWide, 11, UiTheme.Dim);
+        var meta = Para($"{mode}  ·  {latest.When.ToLocalTime():yyyy-MM-dd HH:mm}  ·  {sensitivityLabel} {latest.Sensitivity:0.000}  ·  {latest.Dpi} DPI",
+            UiTheme.HudWide, 12, UiTheme.Dim);
         meta.TooltipText = "The most recent run with a saved Replay and detailed metrics report. The sensitivity field is Base Sens for Raw Accel Sens Finder.";
         panel.AddChild(meta);
 
@@ -828,11 +824,14 @@ public partial class ProfileScreen : ScreenBase
             {
                 var definition = RunMetricCatalog.Get(key);
                 var row = HBox(10 * k);
-                var name = Lbl(definition.Label, UiTheme.Body, 12, UiTheme.Text);
+                var name = Para(definition.Label, UiTheme.Body, 12.5f, UiTheme.Text);
                 name.SizeFlagsHorizontal = SizeFlags.ExpandFill;
                 RunMetricCatalog.Attach(name, key);
                 row.AddChild(name);
-                var value = Lbl(RunMetricCatalog.Format(key, latest.Metrics[key]), UiTheme.HudWide, 12, UiTheme.Accent);
+                var value = Lbl(RunMetricCatalog.Format(key, latest.Metrics[key]), UiTheme.HudWide, 12.5f, UiTheme.Accent);
+                value.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+                value.CustomMinimumSize = new Vector2(88 * k, 0);
+                value.HorizontalAlignment = HorizontalAlignment.Right;
                 RunMetricCatalog.Attach(value, key);
                 row.AddChild(value);
                 grid.AddChild(row);
@@ -845,8 +844,8 @@ public partial class ProfileScreen : ScreenBase
         footer.AddChild(Btn("VIEW ALL METRICS IN REPLAY", VButton.Look.Secondary,
             () => OpenLatestMetricsReplay(latest.ReplayFile), 230, 36, 12));
         panel.AddChild(footer);
-        panel.AddChild(Lbl("Counts, angles, rates and normalized errors have hover definitions. Full frame-by-frame values remain in the Replay report.",
-            UiTheme.Body, 11, UiTheme.Faint));
+        panel.AddChild(Para("Counts, angles, rates and normalized errors have hover definitions. Full frame-by-frame values remain in the Replay report.",
+            UiTheme.Body, 12, UiTheme.Faint));
         return panel;
     }
 
@@ -890,17 +889,26 @@ public partial class ProfileScreen : ScreenBase
         top.TooltipText = "Exact profile selected from settings.json when the run started. It is not proof that this profile was active in the kernel driver.";
         panel.AddChild(top);
 
+        var detailGrid = new GridContainer { Columns = 2, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        detailGrid.AddThemeConstantOverride("h_separation", (int)(12 * k));
+        detailGrid.AddThemeConstantOverride("v_separation", (int)(8 * k));
+        panel.AddChild(detailGrid);
         void Add(string label, string value, string help)
         {
-            var row = HBox(10 * k);
-            var name = Lbl(label, UiTheme.Body, 12, UiTheme.Dim);
+            var tile = VBox(2 * k);
+            tile.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            tile.CustomMinimumSize = new Vector2(145 * k, 42 * k);
+            var name = Lbl(label, UiTheme.HudWide, 10.5f, UiTheme.Dim);
+            name.AutowrapMode = TextServer.AutowrapMode.WordSmart;
             name.SizeFlagsHorizontal = SizeFlags.ExpandFill;
             name.TooltipText = help;
-            row.AddChild(name);
-            var val = Lbl(value, UiTheme.HudWide, 12, UiTheme.Accent);
+            var val = Lbl(value, UiTheme.Body, 13, UiTheme.Accent);
+            val.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+            val.SizeFlagsHorizontal = SizeFlags.ExpandFill;
             val.TooltipText = help;
-            row.AddChild(val);
-            panel.AddChild(row);
+            tile.AddChild(name);
+            tile.AddChild(val);
+            detailGrid.AddChild(tile);
         }
 
         string Axis(RawAccelSettingsService.Axis axis) =>
@@ -953,28 +961,43 @@ public partial class ProfileScreen : ScreenBase
             Caption = p.Strengths.Count > 0 ? $"{p.Strengths.Count} POSITIVE SIGNAL(S)" : "STRENGTHS APPEAR AS MORE DATA BUILDS",
             K = k,
             Pad = 14,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
+        var list = VBox(7 * k);
+        list.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        panel.AddChild(list);
         if (p.Strengths.Count == 0)
-            panel.AddChild(Lbl("Keep training consistently. The Coach will surface your strongest mechanics as enough samples accumulate.",
-                UiTheme.Body, 13, UiTheme.Dim));
+            list.AddChild(Para("Keep training consistently. The Coach will surface your strongest mechanics as enough samples accumulate.",
+                UiTheme.Body, 14, UiTheme.Dim));
         else
             foreach (string strength in p.Strengths)
-                panel.AddChild(Lbl("✓  " + strength, UiTheme.Body, 14, UiTheme.Good));
+                list.AddChild(Para("✓  " + strength, UiTheme.Body, 14, UiTheme.Good));
         return panel;
     }
 
     Control IssuesShortcutPanel(SkillProfile p)
     {
         float k = K;
-        var panel = new VPanel { Title = "ISSUE TRACKER", Caption = "SEPARATE WORKSPACE · FULL REPLAY EVIDENCE", K = k, Pad = 14 };
-        var row = HBox(12 * k);
+        var panel = new VPanel
+        {
+            Title = "ISSUE TRACKER",
+            Caption = "SEPARATE WORKSPACE · FULL REPLAY EVIDENCE",
+            K = k,
+            Pad = 14,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        var content = VBox(7 * k);
+        content.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        panel.AddChild(content);
+        var row = new HFlowContainer();
+        row.AddThemeConstantOverride("h_separation", (int)(10 * k));
+        row.AddThemeConstantOverride("v_separation", (int)(6 * k));
         row.AddChild(Lbl(L.P(p.Problems.Count, $"{p.Problems.Count} ACTIVE FINDING", $"{p.Problems.Count} ACTIVE FINDINGS"),
             UiTheme.Display, 20, p.Problems.Count > 0 ? UiTheme.Warn : UiTheme.Good));
-        row.AddChild(Spacer(8 * k, 0));
         row.AddChild(Btn("OPEN ISSUES", VButton.Look.Secondary, Main.I.ShowIssues, 150, 40, 15));
-        panel.AddChild(row);
-        panel.AddChild(Lbl("Issues keeps every recorded occurrence and opens the exact moment in its original Replay.",
-            UiTheme.Body, 12, UiTheme.Faint));
+        content.AddChild(row);
+        content.AddChild(Para("Issues keeps every recorded occurrence and opens the exact moment in its original Replay.",
+            UiTheme.Body, 13, UiTheme.Faint));
         return panel;
     }
 
