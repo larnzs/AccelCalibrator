@@ -840,7 +840,7 @@ public partial class ProfileScreen : ScreenBase
             panel.AddChild(grid);
         }
 
-        var footer = HFlowContainer();
+        var footer = new HFlowContainer();
         footer.AddThemeConstantOverride("h_separation", (int)(8 * k));
         footer.AddThemeConstantOverride("v_separation", (int)(6 * k));
         footer.AddChild(Spacer(8 * k, 0));
