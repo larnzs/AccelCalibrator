@@ -234,26 +234,31 @@ public sealed class RawAccelSyncAxis
     public static RawAccelSyncAxis FromSettingsAxis(RawAccelSettingsService.Axis axis)
     {
         string mode = (axis.Mode ?? "").Trim().ToLowerInvariant();
+        bool synchronous = mode == "synchronous";
+        bool jump = mode == "jump";
+        bool noAccel = mode == "noaccel";
         return new RawAccelSyncAxis
         {
-            Enabled = !mode.Equals("noaccel", StringComparison.OrdinalIgnoreCase) && mode.Length > 0,
+            Enabled = !noAccel && mode.Length > 0,
             Mode = mode.Length == 0 ? "unknown" : mode,
             Gain = axis.GainEnabled ?? false,
-            Motivity = axis.Motivity ?? 1,
-            Gamma = axis.Gamma ?? 1,
-            SyncSpeed = axis.SyncSpeed ?? 1,
-            Smooth = axis.Smooth ?? 0,
-            JumpInput = axis.JumpInput ?? 1,
-            JumpOutput = axis.JumpOutput ?? 1,
-            Acceleration = axis.Acceleration,
-            DecayRate = axis.DecayRate,
-            ExponentClassic = axis.ExponentClassic,
-            Scale = axis.Scale,
-            ExponentPower = axis.ExponentPower,
-            Limit = axis.Limit,
-            InputOffset = axis.InputOffset,
-            OutputOffset = axis.OutputOffset,
-            CapMode = axis.CapMode,
+            // Only populate fields consumed by this selected mode. Zero is an explicit inactive value,
+            // not a guessed Synchronous default leaking into Jump / No Accel profiles.
+            Motivity = synchronous ? axis.Motivity ?? 0 : 0,
+            Gamma = synchronous ? axis.Gamma ?? 0 : 0,
+            SyncSpeed = synchronous ? axis.SyncSpeed ?? 0 : 0,
+            Smooth = synchronous || jump ? axis.Smooth ?? 0 : 0,
+            JumpInput = jump ? axis.JumpInput ?? 0 : 0,
+            JumpOutput = jump ? axis.JumpOutput ?? 0 : 0,
+            Acceleration = mode is "classic" or "natural" or "power" ? axis.Acceleration : null,
+            DecayRate = mode is "classic" or "natural" or "power" ? axis.DecayRate : null,
+            ExponentClassic = mode == "classic" ? axis.ExponentClassic : null,
+            Scale = mode == "power" ? axis.Scale : null,
+            ExponentPower = mode == "power" ? axis.ExponentPower : null,
+            Limit = mode is "classic" or "natural" or "power" ? axis.Limit : null,
+            InputOffset = mode == "jump" ? axis.InputOffset : null,
+            OutputOffset = mode == "jump" ? axis.OutputOffset : null,
+            CapMode = jump ? axis.CapMode : null,
         };
     }
 
