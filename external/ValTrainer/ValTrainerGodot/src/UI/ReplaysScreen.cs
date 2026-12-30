@@ -178,6 +178,11 @@ public partial class ReplaysScreen : ScreenBase
     {
         if (entriesTask != null) return;
         if (!force && entriesReady) return;
+        if (force)
+        {
+            sharedEntries = null;
+            if (sharedEntriesTask?.IsCompleted == true) sharedEntriesTask = null;
+        }
 
         if (!force && sharedEntries != null
             && DateTime.UtcNow - sharedEntriesAtUtc < TimeSpan.FromSeconds(10))
