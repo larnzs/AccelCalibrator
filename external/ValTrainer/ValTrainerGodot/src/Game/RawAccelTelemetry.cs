@@ -120,8 +120,10 @@ public sealed class RawAccelSessionTelemetry
                 ? SavedFile
                 : Path.Combine(dir, $"{stamp}_{safeMode}_{Guid.NewGuid():N}.ratt.json");
             temporaryFile = file + ".tmp";
-            string json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(temporaryFile, json, new System.Text.UTF8Encoding(false));
+            var options = new JsonSerializerOptions { WriteIndented = true };
+            using (var stream = new FileStream(temporaryFile, FileMode.Create, FileAccess.Write, FileShare.None,
+                bufferSize: 64 * 1024, options: FileOptions.SequentialScan))
+                JsonSerializer.Serialize(stream, this, options);
             File.Move(temporaryFile, file, overwrite: true);
             SavedFile = file;
             return file;
