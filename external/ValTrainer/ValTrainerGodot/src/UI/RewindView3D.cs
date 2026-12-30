@@ -170,8 +170,9 @@ public partial class RewindScreen
         fade3D = show ? Mathf.MoveToward(fade3D, 1f, dt / FadeInSec) : 0f;
         if (show)
         {
-            stage!.LensZoom = zoom;
-            stage.SetTime(t, dragging);
+            if (zoom != renderedZoom) stage!.LensZoom = zoom;
+            bool playheadChanged = !float.IsFinite(renderedT) || !Mathf.IsEqualApprox(t, renderedT);
+            if (playheadChanged || dragging) stage!.SetTime(t, dragging);
         }
         if (svc != null)
         {
