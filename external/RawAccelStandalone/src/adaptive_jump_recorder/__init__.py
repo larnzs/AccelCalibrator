@@ -1,3 +1,1 @@
-"""Adaptive Jump Recorder: standalone mouse telemetry and calibration recorder."""
-
-__version__ = "0.4.0"
+"""Archived Raw Accel formula / analysis reference package. GUI entry points were intentionally removed."""
