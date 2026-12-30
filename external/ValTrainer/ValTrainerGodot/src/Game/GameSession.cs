@@ -1239,7 +1239,7 @@ public partial class GameSession : Node3D, IGame
         try
         {
             var support = ReplayFile.SupportFor(Mode.Key);
-            if (Mode.Is2D || support == ReplaySupport.None) return null;
+            if (Mode.Is2D) return null; // 2D-only modes still save their full .vtt timeline in the universal archive.
             var st = Main.I.Settings;
             var h = new ReplayHeader
             {
