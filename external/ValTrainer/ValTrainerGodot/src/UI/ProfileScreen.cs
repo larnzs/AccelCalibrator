@@ -672,7 +672,7 @@ public partial class ProfileScreen : ScreenBase
             ? a!.Reason
             : L.T("Not enough flick and tracking data for a recommendation yet. Play Head Flicks and Strafe Tracking a few times — or run the Sens Finder for a direct blind A/B test.");
         if (reason.Length > 0) v.AddChild(Para(reason, UiTheme.Body, 15, new Color(UiTheme.Text, 0.85f)));
-        if (RawAccelRecommendationPanel() is { } rawAccelRecommendation)
+        if (StandaloneSensitivity && RawAccelRecommendationPanel() is { } rawAccelRecommendation)
             v.AddChild(rawAccelRecommendation);
 
         var row = HBox(12 * k);
