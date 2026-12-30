@@ -37,6 +37,10 @@ public sealed class RawAccelSessionTelemetry
     public int Dpi { get; init; }
     /// <summary>Polling rate entered in ValTrainer settings; not read from the mouse.</summary>
     public int PollingHzConfigured { get; init; }
+    /// <summary>Physical pad dimensions entered by the player, centimetres; these are user-provided metadata.</summary>
+    public float MousepadWidthCm { get; set; }
+    public float MousepadHeightCm { get; set; }
+    public string Playstyle { get; set; } = "Hybrid";
     /// <summary>Godot ScreenRelative values may already have been transformed by Raw Accel; not raw HID counts.</summary>
     public string AppliedInputSource { get; init; } =
         "GameSession InputEventMouseMotion.ScreenRelative; may be driver-transformed; not raw HID counts.";
@@ -92,6 +96,9 @@ public sealed class RawAccelSessionTelemetry
         StartingBaseSens = StartingBaseSens,
         Dpi = Dpi,
         PollingHzConfigured = PollingHzConfigured,
+        MousepadWidthCm = MousepadWidthCm,
+        MousepadHeightCm = MousepadHeightCm,
+        Playstyle = Playstyle,
         AppliedInputSource = AppliedInputSource,
         ActiveDriverProfileVerified = ActiveDriverProfileVerified,
         ProfileManuallyConfirmed = ProfileManuallyConfirmed,
@@ -144,7 +151,8 @@ public sealed class RawAccelSessionTelemetry
         RawAccelSettingsService.Profile? profile, float baseSens, int dpi, int pollingHz,
         string mode, string sessionId, RawAccelSettingsService.Device? device,
         string? profileSelectionStatus, string modeName, string modeCategory,
-        int tier, string weapon, string map, bool freePlay)
+        int tier, string weapon, string map, bool freePlay,
+        float mousepadWidthCm = 0, float mousepadHeightCm = 0, string playstyle = "Hybrid")
     {
         var yAxis = profile == null ? null : profile.CombinedInput == true ? profile.Horizontal : profile.Vertical;
         string modeX = (profile?.Horizontal.Mode ?? "").Trim().ToLowerInvariant();
@@ -169,6 +177,9 @@ public sealed class RawAccelSessionTelemetry
             StartingBaseSens = baseSens,
             Dpi = dpi,
             PollingHzConfigured = Math.Max(0, pollingHz),
+            MousepadWidthCm = Math.Max(0, mousepadWidthCm),
+            MousepadHeightCm = Math.Max(0, mousepadHeightCm),
+            Playstyle = string.IsNullOrWhiteSpace(playstyle) ? "Hybrid" : playstyle,
             SettingsProfile = profile,
             Device = device,
             RawAccelProfileStatus = string.IsNullOrWhiteSpace(profileSelectionStatus)
@@ -282,6 +293,7 @@ public sealed class RawAccelSessionTelemetry
             Dpi = dpi,
             PollingHzConfigured = Math.Max(0, pollingHz),
             Profile = RawAccelProfileSnapshot.From(profile),
+            AccelMode = profile.Combined ? profile.X.Mode : $"{profile.X.Mode}/{profile.Y.Mode}",
         };
 
         // These are theoretical curve samples from the imported settings, not measured device movement.
@@ -329,6 +341,9 @@ public sealed class RawAccelRunTelemetryInfo
     public float StartingBaseSens { get; set; }
     public int Dpi { get; set; }
     public int PollingHzConfigured { get; set; }
+    public float MousepadWidthCm { get; set; }
+    public float MousepadHeightCm { get; set; }
+    public string Playstyle { get; set; } = "Hybrid";
     public string AppliedInputSource { get; set; } = "";
     public bool ActiveDriverProfileVerified { get; set; }
     public bool ProfileManuallyConfirmed { get; set; }
