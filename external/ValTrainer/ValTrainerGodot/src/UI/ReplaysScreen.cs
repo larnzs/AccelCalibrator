@@ -27,6 +27,8 @@ public partial class ReplaysScreen : ScreenBase
 
     static Filter selectedFilter;
     static string searchText = "";
+    const int ReplayPageSize = 40;
+    int visibleEntryLimit = ReplayPageSize;
 
     readonly List<Entry> entries = new();
     VBoxContainer? rows;
@@ -114,6 +116,7 @@ public partial class ReplaysScreen : ScreenBase
         search.TextChanged += value =>
         {
             searchText = value;
+            visibleEntryLimit = ReplayPageSize;
             FillRows();
         };
         toolbar.AddChild(search);
@@ -165,6 +168,7 @@ public partial class ReplaysScreen : ScreenBase
         button.Pressed += () =>
         {
             selectedFilter = filter;
+            visibleEntryLimit = ReplayPageSize;
             Rebuild();
         };
         return button;
@@ -269,8 +273,9 @@ public partial class ReplaysScreen : ScreenBase
             return haystack.Contains(q, StringComparison.OrdinalIgnoreCase);
         }).ToList();
 
+        int pageCount = Math.Min(visibleEntryLimit, visible.Count);
         if (countLabel != null)
-            countLabel.Text = L.F($"SHOWING {visible.Count} OF {entries.Count} SAVED REPLAYS");
+            countLabel.Text = L.F($"SHOWING {pageCount} OF {visible.Count} MATCHING REPLAYS · {entries.Count} SAVED TOTAL");
         if (visible.Count == 0)
         {
             rows.AddChild(Lbl(entries.Count == 0 ? "NO SAVED REPLAYS YET" : "NO REPLAYS MATCH THIS FILTER",
@@ -281,7 +286,7 @@ public partial class ReplaysScreen : ScreenBase
         }
 
         int index = 0;
-        foreach (var entry in visible)
+        foreach (var entry in visible.Take(visibleEntryLimit))
         {
             var panel = new VPanel
             {
@@ -340,6 +345,17 @@ public partial class ReplaysScreen : ScreenBase
             open.SizeFlagsVertical = SizeFlags.ShrinkCenter;
             row.AddChild(open);
             rows.AddChild(panel);
+        }
+
+        if (pageCount < visible.Count)
+        {
+            int remaining = visible.Count - pageCount;
+            int next = Math.Min(ReplayPageSize, remaining);
+            rows.AddChild(Btn($"LOAD NEXT {next} REPLAYS · {remaining} REMAINING", VButton.Look.Secondary, () =>
+            {
+                visibleEntryLimit += ReplayPageSize;
+                FillRows();
+            }, 270, 40, 13));
         }
     }
 
