@@ -325,6 +325,156 @@ public static class NativeSessionAnalysisCheck
                 && Math.Abs(deviceScaledResult.OutputDpiScale - 1.5) < 1e-9
                 && Math.Abs(deviceScaledResult.OutputY - expectedOutputY) < 1e-6);
 
+            const string profileModeFixture = """
+            {
+              "version": "test",
+              "profiles": [
+                {
+                  "name": "Whole Sync",
+                  "Input speed calculation parameters": {
+                    "Whole/combined accel (set false for 'by component' mode)": true,
+                    "lpNorm": 2
+                  },
+                  "Whole or horizontal accel parameters": {
+                    "mode": "synchronous",
+                    "Gain / Velocity": true,
+                    "gamma": 1.0,
+                    "motivity": 1.5,
+                    "syncSpeed": 2.5,
+                    "smooth": 1.0
+                  },
+                  "Vertical accel parameters": {
+                    "mode": "jump",
+                    "Gain / Velocity": false,
+                    "Cap mode": "output",
+                    "Cap / Jump": { "x": 4.0, "y": 2.0 },
+                    "smooth": 0.25
+                  }
+                },
+                {
+                  "name": "By Component Jump",
+                  "Input speed calculation parameters": {
+                    "Whole/combined accel (set false for 'by component' mode)": false,
+                    "lpNorm": 2
+                  },
+                  "Whole or horizontal accel parameters": {
+                    "mode": "jump",
+                    "Gain / Velocity": false,
+                    "Cap mode": "output",
+                    "Cap / Jump": { "x": 5.0, "y": 2.0 },
+                    "smooth": 0.0
+                  },
+                  "Vertical accel parameters": { "mode": "noaccel" }
+                },
+                {
+                  "name": "Mixed X Sync Y Jump",
+                  "Input speed calculation parameters": {
+                    "Whole/combined accel (set false for 'by component' mode)": false,
+                    "lpNorm": 2
+                  },
+                  "Whole or horizontal accel parameters": {
+                    "mode": "synchronous",
+                    "Gain / Velocity": false,
+                    "gamma": 0.8,
+                    "motivity": 1.7,
+                    "syncSpeed": 3.5,
+                    "smooth": 0.2
+                  },
+                  "Vertical accel parameters": {
+                    "mode": "jump",
+                    "Gain / Velocity": true,
+                    "Cap mode": "output",
+                    "Cap / Jump": { "x": 6.0, "y": 3.0 },
+                    "smooth": 0.5
+                  }
+                }
+              ],
+              "devices": [
+                {
+                  "name": "Primary mouse",
+                  "id": "HID\\VID_1234&PID_5678",
+                  "profile": "Whole Sync",
+                  "config": { "disable": false }
+                }
+              ]
+            }
+            """;
+            var parsedModeProfiles = RawAccelSettingsService.ParseProfiles(profileModeFixture);
+            var wholeSyncImported = RawAccelSyncProfile.FromSettingsProfile(parsedModeProfiles[0]);
+            var componentJumpImported = RawAccelSyncProfile.FromSettingsProfile(parsedModeProfiles[1]);
+            var mixedImported = RawAccelSyncProfile.FromSettingsProfile(parsedModeProfiles[2]);
+            Check("Raw Accel parser detects Whole / Combined Synchronous mode and ignores unused Vertical Jump",
+                parsedModeProfiles.Count == 3
+                && parsedModeProfiles[0].CombinedInput == true
+                && wholeSyncImported.Combined
+                && wholeSyncImported.X.Mode == "synchronous"
+                && wholeSyncImported.Y.Mode == "synchronous"
+                && wholeSyncImported.X.Gain
+                && Math.Abs(wholeSyncImported.X.Gamma - 1.0) < 1e-9
+                && Math.Abs(wholeSyncImported.X.Motivity - 1.5) < 1e-9
+                && Math.Abs(wholeSyncImported.X.SyncSpeed - 2.5) < 1e-9
+                && Math.Abs(wholeSyncImported.X.Smooth - 1.0) < 1e-9);
+            Check("Raw Accel parser detects By Component Jump X and No Accel Y without leaking Sync values",
+                !componentJumpImported.Combined
+                && componentJumpImported.X.Mode == "jump"
+                && componentJumpImported.Y.Mode == "noaccel"
+                && Math.Abs(componentJumpImported.X.JumpInput - 5) < 1e-9
+                && Math.Abs(componentJumpImported.X.JumpOutput - 2) < 1e-9
+                && !double.IsFinite(componentJumpImported.X.Motivity)
+                && componentJumpImported.EvaluateAxisMultiplier(6, vertical: true) == 1);
+            Check("Raw Accel parser supports independent Synchronous X and Jump Y modes",
+                !mixedImported.Combined
+                && mixedImported.X.Mode == "synchronous"
+                && mixedImported.Y.Mode == "jump"
+                && Math.Abs(mixedImported.X.SyncSpeed - 3.5) < 1e-9
+                && Math.Abs(mixedImported.Y.JumpInput - 6) < 1e-9
+                && Math.Abs(mixedImported.Y.JumpOutput - 3) < 1e-9
+                && mixedImported.EvaluateAxisMultiplier(7, vertical: true) > 1);
+
+            var assignedProfileState = new RawAccelSettingsService.State(
+                new RawAccelSettingsService.Discovery("synthetic-settings.json", true, "test fixture", null, null, null, false, "test"),
+                "valid", "test", false, true, 1000, 1000, parsedModeProfiles,
+                new[]
+                {
+                    new RawAccelSettingsService.Device("Primary mouse", @"HID\VID_1234&PID_5678", "Whole Sync", false, 800, 1000),
+                }, null);
+            var assigned = assignedProfileState.ResolveSelectedProfile("By Component Jump");
+            var ambiguousState = assignedProfileState with
+            {
+                Devices = new[]
+                {
+                    new RawAccelSettingsService.Device("Primary mouse", @"HID\VID_1234", "Whole Sync", false, 800, 1000),
+                    new RawAccelSettingsService.Device("Secondary mouse", @"HID\VID_9999", "By Component Jump", false, 1600, 1000),
+                },
+            };
+            var ambiguous = ambiguousState.ResolveSelectedProfile(null);
+            var explicitAssigned = ambiguousState.ResolveSelectedProfile("By Component Jump");
+            Check("Raw Accel profile resolution prefers a single enabled device assignment over stale ValTrainer selection",
+                assigned.Profile?.Name == "Whole Sync"
+                && assigned.Device?.Name == "Primary mouse"
+                && assigned.Source.Contains("device assignment", StringComparison.OrdinalIgnoreCase));
+            Check("Raw Accel profile resolution refuses ambiguous multiple-device assignment but accepts an explicit assigned profile",
+                ambiguous.Profile == null
+                && ambiguous.Source.StartsWith("ambiguous", StringComparison.OrdinalIgnoreCase)
+                && explicitAssigned.Profile?.Name == "By Component Jump");
+
+            var unsupportedAxis = RawAccelSyncAxis.FromSettingsAxis(
+                new RawAccelSettingsService.Axis("classic", false, null, null, null,
+                    null, null, null, 1, 1, null, null, 2, 1, 2, 10, null, null));
+            var unsupportedProfile = new RawAccelSyncProfile
+            {
+                Name = "Unsupported curve fixture",
+                Combined = true,
+                X = unsupportedAxis,
+                Y = unsupportedAxis,
+            };
+            var unsupportedTelemetry = RawAccelSessionTelemetry.Create(unsupportedProfile, 0.4f, 800, 1000);
+            Check("Unsupported Raw Accel curve modes remain explicit and never serialize NaN theoretical multipliers",
+                unsupportedTelemetry.TheoreticalCurve.Count == 97
+                && unsupportedTelemetry.TheoreticalCurve.All(x =>
+                    double.IsFinite(x.HorizontalMultiplier) && double.IsFinite(x.VerticalMultiplier)
+                    && !x.HorizontalSupported && !x.VerticalSupported));
+
             var profileForCheck = new RawAccelSyncProfile
             {
                 Name = "Synthetic Synchronous",
