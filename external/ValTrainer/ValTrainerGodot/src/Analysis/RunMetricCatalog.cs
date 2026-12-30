@@ -252,6 +252,22 @@ public static class RunMetricCatalog
     {
         if (string.IsNullOrWhiteSpace(label)) return null;
         string value = label.Trim().ToUpperInvariant();
+        if ((value.Contains("MICRO") && (value.Contains("UNDER") || value.Contains("OVER"))) || value.Contains("RAW ACCEL MICRO UNDER"))
+            return "Raw Accel Micro undershoot is a directional target-geometry proxy from the game-space aim path. It is not physical hand movement or Raw Accel pre-driver input. The rate uses scored trials whose direction could be classified; a hit is classified as not undershot, while ambiguous / overshot misses are excluded.";
+        if (value.Contains("EXTRA INFORMATION") || value.Contains("ULRAWMOUSE"))
+            return "WM_INPUT ulExtraInformation is retained as a raw, unverified device-specific candidate. Raw Accel may encode original signed X/Y here when enabled for the matching device, but other devices / filters may use this field differently. Do not treat it as physical HID until device, profile and real-hardware correlation are validated.";
+        if (value.Contains("APPLIED MOVEMENT") || value.Contains("OBSERVED ΔX") || value.Contains("SCREENRELATIVE") || value.Contains("POST-DRIVER"))
+            return "Game-observed ScreenRelative / applied movement may already include Windows mouse-filter or Raw Accel driver transformation. It is not pre-driver physical hand movement or raw HID counts.";
+        if (value.Contains("ACTIVE DRIVER PROFILE"))
+            return "The application reads a settings.json snapshot but cannot independently verify which profile is currently active in the external kernel-mode Raw Accel driver.";
+        if (value.Contains("DROPPED") && value.Contains("SAMPLE"))
+            return "Dropped sample count. A non-zero value means the stored movement / event trace is incomplete; rates and timing should be interpreted with that loss.";
+        if (value.Contains("POLLING") && (value.Contains("CONFIGURED") || value.Contains("HZ")))
+            return "Configured polling-rate metadata supplied to ValTrainer. It is not a live measurement or hardware read-back of the USB polling rate.";
+        if (value.Contains("DPI") && (value.Contains("CONFIGURED") || value.Contains("READ-BACK")))
+            return "Configured DPI metadata. ValTrainer does not read the mouse sensor's hardware DPI directly, so this is not independently verified device state.";
+        if (value.Contains("DEVICE PATH"))
+            return "Windows Raw Input device path observed with this packet. It helps correlate a device within this system, but does not by itself prove that its ExtraInformation field contains original pre-driver counts.";
         if (value.Contains("UNDERSHOOT") || value.Contains("UNDERFLICK"))
             return "Undershoot: the primary aim movement stopped before crossing the near edge of a stationary target. Count and angular depth are reported separately; a miss alone is not automatically an undershoot.";
         if (value.Contains("OVERSHOOT") || value.Contains("OVERFLICK"))

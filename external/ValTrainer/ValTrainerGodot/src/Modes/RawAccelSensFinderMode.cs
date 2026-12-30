@@ -631,7 +631,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         RawEvent("rawaccel_flick", amp, hit ? mt * 1000f : -1f);
         if (capture != null) capture.Trials.Add(new RawAccelTrialResult
         {
-            Task = "flick", StageIndex = stage!.Step, BlockIndex = blockIdx,
+            Task = "flick", TargetId = focusId, StageIndex = stage!.Step, BlockIndex = blockIdx,
             Condition = block.Cond, BaseSens = block.Sens, TargetAmplitudeDeg = amp,
             TargetRadiusDeg = rAng, MovementTimeSeconds = mt, Hit = hit, Scored = scored,
             MissesBeforeHit = misses,
@@ -783,11 +783,12 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         RawEvent("rawaccel_micro", mAmp, hit ? mt * 1000f : -1f);
         if (capture != null) capture.Trials.Add(new RawAccelTrialResult
         {
-            Task = "micro", StageIndex = stage!.Step, BlockIndex = blockIdx,
+            Task = "micro", TargetId = focusId, StageIndex = stage!.Step, BlockIndex = blockIdx,
             Condition = block.Cond, BaseSens = block.Sens, TargetAmplitudeDeg = mAmp,
-            TargetRadiusDeg = mRAng, MovementTimeSeconds = mt, ErrorInTargetRadii = errR,
-            Hit = hit, Scored = scored, MissesBeforeHit = mMisses,
-            Overshot = mOver, Exits = mExits,
+            TargetRadiusDeg = mRAng, MovementTimeSeconds = mt,
+            SettleMilliseconds = Math.Max(0f, ((mEnterAt >= 0 ? mEnterAt : Now) - start) * 1000f),
+            ErrorInTargetRadii = errR, Hit = hit, Scored = scored, MissesBeforeHit = mMisses,
+            Overshot = mOver, Undershot = undershot, Exits = mExits,
         });
         RawEvent("rawaccel_micro_detail", focusId, errR);
         RawEvent("rawaccel_micro_corrections", mMisses, mExits);
