@@ -1226,12 +1226,12 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
                 x, y, UiTheme.Fs(15, k), UiTheme.Dim, right - x);
             y += 25 * k;
             Gfx.TextFit(c, UiTheme.Body,
-                L.F($"Starting Base Sens {currentBaseSens:0.000} · allowed Base Sens {range.MinBaseSens:0.000}–{range.MaxBaseSens:0.000} · initial window {range.StartMinBaseSens:0.000}–{range.StartMaxBaseSens:0.000} · {RawAccelSfBaseSensRange.StyleName(style)} · pad {(range.PadCm > 0 ? range.PadCm + " cm" : "not set")} · DPI {dpi}"),
+                L.F($"Starting Base Sens {currentBaseSens:0.000} · allowed Base Sens {range.MinBaseSens:0.000}–{range.MaxBaseSens:0.000} · initial window {range.StartMinBaseSens:0.000}–{range.StartMaxBaseSens:0.000} · {MousePlaystyle.Name(Main.I.Settings.MousePlaystyle)} · pad {Main.I.Settings.MousepadWidthCm:0.00} × {Main.I.Settings.MousepadHeightCm:0.00} cm · search width {(range.PadCm > 0 ? range.PadCm + " cm" : "automatic")} · DPI {dpi}"),
                 x, y, UiTheme.Fs(16, k), UiTheme.Good, right - x);
             y += 32 * k;
 
             Gfx.TextFit(c, UiTheme.Body,
-                L.N("Curve X-axis is a multiple of Sync Speed, not absolute IPS. The official JSON omits the hidden minimum-speed floor; this analysis assumes the default floor is zero."),
+                L.N("Curve X-axis is a multiple of the active mode's reference speed (Sync Speed for Synchronous, Jump Input for Jump), not absolute IPS. Unsupported curve modes are marked rather than guessed; Raw Accel remains the external driver."),
                 x, y, UiTheme.Fs(14, k), UiTheme.Warn, right - x);
             y += 24 * k;
             var chart = new Rect2(x, y, right - x, Math.Min(210 * k, r.End.Y - y - 100 * k));
