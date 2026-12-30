@@ -291,9 +291,19 @@ public static class NativeSessionAnalysisCheck
             };
             var deviceScaled = RawAccelCurveMath.CreateProcessor(deviceScaledProfile, deviceDpi: 1000);
             var deviceScaledResult = deviceScaled.Process(0, -10, elapsedMs: 1);
+
+            // DomainY=2 makes this packet's Y speed 20 before the Jump curve. The Y profile
+            // uses GAIN (Jump Output=4, Smooth=1), so its instantaneous multiplier is not 2.
+            // Derive the expected value from the exact curve, then apply Range, output DPI,
+            // Y/X and U/D in the same documented processor order.
+            double expectedCurveY = RawAccelCurveMath.EvaluateJump(20, 5, 4, 1, gain: true);
+            double expectedRangeMultiplierY = 1 + (expectedCurveY - 1) * 2;
+            double expectedOutputY = -10 * expectedRangeMultiplierY * 1.5 * 2 * 3;
             Check("Raw Accel applies Domain / Range, output DPI, Y/X and directional ratios in driver order",
                 deviceScaledResult.Supported
-                && Math.Abs(deviceScaledResult.OutputY - (-10 * 3 * 1.5 * 2 * 3)) < 1e-6);
+                && Math.Abs(deviceScaledResult.YMultiplier - expectedRangeMultiplierY) < 1e-9
+                && Math.Abs(deviceScaledResult.OutputDpiScale - 1.5) < 1e-9
+                && Math.Abs(deviceScaledResult.OutputY - expectedOutputY) < 1e-6);
 
             var profileForCheck = new RawAccelSyncProfile
             {
