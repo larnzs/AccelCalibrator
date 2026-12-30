@@ -40,7 +40,7 @@ public partial class MenuScreen : ScreenBase
     {
         tierButtons.Clear(); cards.Clear();
         mapSel = null;
-        coachHint = null; coachHintDone = false;
+        coachHint = null; coachHintDone = !TrainingLobby;
         float k = K;
         var root = Margins(VBox(0), 48 * k, 26 * k, 48 * k, 34 * k);
         root.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
@@ -365,9 +365,12 @@ public partial class MenuScreen : ScreenBase
         history.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         history.TooltipText = L.T("Open the full Sens Finder workspace: recommendations, all sensitivity history and every recorded test with 3D Rewind.");
         status.AddChild(history);
-        coachHint = new CoachHint { K = k, CustomMinimumSize = new Vector2(0, 22 * k), Visible = false, SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        coachHint.Pressed += Main.I.ShowProfile;
-        status.AddChild(coachHint);
+        if (trainingLobby)
+        {
+            coachHint = new CoachHint { K = k, CustomMinimumSize = new Vector2(0, 22 * k), Visible = false, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            coachHint.Pressed += Main.I.ShowProfile;
+            status.AddChild(coachHint);
+        }
         right.AddChild(status);
         var foot = HBox(14 * k);
         foot.Alignment = BoxContainer.AlignmentMode.End;
@@ -427,7 +430,7 @@ public partial class MenuScreen : ScreenBase
         if (i >= 0 && i + 1 < a.Length && a[i + 1].Equals("bugreport", StringComparison.OrdinalIgnoreCase))
             GetTree().CreateTimer(0.5).Timeout += () => { if (IsInstanceValid(this) && IsInsideTree()) ShowBugReport(); };
         // Dev-only: "--preview <drill key>" opens that drill's preview popup (screenshots of the live demo).
-        if (CmdLine.DevAfter("--preview") is { } pk && ModeRegistry.Find(pk) is { } pmake)
+        if (TrainingLobby && CmdLine.DevAfter("--preview") is { } pk && ModeRegistry.Find(pk) is { } pmake)
             GetTree().CreateTimer(0.5).Timeout += () => { if (IsInstanceValid(this) && IsInsideTree()) DrillPreview.Open(this, K, pmake, g => Main.I.StartMode(pmake, false, g), freePlay: g => Main.I.StartMode(pmake, true, g)); };
         // Dev-only: "--screen skins" opens the gun skin picker over the menu (+ --skins-gun, --skins-skin, --skins-view, --skins-apply).
         if (i >= 0 && i + 1 < a.Length && a[i + 1].Equals("skins", StringComparison.OrdinalIgnoreCase))
@@ -435,8 +438,8 @@ public partial class MenuScreen : ScreenBase
         // Dev-only: "--screen suggest" opens the Suggest a feature panel (same --bugreport-* flags).
         if (i >= 0 && i + 1 < a.Length && a[i + 1].Equals("suggest", StringComparison.OrdinalIgnoreCase))
             GetTree().CreateTimer(0.5).Timeout += () => { if (IsInstanceValid(this) && IsInsideTree()) ShowSuggest(); };
-        // Dev-only: "--map-picker" opens the map pop-up once the layout has settled (screenshots).
-        if (a.Contains("--map-picker"))
+        // Dev-only: "--map-picker" opens the training-lobby map pop-up once the layout has settled (screenshots).
+        if (TrainingLobby && a.Contains("--map-picker"))
             GetTree().CreateTimer(0.5).Timeout += () => { if (IsInstanceValid(this) && IsInsideTree()) mapSel?.Open(); };
     }
 
