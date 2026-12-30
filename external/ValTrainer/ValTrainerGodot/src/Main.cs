@@ -380,7 +380,8 @@ public partial class Main : Node
         switch (Dev ? CmdLine.After("--screen")?.ToLowerInvariant() : null)
         {
             case "settings": Callable.From(ShowSettings).CallDeferred(); break;
-            case "general" or "aim": SettingsScreen.StartPage = SettingsScreen.Page.Aim; Callable.From(ShowSettings).CallDeferred(); break;
+            case "general": SettingsScreen.StartPage = SettingsScreen.Page.General; Callable.From(ShowSettings).CallDeferred(); break;
+            case "aim": SettingsScreen.StartPage = SettingsScreen.Page.Aim; Callable.From(ShowSettings).CallDeferred(); break;
             case "rawaccel": SettingsScreen.StartPage = SettingsScreen.Page.RawAccel; Callable.From(ShowSettings).CallDeferred(); break;
             case "crosshair": SettingsScreen.StartPage = SettingsScreen.Page.Crosshair; Callable.From(ShowSettings).CallDeferred(); break;
             case "video": SettingsScreen.StartPage = SettingsScreen.Page.Video; Callable.From(ShowSettings).CallDeferred(); break;
