@@ -38,7 +38,8 @@ public partial class Main : Node
     public bool SavesData => !Dev || (Paths.DataDirOverridden && CmdLine.Has("--write-data"));
 
     // ---- Effective settings: trainer override if set, otherwise Valorant's ----
-    public float Sens => Settings.UseSensOverride ? Settings.SensOverride : Valorant.Sensitivity;
+    /// <summary>ValTrainer's locally stored Base Sens. It no longer follows a live VALORANT import.</summary>
+    public float Sens => Settings.SensOverride;
     public int EnemyColorIndex => Settings.EnemyColorOverride >= 0 ? Settings.EnemyColorOverride : Valorant.EnemyHighlight;
     public Color EnemyColor => UiTheme.EnemyColors[Math.Clamp(EnemyColorIndex, 0, UiTheme.EnemyColors.Length - 1)];
     public int WindowMode => Settings.WindowModeOverride >= 0 ? Settings.WindowModeOverride : Valorant.WindowMode;
@@ -157,6 +158,20 @@ public partial class Main : Node
         if (Settings.Tier < 0 || Settings.Tier > 4) Settings.Tier = Settings.Difficulty switch { 0 => 0, 2 => 3, _ => 2 };
         Warm3D.Preload(); // enemy, gun and room files, on worker threads meanwhile
         Reimport();
+        // One-time migration: preserve the old imported sensitivity as a local value. From this point onward
+        // every screen and training mode reads the saved manual Base Sens, not VALORANT's live config.
+        if (!Settings.UseSensOverride)
+        {
+            float migrated = Settings.RawAccelBaseSens >= SensInput.Min && Settings.RawAccelBaseSens <= SensInput.Max
+                ? Settings.RawAccelBaseSens
+                : Valorant.Sensitivity >= SensInput.Min && Valorant.Sensitivity <= SensInput.Max
+                    ? Valorant.Sensitivity
+                    : Settings.SensOverride;
+            Settings.SensOverride = Math.Clamp(migrated, SensInput.Min, SensInput.Max);
+            Settings.UseSensOverride = true;
+            Settings.Save();
+            Log.Info($"sensitivity: migrated to local Base Sens {Settings.SensOverride:0.000}; future sessions no longer follow VALORANT sensitivity");
+        }
         Sfx.Volume = Settings.Volume;
         AddChild(new Sfx { Name = "Sfx" });
         UiTheme.Init();
@@ -461,6 +476,7 @@ public partial class Main : Node
     public void ShowSettings() => SetScreen(new SettingsScreen());
     public void ShowStats() => SetScreen(new StatsScreen());
     public void ShowSessionAnalysis() => SetScreen(new SessionAnalysisScreen());
+    public void ShowRawAccelHistory() => SetScreen(new RawAccelSensHistoryScreen());
     public void ShowProfile() => SetScreen(new ProfileScreen());
     /// <summary>Progress: level, stars, challenges, next unlocks, the level track (menu account strip).</summary>
     public void ShowProgress() => SetScreen(new ProgressScreen());
