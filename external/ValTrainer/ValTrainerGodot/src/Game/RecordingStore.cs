@@ -6,20 +6,14 @@ using ValTrainer.Core;
 namespace ValTrainer.Game;
 
 /// <summary>
-/// Keeps the Rewind recordings folder (telemetry\*.vtt + their 3D .vtr sidecars) small and useful. Kept:
-/// <list type="bullet">
-/// <item>the <see cref="KeepRecent"/> newest runs;</item>
-/// <item>older runs that still show a problem the coach currently reports — up to <see cref="KeepPerProblem"/> per
-/// problem, newest first, so "Show me" keeps working;</item>
-/// </list>
-/// everything else is deleted: runs older than <see cref="MaxAgeDays"/> days, and examples of problems the coach no
-/// longer reports (fixed). Which problems a run shows is cached in recordings.json next to the files, so each run is
-/// analysed once. Runs on a worker after the coach profile is rebuilt; only for real (non-dev) data.
+/// Non-destructive index of Rewind recordings. The old implementation removed older / no-longer-active issue examples;
+/// that is no longer allowed because Coach and Issues history must stay connected to every Replay.
+/// The method keeps its old name for compatibility but now only indexes available recordings and never deletes files.
 /// </summary>
 public static class RecordingStore
 {
-    public const int KeepRecent = 20, KeepPerProblem = 3, MaxAgeDays = 30;
-    const int MaxAnalysedPerPass = 25;   // older runs not yet in the index, analysed per pass (bounded work)
+    public const int KeepRecent = int.MaxValue, KeepPerProblem = int.MaxValue, MaxAgeDays = int.MaxValue;
+    const int MaxAnalysedPerPass = 100; // bounded indexing work; never a deletion limit.
     static readonly HashSet<string> EventCodes = new() { "KILL", "DEATH", "MISS" };
     static readonly object gate = new();
 
@@ -40,42 +34,17 @@ public static class RecordingStore
             try
             {
                 if (!Directory.Exists(dir)) return;
-                var active = new HashSet<string>(activeProblems);
+                _ = activeProblems; // retained for compatibility; active Issues no longer decide which Replays survive.
                 var idx = LoadIndex(dir);
                 var files = Directory.GetFiles(dir, "*.vtt").OrderByDescending(Path.GetFileName, StringComparer.Ordinal).ToList();
-                var now = DateTime.Now;
-                var perProblem = new Dictionary<string, int>();
-                int analysed = 0, deleted = 0;
-                for (int i = 0; i < files.Count; i++)
+                int analysed = 0;
+                foreach (string file in files)
                 {
-                    string f = files[i], name = Path.GetFileName(f);
-                    bool tooOld = (now - When(f)).TotalDays > MaxAgeDays;
-                    if (i < KeepRecent && !tooOld) { Codes(idx, f, ref analysed); continue; }
-                    bool keep = false;
-                    if (!tooOld && active.Count > 0)
-                    {
-                        var codes = Codes(idx, f, ref analysed);
-                        if (codes == null) keep = true; // not analysed yet this pass: decide next time
-                        else
-                            foreach (var c in codes)
-                            {
-                                if (!active.Contains(c)) continue;
-                                perProblem.TryGetValue(c, out int n);
-                                if (n < KeepPerProblem) { perProblem[c] = n + 1; keep = true; }
-                            }
-                    }
-                    if (keep) continue;
-                    Delete(f);
-                    idx.Runs.Remove(name);
-                    deleted++;
+                    string name = Path.GetFileName(file);
+                    if (idx.Runs.ContainsKey(name)) continue;
+                    if (Codes(idx, file, ref analysed) == null && analysed >= MaxAnalysedPerPass) break;
                 }
-                // Forget index entries of files that are gone; drop 3D sidecars whose run is gone.
-                foreach (var name in idx.Runs.Keys.ToList())
-                    if (!File.Exists(Path.Combine(dir, name))) idx.Runs.Remove(name);
-                foreach (var vtr in Directory.GetFiles(dir, "*.vtr"))
-                    if (!File.Exists(Path.ChangeExtension(vtr, ".vtt"))) TryDelete(vtr);
                 SaveIndex(dir, idx);
-                if (deleted > 0) Log.Info($"[recordings] deleted {deleted} old run recording(s); {files.Count - deleted} kept");
             }
             catch (Exception e) { Log.Error($"[recordings] cleanup failed: {e.Message}"); }
         }

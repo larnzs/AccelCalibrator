@@ -1148,6 +1148,16 @@ public partial class GameSession : Node3D, IGame
                     {
                         Log.Error($"[replay-archive] save failed for {sessionModeKey}: {ex.Message}");
                     }
+                    if (replayPath != null)
+                    {
+                        try
+                        {
+                            var issueInsights = RunInsights.Build(replayTelemetry);
+                            if (!IssueHistoryStore.Save(replayTelemetry, issueInsights, replayPath))
+                                Log.Error($"[issues] history sidecar was not saved for {sessionModeKey}");
+                        }
+                        catch (Exception ex) { Log.Error($"[issues] analysis failed for {sessionModeKey}: {ex.Message}"); }
+                    }
                 }
                 var nativeReport = NativeSessionAnalyzer.Analyze(data);
                 nativeReport.ReplayFilePath = replayPath;

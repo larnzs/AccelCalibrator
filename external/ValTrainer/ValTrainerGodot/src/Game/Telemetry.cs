@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Godot;
@@ -94,7 +95,7 @@ public sealed class RunTelemetry
             $"{When:yyyyMMdd_HHmmss_fff}_{SafeName(Mode)}_{shortId}.vtt"));
     }
 
-    public string Save(string? dir = null, int keep = 80)
+    public string Save(string? dir = null, int keep = int.MaxValue)
     {
         dir ??= Dir;
         Directory.CreateDirectory(dir);
@@ -125,20 +126,16 @@ public sealed class RunTelemetry
             try { ValTrainer.Game.Replay.ReplayFile.Save(Replay, ValTrainer.Game.Replay.ReplayFile.SidecarOf(file)); }
             catch (Exception e) { Log.Error($"Saving the Rewind sidecar failed: {e.Message}"); }
         }
-        // Keep only the most recent files (and their sidecars); drop sidecars whose run is gone.
-        foreach (var old in Directory.GetFiles(dir, "*.vtt").OrderByDescending(f => f).Skip(keep))
-        {
-            try { File.Delete(old); } catch { }
-            try { File.Delete(ValTrainer.Game.Replay.ReplayFile.SidecarOf(old)); } catch { }
-        }
-        try
-        {
-            foreach (var vtr in Directory.GetFiles(dir, "*.vtr"))
-                if (Path.GetExtension(vtr).Equals(".vtr", StringComparison.OrdinalIgnoreCase) && !File.Exists(Path.ChangeExtension(vtr, ".vtt")))
-                    try { File.Delete(vtr); } catch { }
-        }
-        catch { }
+        // Replay history is permanent. Retention and deletion are explicit user-controlled actions only.
         return file;
+    }
+
+    /// <summary>Stable identity for legacy files whose VTT1 metadata predates SessionId.</summary>
+    public static string LegacySessionId(string file)
+    {
+        string source = Path.GetFullPath(file).ToUpperInvariant();
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(source));
+        return Convert.ToHexString(hash.AsSpan(0, 16)).ToLowerInvariant();
     }
 
     public static RunTelemetry? Load(string file)
@@ -151,7 +148,8 @@ public sealed class RunTelemetry
             var m = doc.RootElement;
             var t = new RunTelemetry
             {
-                SessionId = m.TryGetProperty("SessionId", out var sid) ? sid.GetString() ?? Guid.NewGuid().ToString("N") : Guid.NewGuid().ToString("N"),
+                SessionId = m.TryGetProperty("SessionId", out var sid) && !string.IsNullOrWhiteSpace(sid.GetString())
+                    ? sid.GetString()! : LegacySessionId(file),
                 Mode = m.GetProperty("Mode").GetString() ?? "",
                 Tier = m.GetProperty("Tier").GetInt32(),
                 Sens = m.GetProperty("Sens").GetSingle(),
@@ -224,7 +222,8 @@ public sealed class RunTelemetry
             var m = doc.RootElement;
             return new RunTelemetry
             {
-                SessionId = m.TryGetProperty("SessionId", out var sid) ? sid.GetString() ?? "" : "",
+                SessionId = m.TryGetProperty("SessionId", out var sid) && !string.IsNullOrWhiteSpace(sid.GetString())
+                    ? sid.GetString()! : LegacySessionId(file),
                 Mode = m.GetProperty("Mode").GetString() ?? "",
                 Tier = m.GetProperty("Tier").GetInt32(),
                 Sens = m.GetProperty("Sens").GetSingle(),

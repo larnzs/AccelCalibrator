@@ -226,11 +226,16 @@ public static class CoachData
                 }
                 LastError = null;
                 var profile = Coach.BuildProfile(snapshot, sens, dpi, hz) ?? new SkillProfile();
-                // Rewind recordings: keep recent runs + examples of problems the coach still sees; delete the rest.
-                if (saves)
+                if (saves && snapshot.Runs.Count > 0)
                 {
-                    var active = profile.Problems.Select(p => p.Id).ToList();
-                    Task.Run(() => Game.RecordingStore.Maintain(active));
+                    var latest = snapshot.Runs.OrderByDescending(r => r.When).First();
+                    try
+                    {
+                        CoachHistoryStore.SaveIfNew(profile, snapshot.Runs.Count, latest.When, latest.Mode, sens, dpi, hz);
+                        // Non-destructive indexing only. A change in the current problem list must never delete older Replays.
+                        Task.Run(() => Game.RecordingStore.Maintain(profile.Problems.Select(p => p.Id)));
+                    }
+                    catch (Exception ex) { Log.Error($"[coach-history] snapshot failed: {ex.Message}"); }
                 }
                 return profile;
             }
