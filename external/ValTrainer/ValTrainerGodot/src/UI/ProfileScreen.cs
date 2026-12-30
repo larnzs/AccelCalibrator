@@ -150,7 +150,7 @@ public partial class ProfileScreen : ScreenBase
     {
         showAllCoachHistory = !showAllCoachHistory;
         if (showAllCoachHistory && allCoachHistory == null && allCoachHistoryTask == null)
-            allCoachHistoryTask = Task.Run(CoachHistoryStore.LoadAll);
+            allCoachHistoryTask = Task.Run(() => CoachHistoryStore.LoadAll());
         Rebuild();
     }
 
@@ -694,7 +694,7 @@ public partial class ProfileScreen : ScreenBase
         if (showAllCoachHistory && allCoachHistory == null)
         {
             if (allCoachHistoryTask == null)
-                allCoachHistoryTask = Task.Run(CoachHistoryStore.LoadAll);
+                allCoachHistoryTask = Task.Run(() => CoachHistoryStore.LoadAll());
             panel.Caption = "LOADING COMPLETE HISTORY";
             panel.AddChild(Lbl("The full snapshot archive is being read in the background…", UiTheme.Body, 13, UiTheme.Dim));
             return panel;
