@@ -168,7 +168,7 @@ public partial class ProfileScreen
         Metric("NEAR-BEST TESTED RANGE",
             latest.SensFinderPerformance is { HasCompetitiveRange: true } performance
                 ? $"{performance.RangeMinSensitivity:0.000}–{performance.RangeMaxSensitivity:0.000}"
-                : $"{result.MinimumBaseSens:0.000}–{result.MaximumBaseSens:0.000}", UiTheme.Text);
+                : "NOT ESTABLISHED", UiTheme.Text);
         Metric("CHANGE FROM START", $"{result.ChangePercent:+0.0;-0.0;0.0}%", UiTheme.Text);
         body.AddChild(metrics);
 
