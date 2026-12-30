@@ -977,12 +977,14 @@ public static class NativeSessionAnalysisCheck
             session.SetRawAccelDetails(rawTelemetry.Profile, rawTelemetry.SearchResult,
                 rawTelemetry.Comparison, "synthetic-rawaccel-test.json");
             var contextReport = NativeSessionAnalyzer.Analyze(session);
-            Check("Native Sens Finder history keeps the full Raw Accel profile, JSON path, style, pad and Base Sens bounds",
+            Check("Native Sens Finder history keeps the full Raw Accel profile, JSON path, global playstyle, physical pad and separate search width",
                 contextReport.RawAccelProfile?.Name == profileForCheck.Name
-                && contextReport.RawAccelSearchResult?.AimingStyle == "Wrist"
+                && contextReport.RawAccelSearchResult?.AimingStyle == "Hybrid"
                 && contextReport.RawAccelTelemetryFilePath == "synthetic-rawaccel-test.json"
-                && contextReport.RawAccelStyle == "Wrist"
-                && contextReport.RawAccelMousepadWidthCm == 32
+                && contextReport.RawAccelStyle == "Hybrid"
+                && contextReport.RawAccelMousepadWidthCm == 122f
+                && contextReport.RawAccelMousepadHeightCm == 61f
+                && contextReport.RawAccelBaseSensRangePadCm == 32
                 && contextReport.RawAccelMinimumBaseSens == 0.31f
                 && contextReport.RawAccelMaximumBaseSens == 0.78f
                 && contextReport.RawAccelInitialMinimumBaseSens == 0.36f
