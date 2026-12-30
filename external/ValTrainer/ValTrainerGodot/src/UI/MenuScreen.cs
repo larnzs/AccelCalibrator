@@ -282,7 +282,7 @@ public partial class MenuScreen : ScreenBase
                 Gfx.TextRaw(d, UiTheme.Display, "TRAINER", w + 2 * k, baseY, fs, UiTheme.Text);
                 int ss = UiTheme.Fs(15, k);
                 // translations may be longer: kept inside the title box (English draws exactly as designed)
-                Gfx.TextFit(d, UiTheme.HudWide, "AIM · MOVEMENT · UTILITY DRILLS — PLAYED WITH YOUR OWN VALORANT SETTINGS", 3 * k, 104 * k, ss, UiTheme.Dim,
+                Gfx.TextFit(d, UiTheme.HudWide, "AIM · MOVEMENT · INPUT ANALYSIS — RAW ACCEL & SENSITIVITY WORKSPACE", 3 * k, 104 * k, ss, UiTheme.Dim,
                     L.IsEnglish ? float.MaxValue : d.Size.X - 3 * k);
             },
         };
