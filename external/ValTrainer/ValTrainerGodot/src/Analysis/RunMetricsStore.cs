@@ -40,22 +40,22 @@ public sealed class RunMetricTrial
     public bool Head { get; set; }
     public bool HasPrimary { get; set; }
     public float StartSeconds { get; set; }
-    public float OnsetSeconds { get; set; } = float.NaN;
-    public float PrimaryEndSeconds { get; set; } = float.NaN;
-    public float OnTargetSeconds { get; set; } = float.NaN;
-    public float FirstShotSeconds { get; set; } = float.NaN;
-    public float HitSeconds { get; set; } = float.NaN;
+    public float? OnsetSeconds { get; set; }
+    public float? PrimaryEndSeconds { get; set; }
+    public float? OnTargetSeconds { get; set; }
+    public float? FirstShotSeconds { get; set; }
+    public float? HitSeconds { get; set; }
     public float EndSeconds { get; set; }
     public float AmplitudeDeg { get; set; }
     public float TargetRadiusDeg { get; set; }
-    public float DirectionDeg { get; set; } = float.NaN;
-    public float Gain { get; set; } = float.NaN;
+    public float? DirectionDeg { get; set; }
+    public float? Gain { get; set; }
     public bool Overshoot { get; set; }
     public bool Undershoot { get; set; }
     public int Corrections { get; set; }
     public bool HasFirstShot { get; set; }
     public bool FirstShotHit { get; set; }
-    public float FirstShotErrorRadii { get; set; } = float.NaN;
+    public float? FirstShotErrorRadii { get; set; }
 }
 
 public sealed class RunMetricMoment
@@ -193,22 +193,22 @@ public static class RunMetricsStore
             Head = t.Head,
             HasPrimary = t.HasPrimary,
             StartSeconds = t.T0,
-            OnsetSeconds = t.TOnset,
-            PrimaryEndSeconds = t.TPrimEnd,
-            OnTargetSeconds = t.TOnTarget,
-            FirstShotSeconds = t.TShot,
-            HitSeconds = t.THit,
-            EndSeconds = t.TEnd,
-            AmplitudeDeg = t.AmpDeg,
-            TargetRadiusDeg = t.RadiusDeg,
-            DirectionDeg = t.DirDeg,
-            Gain = t.Gain,
+            OnsetSeconds = Finite(t.TOnset),
+            PrimaryEndSeconds = Finite(t.TPrimEnd),
+            OnTargetSeconds = Finite(t.TOnTarget),
+            FirstShotSeconds = Finite(t.TShot),
+            HitSeconds = Finite(t.THit),
+            EndSeconds = Finite(t.TEnd) ?? 0,
+            AmplitudeDeg = Finite(t.AmpDeg) ?? 0,
+            TargetRadiusDeg = Finite(t.RadiusDeg) ?? 0,
+            DirectionDeg = Finite(t.DirDeg),
+            Gain = Finite(t.Gain),
             Overshoot = t.Over,
             Undershoot = t.Under,
             Corrections = t.Corrections,
             HasFirstShot = t.HasFirstShot,
             FirstShotHit = t.FirstHit,
-            FirstShotErrorRadii = t.FirstShotErrR,
+            FirstShotErrorRadii = Finite(t.FirstShotErrR),
         }).ToList();
         report.Moments = insights.Moments.Select(m => new RunMetricMoment
         {
@@ -242,14 +242,18 @@ public static class RunMetricsStore
         for (int i = 0; i < frames.Count; i++)
         {
             var f = frames[i];
+            float dx = Finite(f.Dx) ?? 0, dy = Finite(f.Dy) ?? 0;
+            float inputDelta = (float)Hypot(dx, dy);
+            float focusError = Finite(f.FocusErr) ?? float.NaN;
+            float focusRadius = Finite(f.FocusRadius) ?? 0;
             var sample = new RunMetricFrame
             {
-                T = f.T,
-                InputDxObserved = f.Dx,
-                InputDyObserved = f.Dy,
-                InputDeltaObserved = MathF.Sqrt(f.Dx * f.Dx + f.Dy * f.Dy),
+                T = Finite(f.T) ?? (i > 0 ? report.Frames[^1].T : 0),
+                InputDxObserved = dx,
+                InputDyObserved = dy,
+                InputDeltaObserved = inputDelta,
                 FocusId = f.FocusId,
-                PlayerSpeedMetersPerSecond = f.Speed,
+                PlayerSpeedMetersPerSecond = Finite(f.Speed) ?? 0,
                 Flags = f.Flags,
             };
             totalPath += sample.InputDeltaObserved;
@@ -259,7 +263,9 @@ public static class RunMetricsStore
             {
                 var prev = frames[i - 1];
                 double dt = f.T - prev.T;
-                if (double.IsFinite(dt) && dt > 0.0001 && dt <= 0.25)
+                if (double.IsFinite(dt) && dt > 0.0001 && dt <= 0.25
+                    && float.IsFinite(f.Yaw) && float.IsFinite(prev.Yaw)
+                    && float.IsFinite(f.Pitch) && float.IsFinite(prev.Pitch))
                 {
                     validTiming++;
                     sample.TimingValid = true;
@@ -312,20 +318,21 @@ public static class RunMetricsStore
                 }
             }
 
-            if (f.FocusId != 0 && f.FocusRadius > 0)
+            if (f.FocusId != 0 && focusRadius > 0 && float.IsFinite(focusError))
             {
                 targetFrames++;
-                float error = f.FocusErr;
+                float error = focusError;
                 sample.TargetErrorDeg = error;
-                sample.TargetErrorRadii = error / Math.Max(0.001f, f.FocusRadius);
-                sample.OnTarget = error <= f.FocusRadius;
+                sample.TargetErrorRadii = error / Math.Max(0.001f, focusRadius);
+                sample.OnTarget = error <= focusRadius;
                 targetErrors.Add(error);
                 targetErrorRadii.Add(sample.TargetErrorRadii.Value);
                 if (sample.OnTarget == true) onTarget++;
                 if (i > 0 && sample.TimingValid && frames[i - 1].FocusId == f.FocusId)
                 {
-                    float before = frames[i - 1].FocusErr;
-                    sample.TargetErrorRateDegPerSecond = (before - error) / sample.DeltaSeconds;
+                    float before = Finite(frames[i - 1].FocusErr) ?? float.NaN;
+                    if (float.IsFinite(before))
+                        sample.TargetErrorRateDegPerSecond = (before - error) / sample.DeltaSeconds;
                 }
             }
             report.Frames.Add(sample);
@@ -395,8 +402,13 @@ public static class RunMetricsStore
         return result;
     }
 
-    static float? Mean(List<float> values) =>
-        values.Count == 0 ? null : values.Average();
+    static float? Finite(float value) => float.IsFinite(value) ? value : null;
+
+    static float? Mean(List<float> values)
+    {
+        var finite = values.Where(float.IsFinite).ToList();
+        return finite.Count == 0 ? null : finite.Average();
+    }
 
     static float? Percentile(List<float> values, double q)
     {
