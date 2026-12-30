@@ -288,8 +288,8 @@ public partial class IssuesScreen : ScreenBase
         var body = VBox(10 * k);
         listPanel.AddChild(body);
         if (profile == null)
-            body.AddChild(Lbl("CURRENT COACH CLASSIFICATION IS STILL LOADING · SAVED ISSUE HISTORY IS AVAILABLE BELOW",
-                UiTheme.Body, 11, UiTheme.Dim));
+            body.AddChild(Paragraph("CURRENT COACH CLASSIFICATION IS STILL LOADING · SAVED ISSUE HISTORY IS AVAILABLE BELOW",
+                UiTheme.Body, 12, UiTheme.Dim));
 
         var toolbar = new HFlowContainer();
         toolbar.AddThemeConstantOverride("h_separation", (int)(8 * k));
@@ -633,6 +633,7 @@ public partial class IssuesScreen : ScreenBase
             OnDraw = d => d.DrawRect(new Rect2(0, 0, d.Size.X, 2 * k), strip),
         });
         var content = VBox(7 * k);
+        content.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         panel.AddChild(content);
 
         if (diagnosis != null)
@@ -750,6 +751,7 @@ public partial class IssuesScreen : ScreenBase
             responseLine.TooltipText = "These are the X / Y profile parameters saved with this historical run. Sync Speed is the curve reference; Motivity and Gamma shape the response; Domain changes sampled input speed; Range scales the acceleration delta.";
             text.AddChild(responseLine);
         }
+        text.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         row.AddChild(text);
 
         VButton? open = null;
