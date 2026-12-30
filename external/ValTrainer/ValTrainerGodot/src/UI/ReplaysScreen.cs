@@ -62,13 +62,25 @@ public partial class ReplaysScreen : ScreenBase
         header.AddChild(back);
         col.AddChild(header);
 
-        if (!entriesReady)
+        if (!entriesReady || entriesError != null)
         {
-            var loading = new VPanel { Title = "LOADING REPLAY ARCHIVE", K = k, SizeFlagsVertical = SizeFlags.ExpandFill };
+            bool failed = entriesError != null;
+            var loading = new VPanel
+            {
+                Title = failed ? "REPLAY ARCHIVE UNAVAILABLE" : "LOADING REPLAY ARCHIVE",
+                K = k,
+                SizeFlagsVertical = SizeFlags.ExpandFill,
+            };
             loading.AddChild(Lbl(entriesError ?? "READING SAVED REPLAY HEADERS AND COMPACT METRICS…",
                 UiTheme.Body, 15, UiTheme.Dim));
             loading.AddChild(Lbl("Large replay timelines and 3D sidecars are not opened while building this list.",
                 UiTheme.Body, 12, UiTheme.Faint));
+            if (failed)
+                loading.AddChild(Btn("TRY AGAIN", VButton.Look.Secondary, () =>
+                {
+                    EnsureEntriesLoaded(force: true);
+                    Rebuild();
+                }, 150, 38, 13));
             col.AddChild(loading);
             return;
         }
