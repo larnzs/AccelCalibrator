@@ -270,7 +270,7 @@ public static class NativeSessionAnalysisCheck
             if (telemetryPath == null) return failures + 1;
 
             Console.WriteLine("[native-session-e2e] phase: save sidecar");
-            bool sidecarSaved = NativeSessionAnalyzer.SaveSidecar(telemetryPath, report);
+            bool sidecarSaved = NativeSessionAnalyzer.SaveSidecar(telemetryPath, contextReport);
             Console.WriteLine("[native-session-e2e] phase: save sidecar complete");
             string sidecarPath = NativeSessionArtifactStore.ReportPathFor(telemetryPath);
             Check("analysis sidecar is saved beside its source session",
