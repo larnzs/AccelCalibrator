@@ -160,14 +160,14 @@ public partial class SettingsScreen
         reset.TooltipText = L.T("Restore this profile's default visual settings without changing its name or identity.");
         var create = Btn("NEW", VButton.Look.Secondary, () =>
         {
-            try { CrosshairList.CreateNativeProfile(duplicateCurrent: false); Rebuild(); }
-            catch (InvalidOperationException) { Notice(L.N("Native profile limit reached.")); }
+            CrosshairList.CreateNativeProfile(duplicateCurrent: false);
+            Rebuild();
         }, 82, 38, 14);
         create.TooltipText = L.T("Create a new default crosshair profile.");
         var duplicate = Btn("DUPLICATE", VButton.Look.Secondary, () =>
         {
-            try { CrosshairList.CreateNativeProfile(duplicateCurrent: true); Rebuild(); }
-            catch (InvalidOperationException) { Notice(L.N("Native profile limit reached.")); }
+            CrosshairList.CreateNativeProfile(duplicateCurrent: true);
+            Rebuild();
         }, 112, 38, 13);
         duplicate.TooltipText = L.T("Create a separate editable copy of this profile.");
         VButton? delete = null;
@@ -199,6 +199,7 @@ public partial class SettingsScreen
         }, 92, 38, 14);
         delete.TooltipText = L.T("Delete this native profile (two clicks). At least one profile is always kept.");
         delete.Disabled = profiles.Count <= 1;
+        create.Disabled = duplicate.Disabled = profiles.Count >= CrosshairList.MaxNativeProfiles;
         actions.AddChild(use);
         actions.AddChild(reset);
         actions.AddChild(create);
