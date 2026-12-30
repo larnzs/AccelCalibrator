@@ -382,8 +382,25 @@ public static class NativeSessionAnalysisCheck
             });
             rawTelemetry.Trials.Add(new RawAccelTrialResult
             {
-                Task = "flick", StageIndex = 1, BlockIndex = 0, BaseSens = 0.425f, Hit = true, Scored = true,
+                Task = "flick", TargetId = 7, StageIndex = 1, BlockIndex = 0,
+                BaseSens = 0.425f, Hit = true, Scored = true,
             });
+            rawTelemetry.Trials.Add(new RawAccelTrialResult
+            {
+                Task = "micro", TargetId = 8, StageIndex = 1, BlockIndex = 0,
+                BaseSens = 0.46f, MovementTimeSeconds = 0.18f, SettleMilliseconds = 64f,
+                ErrorInTargetRadii = 0.2f, Hit = false, Scored = true,
+                MissesBeforeHit = 1, Overshot = false, Undershot = true, Exits = 2,
+            });
+            var archiveEntry = RawAccelSensHistoryEntry.FromFile("synthetic-rawaccel.ratt.json", rawTelemetry);
+            Check("Raw Accel history archive keeps per-session outcomes and classifiable micro undershoot denominators",
+                archiveEntry.FlickTrials == 1 && archiveEntry.FlickHits == 1
+                && archiveEntry.MicroTrials == 1 && archiveEntry.MicroHits == 0
+                && archiveEntry.MicroUndershoots == 1 && archiveEntry.MicroUndershootSamples == 1
+                && archiveEntry.MicroUndershootRatePercent == 100
+                && archiveEntry.MicroExits == 2
+                && archiveEntry.MeanMicroSettleMs == 64);
+
             rawTelemetry.Stages.Add(new RawAccelStageResult
             {
                 Step = 1, Sens0 = 0.425f, Sens1 = 0.46f, Winner = 1,
