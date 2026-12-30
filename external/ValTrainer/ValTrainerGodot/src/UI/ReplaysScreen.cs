@@ -84,7 +84,7 @@ public partial class ReplaysScreen : ScreenBase
                 K = k,
                 SizeFlagsVertical = SizeFlags.ExpandFill,
             };
-            loading.AddChild(Lbl(entriesError ?? "READING SAVED REPLAY HEADERS AND COMPACT METRICS…",
+            loading.AddChild(Lbl(entriesError ?? "READING SAVED REPLAY HEADERS…",
                 UiTheme.Body, 15, UiTheme.Dim));
             loading.AddChild(Lbl("Large replay timelines and 3D sidecars are not opened while building this list.",
                 UiTheme.Body, 12, UiTheme.Faint));
