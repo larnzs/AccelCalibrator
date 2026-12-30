@@ -695,6 +695,21 @@ public partial class RewindScreen
                 y += rowH;
             }
 
+            foreach (var range in new[]
+            {
+                (Label: "SHORT TARGETS", Value: ReadRange(native.TargetPerformance, "ShortRange", "Short")),
+                (Label: "MEDIUM TARGETS", Value: ReadRange(native.TargetPerformance, "MediumRange", "Medium")),
+                (Label: "LONG TARGETS", Value: ReadRange(native.TargetPerformance, "LongRange", "Long")),
+            })
+            {
+                if (range.Value == null) continue;
+                var r = new Rect2(x, y, w, rowH);
+                Row(range.Label, DescribeRange(range.Value),
+                    "Range-specific target performance. Error and acquisition measurements are separated by target-distance band so near and far engagements are not averaged into one misleading value.",
+                    r);
+                y += rowH;
+            }
+
             var inputMove = native.InputMovement;
             HeadingRow("OBSERVED INPUT MOVEMENT", inputMove.Status);
             var inputRows = new (string Label, string Value, string Help)[]
@@ -1110,6 +1125,36 @@ public partial class RewindScreen
                 view.DrawLine(new Vector2(ax, ay), new Vector2(bx, by), color, 1.8f * k);
             }
         }
+    }
+
+    static object? ReadRange(object source, params string[] names)
+    {
+        foreach (string name in names)
+        {
+            var property = source.GetType().GetProperty(name);
+            if (property != null) return property.GetValue(source);
+        }
+        return null;
+    }
+
+    static string DescribeRange(object range)
+    {
+        string Read(params string[] names)
+        {
+            foreach (string name in names)
+            {
+                var property = range.GetType().GetProperty(name);
+                var value = property?.GetValue(range);
+                if (value is IFormattable formatted)
+                    return formatted.ToString("0.##", CultureInfo.InvariantCulture);
+            }
+            return "—";
+        }
+        return $"episodes {Read("EpisodeCount", "Episodes", "Count")} · on-target {Read("OnTargetPercentage", "OnTargetPercent")}% · " +
+            $"mean error {Read("MeanAngularErrorDegrees", "MeanErrorDegrees", "MeanErrorDeg")}° · " +
+            $"P95 {Read("P95AngularErrorDegrees", "P95ErrorDegrees", "P95ErrorDeg")}° · " +
+            $"acquire {Read("MedianAcquisitionMilliseconds", "MedianAcquisitionMs")} ms · " +
+            $"hit rate {Read("HitRatePercentage", "HitRatePercent")}%";
     }
 
     RawAccelAppliedSample? FindRawAccelFrame(List<RawAccelAppliedSample> samples, float time)
