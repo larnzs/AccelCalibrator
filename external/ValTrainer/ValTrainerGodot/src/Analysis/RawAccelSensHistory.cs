@@ -129,7 +129,8 @@ public sealed class RawAccelSensHistoryEntry
                 ? 100.0 * scoredMicros.Count(x => x.Hit) / scoredMicros.Count : null,
             MedianMicroMovementMs = Median(scoredMicros.Where(x => x.Hit)
                 .Select(x => (double)x.MovementTimeSeconds * 1000.0)),
-            MeanMicroSettleMs = Mean(telemetry.Blocks.Select(x => (double)x.MicroSettleMs).Where(x => x > 0)),
+            MeanMicroSettleMs = Mean(scoredMicros.Where(x => x.Hit && x.SettleMilliseconds.HasValue)
+                .Select(x => (double)x.SettleMilliseconds!.Value)),
             MeanMicroClickErrorRadii = Mean(scoredMicros.Where(x => x.Hit)
                 .Select(x => (double)x.ErrorInTargetRadii)),
             MicroOvershoots = scoredMicros.Count(x => x.Overshot),
