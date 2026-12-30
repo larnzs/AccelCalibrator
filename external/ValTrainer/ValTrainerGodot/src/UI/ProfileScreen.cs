@@ -7,10 +7,9 @@ using ValTrainer.Game;
 namespace ValTrainer.UI;
 
 /// <summary>
-/// Aim coach / skill profile. Left: estimated overall rank (emblem, rank range, confidence, Iron→Radiant ladder)
-/// and the 8-skill breakdown (radar + rows). Right: the problems the coach found as expandable cards (evidence,
-/// why it happens, how to fix it, drill buttons), strengths, and the sensitivity recommendation. The profile is
-/// built on a background thread (<see cref="CoachData"/>), so the screen opens instantly with a loading state.
+/// Independent Coach workspace: estimated overall rank, 8-skill breakdown, rank comparison, Coach progression
+/// history, strengths and sensitivity advice. Issues and their Replay moments live on the separate Issues screen.
+/// The profile is built on a background thread (<see cref="CoachData"/>), so the screen opens with a loading state.
 /// </summary>
 public partial class ProfileScreen : ScreenBase
 {
@@ -76,9 +75,16 @@ public partial class ProfileScreen : ScreenBase
             if (Main.I.Dev && Core.CmdLine.After("--showme") is { } sc) expanded.Add(sc); // dev: open the card being shown
         }
 
+        var pageScroll = new ScrollContainer
+        {
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
+        };
+        col.AddChild(pageScroll);
         var body = HBox(24 * k);
-        body.SizeFlagsVertical = SizeFlags.ExpandFill;
-        col.AddChild(body);
+        body.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        pageScroll.AddChild(body);
         float avail = GetViewportRect().Size.X - 96 * k - 24 * k;
         var left = VBox(16 * k);
         left.CustomMinimumSize = new Vector2(Mathf.Min(900 * k, avail * 0.5f), 0);
@@ -94,8 +100,10 @@ public partial class ProfileScreen : ScreenBase
         });
         left.AddChild(SkillsPanel(p));
         right.AddChild(RankGapPanel(p));
-        right.AddChild(ProblemsPanel(p));
+        right.AddChild(CoachHistoryPanel(p));
+        right.AddChild(StrengthsPanel(p));
         right.AddChild(SensPanel(p));
+        right.AddChild(IssuesShortcutPanel(p));
         if (Main.I.Dev && Core.CmdLine.Has("--rank-picker") && !devPickerDone)
         {
             devPickerDone = true; // dev screenshots: --screen profile --rank-picker
@@ -124,7 +132,7 @@ public partial class ProfileScreen : ScreenBase
     {
         float k = K;
         var head = HBox(16 * k);
-        var title = Heading("AIM COACH", "YOUR ESTIMATED RANK · WHAT HOLDS YOU BACK · HOW TO FIX IT");
+        var title = Heading("AIM COACH", "ESTIMATED AIM RANK · 8 SKILLS · COACH HISTORY · SENSITIVITY ADVICE");
         title.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         head.AddChild(title);
         if (CoachData.Fake && !Core.CmdLine.Showcase)
@@ -133,7 +141,11 @@ public partial class ProfileScreen : ScreenBase
             tag.SizeFlagsVertical = SizeFlags.ShrinkCenter;
             head.AddChild(tag);
         }
-        var back = Btn("BACK", VButton.Look.Primary, Main.I.ShowMenu, 180, 52, 22);
+        var issues = Btn("ISSUES", VButton.Look.Secondary, Main.I.ShowIssues, 130, 48, 16);
+        issues.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        issues.TooltipText = L.T("Open the separate issue history and Replay moments");
+        head.AddChild(issues);
+        var back = Btn("BACK", VButton.Look.Primary, Main.I.ShowMenu, 140, 48, 18);
         back.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         head.AddChild(back);
         return head;
@@ -646,6 +658,111 @@ public partial class ProfileScreen : ScreenBase
         v.AddChild(grid);
         if (Main.I.Dev && CoachData.LastError is { } err) v.AddChild(Para(L.Raw($"Coach error: {err}"), UiTheme.Body, 13, UiTheme.Warn)); // dev only
         return v;
+    }
+
+    // ---------------- Coach history / strengths / Issues shortcut ----------------
+
+    Control CoachHistoryPanel(SkillProfile p)
+    {
+        float k = K;
+        var history = CoachHistoryStore.LoadRecent(24);
+        var panel = new VPanel
+        {
+            Title = "COACH HISTORY",
+            Caption = history.Count > 0 ? $"{history.Count} RECENT SNAPSHOTS · FULL HISTORY RETAINED" : "SAVED AFTER EACH NEW RUN-HISTORY REVISION",
+            K = k,
+            Pad = 14,
+        };
+        if (history.Count == 0)
+        {
+            panel.AddChild(Lbl("Your rank and skill progression will appear here after the first Coach snapshot.",
+                UiTheme.Body, 13, UiTheme.Dim));
+            return panel;
+        }
+
+        var valid = history.Where(x => CoachRank.Rated(x.OverallTier)).ToList();
+        panel.AddChild(new DrawBox
+        {
+            CustomMinimumSize = new Vector2(0, 94 * k),
+            OnDraw = d =>
+            {
+                var r = new Rect2(8 * k, 8 * k, Math.Max(0, d.Size.X - 16 * k), Math.Max(0, d.Size.Y - 20 * k));
+                d.DrawRect(new Rect2(r.Position.X, r.End.Y, r.Size.X, 1), new Color(UiTheme.Text, 0.1f));
+                if (valid.Count == 0)
+                {
+                    Gfx.TextC(d, UiTheme.Body, "NOT RATED YET", r.GetCenter().X, r.GetCenter().Y, UiTheme.Fs(13, k), UiTheme.Faint);
+                    return;
+                }
+                float X(int i) => valid.Count == 1 ? r.GetCenter().X : r.Position.X + i * r.Size.X / (valid.Count - 1);
+                float Y(float tier) => r.End.Y - Mathf.Clamp((tier + 0.5f) / 5f, 0, 1) * r.Size.Y;
+                for (int band = 0; band < 5; band++)
+                {
+                    float y = Y(band + 0.5f);
+                    d.DrawLine(new Vector2(r.Position.X, y), new Vector2(r.End.X, y), new Color(UiTheme.Text, 0.05f), 1f);
+                }
+                for (int i = 1; i < valid.Count; i++)
+                {
+                    var a = new Vector2(X(i - 1), Y(valid[i - 1].OverallTier));
+                    var b = new Vector2(X(i), Y(valid[i].OverallTier));
+                    d.DrawLine(a, b, new Color(UiTheme.Accent, 0.9f), Math.Max(2, 2.2f * k), true);
+                }
+                for (int i = 0; i < valid.Count; i++)
+                {
+                    var point = new Vector2(X(i), Y(valid[i].OverallTier));
+                    d.DrawCircle(point, i == valid.Count - 1 ? 4.5f * k : 2.8f * k,
+                        i == valid.Count - 1 ? UiTheme.Good : CoachRank.Col(valid[i].OverallTier));
+                }
+            },
+        });
+
+        var latest = history[^1];
+        var summary = HBox(12 * k);
+        summary.AddChild(Lbl($"LATEST · {latest.RunCount} RUNS", UiTheme.HudWide, 11, UiTheme.Dim));
+        summary.AddChild(Lbl(CoachRank.Title(latest.OverallTier), UiTheme.Display, 18,
+            CoachRank.Rated(latest.OverallTier) ? CoachRank.Col(latest.OverallTier) : UiTheme.Faint));
+        summary.AddChild(Spacer(8 * k, 0));
+        summary.AddChild(Lbl($"{latest.ActiveIssueCount} ACTIVE ISSUES", UiTheme.HudWide, 11,
+            latest.ActiveIssueCount > 0 ? UiTheme.Warn : UiTheme.Good));
+        panel.AddChild(summary);
+        var note = Lbl("Each saved snapshot keeps its run count, setup, overall estimate and all 8 skill ratings. Older snapshots are never auto-deleted.",
+            UiTheme.Body, 11.5f, UiTheme.Faint);
+        note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        panel.AddChild(note);
+        return panel;
+    }
+
+    Control StrengthsPanel(SkillProfile p)
+    {
+        float k = K;
+        var panel = new VPanel
+        {
+            Title = "WHAT YOU DO WELL",
+            Caption = p.Strengths.Count > 0 ? $"{p.Strengths.Count} POSITIVE SIGNAL(S)" : "STRENGTHS APPEAR AS MORE DATA BUILDS",
+            K = k,
+            Pad = 14,
+        };
+        if (p.Strengths.Count == 0)
+            panel.AddChild(Lbl("Keep training consistently. The Coach will surface your strongest mechanics as enough samples accumulate.",
+                UiTheme.Body, 13, UiTheme.Dim));
+        else
+            foreach (string strength in p.Strengths)
+                panel.AddChild(Lbl("✓  " + strength, UiTheme.Body, 14, UiTheme.Good));
+        return panel;
+    }
+
+    Control IssuesShortcutPanel(SkillProfile p)
+    {
+        float k = K;
+        var panel = new VPanel { Title = "ISSUE TRACKER", Caption = "SEPARATE WORKSPACE · FULL REPLAY EVIDENCE", K = k, Pad = 14 };
+        var row = HBox(12 * k);
+        row.AddChild(Lbl(L.P(p.Problems.Count, $"{p.Problems.Count} ACTIVE FINDING", $"{p.Problems.Count} ACTIVE FINDINGS"),
+            UiTheme.Display, 20, p.Problems.Count > 0 ? UiTheme.Warn : UiTheme.Good));
+        row.AddChild(Spacer(8 * k, 0));
+        row.AddChild(Btn("OPEN ISSUES", VButton.Look.Secondary, Main.I.ShowIssues, 150, 40, 15));
+        panel.AddChild(row);
+        panel.AddChild(Lbl("Issues keeps every recorded occurrence and opens the exact moment in its original Replay.",
+            UiTheme.Body, 12, UiTheme.Faint));
+        return panel;
     }
 
     // ---------------- sensitivity ----------------
