@@ -225,7 +225,7 @@ public partial class ProfileScreen
         panel.AddChild(v);
         v.AddChild(SensTabs(true, true));
         v.AddChild(TestLogFilterRow());
-        v.AddChild(Para(L.T("One row per tested sensitivity candidate. Flick and Micro over/undershoots come from the full-rate target-relative replay path. Use REPLAY to open the 3D Rewind at that candidate's first recorded trial."),
+        v.AddChild(Para(L.T("One row per tested sensitivity candidate. Flick and Micro REPLAY over/undershoots come from the full-rate target-relative aim path. Raw Accel MICRO UNDER is a separate directional target-geometry proxy; its fraction shows classified samples / eligible samples. MICRO EXITS counts exits during scored micro trials. Use REPLAY to open the 3D Rewind at the first recorded trial for that candidate."),
             UiTheme.Body, 13, UiTheme.Dim));
 
         if (reports.Count == 0)
@@ -236,7 +236,7 @@ public partial class ProfileScreen
             return panel;
         }
 
-        const float totalWidth = 5300;
+        const float totalWidth = 5500;
         var tableScroll = new ScrollContainer
         {
             CustomMinimumSize = new Vector2(0, Mathf.Max(420 * k, GetViewportRect().Size.Y - 380 * k)),
@@ -295,6 +295,8 @@ public partial class ProfileScreen
         Head("MICRO SETTLE", 84);
         Head("MICRO ERROR R", 84);
         Head("MICRO OVERS", 78);
+        Head("MICRO UNDER", 90, "Directional target-geometry undershoot proxy; shown as classified samples / eligible samples, not physical hand movement.");
+        Head("MICRO EXITS", 76, "Number of exits from the micro target before the scored result.");
         Head("FLICK REPLAY OVER", 100);
         Head("FLICK OVER °", 84);
         Head("FLICK REPLAY UNDER", 104);
@@ -409,6 +411,12 @@ public partial class ProfileScreen
                 Cell(line, Number(candidate?.MeanMicroClickErrorRadii, "0.00"), 84, UiTheme.Text);
                 Cell(line, candidate?.MicroOvershoots.ToString(Inv) ?? "—", 78,
                     candidate is { MicroOvershoots: > 0 } ? UiTheme.Warn : UiTheme.Text);
+                Cell(line, candidate is { MicroUndershootSamples: > 0 }
+                    ? $"{candidate.MicroUndershoots}/{candidate.MicroUndershootSamples}" : "—",
+                    90, candidate is { MicroUndershoots: > 0 } ? UiTheme.Accent : UiTheme.Text);
+                Cell(line, candidate != null && perf?.IsRawAccel == true
+                    ? candidate.MicroExits.ToString(Inv) : "—",
+                    76, candidate is { MicroExits: > 0 } ? UiTheme.Warn : UiTheme.Text);
                 Cell(line, candidate?.FlickReplayOvershoots.ToString(Inv) ?? "—", 100,
                     candidate is { FlickReplayOvershoots: > 0 } ? UiTheme.Warn : UiTheme.Text);
                 Cell(line, Number(candidate?.MedianFlickOvershootDegrees, "0.00"), 84, UiTheme.Warn);
@@ -475,7 +483,7 @@ public partial class ProfileScreen
 
         v.AddChild(Para(L.F($"{reports.Count} sessions · {rowIndex} candidate rows · {replayCount} Rewind recordings · newest first."),
             UiTheme.Body, 12, UiTheme.Faint));
-        v.AddChild(Para(L.T("FLICK/MICRO REPLAY OVER and UNDER are calculated from the full-rate target-relative aim path; TARGET OVER/UNDER remain session-level proxies. Raw Accel profile columns show the exact imported X/Y settings snapshot, not a claim that the driver profile was independently verified. Blank cells mean that metric or snapshot was not captured."),
+        v.AddChild(Para(L.T("FLICK/MICRO REPLAY OVER and UNDER are calculated from the full-rate target-relative aim path; TARGET OVER/UNDER remain session-level proxies. Raw Accel MICRO UNDER is a directional target-geometry proxy, not physical hand movement; unclassifiable misses are excluded from its denominator and older sessions remain blank. MICRO EXITS counts exits from the micro target before the scored result. Raw Accel profile columns show the exact imported X/Y settings snapshot, not a claim that the driver profile was independently verified. Blank cells mean that metric or snapshot was not captured."),
             UiTheme.Body, 12, UiTheme.Warn));
         return panel;
     }
