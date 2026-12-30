@@ -66,6 +66,48 @@ public sealed class RawAccelSessionTelemetry
     public RawAccelComparisonResult? Comparison { get; set; }
     public string? SavedFile { get; private set; }
 
+    /// <summary>Compact metadata for the corresponding .vtt / .metrics.json header.</summary>
+    public RawAccelRunTelemetryInfo ToInfo() => new()
+    {
+        SchemaVersion = SchemaVersion,
+        SessionId = SessionId,
+        Mode = Mode,
+        ModeName = ModeName,
+        ModeCategory = ModeCategory,
+        SessionKind = SessionKind,
+        RunStatus = RunStatus,
+        ExitReason = ExitReason,
+        FreePlay = FreePlay,
+        IsPractice = IsPractice,
+        IsRealRun = IsRealRun,
+        Tier = Tier,
+        Weapon = Weapon,
+        Map = Map,
+        StartedUtc = StartedUtc,
+        EndedUtc = EndedUtc,
+        DurationSeconds = DurationSeconds,
+        ProfileName = ProfileName,
+        AccelMode = AccelMode,
+        InputMode = InputMode,
+        StartingBaseSens = StartingBaseSens,
+        Dpi = Dpi,
+        PollingHzConfigured = PollingHzConfigured,
+        AppliedInputSource = AppliedInputSource,
+        ActiveDriverProfileVerified = ActiveDriverProfileVerified,
+        ProfileManuallyConfirmed = ProfileManuallyConfirmed,
+        ProfileSelectionStatus = ProfileSelectionStatus,
+        HardwareMovementAvailable = HardwareMovementAvailable,
+        HardwareMovementStatus = HardwareMovementStatus,
+        SettingsProfile = SettingsProfile,
+        Device = Device,
+        RawAccelProfileStatus = RawAccelProfileStatus,
+        Profile = Profile,
+        AppliedMovementSampleCount = AppliedMovement.Count,
+        EventCount = Events.Count,
+        TheoreticalCurvePointCount = TheoreticalCurve.Count,
+        DroppedAppliedMovementSamples = DroppedAppliedMovementSamples,
+    };
+
     public string? Save()
     {
         string? temporaryFile = null;
