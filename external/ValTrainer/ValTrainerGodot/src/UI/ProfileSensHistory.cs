@@ -153,7 +153,7 @@ public partial class ProfileScreen
             return panel;
         }
 
-        const float totalWidth = 2600;
+        const float totalWidth = 2800;
         var tableScroll = new ScrollContainer
         {
             CustomMinimumSize = new Vector2(0, 420 * k),
@@ -199,6 +199,8 @@ public partial class ProfileScreen
         Head("MICRO SETTLE", 84);
         Head("MICRO ERROR R", 84);
         Head("MICRO OVERS", 78);
+        Head("MICRO UNDER", 90, "Directional micro-target undershoot proxy, only when this version recorded a classifiable result; not physical hand movement.");
+        Head("MICRO EXITS", 76, "Number of exits from the micro target before the scored result.");
         Head("TRACK ON %", 78);
         Head("TRACK ERROR °", 86);
         Head("TARGET OVER", 80, "Conservative target-relative overshoot proxy episodes; not a physical-hand classification.");
@@ -270,6 +272,12 @@ public partial class ProfileScreen
                 Cell(line, Number(candidate?.MeanMicroClickErrorRadii, "0.00"), 84, UiTheme.Text);
                 Cell(line, candidate?.MicroOvershoots.ToString(Inv) ?? "—", 78,
                     candidate is { MicroOvershoots: > 0 } ? UiTheme.Warn : UiTheme.Text);
+                Cell(line, candidate is { MicroUndershootSamples: > 0 }
+                    ? $"{candidate.MicroUndershoots}/{candidate.MicroUndershootSamples}" : "—",
+                    90, candidate is { MicroUndershoots: > 0 } ? UiTheme.Accent : UiTheme.Text);
+                Cell(line, candidate != null && perf?.IsRawAccel == true
+                    ? candidate.MicroExits.ToString(Inv) : "—",
+                    76, candidate is { MicroExits: > 0 } ? UiTheme.Warn : UiTheme.Text);
                 Cell(line, Number(candidate?.TrackingOnTargetPercent, "0") + (candidate?.TrackingOnTargetPercent.HasValue == true ? "%" : ""),
                     78, UiTheme.Text);
                 Cell(line, Number(candidate?.MeanTrackingAngularErrorDegrees, "0.00"), 86, UiTheme.Text);
@@ -294,7 +302,7 @@ public partial class ProfileScreen
 
         v.AddChild(Para(L.F($"{reports.Count} sessions · {rowIndex} candidate rows · full saved history, newest first."),
             UiTheme.Body, 12, UiTheme.Faint));
-        v.AddChild(Para(L.T("TARGET OVER / UNDER are conservative target-relative geometry proxies, not classifications of physical hand movement. MICRO OVERS are counted from scored micro-adjustment trials. Blank cells mean that metric was not captured in that session."),
+        v.AddChild(Para(L.T("TARGET OVER / UNDER are conservative target-relative geometry proxies, not classifications of physical hand movement. MICRO OVERS are counted from scored micro-adjustment trials. MICRO UNDER is a directional target-geometry proxy, shown only when classifiable samples were recorded; MICRO EXITS counts scored target exits. Blank cells mean the metric was not captured in that session."),
             UiTheme.Body, 12, UiTheme.Warn));
         return panel;
     }
