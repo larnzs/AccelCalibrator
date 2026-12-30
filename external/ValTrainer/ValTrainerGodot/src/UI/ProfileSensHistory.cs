@@ -446,8 +446,8 @@ public partial class ProfileScreen
                         () => OpenTestReplay(report, candidate), 90, 30, 12);
                     replayButton.CustomMinimumSize = new Vector2(90 * k, 30 * k);
                     replayButton.TooltipText = candidate?.ReplayStartTimeSeconds is { } replayStart && double.IsFinite(replayStart)
-                        ? L.F($"Open 3D Rewind at {replayStart:0.00}s, the first trial for this candidate")
-                        : L.T("Open the full 3D Rewind for this test");
+                        ? L.F($"Open this candidate's replay at {replayStart:0.00}s")
+                        : L.T("Open this test's saved replay timeline; the 3D world is included when available.");
                     line.AddChild(replayButton);
                 }
                 else Cell(line, "NO REPLAY", 90, UiTheme.Dim,
