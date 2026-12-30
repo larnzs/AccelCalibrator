@@ -166,7 +166,9 @@ public partial class ProfileScreen
         Metric("RECOMMENDED BASE SENS", result.RecommendedBaseSens.ToString("0.000", Inv), UiTheme.Good);
         Metric("BEST OBSERVED", result.BestObservedBaseSens.ToString("0.000", Inv), UiTheme.Teal);
         Metric("NEAR-BEST TESTED RANGE",
-            $"{result.NearBestRangeMinBaseSens:0.000}–{result.NearBestRangeMaxBaseSens:0.000}", UiTheme.Text);
+            latest.SensFinderPerformance is { HasCompetitiveRange: true } performance
+                ? $"{performance.RangeMinSensitivity:0.000}–{performance.RangeMaxSensitivity:0.000}"
+                : $"{result.MinimumBaseSens:0.000}–{result.MaximumBaseSens:0.000}", UiTheme.Text);
         Metric("CHANGE FROM START", $"{result.ChangePercent:+0.0;-0.0;0.0}%", UiTheme.Text);
         body.AddChild(metrics);
 
@@ -602,7 +604,7 @@ public partial class ProfileScreen
         string profile = RawAccelProfileTooltip(report.RawAccelProfile);
         string search = r == null ? "" :
             $"\nSearch: start {r.StartingBaseSens:0.000} · recommendation {r.RecommendedBaseSens:0.000} · best {r.BestObservedBaseSens:0.000}\n" +
-            $"Near-best {r.NearBestRangeMinBaseSens:0.000}–{r.NearBestRangeMaxBaseSens:0.000} · change {r.ChangePercent:+0.0;-0.0}% · decisive {r.DecisiveSteps}/{r.SearchSteps} · flips {r.DirectionFlips}\n" +
+            $"Candidate band {(report.SensFinderPerformance?.HasCompetitiveRange == true ? $"{report.SensFinderPerformance.RangeMinSensitivity:0.000}–{report.SensFinderPerformance.RangeMaxSensitivity:0.000}" : "not established")} · change {r.ChangePercent:+0.0;-0.0}% · decisive {r.DecisiveSteps}/{r.SearchSteps} · flips {r.DirectionFlips}\n" +
             $"Confirmed {r.Confirmed} at {r.ConfirmationT:0.000}s · at limit {r.AtSearchLimit} · aborted {r.Aborted} · reason {r.AbortReason}\n" +
             $"Flick best {r.FlickBestBaseSens:0.000} · Micro best {r.MicroBestBaseSens:0.000}";
         string compare = c == null ? "" :
@@ -617,9 +619,9 @@ public partial class ProfileScreen
         return
             $"X: {RawAxisText(p, false)}\n" +
             $"Y: {RawAxisText(p, true)}\n" +
-            $"Input: {p.InputMode} · domain {p.DomainX:0.###}/{p.DomainY:0.###} · range {p.RangeX:0.###}/{p.RangeY:0.###} · Lp {p.LpNorm:0.###}\n" +
+            $"Input: {(p.Combined ? "Whole / combined" : "By component")} · domain {p.DomainX:0.###}/{p.DomainY:0.###} · range {p.RangeX:0.###}/{p.RangeY:0.###} · Lp {p.LpNorm:0.###}\n" +
             $"Output: {p.OutputDpi:0.###} DPI · Y/X {p.YxOutputDpiRatio:0.###} · L/R {p.LrOutputDpiRatio:0.###} · U/D {p.UdOutputDpiRatio:0.###}\n" +
-            $"Input cap {p.InputSpeedCap:0.###} · floor assumption: {p.InputSpeedFloorAssumption}\n" +
+            $"Input cap {p.InputSpeedCap:0.###}\n" +
             $"Half-lives: {p.InputSmoothHalfLife:0.###}/{p.ScaleSmoothHalfLife:0.###}/{p.OutputSmoothHalfLife:0.###} ms";
     }
 
