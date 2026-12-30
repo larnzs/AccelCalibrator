@@ -132,7 +132,6 @@ public partial class ProfileScreen
         return panel;
     }
 
-    /// <summary>Detailed, per-session Sens Finder history, separate from the aggregate drill-run sensitivity buckets.</summary>
     /// <summary>Latest Raw Accel Base Sens recommendation, separate from the game's standard sensitivity advice.</summary>
     Control? RawAccelRecommendationPanel()
     {
@@ -200,6 +199,7 @@ public partial class ProfileScreen
         return panel;
     }
 
+    /// <summary>Detailed, per-session Sens Finder history, separate from the aggregate drill-run sensitivity buckets.</summary>
     Control SensFinderTestHistoryPanel()
     {
         float k = K;
