@@ -473,6 +473,7 @@ public partial class RewindScreen
 
         contentHeight += groupH;
         contentHeight += 9 * rowH;
+        contentHeight += groupH + 6 * rowH;
         contentHeight += groupH + 10 * rowH;
         foreach (var group in grouped)
             contentHeight += groupH + group.Count() * rowH;
@@ -540,6 +541,35 @@ public partial class RewindScreen
                 "Counts from engagement analysis against stationary targets only. Moving-target tracking is analysed with lag, jitter and overrun metrics instead."),
         };
         foreach (var it in summaryItems)
+        {
+            var r = new Rect2(x, y, w, rowH);
+            Row(it.Label, it.Value, it.Help, r);
+            y += rowH;
+        }
+
+        var accuracy = metrics.AimAccuracy;
+        HeadingRow($"AIM ACCURACY · {accuracy.TaskKind.ToUpperInvariant()}",
+            accuracy.TargetObservedSeconds > 0 ? $"{accuracy.FocusIntervals:N0} VALID INTERVALS · {accuracy.TargetObservedSeconds:0.00}s" : "NO VALID TARGET INTERVALS");
+        var accuracyRows = new (string Label, string Value, string Help)[]
+        {
+            ("Target-hitbox on-target time", accuracy.OnTargetTimePercent is { } hitbox ? $"{hitbox:0.0}% · {accuracy.OnTargetSeconds:0.00}s" : "—",
+                "Time-weighted share of valid same-target intervals where the recorded aim-ray centre was inside that target's angular hitbox (error ≤ target radius). This is based on recorded target geometry; it does not rasterize the visible crosshair arms or dot."),
+            ("Central half-radius time", accuracy.CenterHalfRadiusTimePercent is { } centre ? $"{centre:0.0}% · {accuracy.CenterHalfRadiusSeconds:0.00}s" : "—",
+                "Time-weighted share of valid target intervals where the aim-ray centre was within half the target radius. It measures centering quality more strictly than hitbox inclusion."),
+            ("Mean target-normalized error", accuracy.MeanNormalizedTargetError is { } error ? $"{error:0.000}× radius" : "—",
+                "Time-weighted mean angular distance from target centre divided by the target's angular radius. Lower is more centred; 1.0× is the hitbox edge."),
+            ("Centering quality", accuracy.CenteringQualityPercent is { } centeringPercent ? $"{centeringPercent:0.0}%" : "—",
+                "Time-weighted mean of max(0, 1 − normalized error) × 100. It rewards staying near the target centre, not just barely inside its hitbox."),
+            ("Longest continuous lock", $"{accuracy.LongestOnTargetStreakSeconds:0.000}s",
+                "Longest contiguous interval during which the aim-ray centre remained inside the same target hitbox. Frame gaps over 250 ms and target changes break the streak."),
+            ("Acquisition / reacquisition", accuracy.MeanAcquisitionDelayMilliseconds is { } delay
+                ? $"{accuracy.AcquiredTargets:N0} targets · {delay:0.0} ms first acquire · {accuracy.Reacquisitions:N0} reacquisitions"
+                : $"{accuracy.AcquiredTargets:N0} targets · {accuracy.Reacquisitions:N0} reacquisitions",
+                accuracy.TaskKind == "tracking pursuit"
+                    ? "For tracking, this counts initial target acquisition and later returns to the same hitbox after leaving it."
+                    : "For target-acquisition drills, delay is measured from the first valid observation of each target to first hitbox entry; this is not reaction time from visual target spawn unless a spawn timestamp is separately recorded."),
+        };
+        foreach (var it in accuracyRows)
         {
             var r = new Rect2(x, y, w, rowH);
             Row(it.Label, it.Value, it.Help, r);

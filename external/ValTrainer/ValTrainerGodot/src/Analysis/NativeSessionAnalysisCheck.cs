@@ -76,6 +76,53 @@ public static class NativeSessionAnalysisCheck
                 && explicitNativePickState.CrosshairChoice?.Kind == "builtin"
                 && !explicitNativePickState.UseFinderCrosshair);
 
+            Check("Aim accuracy glossary distinguishes time-weighted target-hitbox inclusion from crosshair artwork overlap",
+                RunMetricCatalog.TooltipForVisibleText("AIM ACCURACY")?.Contains("weighted by its elapsed time") == true
+                && RunMetricCatalog.TooltipForVisibleText("AIM ACCURACY")?.Contains("not rasterized") == true);
+            Check("Tracking lock glossary explains continuous streak and reacquisition boundaries",
+                RunMetricCatalog.TooltipForVisibleText("Longest continuous lock")?.Contains("250 ms") == true
+                && RunMetricCatalog.TooltipForVisibleText("Reacquisition")?.Contains("re-entries") == true);
+
+            var accuracyFrames = new List<RunMetricFrame>
+            {
+                new() { T = 0.00f, FocusId = 7, TargetErrorRadii = 1.2f },
+                new() { T = 0.05f, FocusId = 7, TargetErrorRadii = 0.5f },
+                new() { T = 0.15f, FocusId = 7, TargetErrorRadii = 1.5f },
+                new() { T = 0.20f, FocusId = 7, TargetErrorRadii = 0.8f },
+                new() { T = 0.30f, FocusId = 7, TargetErrorRadii = 0.2f },
+            };
+            var flickAccuracy = AimAccuracyMetrics.Build(accuracyFrames, "flick");
+            Check("Aim accuracy is time-weighted by real frame intervals rather than frame count",
+                flickAccuracy.TaskKind == "target acquisition"
+                && flickAccuracy.FocusIntervals == 4
+                && Math.Abs(flickAccuracy.TargetObservedSeconds - 0.30f) < 0.001f
+                && Math.Abs((flickAccuracy.OnTargetTimePercent ?? 0) - 66.6667f) < 0.02f
+                && Math.Abs((flickAccuracy.CenterHalfRadiusTimePercent ?? 0) - 50f) < 0.02f);
+            Check("Aim accuracy reports target acquisition delay, reacquisition and continuous lock streak",
+                flickAccuracy.AcquiredTargets == 1
+                && flickAccuracy.Reacquisitions == 1
+                && Math.Abs((flickAccuracy.MeanAcquisitionDelayMilliseconds ?? 0) - 50f) < 0.2f
+                && Math.Abs(flickAccuracy.LongestOnTargetStreakSeconds - 0.15f) < 0.001f);
+            var trackingAccuracy = AimAccuracyMetrics.Build(accuracyFrames, "tracking");
+            Check("Tracking accuracy is labelled separately and retains target pursuit continuity",
+                trackingAccuracy.TaskKind == "tracking pursuit"
+                && trackingAccuracy.OnTargetTimePercent == flickAccuracy.OnTargetTimePercent
+                && trackingAccuracy.Reacquisitions == 1);
+            var gapFrames = new List<RunMetricFrame>
+            {
+                new() { T = 0f, FocusId = 3, TargetErrorRadii = 0.2f },
+                new() { T = 0.05f, FocusId = 3, TargetErrorRadii = 0.2f },
+                new() { T = 0.80f, FocusId = 3, TargetErrorRadii = 0.2f },
+                new() { T = 0.85f, FocusId = 3, TargetErrorRadii = 2f },
+            };
+            var gapAccuracy = AimAccuracyMetrics.Build(gapFrames, "tracking");
+            Check("Aim accuracy excludes long frame gaps and breaks lock streaks instead of inventing on-target time",
+                gapAccuracy.FocusIntervals == 2
+                && gapAccuracy.InvalidIntervals == 1
+                && Math.Abs(gapAccuracy.TargetObservedSeconds - 0.10f) < 0.001f
+                && Math.Abs(gapAccuracy.OnTargetTimePercent.GetValueOrDefault() - 50f) < 0.02f
+                && Math.Abs(gapAccuracy.LongestOnTargetStreakSeconds - 0.05f) < 0.001f);
+
             long now = Stopwatch.GetTimestamp();
             var session = new SessionAnalysisTelemetry
             {
@@ -675,6 +722,30 @@ public static class NativeSessionAnalysisCheck
                 RawAccelTelemetryFile = rawTelemetryFile,
                 RawAccelRunTelemetry = rawTelemetry.ToInfo(),
             };
+            metricsRun.Frames.Add(new FrameSample
+            {
+                T = 0f, FocusId = 41, FocusYaw = 0.8f, FocusPitch = 0f, FocusRadius = 0.5f,
+            });
+            metricsRun.Frames.Add(new FrameSample
+            {
+                T = 0.05f, FocusId = 41, FocusYaw = 0.2f, FocusPitch = 0f, FocusRadius = 0.5f,
+            });
+            metricsRun.Frames.Add(new FrameSample
+            {
+                T = 0.10f, FocusId = 41, FocusYaw = 0.1f, FocusPitch = 0f, FocusRadius = 0.5f,
+            });
+            var inMemoryAccuracy = AimAccuracyMetrics.Build(
+                metricsRun.Frames.Select(frame => new RunMetricFrame
+                {
+                    T = frame.T,
+                    FocusId = frame.FocusId,
+                    TargetErrorRadii = frame.FocusRadius > 0 ? frame.FocusErr / frame.FocusRadius : null,
+                }).ToList(), metricsRun.Mode);
+            Check("Raw Accel Replay aim accuracy uses recorded target geometry and frame timestamps",
+                inMemoryAccuracy.OnTargetTimePercent == 100
+                && inMemoryAccuracy.FocusIntervals == 2
+                && inMemoryAccuracy.TaskKind == "target acquisition");
+
             string rawAccelReplayFile = metricsRun.Save(Paths.DataDir);
             var metricsReport = RunMetricsStore.Build(metricsRun, replayFile: rawAccelReplayFile);
             bool metricsSaved = rawTelemetryFile != null && RunMetricsStore.Save(metricsReport, rawAccelReplayFile) != null;
@@ -690,12 +761,16 @@ public static class NativeSessionAnalysisCheck
                 && persistedMetrics.RawAccelStages.Count == 1
                 && persistedMetrics.RawAccelSearchResult?.RecommendedBaseSens == 0.46f
                 && persistedMetrics.RawAccelComparison?.Winner == 1
-                && persistedMetrics.RawAccelTheoreticalCurve.Count > 0);
+                && persistedMetrics.RawAccelTheoreticalCurve.Count > 0
+                && persistedMetrics.AimAccuracy.OnTargetTimePercent == 100
+                && persistedMetrics.AimAccuracy.FocusIntervals == 2);
             Check("Coach / Issues overview reads persisted Raw Accel profile and Base Sens outcome",
                 persistedOverview?.RawAccelProfile?.Name == profileForCheck.Name
                 && persistedOverview.RawAccelSensFinderProfile?.Name == profileForCheck.Name
                 && persistedOverview.RawAccelSearchResult?.RecommendedBaseSens == 0.46f
-                && persistedOverview.RawAccelComparison?.Winner == 1);
+                && persistedOverview.RawAccelComparison?.Winner == 1
+                && persistedOverview.AimAccuracy.OnTargetTimePercent == 100
+                && persistedOverview.AimAccuracy.TaskKind == "target acquisition");
 
             // Generic per-run telemetry is independent from the dedicated Sens Finder payload and
             // must round-trip mixed Jump / Gain profile data for every normal drill.

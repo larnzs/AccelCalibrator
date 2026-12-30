@@ -132,6 +132,7 @@ public sealed class RunMetricsReport
     public int FrameRateSampleCount { get; set; }
     public Dictionary<string, float> Metrics { get; set; } = new(StringComparer.Ordinal);
     public RunMetricSummary Summary { get; set; } = new();
+    public AimAccuracyReport AimAccuracy { get; set; } = new();
     public List<RunMetricFrame> Frames { get; set; } = new();
     public List<RunMetricTrial> Trials { get; set; } = new();
     public List<RunMetricMoment> Moments { get; set; } = new();
@@ -178,6 +179,7 @@ public sealed class RunMetricsOverview
     public string Map { get; set; } = "";
     public Dictionary<string, float> Metrics { get; set; } = new(StringComparer.Ordinal);
     public RunMetricSummary Summary { get; set; } = new();
+    public AimAccuracyReport AimAccuracy { get; set; } = new();
     public RawAccelSettingsService.Profile? RawAccelProfile { get; set; }
     public RawAccelProfileSnapshot? RawAccelSensFinderProfile { get; set; }
     public RawAccelSensFinderResult? RawAccelSearchResult { get; set; }
@@ -259,6 +261,7 @@ public static class RunMetricsStore
         }).ToList();
 
         BuildFrameMetrics(run, report);
+        report.AimAccuracy = AimAccuracyMetrics.Build(report.Frames, report.Mode);
         if (run.RawAccelProfile != null)
             report.RawAccelTheoreticalCurve = BuildRawAccelCurve(run.RawAccelProfile);
 
