@@ -193,6 +193,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
     void ChangeRange(RawAccelSfStyle selectedStyle, int padCm)
     {
         if (selectedStyle == range.Style && padCm == range.PadCm) return;
+        Main.I.Settings.MousePlaystyle = MousePlaystyle.FromSensFinderStyle((int)selectedStyle);
+        Main.I.Settings.SensFinderStyle = (int)selectedStyle;
         Main.I.Settings.RawAccelSensFinderStyle = (int)selectedStyle;
         Main.I.Settings.RawAccelSensFinderPadCm = padCm;
         Main.I.Settings.Save();
