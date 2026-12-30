@@ -125,7 +125,12 @@ public partial class IssuesScreen : ScreenBase
 
         if (backfillTask is { IsCompleted: true } completedBackfill)
         {
-            try { archives = completedBackfill.GetAwaiter().GetResult(); }
+            bool backfillSucceeded = false;
+            try
+            {
+                archives = completedBackfill.GetAwaiter().GetResult();
+                backfillSucceeded = true;
+            }
             catch (Exception ex)
             {
                 Log.Error($"[issues] legacy replay backfill failed: {ex.Message}");
@@ -134,8 +139,8 @@ public partial class IssuesScreen : ScreenBase
             lock (ArchiveLoadGate)
             {
                 if (ReferenceEquals(sharedBackfillTask, completedBackfill)) sharedBackfillTask = null;
-                sharedBackfillCompleted = true;
-                if (archives != null)
+                sharedBackfillCompleted = backfillSucceeded;
+                if (backfillSucceeded && archives != null)
                 {
                     sharedArchiveCache = archives;
                     sharedArchiveCacheAtUtc = DateTime.UtcNow;
