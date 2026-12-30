@@ -380,7 +380,7 @@ public partial class ProfileScreen
                     ? $"{rawProfile.OutputDpi:0} · Y/X {rawProfile.YxOutputDpiRatio:0.##} · L/R {rawProfile.LrOutputDpiRatio:0.##} · U/D {rawProfile.UdOutputDpiRatio:0.##}"
                     : "—", 156, UiTheme.Text, RawAccelProfileTooltip(rawProfile));
                 Cell(line, rawProfile != null
-                    ? $"{rawProfile.InputHalfLifeMs:0.#}/{rawProfile.ScaleHalfLifeMs:0.#}/{rawProfile.OutputHalfLifeMs:0.#} ms · cap {rawProfile.InputSpeedCap:0.##}"
+                    ? $"{rawProfile.InputSmoothHalfLife:0.#}/{rawProfile.ScaleSmoothHalfLife:0.#}/{rawProfile.OutputSmoothHalfLife:0.#} ms · cap {rawProfile.InputSpeedCap:0.##}"
                     : "—", 165, UiTheme.Text, RawAccelProfileTooltip(rawProfile));
                 Cell(line, StartSens(report), 86, UiTheme.Text);
                 Cell(line, dpi > 0 ? dpi.ToString(Inv) : "—", 54, UiTheme.Text);
@@ -609,10 +609,10 @@ public partial class ProfileScreen
         return
             $"X: {RawAxisText(p, false)}\n" +
             $"Y: {RawAxisText(p, true)}\n" +
-            $"Input: {(p.Combined ? "Whole / combined" : "By component")} · domain {p.DomainX:0.###}/{p.DomainY:0.###} · range {p.RangeX:0.###}/{p.RangeY:0.###} · Lp {p.LpNorm:0.###}\n" +
+            $"Input: {p.InputMode} · domain {p.DomainX:0.###}/{p.DomainY:0.###} · range {p.RangeX:0.###}/{p.RangeY:0.###} · Lp {p.LpNorm:0.###}\n" +
             $"Output: {p.OutputDpi:0.###} DPI · Y/X {p.YxOutputDpiRatio:0.###} · L/R {p.LrOutputDpiRatio:0.###} · U/D {p.UdOutputDpiRatio:0.###}\n" +
             $"Input cap {p.InputSpeedCap:0.###}\n" +
-            $"Half-lives: {p.InputHalfLifeMs:0.###}/{p.ScaleHalfLifeMs:0.###}/{p.OutputHalfLifeMs:0.###} ms";
+            $"Half-lives: {p.InputSmoothHalfLife:0.###}/{p.ScaleSmoothHalfLife:0.###}/{p.OutputSmoothHalfLife:0.###} ms";
     }
 
     static string SensText(SensHistory.Bucket b) => b.Sens.ToString("0.000", Inv);
