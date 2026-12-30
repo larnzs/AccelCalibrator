@@ -204,12 +204,7 @@ public partial class SettingsScreen : ScreenBase
 
         v.AddChild(Spacer(0, 6 * k));
         v.AddChild(new SectionLabel { Text = "SENSITIVITY", K = k });
-        v.AddChild(Segmented("Sensitivity source", new[] { "VALORANT", L.N("CUSTOM") }, () => St.UseSensOverride ? 1 : 0, i =>
-        {
-            bool custom = i == 1;
-            if (custom && !St.UseSensOverride) St.SensOverride = App.Valorant.Sensitivity;
-            St.UseSensOverride = custom;
-        }));
+        v.AddChild(Lbl("LOCAL BASE SENSITIVITY · INDEPENDENT OF VALORANT", UiTheme.HudWide, 12, UiTheme.Teal));
         v.AddChild(SensRow());
         v.AddChild(DpiRow());
         v.AddChild(PollingRow());
@@ -443,9 +438,9 @@ public partial class SettingsScreen : ScreenBase
             float sens = App.Sens;
             (string L, string V)[] items =
             {
-                (L.N("SENSITIVITY"), sens.ToString("0.###", Inv)),
-                ("eDPI", (sens * St.Dpi).ToString("0", Inv)),
-                (L.N("CM / 360°"), PlayerView.Cm360(sens, St.Dpi).ToString("0.0", Inv)),
+                (L.N("BASE SENS"), sens.ToString("0.###", Inv)),
+                (L.N("MOUSE DPI"), St.Dpi.ToString(Inv)),
+                (L.N("BASE eDPI"), (sens * St.Dpi).ToString("0", Inv)),
             };
             float cw = r.Size.X / items.Length;
             int ls = UiTheme.Fs(11, k), vs = UiTheme.Fs(30, k);
@@ -1006,15 +1001,14 @@ public partial class SettingsScreen : ScreenBase
         return row;
     }
 
-    /// <summary>"Sensitivity": arrows (±0.01, Shift ±0.001) around a box you click and type an exact value into (Enter).
-    /// Typing or an arrow switches the source to Custom, starting from VALORANT's sensitivity.</summary>
+    /// <summary>"Sensitivity": local Base Sens. Arrows step ±0.01 (Shift ±0.001); typing applies an exact value.</summary>
     SettingRow SensRow()
     {
         float k = K;
         var row = new SettingRow
         {
-            K = k, Label = "Sensitivity", Stacked = stacked,
-            Note = () => St.UseSensOverride ? L.N("Custom · type a value or use the arrows (Shift ±0.001)") : L.N("From VALORANT · type a value or use the arrows to set your own"),
+            K = k, Label = "Base Sens", Stacked = stacked,
+            Note = () => L.N("Stored locally · used by ValTrainer and as the Raw Accel Sens Finder starting Base Sens"),
         };
         var sel = HBox(6 * k);
         sel.CustomMinimumSize = new Vector2(stacked ? 0 : 250 * k, 0);
@@ -1026,16 +1020,17 @@ public partial class SettingsScreen : ScreenBase
         {
             MaxLength = 8, Alignment = HorizontalAlignment.Center, SelectAllOnFocus = true, CustomMinimumSize = new Vector2(0, 36 * k),
             SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ShrinkCenter,
-            TooltipText = L.T("Click, type your sensitivity (e.g. 0.35), press Enter"),
+            TooltipText = L.T("Click, type your local Base Sens (e.g. 0.35), press Enter"),
         };
         StyleEdit(edit, k, 18);
         string Shown() => App.Sens.ToString("0.000", Inv);
         edit.Text = Shown();
         void Step(int d)
         {
-            if (!St.UseSensOverride) { St.UseSensOverride = true; St.SensOverride = App.Valorant.Sensitivity; }
             float step = Input.IsKeyPressed(Key.Shift) ? 0.001f : 0.01f;
+            St.UseSensOverride = true;
             St.SensOverride = Math.Clamp(MathF.Round((St.SensOverride + d * step) * 1000f) / 1000f, SensInput.Min, SensInput.Max);
+            St.RawAccelBaseSens = St.SensOverride;
             Changed();
         }
         void Apply()
@@ -1044,6 +1039,7 @@ public partial class SettingsScreen : ScreenBase
             {
                 St.UseSensOverride = true;
                 St.SensOverride = sens;
+                St.RawAccelBaseSens = sens;
                 Changed();
             }
             edit.Text = Shown(); // invalid input: back to the current value
@@ -1057,7 +1053,7 @@ public partial class SettingsScreen : ScreenBase
         refreshers.Add(() =>
         {
             if (!edit.HasFocus() && edit.Text != Shown()) edit.Text = Shown();
-            edit.AddThemeColorOverride("font_color", St.UseSensOverride ? UiTheme.Warn : UiTheme.Text);
+            edit.AddThemeColorOverride("font_color", UiTheme.Teal);
             row.Refresh();
         });
         return row;
@@ -1065,7 +1061,7 @@ public partial class SettingsScreen : ScreenBase
 
     /// <summary>"Mouse DPI": arrows step through the presets around a box you click and type any DPI into (Enter), the same
     /// as in the pause menu (Discord suggestion: DPIs over 3200).</summary>
-    SettingRow DpiRow() => TypedRow(L.N("Mouse DPI"), () => L.N("Type yours or use the arrows · for eDPI, cm/360 and your sens history"), L.T("Click and type your mouse DPI, then Enter"), "--settings-type-dpi",
+    SettingRow DpiRow() => TypedRow(L.N("Mouse DPI"), () => L.N("Your configured input DPI · used with local Base Sens and Raw Accel"), L.T("Click and type your mouse DPI, then Enter"), "--settings-type-dpi",
             shown: () => St.Dpi.ToString(Inv), typing: () => St.Dpi.ToString(Inv),
             typed: t => { if (MouseSetup.TryParseDpi(t, out int dpi)) St.Dpi = dpi; },
             step: d => St.Dpi = MouseSetup.StepDpi(St.Dpi, d));
