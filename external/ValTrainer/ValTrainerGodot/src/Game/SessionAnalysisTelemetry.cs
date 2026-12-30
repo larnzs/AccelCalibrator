@@ -15,7 +15,7 @@ namespace ValTrainer.Game;
 /// </summary>
 public sealed class SessionAnalysisTelemetry
 {
-    const int KeepPerFolder = 200;
+    const int KeepPerFolder = int.MaxValue; // Session reports and raw telemetry are permanent history; ReplayArchive has no age/count pruning.
     const int MaximumAppliedInputEvents = 1_000_000;
     const int MaximumRawInputEvents = 2_000_000;
     static readonly JsonSerializerOptions Json = new()
