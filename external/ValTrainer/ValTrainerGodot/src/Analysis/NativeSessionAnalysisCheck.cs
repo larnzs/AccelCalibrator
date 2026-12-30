@@ -452,15 +452,30 @@ public static class NativeSessionAnalysisCheck
                 && RunMetricsStore.Save(genericMetrics, genericReplayFile) != null;
             var genericMetricsLoaded = genericMetricsSaved ? RunMetricsStore.Load(genericReplayFile) : null;
             var genericOverview = genericMetricsSaved ? RunMetricsStore.LoadOverview(genericReplayFile) : null;
-            Check("Universal Raw Accel run telemetry round-trips profile, 97-point theoretical curve and observed movement",
+            int genericSidecarSamples = 0, genericSidecarEvents = 0;
+            string? genericSidecarGameState = null;
+            if (genericRawAccelFile != null)
+            {
+                using var genericSidecarJson = JsonDocument.Parse(File.ReadAllText(genericRawAccelFile));
+                var genericRoot = genericSidecarJson.RootElement;
+                genericSidecarSamples = genericRoot.GetProperty("AppliedMovement").GetArrayLength();
+                genericSidecarEvents = genericRoot.GetProperty("Events").GetArrayLength();
+                genericSidecarGameState = genericRoot.GetProperty("AppliedMovement")[0].GetProperty("GameState").GetString();
+            }
+            Check("Universal Raw Accel run telemetry round-trips profile, theoretical curve and high-rate samples in its own sidecar",
                 genericMetricsLoaded?.RawAccelRunTelemetry?.Mode == "flick"
                 && genericMetricsLoaded.RawAccelRunTelemetry.SessionId == "generic-rawaccel-session"
                 && genericMetricsLoaded.RawAccelRunTelemetry.RunStatus == "completed"
                 && genericMetricsLoaded.RawAccelRunTelemetry.Profile?.ModeX == "jump"
+                && genericMetricsLoaded.RawAccelRunTelemetry.AppliedMovementSampleCount == 1
+                && genericMetricsLoaded.RawAccelRunTelemetry.EventCount == 1
+                && genericMetricsLoaded.RawAccelRunTelemetry.TheoreticalCurvePointCount == 97
                 && genericMetricsLoaded.RawAccelRunCurve.Count == 97
-                && genericMetricsLoaded.RawAccelAppliedMovement.Count == 1
-                && genericMetricsLoaded.RawAccelAppliedMovement[0].GameState == "Running"
-                && genericMetricsLoaded.RawAccelEvents.Count == 1
+                && genericSidecarSamples == 1
+                && genericSidecarEvents == 1
+                && genericSidecarGameState == "Running"
+                && genericMetricsLoaded.RawAccelAppliedMovement.Count == 0
+                && genericMetricsLoaded.RawAccelEvents.Count == 0
                 && genericMetricsLoaded.RawAccelSensFinderProfile == null
                 && genericMetricsLoaded.RawAccelSearchResult == null);
             Check("Coach / Issues overview exposes universal Raw Accel session metadata without loading high-rate arrays",
