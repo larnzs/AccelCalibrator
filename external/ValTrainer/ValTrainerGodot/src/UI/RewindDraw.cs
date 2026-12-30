@@ -1036,7 +1036,7 @@ public partial class RewindScreen
                     ("Playstyle / physical mousepad", $"{searchSnapshot.AimingStyle} / {(searchSnapshot.MousepadWidthCm > 0 && searchSnapshot.MousepadHeightCm > 0 ? $"{searchSnapshot.MousepadWidthCm:0.00} × {searchSnapshot.MousepadHeightCm:0.00} cm" : "not configured")}",
                         "Global aiming style and exact physical pad dimensions saved for this Raw Accel Sens Finder run."),
                     ("Base Sens search width", searchSnapshot.BaseSensRangePadCm > 0 ? $"{searchSnapshot.BaseSensRangePadCm} cm" : "automatic / not specified",
-                        "The horizontal usable-width limit used for Base Sens bounds. It is distinct from physical pad dimensions.");
+                        "The horizontal usable-width limit used for Base Sens bounds. It is distinct from physical pad dimensions."),
                 };
                 foreach (var it in searchRows)
                 {
