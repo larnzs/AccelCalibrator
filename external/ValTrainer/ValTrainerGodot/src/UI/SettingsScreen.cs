@@ -213,6 +213,19 @@ public partial class SettingsScreen : ScreenBase
         v.AddChild(SensRow());
         v.AddChild(DpiRow());
         v.AddChild(PollingRow());
+        v.AddChild(Spacer(0, 6 * k));
+        v.AddChild(new SectionLabel { Text = "MOUSEPAD & PLAYSTYLE", Note = "PHYSICAL DIMENSIONS · PERSONAL AIMING STYLE", K = k });
+        v.AddChild(MousepadDimensionRow("Mousepad width", true));
+        v.AddChild(MousepadDimensionRow("Mousepad height", false));
+        v.AddChild(Segmented("Playstyle", new[] { "HYBRID", "ARM ONLY", "WRIST ONLY" },
+            () => MousePlaystyle.Normalize(St.MousePlaystyle),
+            i =>
+            {
+                St.MousePlaystyle = i;
+                St.SensFinderStyle = MousePlaystyle.ToSensFinderStyle(i);
+                St.RawAccelSensFinderStyle = MousePlaystyle.ToSensFinderStyle(i);
+            },
+            note: () => L.N("Hybrid uses both arm and wrist; Arm Only emphasizes larger shoulder / elbow motion; Wrist Only emphasizes wrist-led movement. Saved with every run.")));
         v.AddChild(SensSummary());
         v.AddChild(Spacer(0, 6 * k));
         v.AddChild(new SectionLabel { Text = "RAW ACCEL", K = k });
@@ -1070,6 +1083,73 @@ public partial class SettingsScreen : ScreenBase
             shown: () => St.Dpi.ToString(Inv), typing: () => St.Dpi.ToString(Inv),
             typed: t => { if (MouseSetup.TryParseDpi(t, out int dpi)) St.Dpi = dpi; },
             step: d => St.Dpi = MouseSetup.StepDpi(St.Dpi, d));
+
+    SettingRow MousepadDimensionRow(string label, bool width)
+    {
+        float k = K;
+        float Current() => width ? St.MousepadWidthCm : St.MousepadHeightCm;
+        void Set(float value)
+        {
+            if (width) St.MousepadWidthCm = value;
+            else St.MousepadHeightCm = value;
+        }
+        string Shown() => Current() > 0
+            ? Current().ToString("0.00", Inv) + " cm"
+            : L.N("Not set");
+        string Typing() => Current() > 0 ? Current().ToString("0.00", Inv) : "";
+        var row = new SettingRow
+        {
+            K = k,
+            Label = label,
+            Stacked = stacked,
+            Note = () => width
+                ? L.N("Measure the full usable horizontal cloth / pad width from edge to edge, in centimetres.")
+                : L.N("Measure the full usable vertical cloth / pad height from edge to edge, in centimetres."),
+        };
+        var edit = new LineEdit
+        {
+            MaxLength = 12,
+            Alignment = HorizontalAlignment.Center,
+            SelectAllOnFocus = true,
+            CustomMinimumSize = new Vector2(stacked ? 0 : 190 * k, 36 * k),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+            TooltipText = L.T("Enter an exact mousepad dimension in centimetres, e.g. 122.00"),
+        };
+        StyleEdit(edit, k, 18);
+        edit.Text = Shown();
+        bool editing = false;
+        void Apply()
+        {
+            if (!editing) return;
+            editing = false;
+            if (float.TryParse(edit.Text, NumberStyles.Float, Inv, out float value)
+                && float.IsFinite(value) && value >= 1f && value <= 250f)
+            {
+                Set(MathF.Round(value * 100f) / 100f);
+                Changed();
+            }
+            edit.Text = Shown();
+        }
+        var arrows = HBox(6 * k);
+        var left = new VButton { Kind = VButton.Look.Arrow, Dir = -1, K = k, CustomMinimumSize = new Vector2(36 * k, 36 * k) };
+        var right = new VButton { Kind = VButton.Look.Arrow, Dir = 1, K = k, CustomMinimumSize = new Vector2(36 * k, 36 * k) };
+        left.Pressed += () => { Set(Math.Clamp(Current() - 1f, 1f, 250f)); Changed(); edit.Text = Shown(); };
+        right.Pressed += () => { Set(Math.Clamp(Current() + 1f, 1f, 250f)); Changed(); edit.Text = Shown(); };
+        edit.FocusEntered += () => { editing = true; edit.Text = Typing(); edit.SelectAll(); };
+        edit.TextSubmitted += _ => { Apply(); edit.ReleaseFocus(); };
+        edit.FocusExited += Apply;
+        arrows.AddChild(left);
+        arrows.AddChild(edit);
+        arrows.AddChild(right);
+        row.AddChild(arrows);
+        refreshers.Add(() =>
+        {
+            if (!edit.HasFocus() && edit.Text != Shown()) edit.Text = Shown();
+            row.Refresh();
+        });
+        return row;
+    }
 
     /// <summary>"Mouse polling rate": the same box for the polling rate (Hz); empty or 0 = not set.</summary>
     SettingRow PollingRow() => TypedRow(L.N("Mouse polling rate"), () => L.N("Type yours or use the arrows · as in your mouse software, for your sens history"),
