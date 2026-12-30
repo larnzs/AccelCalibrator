@@ -216,7 +216,6 @@ public static class RunMetricsStore
         }).ToList();
 
         BuildFrameMetrics(run, report);
-        BuildSummary(run, report);
         if (run.RawAccelProfile != null)
             report.RawAccelTheoreticalCurve = BuildRawAccelCurve(run.RawAccelProfile);
         report.FrameRateSampleCount = report.Frames.Count;

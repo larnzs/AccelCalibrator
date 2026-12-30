@@ -600,9 +600,7 @@ public partial class RewindScreen
                 }
                 y += graphHeight + 4 * k;
             }
-            var note = Lbl("The imported profile is a read-only settings snapshot. Actual active kernel-driver profile and physical pre-driver input are not verified by this run.",
-                UiTheme.Body, 10.5f, UiTheme.Warn);
-            // The Rewind side canvas stays lightweight; show the same caveat in the curve hover help and header.
+            // The read-only snapshot / driver-verification caveat is included in the profile and curve hover tooltips.
             y += 6 * k;
         }
         if (metrics.RawAccelProfile == null)
