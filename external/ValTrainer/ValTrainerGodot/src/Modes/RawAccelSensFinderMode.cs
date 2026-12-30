@@ -76,6 +76,32 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
     public RawAccelSensFinderResult? SearchResult => capture?.SearchResult;
     public RawAccelComparisonResult? ComparisonResult => capture?.Comparison;
     public string? TelemetryFile => telemetryFile;
+    public bool HasTelemetryCapture => capture != null;
+
+    /// <summary>
+    /// Finalizes the dedicated experiment trace with the same Session ID and completion status used by
+    /// the universal Replay / Session Analysis archive. Save() overwrites an earlier results-screen snapshot.
+    /// </summary>
+    public string? FinalizeTelemetry(
+        string sessionId, string runStatus, bool isPractice, bool isRealRun, bool freePlay,
+        float durationSeconds, string? exitReason)
+    {
+        if (capture == null) return telemetryFile;
+        capture.SessionId = sessionId;
+        capture.ModeName = Name;
+        capture.ModeCategory = Category;
+        capture.SessionKind = "rawaccel_sensfinder";
+        capture.RunStatus = runStatus;
+        capture.ExitReason = exitReason;
+        capture.IsPractice = isPractice;
+        capture.IsRealRun = isRealRun;
+        capture.FreePlay = freePlay;
+        capture.DurationSeconds = Math.Max(0, durationSeconds);
+        capture.EndedUtc = DateTimeOffset.UtcNow;
+        capture.RawAccelProfileStatus = capture.ProfileSelectionStatus;
+        telemetryFile = capture.Save();
+        return telemetryFile;
+    }
 
     public override string Key => "rawaccel_sensfinder";
     public override string Name => L.N("Sens Finder with Raw Accel");
@@ -250,10 +276,14 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             Math.Max(1, Main.I.Settings.Dpi), Main.I.Settings.PollingHz);
         if (capture != null)
         {
+            capture.ModeName = Name;
+            capture.ModeCategory = Category;
+            capture.SessionKind = "rawaccel_sensfinder";
             capture.ProfileManuallyConfirmed = profileConfirmedManually;
             capture.ProfileSelectionStatus = profileConfirmedManually
                 ? "The user manually confirmed the selected profile in the Raw Accel application; the active kernel-driver state is not programmatically verified."
                 : "Not manually confirmed. The active kernel-driver profile is not programmatically verified.";
+            capture.RawAccelProfileStatus = capture.ProfileSelectionStatus;
         }
     }
 
