@@ -1092,6 +1092,22 @@ public partial class RewindScreen
                 "Sync Speed is the reference speed in the Synchronous curve after the configured Domain weighting.", r);
             y += rowH;
         }
+        if (metrics.RawAccelTheoreticalCurve.Count == 0 && metrics.RawAccelSensFinderCurve.Count > 0)
+        {
+            HeadingRow("RAW ACCEL THEORETICAL SYNCHRONOUS CURVE", $"{metrics.RawAccelSensFinderCurve.Count} POINTS");
+            Row("Speed ratio", "Horizontal / Vertical multiplier",
+                "The X-axis is input speed divided by the matching axis Sync Speed. These are theoretical values from settings.json, not measured physical movement.", new Rect2(x, y, w, rowH));
+            y += rowH;
+            foreach (var point in metrics.RawAccelSensFinderCurve)
+            {
+                Row($"{point.InputSpeedSyncRatio:0.###}× Sync Speed",
+                    $"{point.HorizontalMultiplier:0.000}× / {point.VerticalMultiplier:0.000}×",
+                    "Instantaneous theoretical curve multipliers evaluated from the imported Synchronous profile. Input / Scale / Output time smoothing and the actual driver's stateful history are not inferred from this static curve point.",
+                    new Rect2(x, y, w, rowH));
+                y += rowH;
+            }
+        }
+
         if (metrics.RawAccelProfile == null && metrics.RawAccelSensFinderProfile == null)
         {
             var r = new Rect2(x, y, w, 36 * k);
