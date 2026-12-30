@@ -341,8 +341,84 @@ public static class NativeSessionAnalysisCheck
                 && Math.Abs(rawTelemetry.Profile.SyncSpeedY - 5.5) < 0.00001
                 && Math.Abs(rawTelemetry.Profile.DomainX - 1.25) < 0.00001
                 && Math.Abs(rawTelemetry.Profile.OutputDpi - 1600) < 0.00001);
+
+            rawTelemetry.AppliedMovement.Add(new RawAccelAppliedSample
+            {
+                T = 0.25f, Task = "flick", BaseSens = 0.425f, TargetId = 7,
+                AppliedDx = 3, AppliedDy = -2, AppliedDeltaMagnitude = (float)Math.Sqrt(13),
+                AppliedDeltaMagnitudePerSecond = (float)(Math.Sqrt(13) * 1000),
+            });
+            rawTelemetry.Events.Add(new RawAccelEvent { T = 0.25f, Kind = "flick_start", A = 7, B = 0.42f });
+            rawTelemetry.Blocks.Add(new RawAccelBlockResult
+            {
+                BlockIndex = 0, StageIndex = 1, BlindLabel = "A", BaseSens = 0.425f,
+                FlickSamples = 1, Score = 1.1,
+            });
+            rawTelemetry.Trials.Add(new RawAccelTrialResult
+            {
+                Task = "flick", StageIndex = 1, BlockIndex = 0, BaseSens = 0.425f, Hit = true, Scored = true,
+            });
+            rawTelemetry.Stages.Add(new RawAccelStageResult
+            {
+                Step = 1, Sens0 = 0.425f, Sens1 = 0.46f, Winner = 1,
+            });
+            rawTelemetry.SearchResult.StartingBaseSens = 0.425f;
+            rawTelemetry.SearchResult.RecommendedBaseSens = 0.46f;
+            rawTelemetry.SearchResult.BestObservedBaseSens = 0.46f;
+            rawTelemetry.SearchResult.NearBestRangeMinBaseSens = 0.43f;
+            rawTelemetry.SearchResult.NearBestRangeMaxBaseSens = 0.48f;
+            rawTelemetry.SearchResult.Confidence = "High";
+            rawTelemetry.Comparison = new RawAccelComparisonResult
+            {
+                SensA = 0.425f, SensB = 0.46f, SuggestedBaseSens = 0.46f, Winner = 1, Confidence = "High",
+            };
+
+            // Exercise the new .ratt.json -> Replay .metrics.json -> Coach / Issues overview path.
+            string? rawTelemetryFile = rawTelemetry.Save();
+            var runProfile = jumpProfile with
+            {
+                Name = profileForCheck.Name,
+                Horizontal = syncLegacy,
+                Vertical = syncGain,
+                OutputDpi = 1600,
+                DomainX = 1.25,
+                DomainY = 0.8,
+                RangeX = 0.9,
+                RangeY = 0.7,
+                CombinedInput = false,
+            };
+            var metricsRun = new RunTelemetry
+            {
+                Mode = "rawaccel_sensfinder",
+                Sens = 0.425f,
+                Dpi = 1600,
+                RawAccelProfile = runProfile,
+                RawAccelTelemetryFile = rawTelemetryFile,
+            };
+            string replayFile = metricsRun.Save(Paths.DataDir);
+            var metricsReport = RunMetricsStore.Build(metricsRun, replayFile: replayFile);
+            bool metricsSaved = rawTelemetryFile != null && RunMetricsStore.Save(metricsReport, replayFile) != null;
+            var persistedMetrics = metricsSaved ? RunMetricsStore.Load(replayFile) : null;
+            var persistedOverview = metricsSaved ? RunMetricsStore.LoadOverview(replayFile) : null;
+            Check("Replay metrics absorb every Raw Accel Sens Finder payload from the .ratt.json sidecar",
+                persistedMetrics?.RawAccelSensFinderProfile?.Name == profileForCheck.Name
+                && persistedMetrics.RawAccelSensFinderCurve.Count == rawTelemetry.TheoreticalCurve.Count
+                && persistedMetrics.RawAccelAppliedMovement.Count == 1
+                && persistedMetrics.RawAccelEvents.Count == 1
+                && persistedMetrics.RawAccelBlocks.Count == 1
+                && persistedMetrics.RawAccelTrials.Count == 1
+                && persistedMetrics.RawAccelStages.Count == 1
+                && persistedMetrics.RawAccelSearchResult?.RecommendedBaseSens == 0.46f
+                && persistedMetrics.RawAccelComparison?.Winner == 1
+                && persistedMetrics.RawAccelTheoreticalCurve.Count > 0);
+            Check("Coach / Issues overview reads persisted Raw Accel profile and Base Sens outcome",
+                persistedOverview?.RawAccelProfile?.Name == profileForCheck.Name
+                && persistedOverview.RawAccelSensFinderProfile?.Name == profileForCheck.Name
+                && persistedOverview.RawAccelSearchResult?.RecommendedBaseSens == 0.46f
+                && persistedOverview.RawAccelComparison?.Winner == 1);
+
             session.SetRawAccelDetails(rawTelemetry.Profile, rawTelemetry.SearchResult,
-                rawTelemetry.Comparison, "synthetic-rawaccel-test.json");
+                rawTelemetry.Comparison, rawTelemetryFile);
             var contextReport = NativeSessionAnalyzer.Analyze(session);
             Check("Native Sens Finder history keeps the full Raw Accel profile, JSON path, style, pad and Base Sens bounds",
                 contextReport.RawAccelProfile?.Name == profileForCheck.Name
