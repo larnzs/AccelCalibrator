@@ -546,11 +546,46 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
             K = K,
             H = 30,
             Label = L.N(label),
+            Tooltip = ArchiveTooltip(label),
             Value = () => value,
             ValueColor = () => color ?? UiTheme.Text,
             Stripe = parent.GetChildCount() % 2 == 0,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
         });
+    }
+
+    string ArchiveTooltip(string label)
+    {
+        string? glossary = RunMetricCatalog.TooltipForVisibleText(label);
+        if (!string.IsNullOrWhiteSpace(glossary)) return glossary;
+        string key = label.Trim().ToUpperInvariant();
+        if (key.Contains("RUN STATUS") || key.Contains("RESULT / CONFIDENCE"))
+            return "Final state and decision metadata from this exact Raw Accel Sens Finder session. Interrupted / aborted sessions remain in the archive and must not be interpreted as completed recommendations.";
+        if (key.Contains("SESSION START") || key.Contains("STARTED / ENDED"))
+            return "Wall-clock start time and elapsed duration recorded by the session sidecar. These timestamps describe the run, not reaction time.";
+        if (key.Contains("HARDWARE") || key.Contains("PRE-DRIVER"))
+            return "No verified pre-driver physical movement channel is available in this archive build. Game-applied movement can already include driver transformation; the Raw Input ExtraInformation value remains an unverified candidate.";
+        if (key.Contains("MEDIAN MOVEMENT TIME"))
+            return "Median target-acquisition time for scored successful trials only. Timed-out / missed trials are not included in this median.";
+        if (key.Contains("MEAN SETTLE"))
+            return "This recorded value is the time from trial start to the first frame that the target was entered. It is a first-entry proxy, not a stable on-target dwell measurement.";
+        if (key.Contains("MICRO OVERSHOOTS") || key.Contains("MICRO UNDER"))
+            return "Micro overshoot / undershoot are directional classifications of the game-space target-relative aim path. Undershoot rate uses only scored trials with a classifiable direction; exits count target departures. These are not physical hand-input measurements.";
+        if (key.Contains("BASE SENS") || key.Contains("SENSITIVITY"))
+            return "Base Sens is the game's constant base sensitivity before Raw Accel's velocity-dependent curve. It is not the final effective sensitivity at every movement speed.";
+        if (key.Contains("MOVEMENT / SETTLE / CLICK ERROR"))
+            return "Movement time is measured from trial onset; the stored settle field is first target entry; click error is normalized by the target radius. It is not a physical hand movement duration.";
+        if (key.Contains("TARGET ID") || key.Contains("STAGE") || key.Contains("BLOCK") || key.Contains("CONDITION"))
+            return "Identifiers link this trial to its target, test stage, candidate block and comparison condition in the original Raw Accel session.";
+        if (key.Contains("GAME-APPLIED MOVEMENT") || key.Contains("APPLIED Δ") || key.Contains("OBSERVED Δ"))
+            return "Per-frame values observed by ValTrainer after the Windows mouse-filter / driver path. They may already include Raw Accel and must not be treated as pre-driver physical HID counts.";
+        if (key.Contains("EVENT") || key.Contains("A / B"))
+            return "Timestamped event from the original session sidecar. A and B are preserved numeric payloads; their meaning depends on the event kind and is not guessed by the archive.";
+        if (key.Contains("ROTATION") || key.Contains("ANGLE SNAP"))
+            return "These are read-only values from the imported Raw Accel profile snapshot. Non-zero rotation / angle snapping may be outside the validated theoretical processor's supported subset.";
+        if (key.Contains("INPUT SPEED FLOOR"))
+            return "The configured input-speed floor assumption used by this profile snapshot; it is not a measured speed from the mouse.";
+        return "Read-only value captured in this Raw Accel Sens Finder session. Consult the linked source Replay and original .ratt.json sidecar for the full time series.";
     }
 
     void AddNote(VBoxContainer parent, string note, Color? color = null)
@@ -559,6 +594,7 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
         var label = Lbl(note, UiTheme.Body, 12.5f, color ?? UiTheme.Dim);
         label.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         label.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        label.TooltipText = RunMetricCatalog.TooltipForVisibleText(note) ?? "";
         parent.AddChild(label);
     }
 
