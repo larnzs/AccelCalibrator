@@ -720,6 +720,15 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         float mt = hit ? Now - start : cfg.MicroAdjTimeout;
         mt = Math.Max(0.06f, mt + 0.15f * mMisses);
         float errR = hit ? Math.Min(1f, errDeg / Math.Max(1e-3f, mRAng)) : 1f;
+        // Directional target-space proxy: a miss that has not crossed the far side is an undershoot
+        // only when the current aim point remains beyond the near edge in the original approach direction.
+        // This is not a measurement of physical hand movement or pre-driver Raw Accel input.
+        float signedProgress = mDir != Vector2.Zero
+            ? AimPlusMath.CrossMinus(G.View, microT.Position).Dot(mDir)
+            : float.NaN;
+        bool? undershot = hit ? false
+            : mDir == Vector2.Zero || mOver ? null
+            : signedProgress < -mRAng - 0.05f;
         if (scored)
         {
             if (hit) { b.MicroHits++; b.MicroAttempts++; }
@@ -745,6 +754,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         RawEvent("rawaccel_micro_detail", focusId, errR);
         RawEvent("rawaccel_micro_corrections", mMisses, mExits);
         RawEvent("rawaccel_micro_overshoot", focusId, mOver ? 1 : 0);
+        RawEvent("rawaccel_micro_undershoot", focusId, undershot.HasValue ? (undershot.Value ? 1 : 0) : -1);
+        RawEvent("rawaccel_micro_exits", focusId, mExits);
         RawEvent("rawaccel_micro_settle_ms", focusId,
             Math.Max(0f, ((mEnterAt >= 0 ? mEnterAt : Now) - start) * 1000f));
         microLive = false;
