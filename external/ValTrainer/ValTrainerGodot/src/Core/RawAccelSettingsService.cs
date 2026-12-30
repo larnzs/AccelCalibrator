@@ -89,6 +89,50 @@ public static class RawAccelSettingsService
     {
         public bool IsReadOnlySnapshot => true;
         public bool ActiveProfileVerified => false;
+
+        /// <summary>
+        /// Resolve the profile that the settings file assigns to an enabled device. A single unambiguous
+        /// device assignment wins over a stale ValTrainer preference. If multiple devices point to different
+        /// profiles, an explicit preference is accepted only when it is one of those assignments.
+        /// This is a settings-file interpretation, never proof of the live kernel driver's active state.
+        /// </summary>
+        public (Profile? Profile, Device? Device, string Source) ResolveSelectedProfile(string? preferredName = null)
+        {
+            var byName = Profiles
+                .GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
+            var assigned = Devices
+                .Where(x => x.Disabled != true && !string.IsNullOrWhiteSpace(x.ProfileName)
+                    && byName.ContainsKey(x.ProfileName!))
+                .ToList();
+            var distinct = assigned.Select(x => x.ProfileName!)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+            if (distinct.Count == 1)
+            {
+                var device = assigned.First(x => string.Equals(x.ProfileName, distinct[0], StringComparison.OrdinalIgnoreCase));
+                return (byName[distinct[0]], device, "single enabled device assignment");
+            }
+
+            if (distinct.Count > 1)
+            {
+                if (!string.IsNullOrWhiteSpace(preferredName)
+                    && distinct.Contains(preferredName, StringComparer.OrdinalIgnoreCase))
+                {
+                    var device = assigned.First(x => string.Equals(x.ProfileName, preferredName, StringComparison.OrdinalIgnoreCase));
+                    return (byName[preferredName], device, "user preference among multiple enabled device assignments");
+                }
+                return (null, null, "ambiguous: enabled devices use different profiles");
+            }
+
+            if (!string.IsNullOrWhiteSpace(preferredName) && byName.TryGetValue(preferredName, out var preferred))
+                return (preferred, null, "saved ValTrainer profile preference; no device assignment found");
+            if (Profiles.Count == 1)
+                return (Profiles[0], null, "only profile in settings.json");
+            if (Profiles.Count > 1)
+                return (null, null, "ambiguous: no enabled device profile assignment");
+            return (null, null, "no profiles found");
+        }
     }
 
     sealed record Candidate(
@@ -97,6 +141,27 @@ public static class RawAccelSettingsService
         int? ProcessId = null,
         string? ProcessName = null,
         string? ExecutablePath = null);
+
+    /// <summary>Parse the profile array through the same schema used by automatic discovery and Settings.</summary>
+    public static IReadOnlyList<Profile> ParseProfiles(string json)
+    {
+        using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 64 });
+        JsonElement root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new JsonException("The settings root must be a JSON object.");
+        return ReadProfiles(Get(root, "profiles"));
+    }
+
+    static IReadOnlyList<Profile> ReadProfiles(JsonElement profilesElement)
+    {
+        if (profilesElement.ValueKind != JsonValueKind.Array)
+            throw new JsonException("The settings file does not contain a profiles array.");
+        var profiles = new List<Profile>();
+        foreach (var item in profilesElement.EnumerateArray())
+            if (item.ValueKind == JsonValueKind.Object)
+                profiles.Add(ReadProfile(item));
+        return profiles;
+    }
 
     /// <summary>
     /// Discover a settings file. A manually imported path is pinned until the user chooses AUTO DETECT.
@@ -128,16 +193,8 @@ public static class RawAccelSettingsService
                 throw new JsonException("The settings root must be a JSON object.");
 
             JsonElement defaultConfig = Get(root, "defaultDeviceConfig");
-            JsonElement profilesElement = Get(root, "profiles");
             JsonElement devicesElement = Get(root, "devices");
-
-            var profiles = new List<Profile>();
-            if (profilesElement.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var item in profilesElement.EnumerateArray())
-                    if (item.ValueKind == JsonValueKind.Object)
-                        profiles.Add(ReadProfile(item));
-            }
+            var profiles = ReadProfiles(Get(root, "profiles"));
 
             var devices = new List<Device>();
             if (devicesElement.ValueKind == JsonValueKind.Array)
@@ -432,9 +489,15 @@ public static class RawAccelSettingsService
         new(discovery, status, null, null, null, null, null,
             Array.Empty<Profile>(), Array.Empty<Device>(), null);
 
-    static JsonElement Get(JsonElement value, string name) =>
-        value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var property)
-            ? property : default;
+    static JsonElement Get(JsonElement value, string name)
+    {
+        if (value.ValueKind != JsonValueKind.Object) return default;
+        if (value.TryGetProperty(name, out var exact)) return exact;
+        foreach (var property in value.EnumerateObject())
+            if (property.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+                return property.Value;
+        return default;
+    }
 
     static string? Text(JsonElement value) =>
         value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? null : value.ToString();

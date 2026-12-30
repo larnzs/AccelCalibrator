@@ -788,17 +788,21 @@ public partial class MenuScreen : ScreenBase
 
         if (state.Profiles.Count > 0 && state.ParseStatus != "error")
         {
-            int selected = 0;
-            if (!string.IsNullOrWhiteSpace(settings.RawAccelSelectedProfile))
-            {
-                int match = state.Profiles.ToList().FindIndex(p =>
-                    string.Equals(p.Name, settings.RawAccelSelectedProfile, StringComparison.Ordinal));
-                if (match >= 0) selected = match;
-            }
+            var resolution = state.ResolveSelectedProfile(settings.RawAccelSelectedProfile);
+            int selected = resolution.Profile == null ? -1 : state.Profiles.ToList().FindIndex(p =>
+                string.Equals(p.Name, resolution.Profile.Name, StringComparison.OrdinalIgnoreCase));
+            if (selected < 0 && !resolution.Source.StartsWith("ambiguous", StringComparison.OrdinalIgnoreCase))
+                selected = state.Profiles.ToList().FindIndex(p =>
+                    string.Equals(p.Name, settings.RawAccelSelectedProfile, StringComparison.OrdinalIgnoreCase));
+            bool resolvedProfile = selected >= 0;
+            if (!resolvedProfile) selected = 0; // display a clearly marked preview, never infer this is the active device profile
             var profile = state.Profiles[selected];
 
             var profileRows = Section("PROFILE & OUTPUT", profile.Name);
             Field(profileRows, "Profile name", profile.Name, UiTheme.Text);
+            Field(profileRows, "Profile assignment", resolution.Source,
+                resolvedProfile ? UiTheme.Good : UiTheme.Warn,
+                resolvedProfile ? "RESOLVED FROM SETTINGS" : "NOT RESOLVED");
             Optional(profileRows, "Output DPI", profile.OutputDpi, UiTheme.Teal);
             Optional(profileRows, "Y / X output ratio", profile.YxOutputDpiRatio, UiTheme.Teal);
             Optional(profileRows, "Left / right output ratio", profile.LrOutputDpiRatio, UiTheme.Teal);
@@ -817,39 +821,40 @@ public partial class MenuScreen : ScreenBase
             void Axis(string title, RawAccelSettingsService.Axis axis, Color tint)
             {
                 var rows = Section(title);
-                string mode = axis.Mode ?? "";
+                string mode = (axis.Mode ?? "").Trim().ToLowerInvariant();
                 Field(rows, "Mode", string.IsNullOrWhiteSpace(mode) ? L.N("Unknown") : mode, tint);
-                if (axis.GainEnabled is { } gain)
-                    Field(rows, "Processing", gain ? L.N("Gain") : L.N("Velocity"), tint);
-
-                if (mode.Contains("sync", StringComparison.OrdinalIgnoreCase))
+                if (mode == "noaccel")
                 {
-                    Optional(rows, "Sync Speed", axis.SyncSpeed, tint);
-                    Optional(rows, "Motivity", axis.Motivity, tint);
-                    Optional(rows, "Gamma", axis.Gamma, tint);
+                    Field(rows, "Effective curve", L.N("Unity · no acceleration"), tint);
+                    return;
                 }
-                else if (mode.Contains("jump", StringComparison.OrdinalIgnoreCase))
+                if (axis.GainEnabled is { } gain)
+                    Field(rows, "Processing", gain ? L.N("Gain / Velocity integral") : L.N("Velocity / Legacy"), tint);
+
+                if (mode == "synchronous")
+                {
+                    Optional(rows, "Gamma", axis.Gamma, tint);
+                    Optional(rows, "Motivity", axis.Motivity, tint);
+                    Optional(rows, "Sync Speed", axis.SyncSpeed, tint);
+                    Optional(rows, "Smooth", axis.Smooth, tint);
+                }
+                else if (mode == "jump")
                 {
                     Optional(rows, "Jump input", axis.JumpInput, tint);
                     Optional(rows, "Jump output", axis.JumpOutput, tint);
+                    Optional(rows, "Smooth", axis.Smooth, tint);
+                    if (!string.IsNullOrWhiteSpace(axis.CapMode)) Field(rows, "Cap mode", axis.CapMode!, tint);
                 }
-
-                Optional(rows, "Smooth", axis.Smooth, tint);
-                if (!string.IsNullOrWhiteSpace(axis.CapMode)) Field(rows, "Cap mode", axis.CapMode!, tint);
-                Optional(rows, "Input offset", axis.InputOffset, tint);
-                Optional(rows, "Output offset", axis.OutputOffset, tint);
-                Optional(rows, "Acceleration", axis.Acceleration, tint);
-                Optional(rows, "Decay rate", axis.DecayRate, tint);
-                Optional(rows, "Classic exponent", axis.ExponentClassic, tint);
-                Optional(rows, "Scale", axis.Scale, tint);
-                Optional(rows, "Power exponent", axis.ExponentPower, tint);
-                Optional(rows, "Limit", axis.Limit, tint);
-                if (axis.LutPointCount is { } count)
-                    Field(rows, "LUT points", count.ToString(CultureInfo.InvariantCulture), tint);
+                else Field(rows, "Curve support", L.N("Not yet interpreted by the analyzer"), UiTheme.Warn);
             }
 
-            Axis("X AXIS", profile.Horizontal, UiTheme.Teal);
-            Axis("Y AXIS", profile.Vertical, UiTheme.Warn);
+            if (profile.CombinedInput == true)
+                Axis("WHOLE / HORIZONTAL AXIS · USED", profile.Horizontal, UiTheme.Teal);
+            else
+            {
+                Axis("X / HORIZONTAL AXIS", profile.Horizontal, UiTheme.Teal);
+                Axis("Y / VERTICAL AXIS", profile.Vertical, UiTheme.Warn);
+            }
 
             var filterRows = Section("FILTERING & DEFAULT DEVICE");
             Optional(filterRows, "Input half-life", profile.InputHalfLifeMs, UiTheme.Text, " ms");

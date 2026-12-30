@@ -30,7 +30,7 @@ public sealed class RawAccelSessionTelemetry
     public DateTimeOffset? EndedUtc { get; set; }
     public float DurationSeconds { get; set; }
     public string ProfileName { get; init; } = "";
-    public string AccelMode { get; init; } = "synchronous";
+    public string AccelMode { get; init; } = "unknown";
     public string InputMode { get; init; } = "";
     public float StartingBaseSens { get; init; }
     /// <summary>DPI entered in ValTrainer settings; not hardware-probed.</summary>
@@ -288,11 +288,19 @@ public sealed class RawAccelSessionTelemetry
         for (int i = 0; i <= 96; i++)
         {
             double syncRatio = 0.125 * Math.Pow(2, i / 8.0);
+            double horizontal = profile.EvaluateAxisMultiplierAtSyncRatio(syncRatio, vertical: false);
+            double vertical = profile.EvaluateAxisMultiplierAtSyncRatio(syncRatio, vertical: true);
+            bool horizontalSupported = double.IsFinite(horizontal);
+            bool verticalSupported = double.IsFinite(vertical);
             t.TheoreticalCurve.Add(new RawAccelCurvePoint
             {
                 InputSpeedSyncRatio = syncRatio,
-                HorizontalMultiplier = profile.EvaluateAxisMultiplierAtSyncRatio(syncRatio, vertical: false),
-                VerticalMultiplier = profile.EvaluateAxisMultiplierAtSyncRatio(syncRatio, vertical: true),
+                HorizontalMultiplier = horizontalSupported ? horizontal : 1,
+                VerticalMultiplier = verticalSupported ? vertical : 1,
+                HorizontalSupported = horizontalSupported,
+                VerticalSupported = verticalSupported,
+                HorizontalSpeedReference = profile.X.ReferenceLabel,
+                VerticalSpeedReference = (profile.Combined ? profile.X : profile.Y).ReferenceLabel,
             });
         }
         return t;
@@ -347,6 +355,28 @@ public sealed class RawAccelProfileSnapshot
 {
     public string Name { get; init; } = "";
     public string InputMode { get; init; } = "";
+    public double JumpInputX { get; init; }
+    public double JumpOutputX { get; init; }
+    public double? AccelerationX { get; init; }
+    public double? DecayRateX { get; init; }
+    public double? ExponentClassicX { get; init; }
+    public double? ScaleX { get; init; }
+    public double? ExponentPowerX { get; init; }
+    public double? LimitX { get; init; }
+    public string? CapModeX { get; init; }
+    public double? InputOffsetX { get; init; }
+    public double? OutputOffsetX { get; init; }
+    public double JumpInputY { get; init; }
+    public double JumpOutputY { get; init; }
+    public double? AccelerationY { get; init; }
+    public double? DecayRateY { get; init; }
+    public double? ExponentClassicY { get; init; }
+    public double? ScaleY { get; init; }
+    public double? ExponentPowerY { get; init; }
+    public double? LimitY { get; init; }
+    public string? CapModeY { get; init; }
+    public double? InputOffsetY { get; init; }
+    public double? OutputOffsetY { get; init; }
     public double MotivityX { get; init; }
     public double GammaX { get; init; }
     public double SyncSpeedX { get; init; }
@@ -381,6 +411,28 @@ public sealed class RawAccelProfileSnapshot
     {
         Name = p.Name,
         InputMode = p.Combined ? "Combined" : "By Component",
+        JumpInputX = p.X.JumpInput,
+        JumpOutputX = p.X.JumpOutput,
+        AccelerationX = p.X.Acceleration,
+        DecayRateX = p.X.DecayRate,
+        ExponentClassicX = p.X.ExponentClassic,
+        ScaleX = p.X.Scale,
+        ExponentPowerX = p.X.ExponentPower,
+        LimitX = p.X.Limit,
+        CapModeX = p.X.CapMode,
+        InputOffsetX = p.X.InputOffset,
+        OutputOffsetX = p.X.OutputOffset,
+        JumpInputY = p.Y.JumpInput,
+        JumpOutputY = p.Y.JumpOutput,
+        AccelerationY = p.Y.Acceleration,
+        DecayRateY = p.Y.DecayRate,
+        ExponentClassicY = p.Y.ExponentClassic,
+        ScaleY = p.Y.Scale,
+        ExponentPowerY = p.Y.ExponentPower,
+        LimitY = p.Y.Limit,
+        CapModeY = p.Y.CapMode,
+        InputOffsetY = p.Y.InputOffset,
+        OutputOffsetY = p.Y.OutputOffset,
         MotivityX = p.X.Motivity,
         GammaX = p.X.Gamma,
         SyncSpeedX = p.X.SyncSpeed,
@@ -418,6 +470,28 @@ public sealed class RawAccelProfileSnapshot
         {
             Name = p.Name,
             InputMode = p.CombinedInput == true ? "Combined" : "By Component",
+            JumpInputX = x.JumpInput ?? 1,
+            JumpOutputX = x.JumpOutput ?? 1,
+            AccelerationX = x.Acceleration,
+            DecayRateX = x.DecayRate,
+            ExponentClassicX = x.ExponentClassic,
+            ScaleX = x.Scale,
+            ExponentPowerX = x.ExponentPower,
+            LimitX = x.Limit,
+            CapModeX = x.CapMode,
+            InputOffsetX = x.InputOffset,
+            OutputOffsetX = x.OutputOffset,
+            JumpInputY = y.JumpInput ?? 1,
+            JumpOutputY = y.JumpOutput ?? 1,
+            AccelerationY = y.Acceleration,
+            DecayRateY = y.DecayRate,
+            ExponentClassicY = y.ExponentClassic,
+            ScaleY = y.Scale,
+            ExponentPowerY = y.ExponentPower,
+            LimitY = y.Limit,
+            CapModeY = y.CapMode,
+            InputOffsetY = y.InputOffset,
+            OutputOffsetY = y.OutputOffset,
             MotivityX = x.Motivity ?? 0,
             GammaX = x.Gamma ?? 0,
             SyncSpeedX = x.SyncSpeed ?? 0,

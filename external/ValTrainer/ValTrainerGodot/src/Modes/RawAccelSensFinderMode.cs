@@ -33,6 +33,11 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
     float noticeUntil;
 
     IReadOnlyList<RawAccelSyncProfile> profiles = Array.Empty<RawAccelSyncProfile>();
+    RawAccelSettingsService.State? profileState;
+    RawAccelSettingsService.Device? selectedDevice;
+    string profileSelectionSource = "settings.json not loaded";
+    string profileFingerprint = "";
+    float profileRefreshSeconds;
     int profileIndex;
     RawAccelSyncProfile? profile;
     FileDialog? profileDialog;
@@ -106,7 +111,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
 
     public override string Key => "rawaccel_sensfinder";
     public override string Name => L.N("Sens Finder with Raw Accel");
-    public override string Description => L.N("Full multi-stage Sens Finder protocol for an imported external Raw Accel Synchronous profile. Optimizes Raw Accel Base Sens independently.");
+    public override string Description => L.N("Full multi-stage Sens Finder protocol for an imported external Raw Accel profile. Optimizes Base Sens independently while the kernel driver remains external.");
     public override string Category => L.N("Raw Accel");
     public override WeaponKind Weapon => WeaponKind.None;
     public override bool Timed => false;
@@ -114,7 +119,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
     public override bool UsesStandardRunHistory => false;
     public override bool PreviewDemo => false;
     public override bool Done => done;
-    public override string? Subtitle => L.N("Raw Accel · Synchronous");
+    public override string? Subtitle => L.F($"Raw Accel · {ProfileModeLabel()}");
     public override Game.Skins.KillDrill KillDrill => Game.Skins.KillDrill.Measuring;
     public override bool SkinFxAllowed => false;
 
@@ -128,8 +133,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
 
     protected override void Setup()
     {
-        profiles = RawAccelProfileStore.Load();
-        SelectSavedProfile();
+        RefreshProfileState(force: true, notify: false);
         profileConfirmedManually = false;
 
         bool dev = Main.I.Dev;
@@ -199,14 +203,97 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
 
     float Rf(float a, float b) => a + (float)rng.NextDouble() * (b - a);
 
-    void SelectSavedProfile()
+    static string AxisSignature(RawAccelSyncAxis axis) =>
+        string.Join("|", axis.Mode, axis.Enabled, axis.Gain, axis.Smooth, axis.JumpInput, axis.JumpOutput,
+            axis.Motivity, axis.Gamma, axis.SyncSpeed, axis.Acceleration, axis.DecayRate,
+            axis.ExponentClassic, axis.Scale, axis.ExponentPower, axis.Limit,
+            axis.InputOffset, axis.OutputOffset, axis.CapMode);
+
+    string CurrentProfileFingerprint(RawAccelSettingsService.State? state)
     {
-        if (profiles.Count == 0) { profile = null; profileIndex = 0; return; }
-        string? saved = Main.I.Settings.RawAccelSelectedProfile;
-        int found = saved == null ? -1 : profiles.ToList().FindIndex(p => p.Name.Equals(saved, StringComparison.OrdinalIgnoreCase));
-        profileIndex = found >= 0 ? found : 0;
-        profile = profiles[profileIndex];
+        if (state == null) return "no-state";
+        string path = state.Discovery.SettingsPath ?? "";
+        string stamp = "";
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+            {
+                var info = new FileInfo(path);
+                stamp = $"{info.Length}:{info.LastWriteTimeUtc.Ticks}";
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
+        var selected = profile;
+        return $"{path}|{stamp}|{selected?.Name}|{(selected == null ? "" : AxisSignature(selected.X) + "/" + AxisSignature(selected.Y))}|{selectedDevice?.Id}|{selectedDevice?.ProfileName}|{profileSelectionSource}|{profileState?.ParseStatus}";
     }
+
+    string ProfileModeLabel()
+    {
+        if (profile == null) return "Profile not selected";
+        string x = string.IsNullOrWhiteSpace(profile.X.Mode) ? "Unknown" : profile.X.Mode;
+        string y = profile.Combined ? "Combined" : string.IsNullOrWhiteSpace(profile.Y.Mode) ? "Unknown" : profile.Y.Mode;
+        return profile.Combined ? x + " · Whole" : x + " X / " + y + " Y";
+    }
+
+    bool RefreshProfileState(bool force, bool notify)
+    {
+        var oldProfile = profile;
+        string oldFingerprint = profileFingerprint;
+        var state = RawAccelProfileStore.LoadState(Main.I.Settings.RawAccelSettingsPath);
+        profileState = state;
+        profiles = state.Profiles.Select(RawAccelSyncProfile.FromSettingsProfile).ToList();
+
+        var resolved = state.ResolveSelectedProfile(Main.I.Settings.RawAccelSelectedProfile);
+        selectedDevice = resolved.Device;
+        profileSelectionSource = resolved.Source;
+        int selectedIndex = -1;
+        if (resolved.Profile != null)
+            selectedIndex = state.Profiles.ToList().FindIndex(p =>
+                string.Equals(p.Name, resolved.Profile.Name, StringComparison.OrdinalIgnoreCase));
+
+        if (selectedIndex < 0 && !string.IsNullOrWhiteSpace(Main.I.Settings.RawAccelSelectedProfile))
+            selectedIndex = profiles.ToList().FindIndex(p =>
+                p.Name.Equals(Main.I.Settings.RawAccelSelectedProfile, StringComparison.OrdinalIgnoreCase));
+
+        // If several enabled devices point at different profiles and no valid preference exists,
+        // preserve an explicit in-app choice. Otherwise stay unselected rather than silently guessing.
+        if (selectedIndex < 0 && resolved.Source.StartsWith("ambiguous", StringComparison.OrdinalIgnoreCase))
+        {
+            profile = null;
+            profileIndex = 0;
+        }
+        else if (selectedIndex < 0 && profiles.Count == 1)
+        {
+            selectedIndex = 0;
+        }
+        else if (selectedIndex < 0 && profiles.Count > 1)
+        {
+            profile = null;
+            profileIndex = 0;
+        }
+
+        if (selectedIndex >= 0 && selectedIndex < profiles.Count)
+        {
+            profileIndex = selectedIndex;
+            profile = profiles[profileIndex];
+        }
+
+        string nextFingerprint = CurrentProfileFingerprint(state);
+        bool changed = force || !string.Equals(oldFingerprint, nextFingerprint, StringComparison.Ordinal);
+        profileFingerprint = nextFingerprint;
+        if (changed)
+        {
+            profileConfirmedManually = false;
+            BuildCapture();
+            if (notify && oldProfile != null && profile != null)
+                Notice(L.F($"Raw Accel profile refreshed: {profile.Name} · {ProfileModeLabel()}. Confirm it again before starting."));
+            else if (notify && profile == null && profiles.Count > 0)
+                Notice(L.N("Raw Accel device profile assignment is ambiguous. Press P to choose a profile."));
+        }
+        return changed;
+    }
+
+    void SelectSavedProfile() => RefreshProfileState(force: true, notify: false);
 
     void ImportProfile()
     {
@@ -227,13 +314,12 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         {
             bool ok = RawAccelProfileStore.TryImport(path, out string message);
             CloseProfileDialog(dialog);
-            profiles = RawAccelProfileStore.Load();
-            SelectSavedProfile();
-            profileConfirmedManually = false;
             if (ok)
             {
+                RefreshProfileState(force: true, notify: false);
+                profileConfirmedManually = false;
                 BuildCapture();
-                Notice(L.F($"{message} Selected: {profile?.Name ?? "none"}"));
+                Notice(L.F($"{message} Current selection: {profile?.Name ?? "none"} · {ProfileModeLabel()}"));
                 RawEvent("rawaccel_profile_imported", profiles.Count, profileIndex);
             }
             else Notice(L.F($"Import failed: {message}"));
@@ -251,23 +337,32 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
 
     void ConfirmProfile()
     {
-        if (profile == null) { Notice(L.N("Import a Synchronous profile first.")); return; }
+        RefreshProfileState(force: false, notify: false);
+        if (profile == null) { Notice(L.N("Select a Raw Accel profile first. Press I to import settings.json or P to choose a profile.")); return; }
         profileConfirmedManually = true;
         BuildCapture();
-        Notice(L.N("Profile manually confirmed. The driver state is still not programmatically verified."));
+        Notice(L.N("Profile manually confirmed. The settings snapshot and active kernel-driver assignment are still not independently verified."));
         G.Sound("tick", 0.3f, 1.2f);
     }
 
     void CycleProfile()
     {
-        if (profiles.Count < 2) { Notice(L.N("Import a settings file with multiple Synchronous profiles to switch profiles.")); return; }
-        profileIndex = (profileIndex + 1) % profiles.Count;
+        if (profiles.Count == 0) { Notice(L.N("Import a Raw Accel settings.json file first.")); return; }
+        if (selectedDevice != null && profile != null && profiles.Count > 1)
+        {
+            Notice(L.F($"The settings file assigns {profile.Name} to {selectedDevice.Name ?? "the selected device"}. Change the profile assignment in Raw Accel, then refresh."));
+            return;
+        }
+        if (profile == null) profileIndex = 0;
+        else if (profiles.Count > 1) profileIndex = (profileIndex + 1) % profiles.Count;
         profile = profiles[profileIndex];
         profileConfirmedManually = false;
         Main.I.Settings.RawAccelSelectedProfile = profile.Name;
         Main.I.Settings.Save();
+        profileSelectionSource = "manual ValTrainer selection; external driver assignment remains unverified";
+        profileFingerprint = CurrentProfileFingerprint(profileState);
         BuildCapture();
-        Notice(L.F($"Selected profile: {profile.Name}"));
+        Notice(L.F($"Selected profile: {profile.Name} · {ProfileModeLabel()}"));
         G.Sound("tick", 0.3f, 1.2f);
     }
 
@@ -296,6 +391,16 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
 
     public override void Update(float dt)
     {
+        if (phase == Phase.Intro)
+        {
+            profileRefreshSeconds += dt;
+            if (profileRefreshSeconds >= 1.5f)
+            {
+                profileRefreshSeconds = 0;
+                RefreshProfileState(force: false, notify: true);
+            }
+        }
+
         bool held = G.TriggerHeld;
         bool pressed = G.FirePressed || (held && !prevHeld);
         prevHeld = held;
@@ -440,9 +545,10 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
 
     bool ProfileReady()
     {
+        RefreshProfileState(force: false, notify: false);
         if (profile == null)
         {
-            Notice(L.N("Import a Raw Accel Synchronous profile first. Press I to choose settings.json."));
+            Notice(L.N("Select a Raw Accel profile first. Press I to import settings.json or P to choose a profile."));
             G.Sound("fail", 0.4f);
             return false;
         }
@@ -1176,19 +1282,22 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         float x = r.Position.X + 34 * k, right = r.End.X - 34 * k, y = r.Position.Y + 54 * k;
         Gfx.Text(c, UiTheme.Display, "SENS FINDER WITH RAW ACCEL", x, y, UiTheme.Fs(34, k), UiTheme.Text);
         y += 38 * k;
-        Gfx.Text(c, UiTheme.HudWide, "EXTERNAL DRIVER · SYNCHRONOUS PROFILE · BASE SENS TEST", x, y, UiTheme.Fs(13, k), UiTheme.Teal);
+        Gfx.Text(c, UiTheme.HudWide, "EXTERNAL KERNEL DRIVER · MODE-AWARE PROFILE · BASE SENS TEST", x, y, UiTheme.Fs(13, k), UiTheme.Teal);
         y += 36 * k;
 
         if (profile == null)
         {
-            Gfx.TextFit(c, UiTheme.Body,
-                L.N("No supported Synchronous profile is imported. Press I to select the Raw Accel settings.json file. ValTrainer will read a copy and will never activate or modify the driver."),
+            string message = profiles.Count == 0
+                ? L.N("No Raw Accel profiles were found. Press I to import settings.json or check the detected source file.")
+                : L.N("The file contains multiple profiles but no unambiguous device assignment. Press P to choose one.");
+            Gfx.TextFit(c, UiTheme.Body, message,
                 x, y, UiTheme.Fs(19, k), UiTheme.Warn, right - x);
             y += 66 * k;
-            Gfx.Text(c, UiTheme.HudWide, "I  IMPORT PROFILE", x, y, UiTheme.Fs(17, k), UiTheme.Accent);
+            Gfx.Text(c, UiTheme.HudWide, "I  IMPORT / P  SELECT PROFILE",
+                x, y, UiTheme.Fs(17, k), UiTheme.Accent);
             y += 34 * k;
             Gfx.TextFit(c, UiTheme.Body,
-                L.N("Only Synchronous profiles are listed in this first build. Other acceleration modes are left untouched and will be added independently later."),
+                L.N("The settings snapshot is read-only. ValTrainer never activates, modifies or re-applies the external kernel driver."),
                 x, y, UiTheme.Fs(16, k), UiTheme.Dim, right - x);
         }
         else
@@ -1201,16 +1310,28 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             }
             y += 30 * k;
 
-            string xInfo = profile.X.Enabled
-                ? L.F($"X · M {profile.X.Motivity:0.###} · Gamma {profile.X.Gamma:0.###} · Sync {profile.X.SyncSpeed:0.###} · Smooth {profile.X.Smooth:0.###} · {(profile.X.Gain ? "Gain" : "Legacy")}")
-                : L.N("X · No Accel");
-            string yInfo = profile.Y.Enabled
-                ? L.F($"Y · M {profile.Y.Motivity:0.###} · Gamma {profile.Y.Gamma:0.###} · Sync {profile.Y.SyncSpeed:0.###} · Smooth {profile.Y.Smooth:0.###} · {(profile.Y.Gain ? "Gain" : "Legacy")}")
-                : L.N("Y · No Accel / unused in Combined mode");
-            Gfx.TextFit(c, UiTheme.Body, xInfo, x, y, UiTheme.Fs(16, k), UiTheme.Text, right - x);
-            y += 25 * k;
-            Gfx.TextFit(c, UiTheme.Body, yInfo, x, y, UiTheme.Fs(16, k), UiTheme.Text, right - x);
-            y += 25 * k;
+            string AxisInfo(string axisName, RawAccelSyncAxis axis)
+            {
+                string mode = axis.Mode.ToLowerInvariant();
+                if (mode == "noaccel") return L.F($"{axisName} · NO ACCEL");
+                if (mode == "synchronous")
+                    return L.F($"{axisName} · SYNCHRONOUS · Gamma {axis.Gamma:0.###} · Motivity {axis.Motivity:0.###} · Sync Speed {axis.SyncSpeed:0.###} · Smooth {axis.Smooth:0.###} · {(axis.Gain ? "Gain" : "Velocity")}");
+                if (mode == "jump")
+                    return L.F($"{axisName} · JUMP · Input {axis.JumpInput:0.###} · Output {axis.JumpOutput:0.###} · Smooth {axis.Smooth:0.###} · {(axis.Gain ? "Gain" : "Legacy")}");
+                return L.F($"{axisName} · {axis.Mode.ToUpperInvariant()} · curve not interpreted by this analyzer");
+            }
+            string xInfo = AxisInfo(profile.Combined ? "WHOLE" : "X", profile.X);
+            string yInfo = profile.Combined
+                ? L.N("Y · unused in Whole / Combined mode")
+                : AxisInfo("Y", profile.Y);
+            Gfx.TextFit(c, UiTheme.Body, xInfo, x, y, UiTheme.Fs(15, k), UiTheme.Text, right - x);
+            y += 24 * k;
+            Gfx.TextFit(c, UiTheme.Body, yInfo, x, y, UiTheme.Fs(15, k), UiTheme.Text, right - x);
+            y += 24 * k;
+            Gfx.TextFit(c, UiTheme.Body,
+                L.F($"Profile selection: {profileSelectionSource} · active driver profile is not programmatically verified"),
+                x, y, UiTheme.Fs(13, k), UiTheme.Warn, right - x);
+            y += 22 * k;
             Gfx.TextFit(c, UiTheme.Body,
                 L.F($"Domain X/Y {profile.DomainX:0.###}/{profile.DomainY:0.###} · Range X/Y {profile.RangeX:0.###}/{profile.RangeY:0.###} · Lp {profile.LpNorm:0.###} · Output DPI {profile.OutputDpi:0.###} · Y/X {profile.YxOutputDpiRatio:0.###}"),
                 x, y, UiTheme.Fs(15, k), UiTheme.Dim, right - x);
