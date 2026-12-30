@@ -180,7 +180,9 @@ public sealed class WindowsRawInputCapture : IDisposable
         RawMouse mouse = Marshal.PtrToStructure<RawMouse>(IntPtr.Add(rawInputBuffer, (int)headerSize));
         if ((mouse.Flags & MouseMoveAbsolute) != 0) return;
 
-        if (mouse.LastX == 0 && mouse.LastY == 0) return;
+        // Raw Accel may preserve original deltas in ExtraInformation even when post-filter output rounds to zero.
+        // This is only a raw candidate field: arbitrary devices / filters may use ExtraInformation differently.
+        if (mouse.LastX == 0 && mouse.LastY == 0 && mouse.ExtraInformation == 0) return;
 
         long timestamp = Stopwatch.GetTimestamp();
         string? devicePath = GetDevicePath(header.Device);
@@ -198,6 +200,7 @@ public sealed class WindowsRawInputCapture : IDisposable
             DevicePath = devicePath,
             OutputDx = mouse.LastX,
             OutputDy = mouse.LastY,
+            ExtraInformation = mouse.ExtraInformation,
             ForegroundProcessId = Environment.ProcessId,
         });
     }
@@ -238,6 +241,13 @@ public sealed class WindowsRawInputCapture : IDisposable
         long remainder = qpcTicks % frequency;
         return checked(seconds * 1_000_000_000L + remainder * 1_000_000_000L / frequency);
     }
+
+    /// <summary>
+    /// Decodes the two signed 16-bit words in a candidate Raw Accel ExtraInformation value.
+    /// The result is never trusted as physical input without matching-device configuration and explicit confirmation.
+    /// </summary>
+    public static (short X, short Y) DecodeExtraInformationCandidate(uint value) =>
+        (unchecked((short)(value & 0xFFFF)), unchecked((short)(value >> 16)));
 
     public static string? NormalizeRawInputDevicePath(string? value)
     {
@@ -329,7 +339,11 @@ public sealed class WindowsRawInputCapture : IDisposable
         IntPtr device, uint command, StringBuilder data, ref uint size);
 }
 
-/// <summary>One post-driver Raw Input mouse packet observed from Windows WM_INPUT.</summary>
+/// <summary>
+/// One post-driver Raw Input mouse packet observed from Windows WM_INPUT. ExtraInformation is retained
+/// as an unverified raw field; it may contain Raw Accel original deltas only when the correct device/profile
+/// has that driver feature enabled. It is not promoted to physical input by this capture class.
+/// </summary>
 public sealed class RawInputMouseSample
 {
     public int Index { get; init; }
@@ -342,5 +356,7 @@ public sealed class RawInputMouseSample
     /// <summary>Post-driver RAWMOUSE lLastX/lLastY; may already include Raw Accel processing.</summary>
     public int OutputDx { get; init; }
     public int OutputDy { get; init; }
+    /// <summary>Raw RAWMOUSE.ulExtraInformation; device-specific and unverified until explicitly validated.</summary>
+    public uint ExtraInformation { get; init; }
     public int ForegroundProcessId { get; init; }
 }

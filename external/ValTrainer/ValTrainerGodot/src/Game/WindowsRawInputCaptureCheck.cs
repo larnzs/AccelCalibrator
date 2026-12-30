@@ -22,6 +22,13 @@ public static class WindowsRawInputCaptureCheck
         Check("reject an empty device path",
             WindowsRawInputCapture.NormalizeRawInputDevicePath(" ") == null);
 
+        var signed = WindowsRawInputCapture.DecodeExtraInformationCandidate(0xFFFE0003u);
+        Check("decode signed little-endian ExtraInformation X/Y candidates",
+            signed.X == 3 && signed.Y == -2);
+        var negatives = WindowsRawInputCapture.DecodeExtraInformationCandidate(0x8000FFFFu);
+        Check("decode both negative signed 16-bit candidate words",
+            negatives.X == -1 && negatives.Y == short.MinValue);
+
         Console.WriteLine($"[raw-input-check] {failures} failure(s)");
         return failures;
     }
