@@ -34,7 +34,7 @@ public partial class ProfileScreen
     };
 
     const int HistoryRows = 4;
-    const int SensTestRowsPageSize = 30;
+    const int SensTestRowsPageSize = 10;
     static int sensTestRowsLimit = SensTestRowsPageSize;
 
     /// <summary>RECOMMENDATION | YOUR SENS HISTORY | TEST LOG tabs on top of the sensitivity panel.</summary>
@@ -303,90 +303,46 @@ public partial class ProfileScreen
             return panel;
         }
 
-        const float totalWidth = 5500;
-        var tableScroll = new ScrollContainer
+        // A readable session-first archive replaces the former 5,500px / 55-column grid.
+        // Every captured field is retained, but grouped by session and by the task that produced it.
+        var historyScroll = new ScrollContainer
         {
             CustomMinimumSize = new Vector2(0, Mathf.Max(420 * k, GetViewportRect().Size.Y - 380 * k)),
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Auto,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
             VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
         };
-        var table = VBox(0);
-        table.CustomMinimumSize = new Vector2(totalWidth * k, 0);
-        table.SizeFlagsHorizontal = SizeFlags.ShrinkBegin;
-        tableScroll.AddChild(table);
-        v.AddChild(tableScroll);
+        var historyList = VBox(12 * k);
+        historyList.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        historyScroll.AddChild(historyList);
+        v.AddChild(historyScroll);
 
-        void Cell(HBoxContainer row, string value, float width, Color color, string? tooltip = null, bool header = false)
+        Control MetricTile(string label, string value, Color tint, string? tooltip = null)
         {
-            var label = Lbl(value, header ? UiTheme.HudWide : UiTheme.Body, header ? 10 : 11, color);
-            label.CustomMinimumSize = new Vector2(width * k, 34 * k);
-            label.SizeFlagsHorizontal = SizeFlags.ShrinkBegin;
-            label.ClipText = true;
-            label.TooltipText = tooltip ?? value;
-            row.AddChild(label);
+            var tile = VBox(2 * k);
+            tile.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            tile.CustomMinimumSize = new Vector2(130 * k, 42 * k);
+            var caption = Lbl(label, UiTheme.HudWide, 10.5f, UiTheme.Faint);
+            caption.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+            caption.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            if (!string.IsNullOrWhiteSpace(tooltip)) caption.TooltipText = tooltip;
+            var result = Lbl(value, UiTheme.Body, 13.5f, tint);
+            result.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+            result.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            if (!string.IsNullOrWhiteSpace(tooltip)) result.TooltipText = tooltip;
+            tile.AddChild(caption);
+            tile.AddChild(result);
+            return tile;
         }
 
-        var header = HBox(3 * k);
-        void Head(string name, float width, string? tip = null) =>
-            Cell(header, name, width, UiTheme.Dim, tip, header: true);
-        Head("DATE / TIME", 136);
-        Head("SESSION ID", 78);
-        Head("MODE", 92);
-        Head("PROFILE", 130);
-        Head("RAW STYLE / PAD", 118);
-        Head("BASE RANGE", 112);
-        Head("INITIAL RANGE", 112);
-        Head("RECOMMENDED", 100);
-        Head("FINDER STATE", 150);
-        Head("X AXIS PROFILE", 178);
-        Head("Y AXIS PROFILE", 178);
-        Head("INPUT DOMAIN", 104);
-        Head("INPUT RANGE", 104);
-        Head("OUTPUT / RATIOS", 156);
-        Head("FILTERING", 165);
-        Head("START SENS", 86);
-        Head("DPI", 54);
-        Head("POLLING", 72);
-        Head("CANDIDATE", 88);
-        Head("BASELINE CM/360", 104);
-        Head("RANK", 72);
-        Head("BEST OBSERVED", 92);
-        Head("NEAR-BEST BAND", 112);
-        Head("BLOCKS / STAGES", 88);
-        Head("SCORE ± SE", 112);
-        Head("FLICK HITS / %", 104);
-        Head("FLICK MEDIAN", 80);
-        Head("MICRO HITS / %", 104);
-        Head("MICRO MOVE", 84);
-        Head("MICRO SETTLE", 84);
-        Head("MICRO ERROR R", 84);
-        Head("MICRO OVERS", 78);
-        Head("MICRO UNDER", 90, "Directional target-geometry undershoot proxy; shown as classified samples / eligible samples, not physical hand movement.");
-        Head("MICRO EXITS", 76, "Number of exits from the micro target before the scored result.");
-        Head("FLICK REPLAY OVER", 100);
-        Head("FLICK OVER °", 84);
-        Head("FLICK REPLAY UNDER", 104);
-        Head("FLICK UNDER °", 84);
-        Head("MICRO REPLAY OVER", 104);
-        Head("MICRO OVER °", 84);
-        Head("MICRO REPLAY UNDER", 108);
-        Head("MICRO UNDER °", 84);
-        Head("REPLAY FRAMES", 88);
-        Head("TRACK ON %", 78);
-        Head("TRACK FRAMES", 88);
-        Head("TRACK ERROR °", 86);
-        Head("TARGET OVER", 80, "Conservative target-relative overshoot proxy episodes; not a physical-hand classification.");
-        Head("TARGET UNDER", 82, "Conservative target-relative undershoot proxy episodes; not a physical-hand classification.");
-        Head("REVERSALS", 70);
-        Head("ON TARGET %", 82);
-        Head("MEAN / P95 °", 96);
-        Head("DURATION", 72);
-        Head("STATUS", 92);
-        Head("REPLAY", 90);
-        Head("RAW DATA", 96);
-        table.AddChild(header);
-        table.AddChild(new HSeparator());
+        GridContainer MetricGrid(int columns)
+        {
+            var grid = new GridContainer { Columns = columns, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            grid.AddThemeConstantOverride("h_separation", (int)(10 * k));
+            grid.AddThemeConstantOverride("v_separation", (int)(8 * k));
+            return grid;
+        }
 
         static string Number(double? value, string format = "0.0") =>
             value is { } n && double.IsFinite(n) ? n.ToString(format, Inv) : "—";
@@ -404,171 +360,252 @@ public partial class ProfileScreen
         int rowIndex = 0;
         foreach (var report in reports.OrderByDescending(x => x.StartedAtUtc))
         {
+            if (rowIndex >= sensTestRowsLimit) break;
+
             var perf = report.SensFinderPerformance;
             var target = report.TargetPerformance;
             var candidates = perf?.Candidates.OrderBy(x => x.Sensitivity).ToList();
             int dpi = report.Dpi > 0 ? report.Dpi : perf?.Dpi ?? 0;
-            string mode = report.ModeKey == "rawaccel_sensfinder" ? "RAW ACCEL" : "STANDARD";
+            bool isRaw = report.ModeKey == "rawaccel_sensfinder";
+            string mode = isRaw ? "RAW ACCEL" : "STANDARD";
             string date = report.StartedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", Inv);
             string id = report.SessionId.Length > 8 ? report.SessionId[..8] : report.SessionId;
-            IEnumerable<NativeSensFinderCandidateSummary?> rows = candidates is { Count: > 0 }
+            string status = string.IsNullOrWhiteSpace(report.Status)
+                ? "—" : report.Status.Replace('_', ' ').ToUpperInvariant();
+            var rawResult = report.RawAccelSearchResult;
+            var rawProfile = report.RawAccelProfile;
+
+            var session = new VPanel
+            {
+                Title = $"{mode} · {date}",
+                Caption = $"{candidateCountLabel(candidates?.Count ?? 0)} · SESSION {id} · {status}",
+                K = k,
+                Pad = 12,
+                Fill = new Color(0.055f, 0.085f, 0.12f, 0.95f),
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            };
+            historyList.AddChild(session);
+
+            var sessionBody = VBox(9 * k);
+            sessionBody.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            session.AddChild(sessionBody);
+
+            var sessionMeta = MetricGrid(3);
+            sessionBody.AddChild(sessionMeta);
+            void AddSessionMetric(string label, string value, Color tint = default, string? tooltip = null)
+            {
+                AddMetric(sessionMeta, label, value, tint == default ? UiTheme.Text : tint, tooltip);
+            }
+            void AddMetric(GridContainer grid, string label, string value, Color tint, string? tooltip = null) =>
+                grid.AddChild(MetricTile(label, value, tint, tooltip));
+
+            AddSessionMetric("START SENS / BASE SENS", StartSens(report), UiTheme.Text);
+            AddSessionMetric("MOUSE DPI", dpi > 0 ? dpi.ToString("N0", Inv) : "—", UiTheme.Text);
+            AddSessionMetric("CONFIGURED POLLING", report.PollingRateHzConfigured > 0
+                ? report.PollingRateHzConfigured.ToString(Inv) + " Hz" : "—", UiTheme.Text);
+            AddSessionMetric("SESSION DURATION", report.DurationSeconds > 0
+                ? TimeSpan.FromSeconds(report.DurationSeconds).ToString(@"m\\:ss", Inv) : "—", UiTheme.Text);
+            AddSessionMetric("SESSION ID", report.SessionId, UiTheme.Faint, "Full session identifier. The short ID is also shown in the session heading.");
+            AddSessionMetric("SESSION STATUS", status,
+                report.Status.Contains("complete", StringComparison.OrdinalIgnoreCase) ? UiTheme.Good : UiTheme.Warn,
+                report.Status);
+
+            if (isRaw)
+            {
+                AddSessionMetric("SELECTED PROFILE", report.UserSelectedRawAccelProfile ?? "—", UiTheme.Teal,
+                    RawAccelProfileTooltip(rawProfile));
+                AddSessionMetric("AIMING STYLE / PHYSICAL PAD", rawResult != null
+                    ? $"{rawResult.AimingStyle} · {rawResult.MousepadWidthCm:0.00} × {rawResult.MousepadHeightCm:0.00} cm"
+                    : report.RawAccelStyle is { } style && report.RawAccelMousepadWidthCm is { } pad
+                        ? $"{style} · {pad:0.00} cm" : "—", UiTheme.Teal);
+                AddSessionMetric("USABLE SEARCH WIDTH", rawResult?.BaseSensRangePadCm > 0
+                    ? $"{rawResult.BaseSensRangePadCm} cm"
+                    : report.RawAccelBaseSensRangePadCm is { } searchPad ? $"{searchPad} cm" : "Not specified", UiTheme.Faint);
+                AddSessionMetric("BASE SENS SEARCH RANGE", rawResult != null
+                    ? $"{rawResult.MinimumBaseSens:0.000} – {rawResult.MaximumBaseSens:0.000}"
+                    : report.RawAccelMinimumBaseSens is { } rMin && report.RawAccelMaximumBaseSens is { } rMax
+                        ? $"{rMin:0.000} – {rMax:0.000}" : "—", UiTheme.Text);
+                AddSessionMetric("INITIAL SEARCH RANGE", rawResult != null
+                    ? $"{rawResult.InitialMinimumBaseSens:0.000} – {rawResult.InitialMaximumBaseSens:0.000}"
+                    : report.RawAccelInitialMinimumBaseSens is { } iMin && report.RawAccelInitialMaximumBaseSens is { } iMax
+                        ? $"{iMin:0.000} – {iMax:0.000}" : "—", UiTheme.Text);
+                AddSessionMetric("RECOMMENDED BASE SENS", rawResult != null
+                    ? rawResult.RecommendedBaseSens.ToString("0.000", Inv) : "—", UiTheme.Good);
+                AddSessionMetric("SEARCH STATE", rawResult != null
+                    ? $"{rawResult.Confidence} · {rawResult.SearchSteps} steps · {(rawResult.ShortProtocol ? "SHORT" : "FULL")} · {(rawResult.MicroEnabled ? "MICRO" : "NO MICRO")}{(rawResult.Aborted ? " · ABORTED" : "")}"
+                    : report.RawAccelComparison != null ? "PAIR COMPARE" : "—",
+                    rawResult?.Aborted == true ? UiTheme.Warn : UiTheme.Text, RawAccelSearchTooltip(report));
+                AddSessionMetric("X AXIS PROFILE", RawAxisText(rawProfile, false), UiTheme.Teal, RawAccelProfileTooltip(rawProfile));
+                AddSessionMetric("Y AXIS PROFILE", RawAxisText(rawProfile, true), UiTheme.Warn, RawAccelProfileTooltip(rawProfile));
+                AddSessionMetric("INPUT DOMAIN X / Y", rawProfile != null
+                    ? $"{rawProfile.DomainX:0.###} / {rawProfile.DomainY:0.###}" : "—", UiTheme.Text);
+                AddSessionMetric("INPUT RANGE X / Y", rawProfile != null
+                    ? $"{rawProfile.RangeX:0.###} / {rawProfile.RangeY:0.###}" : "—", UiTheme.Text);
+                AddSessionMetric("OUTPUT DPI / RATIOS", rawProfile != null
+                    ? $"{rawProfile.OutputDpi:0} · Y/X {rawProfile.YxOutputDpiRatio:0.##} · L/R {rawProfile.LrOutputDpiRatio:0.##} · U/D {rawProfile.UdOutputDpiRatio:0.##}"
+                    : "—", UiTheme.Text, RawAccelProfileTooltip(rawProfile));
+                AddSessionMetric("INPUT / SCALE / OUTPUT FILTERING", rawProfile != null
+                    ? $"{rawProfile.InputSmoothHalfLife:0.#} / {rawProfile.ScaleSmoothHalfLife:0.#} / {rawProfile.OutputSmoothHalfLife:0.#} ms · cap {rawProfile.InputSpeedCap:0.##}"
+                    : "—", UiTheme.Text, RawAccelProfileTooltip(rawProfile));
+            }
+
+            var sessionActions = new HFlowContainer();
+            sessionActions.AddThemeConstantOverride("h_separation", (int)(8 * k));
+            sessionActions.AddThemeConstantOverride("v_separation", (int)(6 * k));
+            if (isRaw && !string.IsNullOrWhiteSpace(report.RawAccelTelemetryFilePath)
+                && File.Exists(report.RawAccelTelemetryFilePath))
+            {
+                var rawButton = Btn("OPEN RAW DATA", VButton.Look.Secondary, () => OpenRawAccelTelemetry(report), 150, 34, 12);
+                rawButton.TooltipText = L.T("Open the full saved Raw Accel JSON: profile snapshot, input samples, blocks, trials and comparison data.");
+                sessionActions.AddChild(rawButton);
+            }
+            if (sessionActions.GetChildCount() > 0) sessionBody.AddChild(sessionActions);
+
+            IEnumerable<NativeSensFinderCandidateSummary?> candidateRows = candidates is { Count: > 0 }
                 ? candidates.Cast<NativeSensFinderCandidateSummary?>()
                 : new NativeSensFinderCandidateSummary?[] { null };
 
-            bool rawDataButtonAdded = false;
-            foreach (var candidate in rows)
+            foreach (var candidate in candidateRows)
             {
                 if (rowIndex >= sensTestRowsLimit) break;
-                var line = HBox(3 * k);
-                Cell(line, date, 136, UiTheme.Text);
-                Cell(line, id, 78, UiTheme.Faint, report.SessionId);
-                Cell(line, mode, 92, mode == "RAW ACCEL" ? UiTheme.Teal : UiTheme.Accent);
-                Cell(line, report.ModeKey == "rawaccel_sensfinder"
-                    ? report.UserSelectedRawAccelProfile ?? "—" : "—", 130, UiTheme.Teal,
-                    RawAccelProfileTooltip(report.RawAccelProfile));
-                var rawResult = report.RawAccelSearchResult;
-                var rawProfile = report.RawAccelProfile;
-                Cell(line, rawResult != null
-                    ? $"{rawResult.AimingStyle} · {rawResult.MousepadWidthCm:0.00}×{rawResult.MousepadHeightCm:0.00} cm"
-                    : report.RawAccelStyle is { } style && report.RawAccelMousepadWidthCm is { } pad
-                        ? $"{style} · {pad:0.00} cm" : "—", 145, UiTheme.Teal);
-                Cell(line, rawResult?.BaseSensRangePadCm > 0
-                    ? $"Search {rawResult.BaseSensRangePadCm} cm"
-                    : report.RawAccelBaseSensRangePadCm is { } searchPad ? $"Search {searchPad} cm" : "Search —",
-                    92, UiTheme.Faint);
-                Cell(line, rawResult != null
-                    ? $"{rawResult.MinimumBaseSens:0.000}–{rawResult.MaximumBaseSens:0.000}"
-                    : report.RawAccelMinimumBaseSens is { } rMin && report.RawAccelMaximumBaseSens is { } rMax ? $"{rMin:0.000}–{rMax:0.000}" : "—", 112, UiTheme.Text);
-                Cell(line, rawResult != null
-                    ? $"{rawResult.InitialMinimumBaseSens:0.000}–{rawResult.InitialMaximumBaseSens:0.000}"
-                    : report.RawAccelInitialMinimumBaseSens is { } iMin && report.RawAccelInitialMaximumBaseSens is { } iMax ? $"{iMin:0.000}–{iMax:0.000}" : "—", 112, UiTheme.Text);
-                Cell(line, rawResult != null ? rawResult.RecommendedBaseSens.ToString("0.000", Inv) : "—", 100, UiTheme.Good);
-                Cell(line, rawResult != null
-                    ? $"{rawResult.Confidence} · {rawResult.SearchSteps} steps · {(rawResult.ShortProtocol ? "SHORT" : "FULL")} · {(rawResult.MicroEnabled ? "MICRO" : "NO MICRO")}{(rawResult.Aborted ? " · ABORTED" : "")}"
-                    : report.RawAccelComparison != null ? "PAIR COMPARE" : "—", 150,
-                    rawResult?.Aborted == true ? UiTheme.Warn : UiTheme.Text, RawAccelSearchTooltip(report));
-                Cell(line, RawAxisText(rawProfile, false), 178, UiTheme.Teal, RawAccelProfileTooltip(rawProfile));
-                Cell(line, RawAxisText(rawProfile, true), 178, UiTheme.Warn, RawAccelProfileTooltip(rawProfile));
-                Cell(line, rawProfile != null ? $"{rawProfile.DomainX:0.###} / {rawProfile.DomainY:0.###}" : "—", 104, UiTheme.Text);
-                Cell(line, rawProfile != null ? $"{rawProfile.RangeX:0.###} / {rawProfile.RangeY:0.###}" : "—", 104, UiTheme.Text);
-                Cell(line, rawProfile != null
-                    ? $"{rawProfile.OutputDpi:0} · Y/X {rawProfile.YxOutputDpiRatio:0.##} · L/R {rawProfile.LrOutputDpiRatio:0.##} · U/D {rawProfile.UdOutputDpiRatio:0.##}"
-                    : "—", 156, UiTheme.Text, RawAccelProfileTooltip(rawProfile));
-                Cell(line, rawProfile != null
-                    ? $"{rawProfile.InputSmoothHalfLife:0.#}/{rawProfile.ScaleSmoothHalfLife:0.#}/{rawProfile.OutputSmoothHalfLife:0.#} ms · cap {rawProfile.InputSpeedCap:0.##}"
-                    : "—", 165, UiTheme.Text, RawAccelProfileTooltip(rawProfile));
-                Cell(line, StartSens(report), 86, UiTheme.Text);
-                Cell(line, dpi > 0 ? dpi.ToString(Inv) : "—", 54, UiTheme.Text);
-                Cell(line, report.PollingRateHzConfigured > 0
-                    ? report.PollingRateHzConfigured.ToString(Inv) + " Hz" : "—", 72, UiTheme.Text);
-                Cell(line, candidate?.Sensitivity.ToString("0.000", Inv) ?? "—", 88, UiTheme.Good);
-                Cell(line, candidate?.BaselineCm360 is { } baselineCm
-                    ? baselineCm.ToString("0.0", Inv) + " cm" : "—", 104, UiTheme.Text);
-                string rank = candidate == null ? "—"
+
+                string rank = candidate == null ? "NO CANDIDATE DATA"
                     : Math.Abs(candidate.Sensitivity - (perf?.BestObservedSensitivity ?? float.NaN)) < 0.0005f
                         ? "BEST" : candidate.WithinOneStandardError ? "NEAR BEST" : "TESTED";
-                Cell(line, rank, 72, rank == "BEST" ? UiTheme.Good : rank == "NEAR BEST" ? UiTheme.Teal : UiTheme.Dim);
-                Cell(line, perf?.BestObservedSensitivity.ToString("0.000", Inv) ?? "—", 92, UiTheme.Good);
-                Cell(line, perf is { HasCompetitiveRange: true }
-                    ? $"{perf.RangeMinSensitivity:0.000}–{perf.RangeMaxSensitivity:0.000}" : "—", 112, UiTheme.Teal);
-                Cell(line, candidate == null ? "—" : $"{candidate.Blocks} / {candidate.Stages}", 88, UiTheme.Text);
-                Cell(line, candidate == null ? "—"
-                    : $"{candidate.MeanBlockScore:+0.000;-0.000;0.000} ± {candidate.BlockScoreStandardError:0.000}", 112, UiTheme.Text);
-                Cell(line, candidate == null ? "—" : HitRate(candidate.FlickHits, candidate.FlickTrials, candidate.FlickHitRatePercent),
-                    104, UiTheme.Text);
-                Cell(line, Number(candidate?.MedianFlickMovementMilliseconds, "0"), 80, UiTheme.Text);
-                Cell(line, candidate == null ? "—" : HitRate(candidate.MicroHits, candidate.MicroTrials, candidate.MicroHitRatePercent),
-                    104, UiTheme.Text);
-                Cell(line, Number(candidate?.MedianMicroMovementMilliseconds, "0"), 84, UiTheme.Text);
-                Cell(line, Number(candidate?.MedianMicroSettleMilliseconds, "0"), 84, UiTheme.Text);
-                Cell(line, Number(candidate?.MeanMicroClickErrorRadii, "0.00"), 84, UiTheme.Text);
-                Cell(line, candidate?.MicroOvershoots.ToString(Inv) ?? "—", 78,
-                    candidate is { MicroOvershoots: > 0 } ? UiTheme.Warn : UiTheme.Text);
-                Cell(line, candidate is { MicroUndershootSamples: > 0 }
-                    ? $"{candidate.MicroUndershoots}/{candidate.MicroUndershootSamples}" : "—",
-                    90, candidate is { MicroUndershoots: > 0 } ? UiTheme.Accent : UiTheme.Text);
-                Cell(line, candidate != null && perf?.IsRawAccel == true
-                    ? candidate.MicroExits.ToString(Inv) : "—",
-                    76, candidate is { MicroExits: > 0 } ? UiTheme.Warn : UiTheme.Text);
-                Cell(line, candidate?.FlickReplayOvershoots.ToString(Inv) ?? "—", 100,
-                    candidate is { FlickReplayOvershoots: > 0 } ? UiTheme.Warn : UiTheme.Text);
-                Cell(line, Number(candidate?.MedianFlickOvershootDegrees, "0.00"), 84, UiTheme.Warn);
-                Cell(line, candidate?.FlickReplayUndershoots.ToString(Inv) ?? "—", 104,
-                    candidate is { FlickReplayUndershoots: > 0 } ? UiTheme.Accent : UiTheme.Text);
-                Cell(line, Number(candidate?.MedianFlickUndershootDegrees, "0.00"), 84, UiTheme.Accent);
-                Cell(line, candidate?.MicroReplayOvershoots.ToString(Inv) ?? "—", 104,
-                    candidate is { MicroReplayOvershoots: > 0 } ? UiTheme.Warn : UiTheme.Text);
-                Cell(line, Number(candidate?.MedianMicroOvershootDegrees, "0.00"), 84, UiTheme.Warn);
-                Cell(line, candidate?.MicroReplayUndershoots.ToString(Inv) ?? "—", 108,
-                    candidate is { MicroReplayUndershoots: > 0 } ? UiTheme.Accent : UiTheme.Text);
-                Cell(line, Number(candidate?.MedianMicroUndershootDegrees, "0.00"), 84, UiTheme.Accent);
-                Cell(line, candidate?.ReplayFramesAnalyzed.ToString("N0", Inv) ?? "—", 88, UiTheme.Text);
-                Cell(line, Number(candidate?.TrackingOnTargetPercent, "0") + (candidate?.TrackingOnTargetPercent.HasValue == true ? "%" : ""),
-                    78, UiTheme.Text);
-                Cell(line, candidate?.TrackingFrames.ToString("N0", Inv) ?? "—", 88, UiTheme.Text);
-                Cell(line, Number(candidate?.MeanTrackingAngularErrorDegrees, "0.00"), 86, UiTheme.Text);
-                Cell(line, target.Available ? target.OvershootProxyEpisodes.ToString(Inv) : "—", 80,
-                    target.OvershootProxyEpisodes > 0 ? UiTheme.Warn : UiTheme.Text);
-                Cell(line, target.Available ? target.UndershootProxyEpisodes.ToString(Inv) : "—", 82,
-                    target.UndershootProxyEpisodes > 0 ? UiTheme.Accent : UiTheme.Text);
-                Cell(line, target.Available ? target.ApproachDirectionReversals.ToString(Inv) : "—", 70, UiTheme.Text);
-                Cell(line, Number(target.OnTargetPercentage, "0") + (target.OnTargetPercentage.HasValue ? "%" : ""), 82, UiTheme.Text);
-                Cell(line, target.Available
-                    ? $"{Number(target.MeanAngularErrorDegrees, "0.00")} / {Number(target.P95AngularErrorDegrees, "0.00")}"
-                    : "—", 96, UiTheme.Text);
-                Cell(line, report.DurationSeconds > 0
-                    ? TimeSpan.FromSeconds(report.DurationSeconds).ToString(@"m\:ss", Inv) : "—", 72, UiTheme.Text);
-                string status = string.IsNullOrWhiteSpace(report.Status) ? "—" : report.Status.Replace('_', ' ').ToUpperInvariant();
-                Cell(line, status, 92, report.Status.Contains("complete", StringComparison.OrdinalIgnoreCase)
-                    ? UiTheme.Good : UiTheme.Warn, report.Status);
+                Color rankColor = rank == "BEST" ? UiTheme.Good
+                    : rank == "NEAR BEST" ? UiTheme.Teal : candidate == null ? UiTheme.Dim : UiTheme.Faint;
+
+                var candidateCard = new VPanel
+                {
+                    Title = candidate == null ? "CANDIDATE SUMMARY UNAVAILABLE" : $"CANDIDATE {candidate.Sensitivity:0.000}",
+                    Caption = rank,
+                    K = k,
+                    Pad = 10,
+                    Fill = new Color(0.075f, 0.105f, 0.145f, 0.92f),
+                    SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                };
+                sessionBody.AddChild(candidateCard);
+                var candidateBody = VBox(8 * k);
+                candidateBody.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+                candidateCard.AddChild(candidateBody);
+
+                if (candidate == null)
+                {
+                    candidateBody.AddChild(Paragraph("This report does not contain candidate-level metrics. Session metadata and the original Replay link are still available.", UiTheme.Body, 13, UiTheme.Dim));
+                }
+                else
+                {
+                    var summaryGrid = MetricGrid(4);
+                    candidateBody.AddChild(summaryGrid);
+                    AddMetric(summaryGrid, "BASELINE CM/360", candidate.BaselineCm360 is { } baselineCm
+                        ? baselineCm.ToString("0.0", Inv) + " cm" : "—", UiTheme.Text);
+                    AddMetric(summaryGrid, "BEST OBSERVED", perf?.BestObservedSensitivity.ToString("0.000", Inv) ?? "—", UiTheme.Good);
+                    AddMetric(summaryGrid, "NEAR-BEST BAND", perf is { HasCompetitiveRange: true }
+                        ? $"{perf.RangeMinSensitivity:0.000} – {perf.RangeMaxSensitivity:0.000}" : "—", UiTheme.Teal);
+                    AddMetric(summaryGrid, "BLOCKS / STAGES", $"{candidate.Blocks} / {candidate.Stages}", UiTheme.Text);
+                    AddMetric(summaryGrid, "SCORE ± STANDARD ERROR",
+                        $"{candidate.MeanBlockScore:+0.000;-0.000;0.000} ± {candidate.BlockScoreStandardError:0.000}", UiTheme.Text);
+
+                    var detailGroups = new GridContainer { Columns = 3, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+                    detailGroups.AddThemeConstantOverride("h_separation", (int)(12 * k));
+                    detailGroups.AddThemeConstantOverride("v_separation", (int)(10 * k));
+                    candidateBody.AddChild(detailGroups);
+
+                    VBoxContainer DetailGroup(string title)
+                    {
+                        var group = VBox(5 * k);
+                        group.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+                        group.AddChild(new SectionLabel { Text = title, K = k });
+                        detailGroups.AddChild(group);
+                        return group;
+                    }
+                    GridContainer DetailGrid(VBoxContainer parent)
+                    {
+                        var grid = MetricGrid(2);
+                        parent.AddChild(grid);
+                        return grid;
+                    }
+
+                    var flickGroup = DetailGrid(DetailGroup("FLICK"));
+                    AddMetric(flickGroup, "HIT RATE", HitRate(candidate.FlickHits, candidate.FlickTrials, candidate.FlickHitRatePercent), UiTheme.Text);
+                    AddMetric(flickGroup, "MEDIAN MOVEMENT", Number(candidate.MedianFlickMovementMilliseconds, "0") + " ms", UiTheme.Text);
+                    AddMetric(flickGroup, "REPLAY OVERSHOOTS", $"{candidate.FlickReplayOvershoots} · {Number(candidate.MedianFlickOvershootDegrees, "0.00")}° median", candidate.FlickReplayOvershoots > 0 ? UiTheme.Warn : UiTheme.Text);
+                    AddMetric(flickGroup, "REPLAY UNDERSHOOTS", $"{candidate.FlickReplayUndershoots} · {Number(candidate.MedianFlickUndershootDegrees, "0.00")}° median", candidate.FlickReplayUndershoots > 0 ? UiTheme.Accent : UiTheme.Text);
+
+                    var microGroup = DetailGrid(DetailGroup("MICRO"));
+                    AddMetric(microGroup, "HIT RATE", HitRate(candidate.MicroHits, candidate.MicroTrials, candidate.MicroHitRatePercent), UiTheme.Text);
+                    AddMetric(microGroup, "MEDIAN MOVEMENT", Number(candidate.MedianMicroMovementMilliseconds, "0") + " ms", UiTheme.Text);
+                    AddMetric(microGroup, "MEDIAN SETTLE", Number(candidate.MedianMicroSettleMilliseconds, "0") + " ms", UiTheme.Text);
+                    AddMetric(microGroup, "MEAN CLICK ERROR", Number(candidate.MeanMicroClickErrorRadii, "0.00") + " R", UiTheme.Text);
+                    AddMetric(microGroup, "TRIAL OVERSHOOTS", candidate.MicroOvershoots.ToString(Inv), candidate.MicroOvershoots > 0 ? UiTheme.Warn : UiTheme.Text);
+                    AddMetric(microGroup, "DIRECTIONAL UNDERSHOOT", candidate.MicroUndershootSamples > 0
+                        ? $"{candidate.MicroUndershoots} / {candidate.MicroUndershootSamples}" : "—",
+                        candidate.MicroUndershoots > 0 ? UiTheme.Accent : UiTheme.Text,
+                        "Directional target-geometry undershoot proxy. The fraction shows classified samples / eligible samples, not physical hand movement.");
+                    AddMetric(microGroup, "MICRO EXITS", isRaw ? candidate.MicroExits.ToString(Inv) : "—",
+                        candidate.MicroExits > 0 ? UiTheme.Warn : UiTheme.Text,
+                        "Number of exits from the Micro target before the scored result.");
+                    AddMetric(microGroup, "REPLAY OVERSHOOTS", $"{candidate.MicroReplayOvershoots} · {Number(candidate.MedianMicroOvershootDegrees, "0.00")}° median",
+                        candidate.MicroReplayOvershoots > 0 ? UiTheme.Warn : UiTheme.Text);
+                    AddMetric(microGroup, "REPLAY UNDERSHOOTS", $"{candidate.MicroReplayUndershoots} · {Number(candidate.MedianMicroUndershootDegrees, "0.00")}° median",
+                        candidate.MicroReplayUndershoots > 0 ? UiTheme.Accent : UiTheme.Text);
+
+                    var trackingGroup = DetailGrid(DetailGroup("TRACKING & TARGET CONTROL"));
+                    AddMetric(trackingGroup, "TRACKING ON TARGET", Number(candidate.TrackingOnTargetPercent, "0") +
+                        (candidate.TrackingOnTargetPercent.HasValue ? "%" : ""), UiTheme.Text);
+                    AddMetric(trackingGroup, "TRACKING FRAMES", candidate.TrackingFrames.ToString("N0", Inv), UiTheme.Text);
+                    AddMetric(trackingGroup, "MEAN TRACKING ERROR", Number(candidate.MeanTrackingAngularErrorDegrees, "0.00") + "°", UiTheme.Text);
+                    AddMetric(trackingGroup, "REPLAY FRAMES ANALYSED", candidate.ReplayFramesAnalyzed.ToString("N0", Inv), UiTheme.Text);
+                    AddMetric(trackingGroup, "TARGET OVER EPISODES", target.Available ? target.OvershootProxyEpisodes.ToString(Inv) : "—",
+                        target.OvershootProxyEpisodes > 0 ? UiTheme.Warn : UiTheme.Text,
+                        "Conservative target-relative overshoot proxy episodes; not a physical-hand classification.");
+                    AddMetric(trackingGroup, "TARGET UNDER EPISODES", target.Available ? target.UndershootProxyEpisodes.ToString(Inv) : "—",
+                        target.UndershootProxyEpisodes > 0 ? UiTheme.Accent : UiTheme.Text,
+                        "Conservative target-relative undershoot proxy episodes; not a physical-hand classification.");
+                    AddMetric(trackingGroup, "APPROACH REVERSALS", target.Available ? target.ApproachDirectionReversals.ToString(Inv) : "—", UiTheme.Text);
+                    AddMetric(trackingGroup, "ON-TARGET TIME", Number(target.OnTargetPercentage, "0") +
+                        (target.OnTargetPercentage.HasValue ? "%" : ""), UiTheme.Text);
+                    AddMetric(trackingGroup, "MEAN / P95 ERROR", target.Available
+                        ? $"{Number(target.MeanAngularErrorDegrees, "0.00")}° / {Number(target.P95AngularErrorDegrees, "0.00")}°"
+                        : "—", UiTheme.Text);
+                }
+
+                var candidateActions = new HFlowContainer();
+                candidateActions.AddThemeConstantOverride("h_separation", (int)(8 * k));
+                candidateActions.AddThemeConstantOverride("v_separation", (int)(6 * k));
                 if (HasReplayCached(report))
                 {
-                    var replayButton = Btn("REPLAY", VButton.Look.Secondary,
-                        () => OpenTestReplay(report, candidate), 90, 30, 12);
-                    replayButton.CustomMinimumSize = new Vector2(90 * k, 30 * k);
+                    var replayButton = Btn("OPEN REPLAY", VButton.Look.Secondary,
+                        () => OpenTestReplay(report, candidate), 142, 36, 13);
                     replayButton.TooltipText = candidate?.ReplayStartTimeSeconds is { } replayStart && double.IsFinite(replayStart)
                         ? L.F($"Open this candidate's replay at {replayStart:0.00}s")
                         : L.T("Open this test's saved replay timeline; the 3D world is included when available.");
-                    line.AddChild(replayButton);
+                    candidateActions.AddChild(replayButton);
                 }
-                else Cell(line, "NO REPLAY", 90, UiTheme.Dim,
-                    L.T("This older test has no saved full-rate Rewind recording."));
-                if (!rawDataButtonAdded)
+                else
                 {
-                    if (report.ModeKey == "rawaccel_sensfinder"
-                        && !string.IsNullOrWhiteSpace(report.RawAccelTelemetryFilePath)
-                        && File.Exists(report.RawAccelTelemetryFilePath))
-                    {
-                        var rawButton = Btn("RAW DATA", VButton.Look.Secondary,
-                            () => OpenRawAccelTelemetry(report), 96, 30, 11);
-                        rawButton.CustomMinimumSize = new Vector2(96 * k, 30 * k);
-                        rawButton.TooltipText = L.T("Open the full saved Raw Accel JSON: profile snapshot, input samples, blocks, trials and comparison data.");
-                        line.AddChild(rawButton);
-                    }
-                    else Cell(line, "—", 96, UiTheme.Faint);
-                    rawDataButtonAdded = true;
+                    var unavailable = Lbl("NO REPLAY AVAILABLE", UiTheme.Body, 11, UiTheme.Dim);
+                    candidateActions.AddChild(unavailable);
                 }
-                else Cell(line, "·", 96, UiTheme.Faint);
-                table.AddChild(line);
+                candidateBody.AddChild(candidateActions);
                 rowIndex++;
             }
-            if (rowIndex >= sensTestRowsLimit) break;
         }
 
         if (rowIndex < candidateRows)
         {
             int remaining = candidateRows - rowIndex;
             int next = Math.Min(SensTestRowsPageSize, remaining);
-            v.AddChild(Btn($"LOAD NEXT {next} TEST ROWS · {remaining} REMAINING", VButton.Look.Secondary, () =>
+            v.AddChild(Btn($"LOAD NEXT {next} CANDIDATE CARDS · {remaining} REMAINING", VButton.Look.Secondary, () =>
             {
                 sensTestRowsLimit += SensTestRowsPageSize;
                 Rebuild();
-            }, 300, 38, 12));
+            }, 320, 42, 13));
         }
 
-        v.AddChild(Para(L.F($"{reports.Count} sessions · {rowIndex} candidate rows shown · {replayCount} Replay links · newest first."),
-            UiTheme.Body, 12, UiTheme.Faint));
-        v.AddChild(Para(L.T("FLICK/MICRO REPLAY OVER and UNDER are calculated from the full-rate target-relative aim path; TARGET OVER/UNDER remain session-level proxies. Raw Accel MICRO UNDER is a directional target-geometry proxy, not physical hand movement; unclassifiable misses are excluded from its denominator and older sessions remain blank. MICRO EXITS counts exits from the micro target before the scored result. Raw Accel profile columns show the exact imported X/Y settings snapshot, not a claim that the driver profile was independently verified. Blank cells mean that metric or snapshot was not captured."),
+        v.AddChild(Para(L.F($"{reports.Count} sessions · {rowIndex} candidate cards shown · {replayCount} Replay links · newest first."),
+            UiTheme.Body, 12.5f, UiTheme.Faint));
+        v.AddChild(Para(L.T("Flick and Micro Replay over/undershoots are calculated from the full-rate target-relative aim path. TARGET OVER/UNDER remain session-level proxies. Raw Accel Micro Undershoot is a directional target-geometry proxy, not physical hand movement; unclassifiable misses are excluded from its denominator. MICRO EXITS counts exits from the Micro target before the scored result. Raw Accel profile details are read-only settings snapshots, not independent verification of the active kernel-driver profile. Blank values mean the corresponding metric or snapshot was not captured."),
             UiTheme.Body, 12, UiTheme.Warn));
         return panel;
     }
