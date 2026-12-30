@@ -369,6 +369,58 @@ public static class RunMetricsStore
         report.Summary.StaticTargetUndershoots = report.Trials.Count(t => t.Static && t.HasPrimary && t.Undershoot);
     }
 
+    static void LoadRawAccelTelemetry(string? path, RunMetricsReport report)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            var root = document.RootElement;
+            report.RawAccelSensFinderProfile = ReadObject<RawAccelProfileSnapshot>(root, "Profile");
+            report.RawAccelSensFinderCurve = ReadArray<RawAccelCurvePoint>(root, "TheoreticalCurve");
+            report.RawAccelAppliedMovement = ReadArray<RawAccelAppliedSample>(root, "AppliedMovement");
+            report.RawAccelEvents = ReadArray<RawAccelEvent>(root, "Events");
+            report.RawAccelBlocks = ReadArray<RawAccelBlockResult>(root, "Blocks");
+            report.RawAccelTrials = ReadArray<RawAccelTrialResult>(root, "Trials");
+            report.RawAccelStages = ReadArray<RawAccelStageResult>(root, "Stages");
+            report.RawAccelSearchResult = ReadObject<RawAccelSensFinderResult>(root, "SearchResult");
+            report.RawAccelComparison = ReadObject<RawAccelComparisonResult>(root, "Comparison");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Log.Error($"[run-metrics] Raw Accel detail file could not be read: {ex.Message}");
+        }
+    }
+
+    static T? ReadObject<T>(JsonElement root, string name) where T : class
+    {
+        if (!TryProperty(root, name, out var value) || value.ValueKind != JsonValueKind.Object) return null;
+        return JsonSerializer.Deserialize<T>(value.GetRawText(), Json);
+    }
+
+    static List<T> ReadArray<T>(JsonElement root, string name)
+    {
+        if (!TryProperty(root, name, out var value) || value.ValueKind != JsonValueKind.Array) return new();
+        return JsonSerializer.Deserialize<List<T>>(value.GetRawText(), Json) ?? new();
+    }
+
+    static bool TryProperty(JsonElement root, string name, out JsonElement value)
+    {
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in root.EnumerateObject())
+            {
+                if (property.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = property.Value;
+                    return true;
+                }
+            }
+        }
+        value = default;
+        return false;
+    }
+
     static List<RawAccelCurveReference> BuildRawAccelCurve(RawAccelSettingsService.Profile profile)
     {
         var result = new List<RawAccelCurveReference>(194);
