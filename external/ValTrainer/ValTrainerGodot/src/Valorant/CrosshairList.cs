@@ -82,7 +82,7 @@ public static class CrosshairList
             && st.UseFinderCrosshair == kUseFinder && Revision == kRev && all.Count > 0) return;
         (kValorant, kFinder, kSettings, kSaved, kChoice, kNative, kNativeProfiles, kUseFinder, kRev) =
             (v, f, st, st.SavedCrosshairs, st.CrosshairChoice, st.NativeCrosshair, st.NativeCrosshairProfiles, st.UseFinderCrosshair, Revision);
-        all = BuildWithNativeProfiles(v, f, st.SavedCrosshairs, NativeProfiles(st));
+        all = BuildWithNativeProfiles(v, f, st.SavedCrosshairs, GetNativeProfiles(st));
         (current, picked) = Resolve(all, v, st);
     }
 
@@ -128,9 +128,9 @@ public static class CrosshairList
     public static CrosshairEntry Step(int d) => Select(Current + d);
 
     /// <summary>All named ValTrainer profiles; legacy settings are exposed as a one-item list until migration is needed.</summary>
-    public static IReadOnlyList<NativeCrosshairSettings> NativeProfiles => NativeProfiles(Main.I.Settings);
+    public static IReadOnlyList<NativeCrosshairSettings> NativeProfiles => GetNativeProfiles(Main.I.Settings);
 
-    static List<NativeCrosshairSettings> NativeProfiles(AppSettings st)
+    static List<NativeCrosshairSettings> GetNativeProfiles(AppSettings st)
     {
         if (st.NativeCrosshairProfiles is { Count: > 0 } profiles) return profiles;
         st.NativeCrosshair ??= new NativeCrosshairSettings();
