@@ -14,6 +14,8 @@ public sealed class RawAccelSensHistoryEntry
     public DateTimeOffset StartedUtc { get; init; }
     public string ProfileName { get; init; } = "";
     public string InputMode { get; init; } = "";
+    public string RunStatus { get; init; } = "";
+    public string ExitReason { get; init; } = "";
     public float StartingBaseSens { get; init; }
     public int Dpi { get; init; }
     public int PollingHz { get; init; }
@@ -96,6 +98,8 @@ public sealed class RawAccelSensHistoryEntry
             StartedUtc = telemetry.StartedUtc,
             ProfileName = telemetry.ProfileName,
             InputMode = telemetry.InputMode,
+            RunStatus = telemetry.RunStatus,
+            ExitReason = telemetry.ExitReason ?? "",
             StartingBaseSens = telemetry.StartingBaseSens,
             Dpi = telemetry.Dpi,
             PollingHz = telemetry.PollingHzConfigured,
@@ -106,8 +110,13 @@ public sealed class RawAccelSensHistoryEntry
             NearBestMin = search?.NearBestRangeMinBaseSens ?? best,
             NearBestMax = search?.NearBestRangeMaxBaseSens ?? best,
             Confidence = search?.Confidence ?? compare?.Confidence ?? "",
-            Aborted = search?.Aborted ?? compare?.Aborted ?? false,
-            AbortReason = search?.AbortReason ?? "",
+            Aborted = search?.Aborted ?? compare?.Aborted
+                ?? (!string.IsNullOrWhiteSpace(telemetry.RunStatus)
+                    && !string.Equals(telemetry.RunStatus, "completed", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(telemetry.RunStatus, "complete", StringComparison.OrdinalIgnoreCase)),
+            AbortReason = !string.IsNullOrWhiteSpace(search?.AbortReason)
+                ? search!.AbortReason
+                : telemetry.ExitReason ?? "",
             ChangePercent = search?.ChangePercent ?? (telemetry.StartingBaseSens > 0
                 ? (recommended / telemetry.StartingBaseSens - 1f) * 100f : 0),
             SearchSteps = search?.SearchSteps ?? telemetry.Stages.Count(x => !x.Compare && !x.Confirm),
@@ -190,6 +199,12 @@ public static class RawAccelSensHistoryStore
                 using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 var telemetry = JsonSerializer.Deserialize<RawAccelSessionTelemetry>(stream, Json);
                 if (telemetry == null) { unreadableFiles++; continue; }
+                // This archive is specifically Raw Accel Sens Finder history. Do not list the universal
+                // per-run sidecars from Flick, Tracking, normal Sens Finder, Practice or other modes.
+                bool isRawAccelSensFinder =
+                    string.Equals(telemetry.SessionKind, "rawaccel_sensfinder", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(telemetry.Mode, "rawaccel_sensfinder", StringComparison.OrdinalIgnoreCase);
+                if (!isRawAccelSensFinder) continue;
                 entries.Add(RawAccelSensHistoryEntry.FromFile(file, telemetry));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
