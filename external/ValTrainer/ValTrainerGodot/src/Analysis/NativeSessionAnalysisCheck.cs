@@ -320,6 +320,12 @@ public static class NativeSessionAnalysisCheck
             var rawTelemetry = RawAccelSessionTelemetry.Create(profileForCheck, 0.425f, 1600, 1000);
             rawTelemetry.SearchResult = new RawAccelSensFinderResult
             {
+                StartingBaseSens = 0.425f,
+                RecommendedBaseSens = 0.46f,
+                BestObservedBaseSens = 0.46f,
+                NearBestRangeMinBaseSens = 0.43f,
+                NearBestRangeMaxBaseSens = 0.48f,
+                Confidence = "High",
                 AimingStyle = "Wrist",
                 MousepadWidthCm = 32,
                 MinimumBaseSens = 0.31f,
@@ -362,12 +368,6 @@ public static class NativeSessionAnalysisCheck
             {
                 Step = 1, Sens0 = 0.425f, Sens1 = 0.46f, Winner = 1,
             });
-            rawTelemetry.SearchResult.StartingBaseSens = 0.425f;
-            rawTelemetry.SearchResult.RecommendedBaseSens = 0.46f;
-            rawTelemetry.SearchResult.BestObservedBaseSens = 0.46f;
-            rawTelemetry.SearchResult.NearBestRangeMinBaseSens = 0.43f;
-            rawTelemetry.SearchResult.NearBestRangeMaxBaseSens = 0.48f;
-            rawTelemetry.SearchResult.Confidence = "High";
             rawTelemetry.Comparison = new RawAccelComparisonResult
             {
                 SensA = 0.425f, SensB = 0.46f, SuggestedBaseSens = 0.46f, Winner = 1, Confidence = "High",
