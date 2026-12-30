@@ -659,6 +659,7 @@ public partial class RewindScreen : CanvasLayer
             StartAt = float.IsFinite(at) ? Math.Max(0, at) : -1f,
             StartPaused = true,
             StartTab = 3,
+            StartTab = 3,
         };
         ApplyDevArgs(r);
         parent.AddChild(r);
