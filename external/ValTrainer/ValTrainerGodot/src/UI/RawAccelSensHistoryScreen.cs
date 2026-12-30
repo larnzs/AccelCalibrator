@@ -117,7 +117,8 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
                 int rowNumber = ++index;
                 bool selected = string.Equals(entry.FilePath, selectedPath, StringComparison.OrdinalIgnoreCase);
                 string date = entry.StartedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", Inv);
-                string status = entry.Aborted ? "ABORTED" : "SAVED";
+                string status = entry.Aborted ? "INCOMPLETE / ABORTED"
+                    : string.IsNullOrWhiteSpace(entry.RunStatus) ? "SAVED" : entry.RunStatus.ToUpperInvariant();
                 string sub = L.F($"{date} · {status} · {entry.ProfileName} · DPI {entry.Dpi}");
                 string sens = entry.RecommendedBaseSens > 0
                     ? L.F($"Base {entry.StartingBaseSens:0.000} → {entry.RecommendedBaseSens:0.000}")
@@ -191,8 +192,12 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
 
         AddSection(detailBody, "TEST OVERVIEW", UiTheme.Accent);
         AddRow(detailBody, "Result / confidence",
-            $"{(entry.Aborted ? "ABORTED" : "COMPLETED")} · {Value(entry.Confidence)}",
+            $"{(entry.Aborted ? "INCOMPLETE · " : "")}{Value(entry.RunStatus)} · {Value(entry.Confidence)}",
             entry.Aborted ? UiTheme.Warn : UiTheme.Good);
+        AddRow(detailBody, "Session start / duration",
+            $"{entry.StartedUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss} · {telemetry.DurationSeconds:0.0}s");
+        if (!string.IsNullOrWhiteSpace(entry.ExitReason))
+            AddNote(detailBody, "Exit: " + entry.ExitReason, entry.Aborted ? UiTheme.Warn : UiTheme.Dim);
         AddRow(detailBody, "Starting / recommended / best observed Base Sens",
             $"{entry.StartingBaseSens:0.000} / {entry.RecommendedBaseSens:0.000} / {entry.BestObservedBaseSens:0.000}");
         AddRow(detailBody, "Near-best tested Base Sens band",
@@ -270,7 +275,9 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
         AddRow(parent, "Input / scale / output half-life",
             $"{profile.InputSmoothHalfLife:0.###} / {profile.ScaleSmoothHalfLife:0.###} / {profile.OutputSmoothHalfLife:0.###} ms");
         AddRow(parent, "Rotation / angle snapping",
-            "NOT STORED IN THIS TELEMETRY SNAPSHOT", UiTheme.Warn);
+            $"{profile.RotationDegrees:0.###}° / {profile.AngleSnappingDegrees:0.###}°");
+        AddRow(parent, "Input speed floor",
+            Value(profile.InputSpeedFloorAssumption));
         AddAxis(parent, "X", profile.ModeX, profile.GainX, profile.SyncSpeedX, profile.MotivityX, profile.GammaX,
             profile.SmoothX, profile.DomainX, profile.RangeX, UiTheme.Teal);
         AddAxis(parent, "Y", profile.ModeY, profile.GainY, profile.SyncSpeedY, profile.MotivityY, profile.GammaY,
