@@ -94,6 +94,41 @@ public static class NativeSessionAnalysisCheck
                 && explicitNativePickState.CrosshairChoice?.Kind == "builtin"
                 && !explicitNativePickState.UseFinderCrosshair);
 
+            var secondNativeProfile = nativeCrosshairSettings.Clone("Test native duplicate");
+            var nativeProfileEntries = CrosshairList.BuildWithNativeProfiles(noValorantProfile, null, null,
+                new[] { nativeCrosshairSettings, secondNativeProfile });
+            var namedNativeState = new AppSettings
+            {
+                NativeCrosshair = nativeCrosshairSettings,
+                NativeCrosshairProfiles = new List<NativeCrosshairSettings> { nativeCrosshairSettings, secondNativeProfile },
+                CrosshairChoice = new CrosshairChoice { Kind = "builtin", NativeProfileId = secondNativeProfile.Id },
+            };
+            var namedNativeResolved = CrosshairList.Resolve(nativeProfileEntries, noValorantProfile, namedNativeState);
+            var secondNativeEntry = nativeProfileEntries.FirstOrDefault(x =>
+                x.Source == CrosshairSource.BuiltIn && x.NativeProfileId == secondNativeProfile.Id);
+            CrosshairList.Apply(secondNativeEntry!, namedNativeState, noValorantProfile);
+            Check("Named native crosshair profiles keep stable identities through selection, resolve and persistence",
+                nativeProfileEntries.Count(x => x.Source == CrosshairSource.BuiltIn) == 2
+                && secondNativeEntry != null
+                && namedNativeResolved.Picked?.Name == "Test native duplicate"
+                && nativeProfileEntries[namedNativeResolved.Current].NativeProfileId == secondNativeProfile.Id
+                && namedNativeState.CrosshairChoice?.NativeProfileId == secondNativeProfile.Id
+                && nativeProfileEntries.Any(x => x.NativeProfileId == nativeCrosshairSettings.Id));
+            Check("Duplicating a native crosshair deeply copies appearance but creates a new identity",
+                secondNativeProfile.Id != nativeCrosshairSettings.Id
+                && secondNativeProfile.Inner != nativeCrosshairSettings.Inner
+                && secondNativeProfile.Outer != nativeCrosshairSettings.Outer
+                && Math.Abs(secondNativeProfile.ColorG - nativeCrosshairSettings.ColorG) < 0.001f
+                && Math.Abs(secondNativeProfile.Outer.Gap - nativeCrosshairSettings.Outer.Gap) < 0.001f);
+            Check("Legacy native crosshair settings remain the first profile when the named list is absent",
+                namedNativeState.NativeCrosshairProfiles.Count == 2
+                && nativeEntries[defaultNativePick.Current].Source == CrosshairSource.BuiltIn
+                && CrosshairList.Resolve(nativeEntries, noValorantProfile, new AppSettings
+                {
+                    NativeCrosshair = nativeCrosshairSettings,
+                    CrosshairChoice = new CrosshairChoice { Kind = "builtin" },
+                }).Picked?.Name == nativeCrosshairSettings.Name);
+
             Check("Aim accuracy glossary distinguishes time-weighted target-hitbox inclusion from crosshair artwork overlap",
                 RunMetricCatalog.TooltipForVisibleText("AIM ACCURACY")?.Contains("weighted by its elapsed time") == true
                 && RunMetricCatalog.TooltipForVisibleText("AIM ACCURACY")?.Contains("not rasterized") == true);
