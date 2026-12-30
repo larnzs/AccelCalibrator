@@ -233,7 +233,17 @@ public partial class ProfileScreen
             },
         }).ToList();
         int candidateRows = reports.Sum(r => Math.Max(1, r.SensFinderPerformance?.Candidates.Count ?? 0));
-        int replayCount = reports.Count(HasReplay);
+        int replayCount = reports.Count(r => !string.IsNullOrWhiteSpace(r.ReplayFilePath));
+        var replayAvailability = new Dictionary<string, bool>(StringComparer.Ordinal);
+        bool HasReplayCached(NativeSessionAnalysisReport report)
+        {
+            string? path = report.ReplayFilePath;
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            if (replayAvailability.TryGetValue(path, out bool available)) return available;
+            available = File.Exists(path);
+            replayAvailability[path] = available;
+            return available;
+        }
         var panel = new VPanel
         {
             Title = SensFinderHistoryScopeFilter switch
@@ -242,7 +252,7 @@ public partial class ProfileScreen
                 ProfileScreen.SensFinderHistoryScope.RawAccel => "RAW ACCEL SENS FINDER HISTORY",
                 _ => "SENS FINDER TEST LOG",
             },
-            Caption = L.F($"{reports.Count} saved test(s) · {candidateRows} candidate row(s) · {replayCount} Rewind(s)"),
+            Caption = L.F($"{reports.Count} saved test(s) · {candidateRows} candidate row(s) · {replayCount} Replay link(s)"),
             K = k,
             SizeFlagsVertical = SizeFlags.ExpandFill,
         };
@@ -499,7 +509,7 @@ public partial class ProfileScreen
                 string status = string.IsNullOrWhiteSpace(report.Status) ? "—" : report.Status.Replace('_', ' ').ToUpperInvariant();
                 Cell(line, status, 92, report.Status.Contains("complete", StringComparison.OrdinalIgnoreCase)
                     ? UiTheme.Good : UiTheme.Warn, report.Status);
-                if (HasReplay(report))
+                if (HasReplayCached(report))
                 {
                     var replayButton = Btn("REPLAY", VButton.Look.Secondary,
                         () => OpenTestReplay(report, candidate), 90, 30, 12);
@@ -544,7 +554,7 @@ public partial class ProfileScreen
             }, 300, 38, 12));
         }
 
-        v.AddChild(Para(L.F($"{reports.Count} sessions · {rowIndex} candidate rows shown · {replayCount} Rewind recordings · newest first."),
+        v.AddChild(Para(L.F($"{reports.Count} sessions · {rowIndex} candidate rows shown · {replayCount} Replay links · newest first."),
             UiTheme.Body, 12, UiTheme.Faint));
         v.AddChild(Para(L.T("FLICK/MICRO REPLAY OVER and UNDER are calculated from the full-rate target-relative aim path; TARGET OVER/UNDER remain session-level proxies. Raw Accel MICRO UNDER is a directional target-geometry proxy, not physical hand movement; unclassifiable misses are excluded from its denominator and older sessions remain blank. MICRO EXITS counts exits from the micro target before the scored result. Raw Accel profile columns show the exact imported X/Y settings snapshot, not a claim that the driver profile was independently verified. Blank cells mean that metric or snapshot was not captured."),
             UiTheme.Body, 12, UiTheme.Warn));
@@ -611,12 +621,6 @@ public partial class ProfileScreen
         Option(L.N("STANDARD"), SensTestFilter.Standard, 104);
         Option(L.N("RAW ACCEL"), SensTestFilter.RawAccel, 104);
         return row;
-    }
-
-    static bool HasReplay(NativeSessionAnalysisReport report)
-    {
-        if (string.IsNullOrWhiteSpace(report.ReplayFilePath) || !File.Exists(report.ReplayFilePath)) return false;
-        return true; // .vtt is the always-available timeline; the neighbouring .vtr adds the optional 3D world.
     }
 
     void OpenRawAccelTelemetry(NativeSessionAnalysisReport report)
