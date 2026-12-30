@@ -169,7 +169,7 @@ public partial class Main : Node
                     : Settings.SensOverride;
             Settings.SensOverride = Math.Clamp(migrated, SensInput.Min, SensInput.Max);
             Settings.UseSensOverride = true;
-            Settings.Save();
+            if (!CmdLine.Dev) Settings.Save();
             Log.Info($"sensitivity: migrated to local Base Sens {Settings.SensOverride:0.000}; future sessions no longer follow VALORANT sensitivity");
         }
         Sfx.Volume = Settings.Volume;
