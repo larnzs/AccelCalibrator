@@ -521,17 +521,34 @@ public static class NativeSessionAnalysisCheck
                 null, 0.32f, 800, 1000, "reaction", "rawaccel-profile-unavailable",
                 null, "Raw Accel settings.json was not found; telemetry capture remains available.",
                 "Reaction Test", "Skill", 1, "Classic", "range", true);
+            missingProfileCapture.RunStatus = "interrupted";
+            missingProfileCapture.ExitReason = "application_closed";
+            missingProfileCapture.IsPractice = true;
+            missingProfileCapture.DurationSeconds = 0.1f;
+            missingProfileCapture.EndedUtc = DateTimeOffset.UtcNow;
             missingProfileCapture.AddObservedFrame(
                 0.1f, "reaction", "Running", 1f / 60f, 1f / 60f, 0.32f,
                 targetId: 0, clicked: false, dx: -1, dy: 2, playerMovementSpeed: 0,
                 viewYaw: 0, viewPitch: 0, focusYaw: 0, focusPitch: 0,
                 focusRadiusDeg: 0, targetErrorDeg: 0);
-            Check("Universal Raw Accel run capture remains usable when no settings.json profile can be discovered",
+            string? interruptedNoProfileFile = missingProfileCapture.Save();
+            bool interruptedNoProfileSaved = false;
+            if (interruptedNoProfileFile != null)
+            {
+                using var partialJson = JsonDocument.Parse(File.ReadAllText(interruptedNoProfileFile));
+                interruptedNoProfileSaved =
+                    partialJson.RootElement.GetProperty("RunStatus").GetString() == "interrupted"
+                    && partialJson.RootElement.GetProperty("ExitReason").GetString() == "application_closed"
+                    && partialJson.RootElement.GetProperty("SessionId").GetString() == "rawaccel-profile-unavailable"
+                    && partialJson.RootElement.GetProperty("FreePlay").GetBoolean();
+            }
+            Check("Universal Raw Accel capture preserves interrupted Free Play input even when settings.json is unavailable",
                 missingProfileCapture.ProfileName == ""
                 && missingProfileCapture.AccelMode == "unavailable"
                 && missingProfileCapture.TheoreticalCurve.Count == 0
                 && missingProfileCapture.AppliedMovement.Count == 1
-                && missingProfileCapture.SessionKind == "practice");
+                && missingProfileCapture.SessionKind == "practice"
+                && interruptedNoProfileSaved);
 
             session.SetRawAccelDetails(rawTelemetry.Profile, rawTelemetry.SearchResult,
                 rawTelemetry.Comparison, "synthetic-rawaccel-test.json");
