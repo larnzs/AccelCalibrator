@@ -779,6 +779,40 @@ public partial class RewindScreen
             }
         }
 
+        if (metrics.RawAccelRunTelemetry is { } capture)
+        {
+            HeadingRow("RAW ACCEL SESSION CAPTURE", $"{capture.ModeName} · {capture.RunStatus}");
+            var captureRows = new (string Label, string Value, string Help)[]
+            {
+                ("Mode / category / session kind", $"{capture.Mode} / {capture.ModeCategory} / {capture.SessionKind}",
+                    "The ValTrainer mode, mode family and telemetry type attached to this exact Replay."),
+                ("Started / ended UTC", $"{capture.StartedUtc:yyyy-MM-dd HH:mm:ss} / {(capture.EndedUtc is { } ended ? ended.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) : "NOT FINALIZED")}",
+                    "Wall-clock capture timestamps stored in the linked .ratt.json sidecar."),
+                ("Run status / exit reason", $"{capture.RunStatus} / {capture.ExitReason ?? "—"}",
+                    "Whether this session completed, was interrupted or ended for another recorded reason."),
+                ("Base Sens / DPI / polling", $"{capture.StartingBaseSens:0.000} / {capture.Dpi:N0} / {(capture.PollingHzConfigured > 0 ? $"{capture.PollingHzConfigured:N0} Hz" : "not configured")}",
+                    "Base Sens and user-configured input setup captured at run start. Polling rate is user-entered metadata, not measured by ValTrainer."),
+                ("Movement / events / curve points", $"{capture.AppliedMovementSampleCount:N0} / {capture.EventCount:N0} / {capture.TheoreticalCurvePointCount:N0}",
+                    "Recorded game-observed movement samples, timestamped events and theoretical curve points in the sidecar."),
+                ("Dropped movement samples", capture.DroppedAppliedMovementSamples.ToString("N0", CultureInfo.InvariantCulture),
+                    "Movement samples that could not be retained. A non-zero count means the recorded high-rate trace is incomplete."),
+                ("Profile selection / active driver", $"{(capture.ProfileManuallyConfirmed ? "MANUALLY CONFIRMED" : "NOT MANUALLY CONFIRMED")} / {(capture.ActiveDriverProfileVerified ? "VERIFIED" : "NOT VERIFIED")}",
+                    "The settings.json snapshot and user confirmation do not independently prove which profile is active inside the external kernel driver."),
+                ("Hardware movement capture", capture.HardwareMovementAvailable ? $"AVAILABLE · {capture.HardwareMovementStatus}" : $"NOT AVAILABLE · {capture.HardwareMovementStatus}",
+                    "This status describes the separate hardware/raw-input channel. The game-observed ScreenRelative stream below may already include driver transformation."),
+                ("Observed input source", capture.AppliedInputSource,
+                    "Provenance label for the per-frame movement stream. It must not be interpreted as pre-driver physical HID unless explicitly verified."),
+                ("Profile read status", capture.RawAccelProfileStatus,
+                    "Read-only settings.json discovery result. It does not control Raw Accel or change driver assignments."),
+            };
+            foreach (var item in captureRows)
+            {
+                var r = new Rect2(x, y, w, rowH);
+                Row(item.Label, item.Value, item.Help, r);
+                y += rowH;
+            }
+        }
+
         if (metrics.RawAccelProfile is { } raw)
         {
             HeadingRow("RAW ACCEL PROFILE", $"{raw.Name} · {(raw.CombinedInput == true ? "WHOLE" : "BY COMPONENT")}");
@@ -925,12 +959,12 @@ public partial class RewindScreen
 
             if (metrics.RawAccelEvents.Count > 0)
             {
-                HeadingRow("RAW ACCEL EXPERIMENT EVENTS", $"{metrics.RawAccelEvents.Count} EVENTS");
+                HeadingRow("RAW ACCEL SESSION EVENTS", $"{metrics.RawAccelEvents.Count} EVENTS");
                 foreach (var rawEvent in metrics.RawAccelEvents.OrderBy(x => x.T))
                 {
                     Row($"{rawEvent.T:0.000}s · {rawEvent.Kind}",
                         $"A {rawEvent.A:0.###} · B {rawEvent.B:0.###}",
-                        "Timestamped event from the Raw Accel Sens Finder experiment sidecar. A / B are the original numeric event payloads; their meaning depends on the event kind and is not reinterpreted here.",
+                        "Timestamped event from the linked per-run Raw Accel .ratt.json sidecar. A / B are the original numeric payloads; their meaning depends on the event kind and is not reinterpreted here.",
                         new Rect2(x, y, w, rowH));
                     y += rowH;
                 }
@@ -1106,6 +1140,48 @@ public partial class RewindScreen
             Row("X / Y Sync Speed", $"{snapshot.SyncSpeedX:0.###} / {snapshot.SyncSpeedY:0.###}",
                 "Sync Speed is the reference speed in the Synchronous curve after the configured Domain weighting.", r);
             y += rowH;
+        }
+        else if (metrics.RawAccelRunTelemetry != null)
+        {
+            if (metrics.RawAccelAppliedMovement.Count > 0)
+            {
+                HeadingRow("RAW ACCEL PER-FRAME MOVEMENT", $"{metrics.RawAccelAppliedMovement.Count:N0} SAMPLES");
+                var currentRaw = FindRawAccelFrame(metrics.RawAccelAppliedMovement, t);
+                if (currentRaw != null)
+                {
+                    var r = new Rect2(x, y, w, rowH);
+                    Row("Task / Base Sens", $"{currentRaw.Task} / {currentRaw.BaseSens:0.000}",
+                        "Task phase and Base Sens active for this exact game-observed movement sample.", r);
+                    y += rowH;
+                    r = new Rect2(x, y, w, rowH);
+                    Row("Stage / block / target", $"{currentRaw.StageIndex + 1} / {currentRaw.BlockIndex + 1} / {currentRaw.TargetId}",
+                        "Stage, block and target identifiers, when the mode provides them.", r);
+                    y += rowH;
+                    r = new Rect2(x, y, w, rowH);
+                    Row("Observed ΔX / ΔY", $"{currentRaw.AppliedDx:0.##} / {currentRaw.AppliedDy:0.##}",
+                        "Godot ScreenRelative values may already include Raw Accel driver transformation; they are not raw physical HID counts.", r);
+                    y += rowH;
+                    r = new Rect2(x, y, w, rowH);
+                    Row("Observed speed / frame Δt", $"{currentRaw.AppliedDeltaMagnitudePerSecond:0.##} counts/s / {currentRaw.RealFrameDeltaSeconds * 1000:0.00} ms",
+                        "Observed delta magnitude divided by wall-clock frame interval. This is not physical hand speed.", r);
+                    y += rowH;
+                    r = new Rect2(x, y, w, rowH);
+                    Row("Target error / radius / on-target", $"{currentRaw.TargetErrorDeg:0.###}° / {currentRaw.FocusRadiusDeg:0.###}° / {(currentRaw.OnTarget ? "YES" : "NO")}",
+                        "Game-space angular target error and focus radius recorded for this frame.", r);
+                    y += rowH;
+                }
+            }
+            if (metrics.RawAccelEvents.Count > 0)
+            {
+                HeadingRow("RAW ACCEL SESSION EVENTS", $"{metrics.RawAccelEvents.Count} EVENTS");
+                foreach (var rawEvent in metrics.RawAccelEvents.OrderBy(item => item.T))
+                {
+                    var r = new Rect2(x, y, w, rowH);
+                    Row($"{rawEvent.T:0.000}s · {rawEvent.Kind}", $"A {rawEvent.A:0.###} · B {rawEvent.B:0.###}",
+                        "Original timestamped event payload from the per-run Raw Accel sidecar.", r);
+                    y += rowH;
+                }
+            }
         }
         if (metrics.RawAccelTheoreticalCurve.Count == 0 && metrics.RawAccelSensFinderCurve.Count > 0)
         {
