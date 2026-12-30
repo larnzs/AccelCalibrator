@@ -715,6 +715,30 @@ public static class NativeSessionAnalysisCheck
                 RawAccelTelemetryFile = rawTelemetryFile,
                 RawAccelRunTelemetry = rawTelemetry.ToInfo(),
             };
+            metricsRun.Frames.Add(new FrameSample
+            {
+                T = 0f, FocusId = 41, FocusYaw = 0.8f, FocusPitch = 0f, FocusRadius = 0.5f,
+            });
+            metricsRun.Frames.Add(new FrameSample
+            {
+                T = 0.05f, FocusId = 41, FocusYaw = 0.2f, FocusPitch = 0f, FocusRadius = 0.5f,
+            });
+            metricsRun.Frames.Add(new FrameSample
+            {
+                T = 0.10f, FocusId = 41, FocusYaw = 0.1f, FocusPitch = 0f, FocusRadius = 0.5f,
+            });
+            var inMemoryAccuracy = AimAccuracyMetrics.Build(
+                metricsRun.Frames.Select(frame => new RunMetricFrame
+                {
+                    T = frame.T,
+                    FocusId = frame.FocusId,
+                    TargetErrorRadii = frame.FocusRadius > 0 ? frame.FocusErr / frame.FocusRadius : null,
+                }).ToList(), metricsRun.Mode);
+            Check("Raw Accel Replay aim accuracy uses recorded target geometry and frame timestamps",
+                inMemoryAccuracy.OnTargetTimePercent == 100
+                && inMemoryAccuracy.FocusIntervals == 2
+                && inMemoryAccuracy.TaskKind == "target acquisition");
+
             string rawAccelReplayFile = metricsRun.Save(Paths.DataDir);
             var metricsReport = RunMetricsStore.Build(metricsRun, replayFile: rawAccelReplayFile);
             bool metricsSaved = rawTelemetryFile != null && RunMetricsStore.Save(metricsReport, rawAccelReplayFile) != null;
@@ -730,12 +754,16 @@ public static class NativeSessionAnalysisCheck
                 && persistedMetrics.RawAccelStages.Count == 1
                 && persistedMetrics.RawAccelSearchResult?.RecommendedBaseSens == 0.46f
                 && persistedMetrics.RawAccelComparison?.Winner == 1
-                && persistedMetrics.RawAccelTheoreticalCurve.Count > 0);
+                && persistedMetrics.RawAccelTheoreticalCurve.Count > 0
+                && persistedMetrics.AimAccuracy.OnTargetTimePercent == 100
+                && persistedMetrics.AimAccuracy.FocusIntervals == 2);
             Check("Coach / Issues overview reads persisted Raw Accel profile and Base Sens outcome",
                 persistedOverview?.RawAccelProfile?.Name == profileForCheck.Name
                 && persistedOverview.RawAccelSensFinderProfile?.Name == profileForCheck.Name
                 && persistedOverview.RawAccelSearchResult?.RecommendedBaseSens == 0.46f
-                && persistedOverview.RawAccelComparison?.Winner == 1);
+                && persistedOverview.RawAccelComparison?.Winner == 1
+                && persistedOverview.AimAccuracy.OnTargetTimePercent == 100
+                && persistedOverview.AimAccuracy.TaskKind == "target acquisition");
 
             // Generic per-run telemetry is independent from the dedicated Sens Finder payload and
             // must round-trip mixed Jump / Gain profile data for every normal drill.
