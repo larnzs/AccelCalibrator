@@ -899,8 +899,20 @@ public partial class MenuScreen : ScreenBase
         note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         content.AddChild(note);
 
-        var history = Btn("TEST HISTORY", VButton.Look.Secondary,
-            ProfileScreen.OpenSensTestHistory, 0, 38, 15);
+        var finderLinks = HBox(8 * k);
+        var standardFinder = Btn("STANDARD SENS FINDER", VButton.Look.Primary,
+            Main.I.ShowStandardSensFinder, 0, 44, 14);
+        standardFinder.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        standardFinder.TooltipText = L.T("Open the independent Standard Sens Finder hub, configuration and standard-only test history.");
+        finderLinks.AddChild(standardFinder);
+        var rawAccelFinder = Btn("RAW ACCEL SENS FINDER", VButton.Look.Secondary,
+            Main.I.ShowRawAccelSensFinder, 0, 44, 14);
+        rawAccelFinder.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        rawAccelFinder.TooltipText = L.T("Open the separate Raw Accel Base Sens experiment, driver profile analysis and dedicated history.");
+        finderLinks.AddChild(rawAccelFinder);
+        content.AddChild(finderLinks);
+        var history = Btn("ALL SENS FINDER TEST LOG", VButton.Look.Ghost,
+            ProfileScreen.OpenSensTestHistory, 0, 34, 12);
         history.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         content.AddChild(history);
     }
