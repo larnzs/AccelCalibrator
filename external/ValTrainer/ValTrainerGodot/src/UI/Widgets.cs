@@ -410,6 +410,16 @@ public abstract partial class ScreenBase : Control
     protected Label Lbl(string text, Font f, float px, Color c, HorizontalAlignment align = HorizontalAlignment.Left) =>
         new() { Text = L.T(text), LabelSettings = UiTheme.Label(f, px, K, c), HorizontalAlignment = align, MouseFilter = MouseFilterEnum.Ignore };
 
+    /// <summary>Wrapped, width-aware paragraph text shared by settings and standalone utility screens.</summary>
+    protected Label Paragraph(string text, Font f, float px, Color c)
+    {
+        var label = Lbl(text, f, px, c);
+        label.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        label.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        label.CustomMinimumSize = new Vector2(60 * K, 0);
+        return label;
+    }
+
     protected static MarginContainer Margins(Control child, float l, float t, float r, float b)
     {
         var m = new MarginContainer();
