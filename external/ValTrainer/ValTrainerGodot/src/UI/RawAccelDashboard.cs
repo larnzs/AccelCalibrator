@@ -206,11 +206,11 @@ public partial class MenuScreen
         parent.AddChild(label);
     }
 
-    static void AddDashboardRow(VBoxContainer parent, string label, string value, Color tint)
+    void AddDashboardRow(VBoxContainer parent, string label, string value, Color tint)
     {
         parent.AddChild(new InfoRow
         {
-            K = 1f,
+            K = this.K,
             H = 31,
             Label = L.N(label),
             Value = () => value,
@@ -220,12 +220,12 @@ public partial class MenuScreen
         });
     }
 
-    static void AddDashboardNote(VBoxContainer parent, string note, Color tint)
+    void AddDashboardNote(VBoxContainer parent, string note, Color tint)
     {
         var label = new Label
         {
             Text = L.T(note),
-            LabelSettings = UiTheme.Label(UiTheme.Body, 12, 1f, tint),
+            LabelSettings = UiTheme.Label(UiTheme.Body, 12, K, tint),
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             MouseFilter = Control.MouseFilterEnum.Ignore,
