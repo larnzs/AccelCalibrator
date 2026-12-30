@@ -143,8 +143,11 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             : RawAccelSensFinderConfig.Full();
         cfg.Micro = Main.I.Settings.RawAccelSensFinderMicro && !(dev && args.Contains("--sfnomicro"));
 
-        style = (RawAccelSfStyle)Math.Clamp(Main.I.Settings.RawAccelSensFinderStyle, 0, 2);
-        int padCm = Math.Clamp(Main.I.Settings.RawAccelSensFinderPadCm, 0, RawAccelSfBaseSensRange.PadMax);
+        style = (RawAccelSfStyle)MousePlaystyle.ToSensFinderStyle(Main.I.Settings.MousePlaystyle);
+        int configuredRangePad = Main.I.Settings.RawAccelSensFinderPadCm > 0
+            ? Main.I.Settings.RawAccelSensFinderPadCm
+            : (int)MathF.Round(Main.I.Settings.MousepadWidthCm);
+        int padCm = Math.Clamp(configuredRangePad, 0, RawAccelSfBaseSensRange.PadMax);
         dpi = Main.I.Settings.Dpi > 0 ? Main.I.Settings.Dpi : 800;
 
         rng = new Random(System.Environment.TickCount);
@@ -194,6 +197,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
     void ChangeRange(RawAccelSfStyle selectedStyle, int padCm)
     {
         if (selectedStyle == range.Style && padCm == range.PadCm) return;
+        Main.I.Settings.MousePlaystyle = MousePlaystyle.FromSensFinderStyle((int)selectedStyle);
+        Main.I.Settings.SensFinderStyle = (int)selectedStyle;
         Main.I.Settings.RawAccelSensFinderStyle = (int)selectedStyle;
         Main.I.Settings.RawAccelSensFinderPadCm = padCm;
         Main.I.Settings.Save();
@@ -372,6 +377,9 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             Math.Max(1, Main.I.Settings.Dpi), Main.I.Settings.PollingHz);
         if (capture != null)
         {
+            capture.MousepadWidthCm = Math.Max(0, Main.I.Settings.MousepadWidthCm);
+            capture.MousepadHeightCm = Math.Max(0, Main.I.Settings.MousepadHeightCm);
+            capture.Playstyle = MousePlaystyle.Name(Main.I.Settings.MousePlaystyle);
             capture.ModeName = Name;
             capture.ModeCategory = Category;
             capture.SessionKind = "rawaccel_sensfinder";
@@ -1184,8 +1192,10 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             capture.SearchResult = new RawAccelSensFinderResult
             {
                 StartingBaseSens = currentBaseSens,
-                AimingStyle = style.ToString(),
-                MousepadWidthCm = range.PadCm,
+                AimingStyle = MousePlaystyle.Name(Main.I.Settings.MousePlaystyle),
+                MousepadWidthCm = Math.Max(0, Main.I.Settings.MousepadWidthCm),
+                MousepadHeightCm = Math.Max(0, Main.I.Settings.MousepadHeightCm),
+                BaseSensRangePadCm = range.PadCm,
                 MinimumBaseSens = range.MinBaseSens,
                 MaximumBaseSens = range.MaxBaseSens,
                 InitialMinimumBaseSens = range.StartMinBaseSens,
@@ -1337,7 +1347,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
                 x, y, UiTheme.Fs(15, k), UiTheme.Dim, right - x);
             y += 25 * k;
             Gfx.TextFit(c, UiTheme.Body,
-                L.F($"Starting Base Sens {currentBaseSens:0.000} · allowed Base Sens {range.MinBaseSens:0.000}–{range.MaxBaseSens:0.000} · initial window {range.StartMinBaseSens:0.000}–{range.StartMaxBaseSens:0.000} · {RawAccelSfBaseSensRange.StyleName(style)} · pad {(range.PadCm > 0 ? range.PadCm + " cm" : "not set")} · DPI {dpi}"),
+                L.F($"Starting Base Sens {currentBaseSens:0.000} · allowed Base Sens {range.MinBaseSens:0.000}–{range.MaxBaseSens:0.000} · initial window {range.StartMinBaseSens:0.000}–{range.StartMaxBaseSens:0.000} · {MousePlaystyle.Name(Main.I.Settings.MousePlaystyle)} · pad {Main.I.Settings.MousepadWidthCm:0.00} × {Main.I.Settings.MousepadHeightCm:0.00} cm · search width {(range.PadCm > 0 ? range.PadCm + " cm" : "automatic")} · DPI {dpi}"),
                 x, y, UiTheme.Fs(16, k), UiTheme.Good, right - x);
             y += 32 * k;
 
