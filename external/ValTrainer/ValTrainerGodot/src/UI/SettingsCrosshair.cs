@@ -38,6 +38,9 @@ public partial class SettingsScreen
             var list = CrosshairList.All;
             int nv = list.Count(e => e.Source == CrosshairSource.Valorant && e.Index >= 0);
             int ns = list.Count(e => e.Source == CrosshairSource.Saved);
+            int nn = list.Count(e => e.Source == CrosshairSource.BuiltIn);
+            string activeNative = CrosshairList.CurrentEntry.Source == CrosshairSource.BuiltIn
+                ? " · " + L.F($"active: {CrosshairList.CurrentEntry.Name}") : "";
             var acc = App.Accounts.FirstOrDefault(a => a.Id == vp.AccountId);
             string from = !vp.Found ? L.T("VALORANT not found: its default crosshair")
                 : nv > 0 && acc != null ? L.P(nv, $"{nv} profile from VALORANT (saved on this PC {acc.LastModified:yyyy-MM-dd})", $"{nv} profiles from VALORANT (saved on this PC {acc.LastModified:yyyy-MM-dd})")
@@ -46,7 +49,8 @@ public partial class SettingsScreen
             var b = vp.Binds;
             string keys = b.IsBound(GameAction.CrosshairPrev) || b.IsBound(GameAction.CrosshairNext)
                 ? " · " + L.F($"switch in drills with {b.Short(GameAction.CrosshairPrev)} / {b.Short(GameAction.CrosshairNext)}") : "";
-            string t = from + " · " + L.P(ns, $"{ns} saved code", $"{ns} saved codes") + " · " + L.T("ValTrainer built-in editor available") + keys; // a Godot Label: translated here
+            string t = from + " · " + L.P(ns, $"{ns} saved code", $"{ns} saved codes")
+                + " · " + L.P(nn, $"{nn} native profile", $"{nn} native profiles") + activeNative + keys; // a Godot Label: translated here
             if (lbl.Text != t) lbl.Text = t;
         }
         Refresh();
@@ -98,28 +102,108 @@ public partial class SettingsScreen
         root.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         root.AddChild(new SectionLabel
         {
-            Text = "BUILT-IN CROSSHAIR EDITOR",
-            Note = "SOURCE-STYLE INNER / OUTER ARMS · DOT · OUTLINE · INDEPENDENT OF VALORANT",
+            Text = "BUILT-IN CROSSHAIR PROFILES",
+            Note = "MULTIPLE NAMED PROFILES · INNER / OUTER ARMS · DOT · OUTLINE · INDEPENDENT OF VALORANT",
             K = k,
         });
 
-        var actions = HBox(8 * k);
-        var use = Btn("USE BUILT-IN", VButton.Look.Primary, () =>
+        var profile = CrosshairList.EditingNativeProfile;
+        var profiles = CrosshairList.NativeProfiles;
+        root.AddChild(Selector("Native profile", () => L.Raw(CrosshairList.EditingNativeProfile.Name),
+            d =>
+            {
+                var all = CrosshairList.NativeProfiles;
+                int current = all.ToList().FindIndex(p => p.Id == profile.Id);
+                int next = CrosshairList.WrapIndex((current < 0 ? 0 : current) + d, all.Count);
+                CrosshairList.SelectNativeProfile(all[next].Id);
+                Rebuild();
+            },
+            enabled: () => CrosshairList.NativeProfiles.Count > 1,
+            note: () => L.F($"{CrosshairList.NativeProfiles.Count}/{CrosshairList.MaxNativeProfiles} saved native profiles · this selection is stored in ValTrainer only")));
+
+        var nameRow = HBox(8 * k);
+        var name = new LineEdit
         {
-            CrosshairList.Select(CrosshairList.BuiltInIndex);
+            Text = profile.Name,
+            MaxLength = CrosshairList.MaxName,
+            SelectAllOnFocus = true,
+            CustomMinimumSize = new Vector2(0, 36 * k),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+            PlaceholderText = L.T("Profile name"),
+        };
+        StyleEdit(name, k, 15);
+        nameRow.AddChild(name);
+        var rename = Btn("RENAME", VButton.Look.Secondary, () =>
+        {
+            if (CrosshairList.RenameNativeProfile(profile.Id, name.Text))
+                Rebuild();
+            else
+                name.Text = profile.Name;
+        }, 110, 36, 14);
+        nameRow.AddChild(rename);
+        root.AddChild(nameRow);
+
+        var actions = HBox(7 * k);
+        var use = Btn("USE PROFILE", VButton.Look.Primary, () =>
+        {
+            CrosshairList.SelectNativeProfile(profile.Id);
             Changed();
-        }, 175, 38, 15);
-        use.TooltipText = L.T("Use the ValTrainer-owned crosshair in every drill. It is saved locally and does not require VALORANT.");
-        var reset = Btn("RESET PROFILE", VButton.Look.Secondary, () =>
+        }, 145, 38, 14);
+        use.TooltipText = L.T("Use this ValTrainer-owned crosshair in every drill. VALORANT is never modified.");
+        var reset = Btn("RESET APPEARANCE", VButton.Look.Secondary, () =>
         {
-            St.NativeCrosshair ??= new NativeCrosshairSettings();
-            St.NativeCrosshair.Reset();
+            profile.Reset();
             CrosshairList.SaveBuiltIn();
-            RefreshAll();
-        }, 150, 38, 15);
-        reset.TooltipText = L.T("Restore the built-in profile's default appearance.");
+            Rebuild();
+        }, 170, 38, 13);
+        reset.TooltipText = L.T("Restore this profile's default visual settings without changing its name or identity.");
+        var create = Btn("NEW", VButton.Look.Secondary, () =>
+        {
+            try { CrosshairList.CreateNativeProfile(duplicateCurrent: false); Rebuild(); }
+            catch (InvalidOperationException) { Notice(L.N("Native profile limit reached.")); }
+        }, 82, 38, 14);
+        create.TooltipText = L.T("Create a new default crosshair profile.");
+        var duplicate = Btn("DUPLICATE", VButton.Look.Secondary, () =>
+        {
+            try { CrosshairList.CreateNativeProfile(duplicateCurrent: true); Rebuild(); }
+            catch (InvalidOperationException) { Notice(L.N("Native profile limit reached.")); }
+        }, 112, 38, 13);
+        duplicate.TooltipText = L.T("Create a separate editable copy of this profile.");
+        VButton? delete = null;
+        ulong armedAt = 0;
+        delete = Btn("DELETE", VButton.Look.Secondary, () =>
+        {
+            if (CrosshairList.NativeProfiles.Count <= 1)
+            {
+                Notice(L.N("Keep at least one native crosshair profile."));
+                return;
+            }
+            ulong now = Time.GetTicksMsec();
+            if (armedAt == 0 || now - armedAt > 4000)
+            {
+                armedAt = now;
+                delete!.Label = "CONFIRM?";
+                delete.QueueRedraw();
+                GetTree().CreateTimer(4.0).Timeout += () =>
+                {
+                    if (!IsInstanceValid(delete) || armedAt == 0 || Time.GetTicksMsec() - armedAt < 3900) return;
+                    armedAt = 0;
+                    delete.Label = "DELETE";
+                    delete.QueueRedraw();
+                };
+                return;
+            }
+            armedAt = 0;
+            if (CrosshairList.DeleteNativeProfile(profile.Id)) Rebuild();
+        }, 92, 38, 14);
+        delete.TooltipText = L.T("Delete this native profile (two clicks). At least one profile is always kept.");
+        delete.Disabled = profiles.Count <= 1;
         actions.AddChild(use);
         actions.AddChild(reset);
+        actions.AddChild(create);
+        actions.AddChild(duplicate);
+        actions.AddChild(delete);
         root.AddChild(actions);
 
         var preview = new CrosshairPreview
@@ -128,32 +212,32 @@ public partial class SettingsScreen
             BoxHeight = 112,
             Caption = true,
             TabsOnlyWhenSplit = true,
-            Source = () => (St.NativeCrosshair ??= new NativeCrosshairSettings()).ToRuntime(),
+            Source = () => profile.ToRuntime(),
         };
         root.AddChild(preview);
         root.AddChild(NoteRow(() => CrosshairList.CurrentEntry.Source == CrosshairSource.BuiltIn
-            ? L.N("The built-in profile is active. Its appearance is edited below; VALORANT does not need to be installed.")
-            : L.N("Edit and preview the built-in profile below, then press USE BUILT-IN to make it the active crosshair.")));
+            && CrosshairList.CurrentEntry.NativeProfileId == profile.Id
+            ? L.F($"The native profile '{profile.Name}' is active. Editing is local to ValTrainer.")
+            : L.N("Edit and preview this native profile, then press USE PROFILE to make it active.")));
 
-        var style = St.NativeCrosshair ??= new NativeCrosshairSettings();
         root.AddChild(new SectionLabel { Text = "GENERAL", K = k });
-        root.AddChild(NativeCrosshairToggle("Scale with resolution", () => style.ScaleToResolution,
-            value => style.ScaleToResolution = value, "Scale every dimension proportionally with the render resolution."));
-        root.AddChild(NativeCrosshairColor("Crosshair color", () => NativeColor(style.ColorR, style.ColorG, style.ColorB, style.ColorA),
-            color => { style.ColorR = color.R; style.ColorG = color.G; style.ColorB = color.B; style.ColorA = color.A; }));
-        root.AddChild(NativeCrosshairToggle("Outline", () => style.OutlineEnabled, value => style.OutlineEnabled = value,
+        root.AddChild(NativeCrosshairToggle("Scale with resolution", () => profile.ScaleToResolution,
+            value => profile.ScaleToResolution = value, "Scale every dimension proportionally with the render resolution."));
+        root.AddChild(NativeCrosshairColor("Crosshair color", () => NativeColor(profile.ColorR, profile.ColorG, profile.ColorB, profile.ColorA),
+            color => { profile.ColorR = color.R; profile.ColorG = color.G; profile.ColorB = color.B; profile.ColorA = color.A; }));
+        root.AddChild(NativeCrosshairToggle("Outline", () => profile.OutlineEnabled, value => profile.OutlineEnabled = value,
             "Draw an outline around every visible crosshair component."));
-        root.AddChild(NativeCrosshairColor("Outline color", () => NativeColor(style.OutlineR, style.OutlineG, style.OutlineB, style.OutlineA),
-            color => { style.OutlineR = color.R; style.OutlineG = color.G; style.OutlineB = color.B; style.OutlineA = color.A; }));
-        root.AddChild(NativeCrosshairSlider("Outline thickness", () => style.OutlineThickness, value => style.OutlineThickness = value, 0, 8, 0.1f));
-        root.AddChild(NativeCrosshairSlider("Outline opacity", () => style.OutlineOpacity, value => style.OutlineOpacity = value, 0, 1, 0.01f));
-        root.AddChild(NativeCrosshairToggle("Center dot", () => style.CenterDotEnabled, value => style.CenterDotEnabled = value,
+        root.AddChild(NativeCrosshairColor("Outline color", () => NativeColor(profile.OutlineR, profile.OutlineG, profile.OutlineB, profile.OutlineA),
+            color => { profile.OutlineR = color.R; profile.OutlineG = color.G; profile.OutlineB = color.B; profile.OutlineA = color.A; }));
+        root.AddChild(NativeCrosshairSlider("Outline thickness", () => profile.OutlineThickness, value => profile.OutlineThickness = value, 0, 8, 0.1f));
+        root.AddChild(NativeCrosshairSlider("Outline opacity", () => profile.OutlineOpacity, value => profile.OutlineOpacity = value, 0, 1, 0.01f));
+        root.AddChild(NativeCrosshairToggle("Center dot", () => profile.CenterDotEnabled, value => profile.CenterDotEnabled = value,
             "Show or hide the centre dot independently of the four line groups."));
-        root.AddChild(NativeCrosshairSlider("Center dot size", () => style.CenterDotSize, value => style.CenterDotSize = value, 0, 20, 0.25f));
-        root.AddChild(NativeCrosshairSlider("Center dot opacity", () => style.CenterDotOpacity, value => style.CenterDotOpacity = value, 0, 1, 0.01f));
+        root.AddChild(NativeCrosshairSlider("Center dot size", () => profile.CenterDotSize, value => profile.CenterDotSize = value, 0, 20, 0.25f));
+        root.AddChild(NativeCrosshairSlider("Center dot opacity", () => profile.CenterDotOpacity, value => profile.CenterDotOpacity = value, 0, 1, 0.01f));
 
-        AddNativeCrosshairLineGroup(root, "INNER LINES", style.Inner);
-        AddNativeCrosshairLineGroup(root, "OUTER LINES", style.Outer);
+        AddNativeCrosshairLineGroup(root, "INNER LINES", profile.Inner);
+        AddNativeCrosshairLineGroup(root, "OUTER LINES", profile.Outer);
         return root;
     }
 
