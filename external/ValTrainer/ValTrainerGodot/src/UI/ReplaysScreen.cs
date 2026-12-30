@@ -22,6 +22,7 @@ public partial class ReplaysScreen : ScreenBase
         public RunTelemetry Run = null!;
         public bool Has3D;
         public long Bytes;
+        public AimAccuracyReport? AimAccuracy;
     }
 
     static Filter selectedFilter;
@@ -167,7 +168,12 @@ public partial class ReplaysScreen : ScreenBase
                 if (File.Exists(sidecar)) bytes += new FileInfo(sidecar).Length;
             }
             catch { }
-            entries.Add(new Entry { File = file, Run = header, Has3D = has3D, Bytes = bytes });
+            var metrics = RunMetricsStore.LoadOverview(file);
+            entries.Add(new Entry
+            {
+                File = file, Run = header, Has3D = has3D, Bytes = bytes,
+                AimAccuracy = metrics?.AimAccuracy,
+            });
         }
         entries.Sort((a, b) => b.Run.When.CompareTo(a.Run.When));
     }
@@ -238,6 +244,19 @@ public partial class ReplaysScreen : ScreenBase
             details.AddChild(Lbl(when, UiTheme.Body, 13, UiTheme.Text));
             details.AddChild(Lbl($"{sens} · {dpi} · {entry.Run.Weapon} · {entry.Run.Map} · {duration}",
                 UiTheme.Body, 11.5f, UiTheme.Faint));
+            if (entry.AimAccuracy?.OnTargetTimePercent is { } accuracy)
+            {
+                var accuracyLabel = Lbl($"AIM ACCURACY {accuracy:0.0}% · {entry.AimAccuracy.TaskKind.ToUpperInvariant()}",
+                    UiTheme.HudWide, 10.5f, accuracy >= 80 ? UiTheme.Good : accuracy >= 60 ? UiTheme.Warn : UiTheme.Text);
+                accuracyLabel.TooltipText = L.T("Time-weighted share of valid same-target Replay intervals where the recorded aim-ray centre was inside the target's angular hitbox. It is not pixel overlap of the crosshair artwork.");
+                details.AddChild(accuracyLabel);
+            }
+            else
+            {
+                var accuracyLabel = Lbl("AIM ACCURACY —", UiTheme.HudWide, 10.5f, UiTheme.Faint);
+                accuracyLabel.TooltipText = L.T("No time-weighted target-hitbox accuracy report is available for this Replay, usually because it predates this metric or has no valid target-focused intervals.");
+                details.AddChild(accuracyLabel);
+            }
             row.AddChild(details);
 
             var availability = Lbl(entry.Has3D ? "3D REPLAY" : "TIMELINE",
