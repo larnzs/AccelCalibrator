@@ -378,7 +378,7 @@ public partial class ProfileScreen
             var session = new VPanel
             {
                 Title = $"{mode} · {date}",
-                Caption = $"{candidateCountLabel(candidates?.Count ?? 0)} · SESSION {id} · {status}",
+                Caption = $"{$"{(candidates?.Count ?? 0):N0} CANDIDATE(S)"} · SESSION {id} · {status}",
                 K = k,
                 Pad = 12,
                 Fill = new Color(0.055f, 0.085f, 0.12f, 0.95f),
@@ -392,9 +392,9 @@ public partial class ProfileScreen
 
             var sessionMeta = MetricGrid(3);
             sessionBody.AddChild(sessionMeta);
-            void AddSessionMetric(string label, string value, Color tint = default, string? tooltip = null)
+            void AddSessionMetric(string label, string value, Color? tint = null, string? tooltip = null)
             {
-                AddMetric(sessionMeta, label, value, tint == default ? UiTheme.Text : tint, tooltip);
+                AddMetric(sessionMeta, label, value, tint ?? UiTheme.Text, tooltip);
             }
             void AddMetric(GridContainer grid, string label, string value, Color tint, string? tooltip = null) =>
                 grid.AddChild(MetricTile(label, value, tint, tooltip));
@@ -404,7 +404,7 @@ public partial class ProfileScreen
             AddSessionMetric("CONFIGURED POLLING", report.PollingRateHzConfigured > 0
                 ? report.PollingRateHzConfigured.ToString(Inv) + " Hz" : "—", UiTheme.Text);
             AddSessionMetric("SESSION DURATION", report.DurationSeconds > 0
-                ? TimeSpan.FromSeconds(report.DurationSeconds).ToString(@"m\\:ss", Inv) : "—", UiTheme.Text);
+                ? TimeSpan.FromSeconds(report.DurationSeconds).ToString(@"m\:ss", Inv) : "—", UiTheme.Text);
             AddSessionMetric("SESSION ID", report.SessionId, UiTheme.Faint, "Full session identifier. The short ID is also shown in the session heading.");
             AddSessionMetric("SESSION STATUS", status,
                 report.Status.Contains("complete", StringComparison.OrdinalIgnoreCase) ? UiTheme.Good : UiTheme.Warn,
