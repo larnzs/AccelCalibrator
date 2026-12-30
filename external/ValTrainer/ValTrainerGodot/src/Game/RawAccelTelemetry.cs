@@ -72,7 +72,7 @@ public sealed class RawAccelSessionTelemetry
         try
         {
             string dir = Paths.DataSubDir("rawaccel/telemetry");
-            string stamp = DateTimeOffset.UtcNow.ToString("yyyyMMdd_HHmmss_fff",
+            string stamp = StartedUtc.UtcDateTime.ToString("yyyyMMdd_HHmmss_fff",
                 System.Globalization.CultureInfo.InvariantCulture);
             string safeMode = string.Concat(Mode.Select(c =>
                 char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '-'));
@@ -185,7 +185,7 @@ public sealed class RawAccelSessionTelemetry
         float viewYaw, float viewPitch, float focusYaw, float focusPitch, float focusRadiusDeg,
         float targetErrorDeg)
     {
-        const int maximumSamples = 2_000_000;
+        const int maximumSamples = 1_000_000;
         if (AppliedMovement.Count >= maximumSamples)
         {
             DroppedAppliedMovementSamples++;
