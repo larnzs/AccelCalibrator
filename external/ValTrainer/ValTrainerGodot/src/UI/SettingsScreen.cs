@@ -17,7 +17,7 @@ namespace ValTrainer.UI;
 /// </summary>
 public partial class SettingsScreen : ScreenBase
 {
-    public enum Page { Aim, RawAccel, Crosshair, Video, ValorantImport, Keybinds, About }
+    public enum Page { General, Aim, RawAccel, Crosshair, Video, ValorantImport, Keybinds, About }
 
     /// <summary>Page the next settings screen opens on (dev: --screen about / --screen keybinds).</summary>
     public static Page StartPage = Page.Aim;
@@ -80,6 +80,7 @@ public partial class SettingsScreen : ScreenBase
         title.AddChild(Lbl("SETTINGS", UiTheme.Display, 64, UiTheme.Text));
         var subtitle = Lbl(page switch
         {
+            Page.General => L.N("APPLICATION LANGUAGE AND GENERAL PREFERENCES"),
             Page.Aim => L.N("MOUSE · SENSITIVITY · MOUSEPAD · PLAYSTYLE"),
             Page.RawAccel => L.N("EXTERNAL DRIVER · READ-ONLY PROFILE · CURVE ANALYSIS"),
             Page.Crosshair => L.N("BUILT-IN CROSSHAIR · SAVED PROFILES · VALORANT IMPORTS"),
@@ -107,6 +108,7 @@ public partial class SettingsScreen : ScreenBase
         var tabs = HBox(6 * k);
         foreach (var (pg, name) in new[]
         {
+            (Page.General, L.N("GENERAL")),
             (Page.Aim, L.N("AIM & MOUSE")),
             (Page.RawAccel, L.N("RAW ACCEL")),
             (Page.Crosshair, L.N("CROSSHAIR")),
@@ -137,6 +139,9 @@ public partial class SettingsScreen : ScreenBase
 
         switch (page)
         {
+            case Page.General:
+                BuildGeneral(Column(cols, L.N("GENERAL"), L.N("Application preferences"), 1f));
+                break;
             case Page.Aim:
                 BuildAim(Column(cols, L.N("AIM & MOUSE"), L.N("Sensitivity, DPI, physical pad and aiming style"), 1f));
                 break;
@@ -205,37 +210,17 @@ public partial class SettingsScreen : ScreenBase
 
     // ---------------- left column ----------------
 
+    void BuildGeneral(VBoxContainer v)
+    {
+        v.AddChild(new SectionLabel { Text = "LANGUAGE", K = K });
+        v.AddChild(Selector("Application language", LanguageValue, StepLanguage, note: LanguageNote));
+        v.AddChild(Para(L.T("Auto follows VALORANT's language when available, then Windows, then English. The selected language applies throughout ValTrainer and never changes VALORANT's own settings."),
+            UiTheme.Body, 13, UiTheme.Dim));
+    }
+
     void BuildAim(VBoxContainer v)
     {
         float k = K;
-        // UI language: Auto (VALORANT's → Windows' → English) or a fixed one; applies at once (the screen rebuilds).
-        v.AddChild(new SectionLabel { Text = "LANGUAGE", K = k });
-        v.AddChild(Selector("Language", LanguageValue, StepLanguage, note: LanguageNote));
-        v.AddChild(Spacer(0, 6 * k));
-        v.AddChild(new SectionLabel { Text = "VALORANT ACCOUNT", K = k });
-        v.AddChild(Selector("Account", () =>
-            {
-                if (App.Accounts.Count == 0) return L.N("None found");
-                var a = CurrentAccount();
-                return L.Raw($"{a.ShortId}… · {a.Region} · {(a.Sens?.ToString("0.###", Inv) ?? "?")}");
-            },
-            d =>
-            {
-                if (App.Accounts.Count == 0) return;
-                int idx = Math.Max(0, App.Accounts.IndexOf(CurrentAccount()));
-                St.AccountId = App.Accounts[(idx + d + App.Accounts.Count) % App.Accounts.Count].Id;
-                App.Reimport();
-                Sfx.I?.Play("kill1", 0.4f);
-            },
-            enabled: () => App.Accounts.Count > 1,
-            note: () =>
-            {
-                int n = App.Accounts.Count;
-                return n == 0 ? L.N("No Valorant config folder found on this PC")
-                    : CurrentAccount().IsLastUsed ? L.P(n, $"{n} found · this one was used last", $"{n} found · this one was used last")
-                    : L.P(n, $"{n} found", $"{n} found");
-            }));
-
         v.AddChild(Spacer(0, 6 * k));
         v.AddChild(new SectionLabel { Text = "SENSITIVITY", K = k });
         v.AddChild(Segmented("Sensitivity source", new[] { "VALORANT", L.N("CUSTOM") }, () => St.UseSensOverride ? 1 : 0, i =>
@@ -721,6 +706,30 @@ public partial class SettingsScreen : ScreenBase
     void BuildImported(HBoxContainer cols)
     {
         float k = K;
+        var account = Column(cols, L.N("VALORANT ACCOUNT"), L.N("Choose which local game configuration to import"), 0.72f);
+                v.AddChild(new SectionLabel { Text = "VALORANT ACCOUNT", K = k });
+                v.AddChild(Selector("Account", () =>
+                    {
+                        if (App.Accounts.Count == 0) return L.N("None found");
+                        var a = CurrentAccount();
+                        return L.Raw($"{a.ShortId}… · {a.Region} · {(a.Sens?.ToString("0.###", Inv) ?? "?")}");
+                    },
+                    d =>
+                    {
+                        if (App.Accounts.Count == 0) return;
+                        int idx = Math.Max(0, App.Accounts.IndexOf(CurrentAccount()));
+                        St.AccountId = App.Accounts[(idx + d + App.Accounts.Count) % App.Accounts.Count].Id;
+                        App.Reimport();
+                        Sfx.I?.Play("kill1", 0.4f);
+                    },
+                    enabled: () => App.Accounts.Count > 1,
+                    note: () =>
+                    {
+                        int n = App.Accounts.Count;
+                        return n == 0 ? L.N("No Valorant config folder found on this PC")
+                            : CurrentAccount().IsLastUsed ? L.P(n, $"{n} found · this one was used last", $"{n} found · this one was used last")
+                            : L.P(n, $"{n} found", $"{n} found");
+                    }));
         var p = new VPanel { Title = "IMPORTED FROM VALORANT", Caption = "read-only", K = k, SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsStretchRatio = 1.05f };
         cols.AddChild(p);
         var outer = VBox(12 * k);
