@@ -238,8 +238,16 @@ public partial class ProfileScreen
             v.AddChild(SensTabs(true, true));
             v.AddChild(TestLogFilterRow());
         }
-        v.AddChild(Para(L.T("One row per tested sensitivity candidate. Flick and Micro REPLAY over/undershoots come from the full-rate target-relative aim path. Raw Accel MICRO UNDER is a separate directional target-geometry proxy; its fraction shows classified samples / eligible samples. MICRO EXITS counts exits during scored micro trials. Use REPLAY to open the 3D Rewind at the first recorded trial for that candidate."),
-            UiTheme.Body, 13, UiTheme.Dim));
+        string testGuidance = SensFinderHistoryScopeFilter switch
+        {
+            ProfileScreen.SensFinderHistoryScope.Standard =>
+                "Standard-only archive: each row is a candidate from the normal game-sensitivity experiment. Flick and Micro replay metrics use the game-observed target-relative aim path; no Raw Accel profile or Base Sens data is included.",
+            ProfileScreen.SensFinderHistoryScope.RawAccel =>
+                "Raw Accel-only archive: candidates are Base Sens values tested while the external driver remained active. Micro undershoot is a directional target-geometry proxy, not physical hand movement. Profile columns are read-only settings snapshots, not proof of active driver assignment.",
+            _ =>
+                "One row per tested sensitivity candidate. Flick and Micro replay over/undershoots come from the full-rate target-relative aim path. Raw Accel Micro Undershoot is a separate directional target-geometry proxy; its fraction shows classified samples / eligible samples. Use Replay to open the 3D Rewind at the first recorded trial for that candidate.",
+        };
+        v.AddChild(Para(L.T(testGuidance), UiTheme.Body, 13, UiTheme.Dim));
         if (SensFinderHistoryScopeFilter is null or ProfileScreen.SensFinderHistoryScope.RawAccel)
         {
             var archiveRow = HBox(8 * k);
