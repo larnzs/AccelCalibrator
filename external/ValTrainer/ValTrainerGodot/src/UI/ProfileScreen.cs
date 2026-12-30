@@ -52,6 +52,38 @@ public partial class ProfileScreen : ScreenBase
     static bool? prevUse;
     static float prevSens;
 
+    /// <summary>Starts Coach archive IO while the user is still on the main menu.</summary>
+    public static void PreloadCoachArchives()
+    {
+        lock (ArchiveCacheGate)
+        {
+            if (sharedArchiveData != null
+                && DateTime.UtcNow - sharedArchiveDataAtUtc < TimeSpan.FromSeconds(8))
+                return;
+
+            sharedArchiveDataTask ??= Task.Run(() => new ProfileArchiveData
+            {
+                RecentMetrics = RunMetricsStore.LoadRecentOverview(100),
+                RecentCoachHistory = CoachHistoryStore.LoadRecent(24),
+                CoachHistoryCount = CoachHistoryStore.Count,
+            });
+        }
+    }
+
+    /// <summary>Loads the small append-only Sens Finder index early; legacy sidecars remain deferred until opened.</summary>
+    public static void PreloadSensFinderHistoryIndex()
+    {
+        lock (ArchiveCacheGate)
+        {
+            if (sharedSensFinderReportsComplete || sharedSensFinderReportsTask != null
+                || sharedSensFinderIndexTask != null)
+                return;
+
+            sharedSensFinderIndexTask ??= Task.Run(
+                () => NativeSessionAnalyzer.LoadSensFinderHistory(includeLegacySidecars: false));
+        }
+    }
+
     public override void _Ready()
     {
         bool testLogOnly = StandaloneSensitivity && showSensHistory && showSensTestLog;
