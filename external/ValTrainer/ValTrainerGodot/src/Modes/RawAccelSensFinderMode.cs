@@ -76,6 +76,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
     public RawAccelSensFinderResult? SearchResult => capture?.SearchResult;
     public RawAccelComparisonResult? ComparisonResult => capture?.Comparison;
     public string? TelemetryFile => telemetryFile;
+    public RawAccelRunTelemetryInfo? TelemetryInfo => capture?.ToInfo();
     public bool HasTelemetryCapture => capture != null;
 
     /// <summary>
