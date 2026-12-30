@@ -424,15 +424,16 @@ public static class RunMetricsStore
             report.RawAccelRunTelemetry = JsonSerializer.Deserialize<RawAccelRunTelemetryInfo>(
                 root.GetRawText(), Json);
             report.RawAccelRunCurve = ReadArray<RawAccelCurvePoint>(root, "TheoreticalCurve");
-            report.RawAccelAppliedMovement = ReadArray<RawAccelAppliedSample>(root, "AppliedMovement");
-            report.RawAccelEvents = ReadArray<RawAccelEvent>(root, "Events");
 
-            // The original Raw Accel Sens Finder payload remains a specialized extension. Do not make
-            // ordinary drill sessions look like they ran the Sens Finder search protocol.
+            // The dedicated Sens Finder payload is comparatively small and remains embedded in the Replay
+            // metrics for its existing analysis UI. Generic run traces stay in the linked .ratt file to avoid
+            // duplicating hundreds of thousands of high-rate samples into another JSON archive.
             if (string.Equals(report.Mode, "rawaccel_sensfinder", StringComparison.OrdinalIgnoreCase))
             {
                 report.RawAccelSensFinderProfile = ReadObject<RawAccelProfileSnapshot>(root, "Profile");
                 report.RawAccelSensFinderCurve = report.RawAccelRunCurve;
+                report.RawAccelAppliedMovement = ReadArray<RawAccelAppliedSample>(root, "AppliedMovement");
+                report.RawAccelEvents = ReadArray<RawAccelEvent>(root, "Events");
                 report.RawAccelBlocks = ReadArray<RawAccelBlockResult>(root, "Blocks");
                 report.RawAccelTrials = ReadArray<RawAccelTrialResult>(root, "Trials");
                 report.RawAccelStages = ReadArray<RawAccelStageResult>(root, "Stages");
