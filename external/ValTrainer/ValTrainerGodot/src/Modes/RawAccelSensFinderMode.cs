@@ -720,6 +720,14 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         float mt = hit ? Now - start : cfg.MicroAdjTimeout;
         mt = Math.Max(0.06f, mt + 0.15f * mMisses);
         float errR = hit ? Math.Min(1f, errDeg / Math.Max(1e-3f, mRAng)) : 1f;
+        // The signed projection tells whether the aim path reached the near edge of the target.
+        // This is a directional target-geometry proxy, not a reconstruction of physical hand movement.
+        float signedProgress = mDir != Vector2.Zero
+            ? AimPlusMath.CrossMinus(G.View, microT.Position).Dot(mDir)
+            : float.NaN;
+        bool? undershot = hit ? false
+            : mDir == Vector2.Zero || mOver ? null
+            : signedProgress < -mRAng - 0.05f;
         if (scored)
         {
             if (hit) { b.MicroHits++; b.MicroAttempts++; }
@@ -729,7 +737,16 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
                 b.MicroSettle.Add(Math.Max(0f, (mEnterAt >= 0 ? mEnterAt : Now) - start));
                 b.MicroErr.Add(errR);
             }
-            if (mDir != Vector2.Zero) { b.MicroJudged++; if (mOver) b.MicroOvers++; }
+            if (mDir != Vector2.Zero)
+            {
+                b.MicroJudged++;
+                if (mOver) b.MicroOvers++;
+                if (undershot.HasValue)
+                {
+                    b.MicroUndershootSamples++;
+                    if (undershot.Value) b.MicroUndershoots++;
+                }
+            }
             b.MicroExits += mExits;
             b.MicroZ.Add(RawAccelSfStats.MicroScore(mAmp, mRAng, mt, errR));
         }
@@ -740,11 +757,12 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             Condition = block.Cond, BaseSens = block.Sens, TargetAmplitudeDeg = mAmp,
             TargetRadiusDeg = mRAng, MovementTimeSeconds = mt, ErrorInTargetRadii = errR,
             Hit = hit, Scored = scored, MissesBeforeHit = mMisses,
-            Overshot = mOver, Exits = mExits,
+            Overshot = mOver, Undershot = undershot, Exits = mExits,
         });
         RawEvent("rawaccel_micro_detail", focusId, errR);
         RawEvent("rawaccel_micro_corrections", mMisses, mExits);
         RawEvent("rawaccel_micro_overshoot", focusId, mOver ? 1 : 0);
+        RawEvent("rawaccel_micro_undershoot", focusId, undershot.HasValue ? (undershot.Value ? 1 : 0) : -1);
         RawEvent("rawaccel_micro_settle_ms", focusId,
             Math.Max(0f, ((mEnterAt >= 0 ? mEnterAt : Now) - start) * 1000f));
         microLive = false;
@@ -866,6 +884,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
                 MicroSamples = b.MicroZ.Count,
                 MicroSettleMs = meanMicroSettle,
                 MicroOvershoots = b.MicroOvers,
+                MicroUndershoots = b.MicroUndershoots,
+                MicroUndershootSamples = b.MicroUndershootSamples,
                 MicroExits = b.MicroExits,
                 Score = b.Score,
                 Mirrored = b.Mirror,
