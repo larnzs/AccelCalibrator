@@ -418,7 +418,7 @@ public static class NativeSessionAnalysisCheck
                 && persistedOverview.RawAccelComparison?.Winner == 1);
 
             session.SetRawAccelDetails(rawTelemetry.Profile, rawTelemetry.SearchResult,
-                rawTelemetry.Comparison, rawTelemetryFile);
+                rawTelemetry.Comparison, "synthetic-rawaccel-test.json");
             var contextReport = NativeSessionAnalyzer.Analyze(session);
             Check("Native Sens Finder history keeps the full Raw Accel profile, JSON path, style, pad and Base Sens bounds",
                 contextReport.RawAccelProfile?.Name == profileForCheck.Name
