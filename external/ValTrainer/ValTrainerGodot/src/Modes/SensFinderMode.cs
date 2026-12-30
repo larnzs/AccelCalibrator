@@ -130,8 +130,11 @@ public sealed partial class SensFinderMode : TrainingMode
         current = Main.I.Sens > 0 ? Main.I.Sens : SfUnits.SensForCm(40f, dpi);
         if (dev && ArgFloat("--sfsens") is { } ss) current = ss;
         if (dev && ArgFloat("--sfcm") is { } cm) current = SfUnits.SensForCm(cm, dpi);
-        var style = (SfStyle)Math.Clamp(Main.I.Settings.SensFinderStyle, 0, 2);
-        int pad = Math.Clamp(Main.I.Settings.SensFinderPadCm, 0, SfRange.PadMax);
+        var style = (SfStyle)MousePlaystyle.ToSensFinderStyle(Main.I.Settings.MousePlaystyle);
+        int configuredPad = Main.I.Settings.SensFinderPadCm > 0
+            ? Main.I.Settings.SensFinderPadCm
+            : (int)MathF.Round(Main.I.Settings.MousepadWidthCm);
+        int pad = Math.Clamp(configuredPad, 0, SfRange.PadMax);
         if (dev && ArgAfter("--sfstyle") is { } sty && Enum.TryParse<SfStyle>(sty, true, out var sv)) style = sv;
         if (dev && int.TryParse(ArgAfter("--sfpad"), NumberStyles.Integer, Inv, out var pv)) pad = Math.Clamp(pv, 0, SfRange.PadMax);
         SetRange(style, pad);
@@ -167,7 +170,9 @@ public sealed partial class SensFinderMode : TrainingMode
     void ChangeRange(SfStyle style, int pad)
     {
         if (style == range.Style && pad == range.PadCm) return;
+        Main.I.Settings.MousePlaystyle = MousePlaystyle.FromSensFinderStyle((int)style);
         Main.I.Settings.SensFinderStyle = (int)style;
+        Main.I.Settings.RawAccelSensFinderStyle = (int)style;
         Main.I.Settings.SensFinderPadCm = pad;
         Main.I.Settings.Save();
         SetRange(style, pad);
