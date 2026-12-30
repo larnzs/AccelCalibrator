@@ -60,7 +60,7 @@ public static class UiTheme
     public static float Fit(Vector2 size) => Mathf.Min(size.Y / 1080f, size.X / 1600f);
 
     /// <summary>Scaled font size with a readable floor.</summary>
-    public static int Fs(float px, float k) => Math.Max(10, (int)MathF.Round(px * k));
+    public static int Fs(float px, float k) => Math.Max(11, (int)MathF.Round(px * k));
 
     // ---------------- rank tier colors ----------------
 
@@ -164,7 +164,7 @@ public static class Gfx
         if (w > maxW && !L.IsEnglish)
         {
             // shrink-before-ellipsis: a slightly smaller font reads better than a cut word
-            int min = Math.Max(8, (int)MathF.Ceiling(size * 0.85f));
+            int min = Math.Max(11, (int)MathF.Ceiling(size * 0.9f));
             for (int s = size - 1; s >= min && w > maxW; s--)
             {
                 size = s;

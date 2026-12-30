@@ -177,7 +177,10 @@ public static class NativeSessionAnalyzer
     /// available even after the larger compressed session bundles age out of their per-folder retention window.
     /// Existing sidecars are also scanned so history created before the index was introduced is backfilled.
     /// </summary>
-    public static IReadOnlyList<NativeSessionAnalysisReport> LoadSensFinderHistory()
+    public static IReadOnlyList<NativeSessionAnalysisReport> LoadSensFinderHistory() =>
+        LoadSensFinderHistory(includeLegacySidecars: true);
+
+    public static IReadOnlyList<NativeSessionAnalysisReport> LoadSensFinderHistory(bool includeLegacySidecars)
     {
         var reports = new Dictionary<string, NativeSessionAnalysisReport>(StringComparer.Ordinal);
         void Add(NativeSessionAnalysisReport? report, string? reportPath = null)
@@ -209,6 +212,7 @@ public static class NativeSessionAnalyzer
                 Log.Error($"[native-analysis] Sens Finder history index could not be read: {ex.Message}");
             }
 
+            if (includeLegacySidecars)
             foreach (string folder in folders)
             {
                 string directory = Path.Combine(Paths.DataDir, folder);

@@ -467,8 +467,8 @@ public partial class RewindScreen
         float w = c.Size.X;
         float rowH = 29 * k;
         float groupH = 28 * k;
-        var definitions = RunMetricCatalog.For(metrics.Metrics).ToList();
-        var grouped = definitions.GroupBy(d => d.Family).ToList();
+        var grouped = cachedMetricGroups
+            ?? RunMetricCatalog.For(metrics.Metrics).GroupBy(definition => definition.Family).ToList();
         float contentHeight = 12 * k;
 
         contentHeight += groupH;
@@ -487,11 +487,21 @@ public partial class RewindScreen
         void HeadingRow(string title, string? note = null)
         {
             var r = new Rect2(x, y, w, groupH);
-            view.DrawRect(new Rect2(x, y + groupH - 1, w, 1), new Color(UiTheme.Text, 0.12f));
-            Gfx.Text(view, UiTheme.HudWide, title, x + 3 * k, y + 18 * k, UiTheme.Fs(12, k), UiTheme.Accent);
-            if (!string.IsNullOrEmpty(note))
-                Gfx.TextR(view, UiTheme.Body, note, x + w - 3 * k, y + 18 * k, UiTheme.Fs(10, k), UiTheme.Faint);
-            if (r.HasPoint(mouse))
+            bool visible = r.End.Y >= c.Position.Y && r.Position.Y <= c.End.Y;
+            if (visible)
+            {
+                view.DrawRect(new Rect2(x, y + groupH - 1, w, 1), new Color(UiTheme.Text, 0.12f));
+                int titleSize = UiTheme.Fs(12, k), noteSize = UiTheme.Fs(10, k);
+                float noteWidth = string.IsNullOrEmpty(note) ? 0f
+                    : Math.Min(w * 0.44f, Gfx.TextW(UiTheme.Body, note!, noteSize));
+                float titleWidth = Math.Max(20 * k, w - noteWidth - 22 * k);
+                Gfx.TextFit(view, UiTheme.HudWide, title, x + 3 * k, y + 18 * k,
+                    titleSize, UiTheme.Accent, titleWidth);
+                if (noteWidth > 0)
+                    Gfx.TextFit(view, UiTheme.Body, note!, x + w - noteWidth - 3 * k,
+                        y + 18 * k, noteSize, UiTheme.Faint, noteWidth, HorizontalAlignment.Right);
+            }
+            if (visible && r.HasPoint(mouse))
             {
                 hoverHelpTitle = title;
                 hoverHelpText = note ?? "Metric family. Values are calculated from the original full-rate Replay timeline.";
@@ -502,13 +512,19 @@ public partial class RewindScreen
 
         void Row(string label, string value, string help, Rect2 r)
         {
-            bool hovered = r.HasPoint(mouse);
-            if (hovered) view.DrawRect(r, new Color(UiTheme.Text, 0.055f));
-            view.DrawRect(new Rect2(r.Position, new Vector2(2 * k, r.Size.Y)), new Color(UiTheme.Text, hovered ? 0.65f : 0.13f));
-            Gfx.TextFit(view, UiTheme.Body, label, r.Position.X + 9 * k, r.Position.Y + 18 * k,
-                UiTheme.Fs(11.5f, k), hovered ? UiTheme.Text : UiTheme.Dim, r.Size.X * 0.66f);
-            Gfx.TextR(view, UiTheme.HudWide, value, r.End.X - 5 * k, r.Position.Y + 18 * k,
-                UiTheme.Fs(12, k), UiTheme.Text);
+            bool visible = r.End.Y >= c.Position.Y && r.Position.Y <= c.End.Y;
+            bool hovered = visible && r.HasPoint(mouse);
+            if (visible)
+            {
+                if (hovered) view.DrawRect(r, new Color(UiTheme.Text, 0.055f));
+                view.DrawRect(new Rect2(r.Position, new Vector2(2 * k, r.Size.Y)), new Color(UiTheme.Text, hovered ? 0.65f : 0.13f));
+                float valueWidth = Math.Min(r.Size.X * 0.56f, Math.Max(34 * k, r.Size.X * 0.43f));
+                float labelWidth = Math.Max(20 * k, r.Size.X - valueWidth - 24 * k);
+                Gfx.TextFit(view, UiTheme.Body, label, r.Position.X + 9 * k, r.Position.Y + 18 * k,
+                    UiTheme.Fs(11.5f, k), hovered ? UiTheme.Text : UiTheme.Dim, labelWidth);
+                Gfx.TextFit(view, UiTheme.HudWide, value, r.End.X - 5 * k - valueWidth,
+                    r.Position.Y + 18 * k, UiTheme.Fs(12, k), UiTheme.Text, valueWidth, HorizontalAlignment.Right);
+            }
             if (hovered)
             {
                 hoverHelpTitle = label;
@@ -993,14 +1009,19 @@ public partial class RewindScreen
             if (metrics.RawAccelEvents.Count > 0)
             {
                 HeadingRow("RAW ACCEL SESSION EVENTS", $"{metrics.RawAccelEvents.Count} EVENTS");
-                foreach (var rawEvent in metrics.RawAccelEvents.OrderBy(x => x.T))
+                var eventOrder = sortedRawAccelEventIndices
+                    ?? Enumerable.Range(0, metrics.RawAccelEvents.Count).ToList();
+                int firstVisibleEvent = Math.Clamp((int)MathF.Floor((c.Position.Y - y) / rowH), 0, eventOrder.Count);
+                int lastVisibleEvent = Math.Clamp((int)MathF.Ceiling((c.End.Y - y) / rowH), firstVisibleEvent, eventOrder.Count);
+                for (int eventIndex = firstVisibleEvent; eventIndex < lastVisibleEvent; eventIndex++)
                 {
+                    var rawEvent = metrics.RawAccelEvents[eventOrder[eventIndex]];
                     Row($"{rawEvent.T:0.000}s · {rawEvent.Kind}",
                         $"A {rawEvent.A:0.###} · B {rawEvent.B:0.###}",
                         "Timestamped event from the linked per-run Raw Accel .ratt.json sidecar. A / B are the original numeric payloads; their meaning depends on the event kind and is not reinterpreted here.",
-                        new Rect2(x, y, w, rowH));
-                    y += rowH;
+                        new Rect2(x, y + eventIndex * rowH, w, rowH));
                 }
+                y += eventOrder.Count * rowH;
             }
 
             if (metrics.RawAccelTheoreticalCurve.Count > 0)
@@ -1207,13 +1228,18 @@ public partial class RewindScreen
             if (metrics.RawAccelEvents.Count > 0)
             {
                 HeadingRow("RAW ACCEL SESSION EVENTS", $"{metrics.RawAccelEvents.Count} EVENTS");
-                foreach (var rawEvent in metrics.RawAccelEvents.OrderBy(item => item.T))
+                var eventOrder = sortedRawAccelEventIndices
+                    ?? Enumerable.Range(0, metrics.RawAccelEvents.Count).ToList();
+                int firstVisibleEvent = Math.Clamp((int)MathF.Floor((c.Position.Y - y) / rowH), 0, eventOrder.Count);
+                int lastVisibleEvent = Math.Clamp((int)MathF.Ceiling((c.End.Y - y) / rowH), firstVisibleEvent, eventOrder.Count);
+                for (int eventIndex = firstVisibleEvent; eventIndex < lastVisibleEvent; eventIndex++)
                 {
-                    var r = new Rect2(x, y, w, rowH);
+                    var rawEvent = metrics.RawAccelEvents[eventOrder[eventIndex]];
+                    var r = new Rect2(x, y + eventIndex * rowH, w, rowH);
                     Row($"{rawEvent.T:0.000}s · {rawEvent.Kind}", $"A {rawEvent.A:0.###} · B {rawEvent.B:0.###}",
                         "Original timestamped event payload from the per-run Raw Accel sidecar.", r);
-                    y += rowH;
                 }
+                y += eventOrder.Count * rowH;
             }
         }
         if (metrics.RawAccelTheoreticalCurve.Count == 0 && metrics.RawAccelSensFinderCurve.Count > 0)
@@ -1239,7 +1265,16 @@ public partial class RewindScreen
             y += 36 * k;
         }
 
-        metricsContentHeight = Math.Max(metricsContentHeight, y - (c.Position.Y - metricsScroll) + metricsScroll);
+        // y is the absolute content end after applying the current scroll offset. Undo that offset once
+        // to recover the stable full content height; adding it again makes the scroll range grow while scrolling.
+        metricsContentHeight = Math.Max(c.Size.Y, y - (c.Position.Y - metricsScroll));
+        float maxMetricsScroll = Math.Max(0, metricsContentHeight - c.Size.Y);
+        float clampedMetricsScroll = Mathf.Clamp(metricsScroll, 0, maxMetricsScroll);
+        if (!Mathf.IsEqualApprox(clampedMetricsScroll, metricsScroll))
+        {
+            metricsScroll = clampedMetricsScroll;
+            view.QueueRedraw();
+        }
         if (metricsContentHeight > c.Size.Y)
         {
             float trackH = c.Size.Y - 10 * k;
@@ -1437,8 +1472,12 @@ public partial class RewindScreen
         view.DrawArc(o, pr, 0, Mathf.Tau, 48, new Color(enemy, 0.8f), Mathf.Max(1, 1.5f * k), true);
         Gfx.Text(view, UiTheme.Body, "target", o.X + pr * 0.72f, o.Y - pr * 0.78f, UiTheme.Fs(11, k), new Color(enemy, 0.9f));
         float trT0 = tr?.T0 ?? -1, trT1 = tr?.TEnd + 0.1f ?? -1;
-        foreach (var s in I.Scatter)
+        // Scatter is a full recording, but the preview only needs one sample every few pixels at this zoom.
+        // Keep the original list untouched for counts and analysis; cap drawing work at 800 points.
+        int scatterStep = Math.Max(1, (I.Scatter.Count + 799) / 800);
+        for (int scatterIndex = 0; scatterIndex < I.Scatter.Count; scatterIndex += scatterStep)
         {
+            var s = I.Scatter[scatterIndex];
             var v = new Vector2(s.X, -s.Y);
             bool outside = v.Length() > range * 0.96f;
             if (outside) v = v.Normalized() * range * 0.96f;
@@ -1467,7 +1506,7 @@ public partial class RewindScreen
 
         // numbers
         float sx = stack ? c.Position.X : box.End.X + 22 * k, sy = stack ? ly + 18 * k : c.Position.Y, sw = stack ? c.Size.X : c.End.X - sx;
-        int hits = I.Scatter.Count(s => s.Hit);
+        int hits = cachedScatterHitCount;
         float fb = I.FirstBulletAcc * 100f;
         if (stack)
         {

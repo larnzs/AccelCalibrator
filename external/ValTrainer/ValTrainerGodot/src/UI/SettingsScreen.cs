@@ -68,7 +68,7 @@ public partial class SettingsScreen : ScreenBase
         refreshers.Clear();
         float k = K;
         float vw = GetViewportRect().Size.X;
-        stacked = vw < 920 * k;
+        stacked = vw < 1080f;
         var root = Margins(VBox(14 * k), 48 * k, 26 * k, 48 * k, 30 * k);
         root.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         AddChild(root);
@@ -98,14 +98,14 @@ public partial class SettingsScreen : ScreenBase
         head.AddChild(back);
         col.AddChild(head);
 
-        var navScroll = new ScrollContainer
+        // Wrap settings destinations instead of hiding tabs in a horizontal strip on narrow windows or translations.
+        var tabs = new HFlowContainer
         {
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Auto,
-            VerticalScrollMode = ScrollContainer.ScrollMode.Disabled,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            CustomMinimumSize = new Vector2(0, 48 * k),
+            SizeFlagsVertical = SizeFlags.ShrinkBegin,
         };
-        var tabs = HBox(6 * k);
+        tabs.AddThemeConstantOverride("h_separation", (int)(6 * k));
+        tabs.AddThemeConstantOverride("v_separation", (int)(6 * k));
         foreach (var (pg, name) in new[]
         {
             (Page.General, L.N("GENERAL")),
@@ -130,8 +130,7 @@ public partial class SettingsScreen : ScreenBase
             button.Pressed += () => { if (page != pg) { page = pg; Rebuild(); } };
             tabs.AddChild(button);
         }
-        navScroll.AddChild(tabs);
-        col.AddChild(navScroll);
+        col.AddChild(tabs);
 
         var cols = HBox(22 * k);
         cols.SizeFlagsVertical = SizeFlags.ExpandFill;
@@ -149,8 +148,20 @@ public partial class SettingsScreen : ScreenBase
                 BuildRawAccel(Column(cols, L.N("RAW ACCEL"), L.N("Read-only external driver snapshot and theoretical curve details"), 1f));
                 break;
             case Page.Crosshair:
-                BuildCrosshair(Column(cols, L.N("CROSSHAIR"), L.N("ValTrainer-owned profiles are independent of VALORANT"), 1f));
+            {
+                var stickyPreview = new CrosshairPreview
+                {
+                    K = k,
+                    BoxHeight = 76,
+                    Caption = true,
+                    Source = () => CrosshairList.EditingNativeProfile.ToRuntime(),
+                };
+                BuildCrosshair(Column(cols, L.N("CROSSHAIR"),
+                    L.N("Live preview · ValTrainer-owned profile · independent of VALORANT"),
+                    1f, stickyPreview));
+                refreshers.Add(stickyPreview.RefreshNow);
                 break;
+            }
             case Page.Video:
                 BuildVideo(Column(cols, L.N("VIDEO & GAMEPLAY"), null, 1f));
                 break;
@@ -185,12 +196,26 @@ public partial class SettingsScreen : ScreenBase
         }
     }
 
-    VBoxContainer Column(HBoxContainer cols, string title, string? caption, float ratio)
+    VBoxContainer Column(HBoxContainer cols, string title, string? caption, float ratio, Control? pinnedHeader = null)
     {
         var p = new VPanel { Title = title, Caption = caption, K = K, SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsStretchRatio = ratio };
         cols.AddChild(p);
-        var scroll = new ScrollContainer { HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled, SizeFlagsVertical = SizeFlags.ExpandFill };
-        p.AddChild(scroll);
+
+        // MarginContainer hosts one root. Keep the live preview outside the scroller so it never disappears
+        // while the longer settings below it are explored.
+        var content = VBox(8 * K);
+        content.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        content.SizeFlagsVertical = SizeFlags.ExpandFill;
+        p.AddChild(content);
+        if (pinnedHeader != null) content.AddChild(pinnedHeader);
+
+        var scroll = new ScrollContainer
+        {
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+        };
+        content.AddChild(scroll);
         var v = VBox(4 * K);
         v.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         scroll.AddChild(v);
@@ -285,7 +310,6 @@ public partial class SettingsScreen : ScreenBase
             swatch: () => CrosshairList.CurrentEntry.Profile.Primary.Color));
         v.AddChild(NoteRow(() => CrosshairList.CurrentEntry.Source == CrosshairSource.Valorant && App.Valorant.Found ? App.Valorant.CrosshairNote : null));
         v.AddChild(CrosshairInfoRow());
-        v.AddChild(new CrosshairPreview { K = k, BoxHeight = 120, Backdrop = CrosshairBackdrop });
         v.AddChild(NativeCrosshairEditor());
         v.AddChild(CrosshairHintRow());
         v.AddChild(CodeRow("Code of the crosshair ValTrainer uses now", () => CrosshairCode.EffectiveCode));

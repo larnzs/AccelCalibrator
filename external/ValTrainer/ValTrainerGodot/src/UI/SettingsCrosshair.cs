@@ -144,7 +144,9 @@ public partial class SettingsScreen
         nameRow.AddChild(rename);
         root.AddChild(nameRow);
 
-        var actions = HBox(7 * k);
+        var actions = new GridContainer { Columns = stacked ? 2 : 3 };
+        actions.AddThemeConstantOverride("h_separation", (int)(7 * k));
+        actions.AddThemeConstantOverride("v_separation", (int)(7 * k));
         var use = Btn("USE PROFILE", VButton.Look.Primary, () =>
         {
             CrosshairList.SelectNativeProfile(profile.Id);
@@ -200,22 +202,12 @@ public partial class SettingsScreen
         delete.TooltipText = L.T("Delete this native profile (two clicks). At least one profile is always kept.");
         delete.Disabled = profiles.Count <= 1;
         create.Disabled = duplicate.Disabled = profiles.Count >= CrosshairList.MaxNativeProfiles;
-        actions.AddChild(use);
-        actions.AddChild(reset);
-        actions.AddChild(create);
-        actions.AddChild(duplicate);
-        actions.AddChild(delete);
-        root.AddChild(actions);
-
-        var preview = new CrosshairPreview
+        foreach (var action in new[] { use, reset, create, duplicate, delete })
         {
-            K = k,
-            BoxHeight = 112,
-            Caption = true,
-            TabsOnlyWhenSplit = true,
-            Source = () => profile.ToRuntime(),
-        };
-        root.AddChild(preview);
+            action.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            actions.AddChild(action);
+        }
+        root.AddChild(actions);
         root.AddChild(NoteRow(() => CrosshairList.CurrentEntry.Source == CrosshairSource.BuiltIn
             && CrosshairList.CurrentEntry.NativeProfileId == profile.Id
             ? L.F($"The native profile '{profile.Name}' is active. Editing is local to ValTrainer.")
@@ -263,6 +255,7 @@ public partial class SettingsScreen
             set(value);
             toggle.Text = value ? L.N("ON") : L.N("OFF");
             CrosshairList.SaveBuiltIn();
+            RefreshAll();
         };
         row.AddChild(Spacer(1, 0));
         row.AddChild(toggle);
@@ -306,6 +299,7 @@ public partial class SettingsScreen
             set(value);
             valueLabel.Text = value.ToString("0.##", Inv);
             CrosshairList.SaveBuiltIn();
+            RefreshAll();
         };
         box.AddChild(slider);
         refreshers.Add(() =>
@@ -338,6 +332,7 @@ public partial class SettingsScreen
         {
             set(color);
             CrosshairList.SaveBuiltIn();
+            RefreshAll();
         };
         row.AddChild(picker);
         refreshers.Add(() =>

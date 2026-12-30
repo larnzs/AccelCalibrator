@@ -34,6 +34,8 @@ public partial class ProfileScreen
     };
 
     const int HistoryRows = 4;
+    const int SensTestRowsPageSize = 30;
+    static int sensTestRowsLimit = SensTestRowsPageSize;
 
     /// <summary>RECOMMENDATION | YOUR SENS HISTORY | TEST LOG tabs on top of the sensitivity panel.</summary>
     Control SensTabs(bool history, bool testLog = false)
@@ -48,6 +50,7 @@ public partial class ProfileScreen
                 if (showSensHistory == toHistory && showSensTestLog == toTestLog) return;
                 showSensHistory = toHistory;
                 showSensTestLog = toTestLog;
+                if (toTestLog) RequestSensFinderHistory();
                 Rebuild();
             };
             return b;
@@ -136,7 +139,13 @@ public partial class ProfileScreen
     Control? RawAccelRecommendationPanel()
     {
         float k = K;
-        var latest = NativeSessionAnalyzer.LoadSensFinderHistory()
+        if (sensFinderReports == null)
+        {
+            var loading = new VPanel { Title = "RAW ACCEL BASE SENS", Caption = "LOADING SAVED TEST HISTORY", K = k, Pad = 14 };
+            loading.AddChild(Lbl("Reading Sens Finder reports in the background…", UiTheme.Body, 12, UiTheme.Dim));
+            return loading;
+        }
+        var latest = sensFinderReports
             .Where(x => x.ModeKey == "rawaccel_sensfinder"
                 && x.RawAccelSearchResult is { Aborted: false, RecommendedBaseSens: > 0 })
             .OrderByDescending(x => x.StartedAtUtc)
@@ -205,7 +214,13 @@ public partial class ProfileScreen
     Control SensFinderTestHistoryPanel()
     {
         float k = K;
-        var allReports = NativeSessionAnalyzer.LoadSensFinderHistory();
+        if (sensFinderReports == null)
+        {
+            var loading = new VPanel { Title = "SENS FINDER TEST LOG", Caption = "LOADING SAVED TEST HISTORY", K = k, SizeFlagsVertical = SizeFlags.ExpandFill };
+            loading.AddChild(Lbl("Reading saved Sens Finder reports in the background…", UiTheme.Body, 15, UiTheme.Dim));
+            return loading;
+        }
+        var allReports = sensFinderReports;
         var reports = allReports.Where(r => SensFinderHistoryScopeFilter switch
         {
             ProfileScreen.SensFinderHistoryScope.Standard => r.ModeKey == "sensfinder",
@@ -218,7 +233,17 @@ public partial class ProfileScreen
             },
         }).ToList();
         int candidateRows = reports.Sum(r => Math.Max(1, r.SensFinderPerformance?.Candidates.Count ?? 0));
-        int replayCount = reports.Count(HasReplay);
+        int replayCount = reports.Count(r => !string.IsNullOrWhiteSpace(r.ReplayFilePath));
+        var replayAvailability = new Dictionary<string, bool>(StringComparer.Ordinal);
+        bool HasReplayCached(NativeSessionAnalysisReport report)
+        {
+            string? path = report.ReplayFilePath;
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            if (replayAvailability.TryGetValue(path, out bool available)) return available;
+            available = File.Exists(path);
+            replayAvailability[path] = available;
+            return available;
+        }
         var panel = new VPanel
         {
             Title = SensFinderHistoryScopeFilter switch
@@ -227,7 +252,7 @@ public partial class ProfileScreen
                 ProfileScreen.SensFinderHistoryScope.RawAccel => "RAW ACCEL SENS FINDER HISTORY",
                 _ => "SENS FINDER TEST LOG",
             },
-            Caption = L.F($"{reports.Count} saved test(s) · {candidateRows} candidate row(s) · {replayCount} Rewind(s)"),
+            Caption = L.F($"{reports.Count} saved test(s) · {candidateRows} candidate row(s) · {replayCount} Replay link(s)"),
             K = k,
             SizeFlagsVertical = SizeFlags.ExpandFill,
         };
@@ -238,6 +263,9 @@ public partial class ProfileScreen
             v.AddChild(SensTabs(true, true));
             v.AddChild(TestLogFilterRow());
         }
+        if (!sensFinderHistoryComplete)
+            v.AddChild(Lbl("CHECKING LEGACY TEST REPORTS IN THE BACKGROUND · NEWER INDEXED TESTS ARE ALREADY AVAILABLE",
+                UiTheme.Body, 11, UiTheme.Dim));
         string testGuidance = SensFinderHistoryScopeFilter switch
         {
             ProfileScreen.SensFinderHistoryScope.Standard =>
@@ -260,9 +288,18 @@ public partial class ProfileScreen
 
         if (reports.Count == 0)
         {
-            v.AddChild(Lbl(L.N("NO SAVED SENS FINDER TESTS YET"), UiTheme.Display, 20, UiTheme.Text));
-            v.AddChild(Para(L.T("Complete a Sens Finder test. Its detailed result will be added here automatically."),
-                UiTheme.Body, 14, UiTheme.Faint));
+            if (!sensFinderHistoryComplete)
+            {
+                v.AddChild(Lbl("LOADING OLDER SENS FINDER REPORTS…", UiTheme.Display, 20, UiTheme.Text));
+                v.AddChild(Para(L.T("The compact history index is empty. Older reports are being discovered from saved sidecars in the background."),
+                    UiTheme.Body, 14, UiTheme.Faint));
+            }
+            else
+            {
+                v.AddChild(Lbl(L.N("NO SAVED SENS FINDER TESTS YET"), UiTheme.Display, 20, UiTheme.Text));
+                v.AddChild(Para(L.T("Complete a Sens Finder test. Its detailed result will be added here automatically."),
+                    UiTheme.Body, 14, UiTheme.Faint));
+            }
             return panel;
         }
 
@@ -381,6 +418,7 @@ public partial class ProfileScreen
             bool rawDataButtonAdded = false;
             foreach (var candidate in rows)
             {
+                if (rowIndex >= sensTestRowsLimit) break;
                 var line = HBox(3 * k);
                 Cell(line, date, 136, UiTheme.Text);
                 Cell(line, id, 78, UiTheme.Faint, report.SessionId);
@@ -483,7 +521,7 @@ public partial class ProfileScreen
                 string status = string.IsNullOrWhiteSpace(report.Status) ? "—" : report.Status.Replace('_', ' ').ToUpperInvariant();
                 Cell(line, status, 92, report.Status.Contains("complete", StringComparison.OrdinalIgnoreCase)
                     ? UiTheme.Good : UiTheme.Warn, report.Status);
-                if (HasReplay(report))
+                if (HasReplayCached(report))
                 {
                     var replayButton = Btn("REPLAY", VButton.Look.Secondary,
                         () => OpenTestReplay(report, candidate), 90, 30, 12);
@@ -514,9 +552,21 @@ public partial class ProfileScreen
                 table.AddChild(line);
                 rowIndex++;
             }
+            if (rowIndex >= sensTestRowsLimit) break;
         }
 
-        v.AddChild(Para(L.F($"{reports.Count} sessions · {rowIndex} candidate rows · {replayCount} Rewind recordings · newest first."),
+        if (rowIndex < candidateRows)
+        {
+            int remaining = candidateRows - rowIndex;
+            int next = Math.Min(SensTestRowsPageSize, remaining);
+            v.AddChild(Btn($"LOAD NEXT {next} TEST ROWS · {remaining} REMAINING", VButton.Look.Secondary, () =>
+            {
+                sensTestRowsLimit += SensTestRowsPageSize;
+                Rebuild();
+            }, 300, 38, 12));
+        }
+
+        v.AddChild(Para(L.F($"{reports.Count} sessions · {rowIndex} candidate rows shown · {replayCount} Replay links · newest first."),
             UiTheme.Body, 12, UiTheme.Faint));
         v.AddChild(Para(L.T("FLICK/MICRO REPLAY OVER and UNDER are calculated from the full-rate target-relative aim path; TARGET OVER/UNDER remain session-level proxies. Raw Accel MICRO UNDER is a directional target-geometry proxy, not physical hand movement; unclassifiable misses are excluded from its denominator and older sessions remain blank. MICRO EXITS counts exits from the micro target before the scored result. Raw Accel profile columns show the exact imported X/Y settings snapshot, not a claim that the driver profile was independently verified. Blank cells mean that metric or snapshot was not captured."),
             UiTheme.Body, 12, UiTheme.Warn));
@@ -574,6 +624,7 @@ public partial class ProfileScreen
             {
                 if (sensTestFilter == filter) return;
                 sensTestFilter = filter;
+                sensTestRowsLimit = SensTestRowsPageSize;
                 Rebuild();
             };
             row.AddChild(button);
@@ -582,12 +633,6 @@ public partial class ProfileScreen
         Option(L.N("STANDARD"), SensTestFilter.Standard, 104);
         Option(L.N("RAW ACCEL"), SensTestFilter.RawAccel, 104);
         return row;
-    }
-
-    static bool HasReplay(NativeSessionAnalysisReport report)
-    {
-        if (string.IsNullOrWhiteSpace(report.ReplayFilePath) || !File.Exists(report.ReplayFilePath)) return false;
-        return true; // .vtt is the always-available timeline; the neighbouring .vtr adds the optional 3D world.
     }
 
     void OpenRawAccelTelemetry(NativeSessionAnalysisReport report)

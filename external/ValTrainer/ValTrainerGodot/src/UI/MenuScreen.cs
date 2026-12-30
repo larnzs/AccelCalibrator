@@ -278,9 +278,9 @@ public partial class MenuScreen : ScreenBase
     Control Header(bool trainingLobby)
     {
         float k = K;
-        // Compact nav buttons so the nine main destinations (including Coach / Issues / Replays) fit at 4:3 and 16:9.
+        // The navigation wraps when space is tight; retain readable button widths and font sizes instead of compressing labels.
         bool compact = GetViewportRect().Size.X / k - 96 < 2260;
-        float bw = compact ? 0.58f : 0.84f, fpx = compact ? 13 : 17;
+        float bw = compact ? 0.78f : 0.88f, fpx = compact ? 14 : 17;
         var h = HBox(20 * k);
         // Translated nav buttons grow to fit their labels (VButton): outside English the title box may shrink to the
         // logo's width so they still fit (the tagline is then fitted to the box).
@@ -308,9 +308,11 @@ public partial class MenuScreen : ScreenBase
         h.AddChild(title);
 
         var right = VBox(12 * k);
+        right.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         right.Alignment = BoxContainer.AlignmentMode.Center;
-        var nav = HBox(12 * k);
-        nav.Alignment = BoxContainer.AlignmentMode.End;
+        var nav = new HFlowContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        nav.AddThemeConstantOverride("h_separation", (int)(8 * k));
+        nav.AddThemeConstantOverride("v_separation", (int)(6 * k));
         if (trainingLobby)
         {
             var warm = Btn("LOCK IN", VButton.Look.Primary, Main.I.ShowLockIn, 176 * bw, 48, fpx);
@@ -323,8 +325,12 @@ public partial class MenuScreen : ScreenBase
             skins.TooltipText = L.T("Gun skins: original finishes made for ValTrainer, per gun or on every gun (cosmetic, your gun only)");
             skins.AddChild(new UnseenDot { K = k });
             nav.AddChild(skins);
-            var rawAccel = Btn("RAW ACCEL", VButton.Look.Secondary, Main.I.ShowMenu, 150 * bw, 48, fpx);
-            rawAccel.TooltipText = L.T("Return to the game-independent Raw Accel and Base Sens workspace");
+            var rawAccel = Btn("RAW ACCEL", VButton.Look.Secondary, () =>
+            {
+                SettingsScreen.StartPage = SettingsScreen.Page.RawAccel;
+                Main.I.ShowSettings();
+            }, 150 * bw, 48, fpx);
+            rawAccel.TooltipText = L.T("Open the external driver's read-only profile and Base Sens workspace");
             nav.AddChild(rawAccel);
         }
         else
@@ -338,6 +344,9 @@ public partial class MenuScreen : ScreenBase
         nav.AddChild(coach);
         nav.AddChild(Btn("ISSUES", VButton.Look.Secondary, Main.I.ShowIssues, 136 * bw, 48, fpx));
         nav.AddChild(Btn("REPLAYS", VButton.Look.Secondary, Main.I.ShowReplays, 136 * bw, 48, fpx));
+        var analysis = Btn("SESSION ANALYSIS", VButton.Look.Secondary, Main.I.ShowSessionAnalysis, 166 * bw, 48, fpx);
+        analysis.TooltipText = L.T("Open the detailed native session analysis workspace.");
+        nav.AddChild(analysis);
         nav.AddChild(Btn("SETTINGS", VButton.Look.Secondary, Main.I.ShowSettings, 156 * bw, 48, fpx));
         nav.AddChild(Btn("STATS", VButton.Look.Secondary, Main.I.ShowStats, 156 * bw, 48, fpx));
         nav.AddChild(Btn("QUIT", VButton.Look.Secondary, Main.I.Quit, 116 * bw, 48, fpx));
@@ -372,8 +381,9 @@ public partial class MenuScreen : ScreenBase
             status.AddChild(coachHint);
         }
         right.AddChild(status);
-        var foot = HBox(14 * k);
-        foot.Alignment = BoxContainer.AlignmentMode.End;
+        var foot = new HFlowContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        foot.AddThemeConstantOverride("h_separation", (int)(10 * k));
+        foot.AddThemeConstantOverride("v_separation", (int)(6 * k));
         var fan = Lbl(trainingLobby
             ? "Fan-made trainer · not endorsed by or affiliated with Riot Games"
             : "Raw Accel remains an external driver · profile import is read-only",
@@ -414,6 +424,12 @@ public partial class MenuScreen : ScreenBase
         if (TrainingLobby) CheckMatchPrompt(false);
         ProgressToasts.Ensure(); // unlock / level-up toasts (queued while playing, shown on menus and results)
         base._Ready();
+
+        // Warm lightweight archive indexes only after the menu has built, so startup UI never waits for disk IO.
+        ProfileScreen.PreloadCoachArchives();
+        ProfileScreen.PreloadSensFinderHistoryIndex();
+        ReplaysScreen.Preload();
+        IssuesScreen.Preload(); // Compact index only; legacy Replay backfill starts after the Issues page opens.
         if (devScreenDone || !Main.I.Dev) return;
         devScreenDone = true;
         // Dev-only: "--matchlog-readout" shows the Lock-In match-log readout over the menu (with --matchlog-demo [N]).
@@ -911,10 +927,7 @@ public partial class MenuScreen : ScreenBase
         rawAccelFinder.TooltipText = L.T("Open the separate Raw Accel Base Sens experiment, driver profile analysis and dedicated history.");
         finderLinks.AddChild(rawAccelFinder);
         content.AddChild(finderLinks);
-        var history = Btn("ALL SENS FINDER TEST LOG", VButton.Look.Ghost,
-            ProfileScreen.OpenSensTestHistory, 0, 34, 12);
-        history.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        content.AddChild(history);
+        // The shared TEST HISTORY destination is already present in the header; keep a single entry point.
     }
 
     static string MenuRawNumber(double? value) =>

@@ -341,6 +341,8 @@ public partial class CrosshairPreview : VBoxContainer
     HBoxContainer row = null!;
     CrosshairView view = null!;
     Label caption = null!;
+    int seenRevision = -1;
+    CrosshairView.Mode seenMode = (CrosshairView.Mode)(-1);
 
     public override void _Ready()
     {
@@ -352,7 +354,7 @@ public partial class CrosshairPreview : VBoxContainer
         {
             var b = new VButton { Kind = VButton.Look.Select, K = K, Label = label, FontPx = 14, CustomMinimumSize = new Vector2(0, 30 * K),
                 SizeFlagsHorizontal = SizeFlags.ExpandFill };
-            b.Pressed += () => { tab = m; Refresh(); };
+            b.Pressed += () => { tab = m; RefreshNow(force: true); };
             chips.Add((b, m));
             row.AddChild(b);
         }
@@ -364,6 +366,7 @@ public partial class CrosshairPreview : VBoxContainer
         };
         AddChild(box);
         view = new CrosshairView { LocalCenter = true, ScopeStyle = previewScope };
+        view.SetProcess(false); // A settings/menu preview changes only when its source profile or selected tab changes.
         box.AddChild(view);
         view.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         caption = new Label
@@ -372,7 +375,7 @@ public partial class CrosshairPreview : VBoxContainer
             Visible = Caption, MouseFilter = MouseFilterEnum.Ignore,
         };
         AddChild(caption);
-        Refresh();
+        RefreshNow(force: true);
         // Dev-only "--xhair-scroll": scroll the enclosing list to its end (screenshots of Settings → Crosshair).
         if (Core.CmdLine.Dev && Core.CmdLine.Has("--xhair-scroll"))
             GetTree().CreateTimer(1.0).Timeout += () =>
@@ -382,14 +385,28 @@ public partial class CrosshairPreview : VBoxContainer
             };
     }
 
-    public override void _Process(double delta) => Refresh();
-
-    void Refresh()
+    public override void _Process(double delta)
     {
+        int revision = CrosshairList.Revision;
+        if (revision != seenRevision) RefreshNow();
+    }
+
+    /// <summary>Refreshes the static menu/settings preview after a crosshair setting or source changes.</summary>
+    public void RefreshNow() => RefreshNow(force: false);
+
+    void RefreshNow(bool force)
+    {
+        int revision = CrosshairList.Revision;
+        if (!force && revision == seenRevision) return;
         var p = Source();
+        bool rowVisible = !TabsOnlyWhenSplit || p.AdsIsOwn || p.SniperIsOwn;
+        var m = rowVisible ? tab : CrosshairView.Mode.Primary;
+        if (!force && revision == seenRevision && m == seenMode) return;
+
+        seenRevision = revision;
+        seenMode = m;
         view.Profile = p;
-        row.Visible = !TabsOnlyWhenSplit || p.AdsIsOwn || p.SniperIsOwn;
-        var m = row.Visible ? tab : CrosshairView.Mode.Primary;
+        row.Visible = rowVisible;
         view.Showing = m;
         foreach (var (b, cm) in chips) b.SetSelected(cm == m);
         if (Caption)
@@ -397,6 +414,7 @@ public partial class CrosshairPreview : VBoxContainer
             string text = Describe(p, m);
             if (caption.Text != text) caption.Text = text;
         }
+        view.QueueRedraw();
     }
 
     /// <summary>What VALORANT draws in this tab, in one line (translated: the caption is a plain Godot Label).</summary>

@@ -39,8 +39,22 @@ public partial class VButton : BaseButton
 
     public override void _Ready()
     {
-        MouseEntered += () => { if (!Disabled && !Silent) UiTheme.HoverSound(); };
-        Pressed += () => { if (!Silent) UiTheme.ClickSound(); flash = 1f; QueueRedraw(); };
+        // Most menu buttons are idle for the entire session. Animate only while hovered or flashing
+        // instead of running a per-button _Process callback every frame.
+        SetProcess(false);
+        MouseEntered += () =>
+        {
+            if (!Disabled && !Silent) UiTheme.HoverSound();
+            SetProcess(true);
+        };
+        MouseExited += () => SetProcess(true);
+        Pressed += () =>
+        {
+            if (!Silent) UiTheme.ClickSound();
+            flash = 1f;
+            SetProcess(true);
+            QueueRedraw();
+        };
     }
 
     /// <summary>Translated text can be longer than the English the width was designed for: outside English the button
@@ -71,12 +85,15 @@ public partial class VButton : BaseButton
     public override void _Process(double delta)
     {
         float target = IsHovered() && !Disabled ? 1f : 0f;
-        if (hover != target || flash > 0)
-        {
-            hover = Mathf.MoveToward(hover, target, (float)delta * 8f);
-            flash = Mathf.Max(0, flash - (float)delta * 5f);
+        float previousHover = hover, previousFlash = flash;
+        hover = Mathf.MoveToward(hover, target, (float)delta * 8f);
+        flash = Mathf.Max(0, flash - (float)delta * 5f);
+
+        if (!Mathf.IsEqualApprox(previousHover, hover) || !Mathf.IsEqualApprox(previousFlash, flash))
             QueueRedraw();
-        }
+
+        if (Mathf.IsEqualApprox(hover, target) && flash <= 0f)
+            SetProcess(false);
     }
 
     public override void _Draw()
@@ -203,20 +220,22 @@ public partial class VPanel : MarginContainer
         int fs = UiTheme.Fs(19, k);
         DrawRect(new Rect2(Pad * k, cy - 3 * k, 6 * k, 6 * k), UiTheme.Accent);
         int cs = UiTheme.Fs(13, k);
-        float tx = Pad * k + 16 * k, right = r.Size.X - Pad * k, gap = 16 * k;
-        if (!L.IsEnglish && Caption != null && tx + Gfx.TextW(UiTheme.DisplayWide, Title, fs) + gap + Gfx.TextW(UiTheme.Body, Caption, cs) > right)
+        float tx = Pad * k + 16 * k, right = r.Size.X - Pad * k, gap = 12 * k;
+        float available = Math.Max(24 * k, right - tx);
+        if (!string.IsNullOrEmpty(Caption))
         {
-            // a long translated title would run into the caption: the title keeps the room it needs (or 60% of the bar),
-            // then both shrink / cut with "…" to share it (English keeps the designed layout)
-            float avail = right - tx, tw = Gfx.TextW(UiTheme.DisplayWide, Title, fs), cw = Gfx.TextW(UiTheme.Body, Caption, cs);
-            float capW = Mathf.Max(avail - tw - gap, Mathf.Min(cw, avail * 0.4f));
-            Gfx.TextFit(this, UiTheme.DisplayWide, Title, tx, Gfx.Mid(cy, fs), fs, UiTheme.Text, Mathf.Max(0, avail - capW - gap));
-            Gfx.TextFit(this, UiTheme.Body, Caption, right - capW, Gfx.Mid(cy, cs), cs, UiTheme.Dim, capW, HorizontalAlignment.Right);
+            // Keep a dedicated right-hand caption area in every language and at every window width.
+            float captionWidth = Math.Min(available * 0.42f, Gfx.TextW(UiTheme.Body, Caption!, cs));
+            float titleWidth = Math.Max(24 * k, available - captionWidth - gap);
+            Gfx.TextFit(this, UiTheme.DisplayWide, Title, tx, Gfx.Mid(cy, fs), fs,
+                UiTheme.Text, titleWidth);
+            Gfx.TextFit(this, UiTheme.Body, Caption!, right - captionWidth, Gfx.Mid(cy, cs), cs,
+                UiTheme.Dim, captionWidth, HorizontalAlignment.Right);
         }
         else
         {
-            Gfx.Text(this, UiTheme.DisplayWide, Title, tx, Gfx.Mid(cy, fs), fs, UiTheme.Text);
-            if (Caption != null) Gfx.TextR(this, UiTheme.Body, Caption, right, Gfx.Mid(cy, cs), cs, UiTheme.Dim);
+            Gfx.TextFit(this, UiTheme.DisplayWide, Title, tx, Gfx.Mid(cy, fs), fs,
+                UiTheme.Text, available);
         }
         DrawRect(new Rect2(Pad * k, TitleH - 2 * k, r.Size.X - Pad * k * 2, 1), new Color(UiTheme.Text, 0.09f));
     }
@@ -244,13 +263,20 @@ public partial class SectionLabel : Control
         int fs = UiTheme.Fs(14, k);
         DrawRect(new Rect2(0, cy - 3 * k, 6 * k, 6 * k), UiTheme.Accent);
         float w = Gfx.TextW(UiTheme.HudWide, Text, fs);
-        Gfx.Text(this, UiTheme.HudWide, Text, 14 * k, Gfx.Mid(cy, fs), fs, UiTheme.Dim);
-        float lineX = 14 * k + w + 14 * k;
-        if (Note != null)
+        float right = Size.X - 14 * k;
+        float noteWidth = 0f;
+        int ns = UiTheme.Fs(13, k);
+        if (!string.IsNullOrWhiteSpace(Note))
+            noteWidth = Math.Min(Size.X * 0.43f, Gfx.TextW(UiTheme.Body, Note!, ns));
+        float titleWidth = Math.Max(20 * k, right - 14 * k - noteWidth - (Note == null ? 0 : 10 * k));
+        Gfx.TextFit(this, UiTheme.HudWide, Text, 14 * k, Gfx.Mid(cy, fs), fs, UiTheme.Dim, titleWidth);
+        float lineX = 14 * k + Math.Min(w, titleWidth) + 14 * k;
+        if (noteWidth > 0)
         {
-            int ns = UiTheme.Fs(13, k);
-            float nw = Gfx.TextR(this, UiTheme.Body, Note, Size.X, Gfx.Mid(cy, ns), ns, UiTheme.Faint);
-            if (Size.X - nw - 14 * k > lineX) DrawRect(new Rect2(lineX, cy, Size.X - nw - 14 * k - lineX, 1), new Color(UiTheme.Text, 0.08f));
+            Gfx.TextFit(this, UiTheme.Body, Note!, right - noteWidth, Gfx.Mid(cy, ns), ns,
+                UiTheme.Faint, noteWidth, HorizontalAlignment.Right);
+            if (right - noteWidth - 8 * k > lineX)
+                DrawRect(new Rect2(lineX, cy, right - noteWidth - 8 * k - lineX, 1), new Color(UiTheme.Text, 0.08f));
         }
         else if (Size.X > lineX) DrawRect(new Rect2(lineX, cy, Size.X - lineX, 1), new Color(UiTheme.Text, 0.08f));
     }
@@ -494,12 +520,14 @@ public partial class InfoRow : Control
         if (Stripe) DrawRect(new Rect2(Vector2.Zero, Size), new Color(1, 1, 1, 0.025f));
         int ls = UiTheme.Fs(15, k), vs = UiTheme.Fs(16, k);
         float lw = Gfx.TextW(UiTheme.Body, Label, ls);
-        Gfx.Text(this, UiTheme.Body, Label, pad, Gfx.Mid(cy, ls), ls, UiTheme.Dim);
         float right = Size.X - pad;
         string v = Value();
-        float maxW = Mathf.Max(20, right - (pad + lw + 16 * k));
-        float vw = Mathf.Min(Gfx.TextW(UiTheme.Body, v, vs), maxW);
-        Gfx.TextFit(this, UiTheme.Body, v, right - maxW, Gfx.Mid(cy, vs), vs, ValueColor?.Invoke() ?? UiTheme.Text, maxW, HorizontalAlignment.Right);
+        float maxW = Mathf.Max(20 * k, right - (pad + lw + 16 * k));
+        float labelW = Math.Max(20 * k, right - pad - Math.Min(maxW, Gfx.TextW(UiTheme.Body, v, vs)) - 16 * k);
+        Gfx.TextFit(this, UiTheme.Body, Label, pad, Gfx.Mid(cy, ls), ls, UiTheme.Dim, labelW);
+        Gfx.TextFit(this, UiTheme.Body, v, right - maxW, Gfx.Mid(cy, vs), vs,
+            ValueColor?.Invoke() ?? UiTheme.Text, maxW, HorizontalAlignment.Right);
+        float vw = Math.Min(Gfx.TextW(UiTheme.Body, v, vs), maxW);
         float x = right - vw - 10 * k;
         if (Swatch?.Invoke() is { } sw)
         {
