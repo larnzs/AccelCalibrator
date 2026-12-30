@@ -1092,6 +1092,7 @@ public partial class GameSession : Node3D, IGame
         {
             app.Stats.Runs.Add(Record);
             app.Stats.Save();
+            CoachData.Request(); // append a new Coach-history snapshot after this run enters the durable run history
         }
         // Calibration-only modes keep their result in their own file and do not enter standard progression/history.
         if (Mode.UsesStandardRunHistory)
