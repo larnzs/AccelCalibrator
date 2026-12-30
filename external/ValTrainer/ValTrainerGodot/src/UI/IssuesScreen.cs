@@ -30,6 +30,16 @@ public partial class IssuesScreen : ScreenBase
         public float StartAt;
     }
 
+    sealed class IssueArchiveSnapshot
+    {
+        public IReadOnlyList<IssueRunArchive> Archives { get; init; } = Array.Empty<IssueRunArchive>();
+        public List<Occurrence> Occurrences { get; init; } = new();
+        public Dictionary<string, List<Occurrence>> ByCode { get; init; } = new(StringComparer.Ordinal);
+        public Dictionary<string, string> SearchTextByCode { get; init; } = new(StringComparer.Ordinal);
+        public Dictionary<string, int> RunsByCode { get; init; } = new(StringComparer.Ordinal);
+        public int RunsWithIssuesCount { get; init; }
+    }
+
     static IssueFilter filter;
     static IssueTab selectedTab;
     static string? selectedIssueCode;
@@ -38,16 +48,16 @@ public partial class IssuesScreen : ScreenBase
     static int sampleRowsLimit = IssueSamplePageSize;
 
     static readonly object ArchiveLoadGate = new();
-    static IReadOnlyList<IssueRunArchive>? sharedArchiveCache;
+    static IssueArchiveSnapshot? sharedArchiveCache;
     static DateTime sharedArchiveCacheAtUtc;
-    static Task<IReadOnlyList<IssueRunArchive>>? sharedArchiveTask;
-    static Task<IReadOnlyList<IssueRunArchive>>? sharedBackfillTask;
+    static Task<IssueArchiveSnapshot>? sharedArchiveTask;
+    static Task<IssueArchiveSnapshot>? sharedBackfillTask;
     static bool sharedBackfillCompleted;
 
     SkillProfile? profile;
     IReadOnlyList<IssueRunArchive>? archives;
-    Task<IReadOnlyList<IssueRunArchive>>? historyTask;
-    Task<IReadOnlyList<IssueRunArchive>>? backfillTask;
+    Task<IssueArchiveSnapshot>? historyTask;
+    Task<IssueArchiveSnapshot>? backfillTask;
     Task<ReplayOpen?>? replayTask;
     VButton? pendingReplayButton;
     readonly Dictionary<string, RunMetricsOverview?> runMetricsCache = new(StringComparer.Ordinal);
@@ -111,16 +121,21 @@ public partial class IssuesScreen : ScreenBase
 
         if (historyTask is { IsCompleted: true } history)
         {
-            try { archives = history.IsCompletedSuccessfully ? history.Result : Array.Empty<IssueRunArchive>(); }
-            catch { archives = Array.Empty<IssueRunArchive>(); }
+            IssueArchiveSnapshot snapshot;
+            try { snapshot = history.GetAwaiter().GetResult(); }
+            catch (Exception ex)
+            {
+                Log.Error($"[issues] archive index load failed: {ex.Message}");
+                snapshot = new IssueArchiveSnapshot();
+            }
+            ApplyArchiveSnapshot(snapshot);
             lock (ArchiveLoadGate)
             {
-                sharedArchiveCache = archives;
+                sharedArchiveCache = snapshot;
                 sharedArchiveCacheAtUtc = DateTime.UtcNow;
                 if (ReferenceEquals(sharedArchiveTask, history)) sharedArchiveTask = null;
             }
             historyTask = null;
-            RebuildOccurrenceIndex();
             RequestBackfill();
             if (selectedTab == IssueTab.Samples) RequestSampleMetrics();
             changed = true;
@@ -129,28 +144,29 @@ public partial class IssuesScreen : ScreenBase
         if (backfillTask is { IsCompleted: true } completedBackfill)
         {
             bool backfillSucceeded = false;
+            IssueArchiveSnapshot? snapshot = null;
             try
             {
-                archives = completedBackfill.GetAwaiter().GetResult();
+                snapshot = completedBackfill.GetAwaiter().GetResult();
+                ApplyArchiveSnapshot(snapshot);
                 backfillSucceeded = true;
             }
             catch (Exception ex)
             {
-                Log.Error($"[issues] legacy replay backfill failed: {ex.Message}");
+                Log.Error($"[issues] legacy Replay backfill failed: {ex.Message}");
             }
             backfillTask = null;
             lock (ArchiveLoadGate)
             {
                 if (ReferenceEquals(sharedBackfillTask, completedBackfill)) sharedBackfillTask = null;
                 sharedBackfillCompleted = backfillSucceeded;
-                if (backfillSucceeded && archives != null)
+                if (backfillSucceeded && snapshot != null)
                 {
-                    sharedArchiveCache = archives;
+                    sharedArchiveCache = snapshot;
                     sharedArchiveCacheAtUtc = DateTime.UtcNow;
                 }
             }
-            RebuildOccurrenceIndex();
-            if (selectedTab == IssueTab.Samples) RequestSampleMetrics();
+            if (backfillSucceeded && selectedTab == IssueTab.Samples) RequestSampleMetrics();
             changed = true;
         }
 
@@ -348,7 +364,7 @@ public partial class IssuesScreen : ScreenBase
         return button;
     }
 
-    static Task<IReadOnlyList<IssueRunArchive>> RequestArchiveLoad(bool force = false)
+    static Task<IssueArchiveSnapshot> RequestArchiveLoad(bool force = false)
     {
         lock (ArchiveLoadGate)
         {
@@ -362,9 +378,9 @@ public partial class IssuesScreen : ScreenBase
                 && DateTime.UtcNow - sharedArchiveCacheAtUtc < TimeSpan.FromSeconds(8))
                 return Task.FromResult(sharedArchiveCache);
 
-            // Read the existing compact index first. Legacy Replay parsing is deliberately deferred
-            // until after this result has been displayed.
-            sharedArchiveTask = Task.Run(IssueHistoryStore.LoadAll);
+            // Read and index the compact archive on a worker. Legacy Replay parsing is deferred
+            // until the initial index and its grouped view are already displayed.
+            sharedArchiveTask = Task.Run(LoadArchiveSnapshot);
             return sharedArchiveTask;
         }
     }
@@ -377,10 +393,53 @@ public partial class IssuesScreen : ScreenBase
             sharedBackfillTask ??= Task.Run(() =>
             {
                 IssueHistoryStore.BackfillAll();
-                return IssueHistoryStore.LoadAll();
+                return LoadArchiveSnapshot();
             });
             backfillTask = sharedBackfillTask;
         }
+    }
+
+    static IssueArchiveSnapshot LoadArchiveSnapshot()
+    {
+        var loadedArchives = IssueHistoryStore.LoadAll();
+        var occurrences = loadedArchives
+            .SelectMany(run => run.Moments.Select(moment => new Occurrence { Run = run, Moment = moment }))
+            .OrderByDescending(x => x.Run.When)
+            .ThenByDescending(x => x.Moment.T0)
+            .ToList();
+        var byCode = occurrences
+            .GroupBy(x => x.Moment.Code, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.Ordinal);
+        var searchTextByCode = byCode.ToDictionary(
+            pair => pair.Key,
+            pair => string.Join(" ", pair.Value.Select(x =>
+                $"{x.Run.Mode} {x.Run.Weapon} {x.Run.Map} {x.Moment.Label}")),
+            StringComparer.Ordinal);
+        var runsByCode = byCode.ToDictionary(
+            pair => pair.Key,
+            pair => pair.Value.Select(x => x.Run.SessionId).Distinct(StringComparer.Ordinal).Count(),
+            StringComparer.Ordinal);
+
+        return new IssueArchiveSnapshot
+        {
+            Archives = loadedArchives,
+            Occurrences = occurrences,
+            ByCode = byCode,
+            SearchTextByCode = searchTextByCode,
+            RunsByCode = runsByCode,
+            RunsWithIssuesCount = occurrences.Select(x => x.Run.SessionId)
+                .Distinct(StringComparer.Ordinal).Count(),
+        };
+    }
+
+    void ApplyArchiveSnapshot(IssueArchiveSnapshot snapshot)
+    {
+        archives = snapshot.Archives;
+        occurrenceIndex = snapshot.Occurrences;
+        occurrencesByCode = snapshot.ByCode;
+        occurrenceSearchTextByCode = snapshot.SearchTextByCode;
+        runsByCode = snapshot.RunsByCode;
+        runsWithIssuesCount = snapshot.RunsWithIssuesCount;
     }
 
     void RefreshHistory()
@@ -393,23 +452,6 @@ public partial class IssuesScreen : ScreenBase
         sampleMetricsTask = null;
         historyTask = RequestArchiveLoad(force: true);
         Rebuild();
-    }
-
-    void RebuildOccurrenceIndex()
-    {
-        occurrenceIndex = (archives ?? Array.Empty<IssueRunArchive>())
-            .SelectMany(run => run.Moments.Select(moment => new Occurrence { Run = run, Moment = moment }))
-            .OrderByDescending(x => x.Run.When)
-            .ThenByDescending(x => x.Moment.T0)
-            .ToList();
-
-        occurrencesByCode = occurrenceIndex
-            .GroupBy(x => x.Moment.Code, StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.Ordinal);
-        runsWithIssuesCount = occurrenceIndex
-            .Select(x => x.Run.SessionId)
-            .Distinct(StringComparer.Ordinal)
-            .Count();
     }
 
     List<Occurrence> AllOccurrences() => occurrenceIndex;
@@ -427,7 +469,7 @@ public partial class IssuesScreen : ScreenBase
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var occurrences = AllOccurrences();
         var codes = current.Select(x => x.Id)
-            .Concat(occurrences.Select(x => x.Moment.Code))
+            .Concat(occurrencesByCode.Keys)
             .Distinct(StringComparer.Ordinal)
             .ToList();
 
@@ -448,7 +490,7 @@ public partial class IssuesScreen : ScreenBase
                 string haystack = $"{code} {title} {diagnosis?.Evidence} {diagnosis?.Why} " +
                     string.Join(" ", diagnosis?.Fixes ?? Array.Empty<string>()) + " " +
                     $"{guidance?.Mechanism} {string.Join(" ", guidance?.Steps ?? Array.Empty<string>())} " +
-                    string.Join(" ", items.Select(x => $"{x.Run.Mode} {x.Run.Weapon} {x.Run.Map} {x.Moment.Label}"));
+                    (occurrenceSearchTextByCode.TryGetValue(code, out var occurrenceText) ? occurrenceText : "");
                 if (!haystack.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
             }
             visible.Add((code, diagnosis, items));
@@ -550,7 +592,7 @@ public partial class IssuesScreen : ScreenBase
         var strip = active ? CoachSkills.SeverityColor(severity) : UiTheme.Faint;
         string title = diagnosis?.Title ?? RewindData.CodeName(code);
         string count = L.P(occurrences.Count, $"{occurrences.Count} RECORDED MOMENT", $"{occurrences.Count} RECORDED MOMENTS");
-        int runs = occurrences.Select(x => x.Run.SessionId).Distinct(StringComparer.Ordinal).Count();
+        int runs = runsByCode.TryGetValue(code, out var cachedRuns) ? cachedRuns : 0;
         var guidance = IssueGuidanceCatalog.Get(code);
         int sampleCount = Math.Max(diagnosis?.Samples ?? 0, occurrences.Count);
 
