@@ -98,8 +98,6 @@ public sealed class RawAccelSessionTelemetry
         ProfileSelectionStatus = ProfileSelectionStatus,
         HardwareMovementAvailable = HardwareMovementAvailable,
         HardwareMovementStatus = HardwareMovementStatus,
-        SettingsProfile = SettingsProfile,
-        Device = Device,
         RawAccelProfileStatus = RawAccelProfileStatus,
         Profile = Profile,
         AppliedMovementSampleCount = AppliedMovement.Count,
@@ -331,8 +329,6 @@ public sealed class RawAccelRunTelemetryInfo
     public string ProfileSelectionStatus { get; set; } = "";
     public bool HardwareMovementAvailable { get; set; }
     public string HardwareMovementStatus { get; set; } = "";
-    public RawAccelSettingsService.Profile? SettingsProfile { get; set; }
-    public RawAccelSettingsService.Device? Device { get; set; }
     public string RawAccelProfileStatus { get; set; } = "";
     public RawAccelProfileSnapshot? Profile { get; set; }
     public int AppliedMovementSampleCount { get; set; }
