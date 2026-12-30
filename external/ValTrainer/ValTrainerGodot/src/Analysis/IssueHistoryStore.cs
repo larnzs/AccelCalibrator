@@ -187,6 +187,12 @@ public static class IssueHistoryStore
                 run.SourceFile = file;
                 var insights = RunInsights.Build(run);
                 if (Save(run, insights, file)) added++;
+                // Legacy Replays also receive a detailed metrics sidecar. This is intentionally backfilled off-thread by IssuesScreen.
+                if (RunMetricsStore.Load(file) == null)
+                {
+                    var metrics = RunMetricsStore.Build(run, insights, file);
+                    RunMetricsStore.Save(metrics, file);
+                }
             }
             catch (Exception ex)
             {
