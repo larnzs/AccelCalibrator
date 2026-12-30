@@ -1149,8 +1149,11 @@ public partial class GameSession : Node3D, IGame
         try
         {
             if (Mode is RawAccelSensFinderMode rawAccel)
+            {
                 data.SetRawAccelDetails(rawAccel.ProfileSnapshot, rawAccel.SearchResult,
                     rawAccel.ComparisonResult, rawAccel.TelemetryFile);
+                Telemetry.RawAccelTelemetryFile = rawAccel.TelemetryFile;
+            }
 
             var replayTelemetry = Telemetry;
             data.AddShots(replayTelemetry.Shots, analysisShotTimestampTicks);
@@ -1183,8 +1186,12 @@ public partial class GameSession : Node3D, IGame
                             var issueInsights = RunInsights.Build(replayTelemetry);
                             if (!IssueHistoryStore.Save(replayTelemetry, issueInsights, replayPath))
                                 Log.Error($"[issues] history sidecar was not saved for {sessionModeKey}");
+
+                            var metricsReport = RunMetricsStore.Build(replayTelemetry, issueInsights, replayPath);
+                            if (RunMetricsStore.Save(metricsReport, replayPath) == null)
+                                Log.Error($"[run-metrics] detailed metric sidecar was not saved for {sessionModeKey}");
                         }
-                        catch (Exception ex) { Log.Error($"[issues] analysis failed for {sessionModeKey}: {ex.Message}"); }
+                        catch (Exception ex) { Log.Error($"[run-metrics/issues] analysis failed for {sessionModeKey}: {ex.Message}"); }
                     }
                 }
                 var nativeReport = NativeSessionAnalyzer.Analyze(data);

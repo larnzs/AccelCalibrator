@@ -20,6 +20,7 @@ public sealed class IssueRunArchive
     public string Map { get; set; } = "";
     public float Duration { get; set; }
     public string ReplayFile { get; set; } = "";
+    public string MetricsFile { get; set; } = "";
     public List<IssueMomentArchive> Moments { get; set; } = new();
 }
 
@@ -92,6 +93,7 @@ public static class IssueHistoryStore
             Map = run.Map,
             Duration = run.Duration,
             ReplayFile = Path.GetFullPath(replayFile),
+            MetricsFile = RunMetricsStore.FileFor(replayFile),
             Moments = insights.Moments
                 .Where(m => IsIssueCode(m.Code) && float.IsFinite(m.T0) && float.IsFinite(m.T1))
                 .Select(m => new IssueMomentArchive
