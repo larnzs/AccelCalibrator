@@ -745,6 +745,11 @@ public partial class ProfileScreen : ScreenBase
 
     Control SensPanel(SkillProfile p)
     {
+        var latestRun = RunMetricsStore.LoadRecentOverview(1).FirstOrDefault();
+        if (latestRun?.Mode == "rawaccel_sensfinder")
+            return RawAccelBaseSensPanel(latestRun);
+
+
         float k = K;
         var a = p.Sens;
         bool has = a != null && a.RecommendedSens > 0;

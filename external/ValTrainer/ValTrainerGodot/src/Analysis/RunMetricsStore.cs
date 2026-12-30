@@ -165,6 +165,9 @@ public sealed class RunMetricsOverview
     public Dictionary<string, float> Metrics { get; set; } = new(StringComparer.Ordinal);
     public RunMetricSummary Summary { get; set; } = new();
     public RawAccelSettingsService.Profile? RawAccelProfile { get; set; }
+    public RawAccelProfileSnapshot? RawAccelSensFinderProfile { get; set; }
+    public RawAccelSensFinderResult? RawAccelSearchResult { get; set; }
+    public RawAccelComparisonResult? RawAccelComparison { get; set; }
     public string RawAccelProfileStatus { get; set; } = "";
     public NativeSessionAnalysisReport? NativeAnalysis { get; set; }
 }
