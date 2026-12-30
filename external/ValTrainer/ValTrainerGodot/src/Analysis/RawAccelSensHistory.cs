@@ -20,7 +20,9 @@ public sealed class RawAccelSensHistoryEntry
     public int Dpi { get; init; }
     public int PollingHz { get; init; }
     public string AimingStyle { get; init; } = "";
-    public int MousepadWidthCm { get; init; }
+    public float MousepadWidthCm { get; init; }
+    public float MousepadHeightCm { get; init; }
+    public int BaseSensRangePadCm { get; init; }
     public float RecommendedBaseSens { get; init; }
     public float BestObservedBaseSens { get; init; }
     public float NearBestMin { get; init; }
@@ -103,8 +105,10 @@ public sealed class RawAccelSensHistoryEntry
             StartingBaseSens = telemetry.StartingBaseSens,
             Dpi = telemetry.Dpi,
             PollingHz = telemetry.PollingHzConfigured,
-            AimingStyle = search?.AimingStyle ?? "",
-            MousepadWidthCm = search?.MousepadWidthCm ?? 0,
+            AimingStyle = search?.AimingStyle ?? telemetry.Playstyle,
+            MousepadWidthCm = search?.MousepadWidthCm ?? telemetry.MousepadWidthCm,
+            MousepadHeightCm = search?.MousepadHeightCm ?? telemetry.MousepadHeightCm,
+            BaseSensRangePadCm = search?.BaseSensRangePadCm ?? 0,
             RecommendedBaseSens = recommended,
             BestObservedBaseSens = best,
             NearBestMin = search?.NearBestRangeMinBaseSens ?? best,
