@@ -525,6 +525,17 @@ public static class NativeSessionAnalysisCheck
                 && genericMetricsLoaded.RawAccelEvents.Count == 0
                 && genericMetricsLoaded.RawAccelSensFinderProfile == null
                 && genericMetricsLoaded.RawAccelSearchResult == null);
+            RunMetricsStore.LoadRawAccelReplayDetails(genericMetricsLoaded!, genericRun);
+            var genericMetricsAfterReplayOpen = RunMetricsStore.Load(genericReplayFile);
+            Check("Rewind lazily expands generic Raw Accel high-rate samples from the matching sidecar",
+                genericMetricsLoaded!.RawAccelRunCurve.Count == 97
+                && genericMetricsLoaded.RawAccelAppliedMovement.Count == 1
+                && genericMetricsLoaded.RawAccelEvents.Count == 1
+                && genericMetricsLoaded.RawAccelSensFinderProfile == null
+                && genericMetricsLoaded.RawAccelSearchResult == null
+                && genericMetricsAfterReplayOpen?.RawAccelAppliedMovement.Count == 0
+                && genericMetricsAfterReplayOpen.RawAccelEvents.Count == 0);
+
             var genericReplayHeader = RunTelemetry.ReadHeader(genericReplayFile);
             Check("Replay VTT header persists the compact Raw Accel session identity and capture-quality metadata",
                 genericReplayHeader?.RawAccelRunTelemetry?.Mode == "flick"
