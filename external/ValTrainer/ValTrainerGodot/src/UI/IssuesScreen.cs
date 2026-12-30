@@ -42,6 +42,7 @@ public partial class IssuesScreen : ScreenBase
     {
         CoachData.Request();
         profile = CoachData.Ready;
+        archives = IssueHistoryStore.LoadAll(); // show the existing index immediately; legacy backfill continues in the background.
         historyTask = Task.Run(() =>
         {
             IssueHistoryStore.BackfillAll();

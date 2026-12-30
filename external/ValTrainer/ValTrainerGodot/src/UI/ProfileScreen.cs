@@ -541,7 +541,7 @@ public partial class ProfileScreen : ScreenBase
         {
             panel.AddChild(new SectionLabel { Text = "EVERY SAVED SNAPSHOT", K = k });
             var list = VBox(5 * k);
-            foreach (var item in history.OrderByDescending(x => x.CapturedAtUtc))
+            foreach (var item in history.OrderByDescending(x => x.LatestRunWhen).ThenByDescending(x => x.RunCount))
             {
                 var row = HBox(10 * k);
                 string date = item.CapturedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", Inv);

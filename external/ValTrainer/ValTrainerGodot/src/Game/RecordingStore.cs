@@ -25,7 +25,7 @@ public static class RecordingStore
     public static string Dir => RunTelemetry.Dir;
     static string IndexFile(string dir) => Path.Combine(dir, "recordings.json");
 
-    /// <summary>Applies the keep rules with the coach's current problem ids. Never throws.</summary>
+    /// <summary>Indexes missing recordings without pruning them. Never throws.</summary>
     public static void Maintain(IEnumerable<string> activeProblems, string? dir = null)
     {
         dir ??= Dir;
@@ -46,7 +46,7 @@ public static class RecordingStore
                 }
                 SaveIndex(dir, idx);
             }
-            catch (Exception e) { Log.Error($"[recordings] cleanup failed: {e.Message}"); }
+            catch (Exception e) { Log.Error($"[recordings] indexing failed: {e.Message}"); }
         }
     }
 
@@ -80,7 +80,7 @@ public static class RecordingStore
         catch { return (0, 0); }
     }
 
-    /// <summary>Deletes every recording (the stats and the coach's stored results are kept). Never throws.</summary>
+    /// <summary>Explicit player action: deletes .vtt / .vtr Replay data. Coach and Issues history sidecars are not silently pruned.</summary>
     public static void DeleteAll(string? dir = null)
     {
         dir ??= Dir;
@@ -116,7 +116,7 @@ public static class RecordingStore
         return codes;
     }
 
-    /// <summary>When the run was recorded: from the file name (yyyyMMdd_HHmmss_mode.vtt), else the file time.</summary>
+    /// <summary>When the run was recorded: from the timestamp prefix of the file name, else the file time.</summary>
     static DateTime When(string file)
     {
         var n = Path.GetFileName(file);

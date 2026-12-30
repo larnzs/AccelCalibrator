@@ -137,7 +137,7 @@ public static class CoachHistoryStore
                     Log.Error($"[coach-history] skipped unreadable snapshot {Path.GetFileName(file)}: {ex.Message}");
                 }
             }
-            return items.OrderBy(x => x.CapturedAtUtc).ToList();
+            return items.OrderBy(x => x.LatestRunWhen).ThenBy(x => x.RunCount).ThenBy(x => x.CapturedAtUtc).ToList();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -165,7 +165,7 @@ public static class CoachHistoryStore
                     Log.Error($"[coach-history] skipped unreadable snapshot {Path.GetFileName(file)}: {ex.Message}");
                 }
             }
-            return items.OrderBy(x => x.CapturedAtUtc).ToList();
+            return items.OrderBy(x => x.LatestRunWhen).ThenBy(x => x.RunCount).ThenBy(x => x.CapturedAtUtc).ToList();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
