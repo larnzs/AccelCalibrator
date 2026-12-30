@@ -252,7 +252,7 @@ public static class RunMetricCatalog
     {
         if (string.IsNullOrWhiteSpace(label)) return null;
         string value = label.Trim().ToUpperInvariant();
-        if (value.Contains("RAW ACCEL MICRO UNDER") || value.Contains("MICRO UNDERSHOOT"))
+        if ((value.Contains("MICRO") && (value.Contains("UNDER") || value.Contains("OVER"))) || value.Contains("RAW ACCEL MICRO UNDER"))
             return "Raw Accel Micro undershoot is a directional target-geometry proxy from the game-space aim path. It is not physical hand movement or Raw Accel pre-driver input. The rate uses scored trials whose direction could be classified; a hit is classified as not undershot, while ambiguous / overshot misses are excluded.";
         if (value.Contains("EXTRA INFORMATION") || value.Contains("ULRAWMOUSE"))
             return "WM_INPUT ulExtraInformation is retained as a raw, unverified device-specific candidate. Raw Accel may encode original signed X/Y here when enabled for the matching device, but other devices / filters may use this field differently. Do not treat it as physical HID until device, profile and real-hardware correlation are validated.";
