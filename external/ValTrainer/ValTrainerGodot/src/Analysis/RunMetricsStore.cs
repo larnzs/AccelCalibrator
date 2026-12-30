@@ -265,7 +265,11 @@ public static class RunMetricsStore
         // Generic run metadata and the theoretical curve come from the compact .vtt header and the read-only
         // settings snapshot above. Do not open the potentially large high-rate .ratt sidecar while building metrics.
         // Only Raw Accel Sens Finder's specialized (comparatively small) experiment payload needs expansion here.
-        if (string.Equals(report.Mode, "rawaccel_sensfinder", StringComparison.OrdinalIgnoreCase))
+        bool hasDedicatedRawAccelSensFinderTrace =
+            string.Equals(report.RawAccelRunTelemetry?.SessionKind, "rawaccel_sensfinder", StringComparison.OrdinalIgnoreCase)
+            || report.RawAccelRunTelemetry == null
+                && string.Equals(report.Mode, "rawaccel_sensfinder", StringComparison.OrdinalIgnoreCase);
+        if (hasDedicatedRawAccelSensFinderTrace)
             LoadRawAccelTelemetry(report.RawAccelTelemetryFile, report);
 
         report.FrameRateSampleCount = report.Frames.Count;
