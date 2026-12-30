@@ -180,7 +180,7 @@ public static class IssueHistoryStore
                 if (header == null) continue;
                 string id = StableSessionId(header.SessionId, file);
                 bool needsIssueIndex = !File.Exists(FileFor(id));
-                bool needsMetricReport = RunMetricsStore.Load(file) == null;
+                bool needsMetricReport = !RunMetricsStore.HasFile(file);
                 if (!needsIssueIndex && !needsMetricReport) continue;
 
                 var run = RunTelemetry.Load(file);
