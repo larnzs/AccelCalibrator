@@ -33,10 +33,17 @@ public partial class ReplaysScreen : ScreenBase
     Label? countLabel;
     LineEdit? search;
 
+    // Replay archive discovery and summary reads are intentionally kept off the UI thread.
+    static List<Entry>? sharedEntries;
+    static DateTime sharedEntriesAtUtc;
+    Task<List<Entry>>? entriesTask;
+    bool entriesReady;
+    string? entriesError;
+
     protected override void Build()
     {
         float k = K;
-        LoadEntries();
+        EnsureEntriesLoaded();
 
         var root = Margins(VBox(16 * k), 48 * k, 30 * k, 48 * k, 34 * k);
         root.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
@@ -51,6 +58,17 @@ public partial class ReplaysScreen : ScreenBase
         back.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         header.AddChild(back);
         col.AddChild(header);
+
+        if (!entriesReady)
+        {
+            var loading = new VPanel { Title = "LOADING REPLAY ARCHIVE", K = k, SizeFlagsVertical = SizeFlags.ExpandFill };
+            loading.AddChild(Lbl(entriesError ?? "READING SAVED REPLAY HEADERS AND COMPACT METRICS…",
+                UiTheme.Body, 15, UiTheme.Dim));
+            loading.AddChild(Lbl("Large replay timelines and 3D sidecars are not opened while building this list.",
+                UiTheme.Body, 12, UiTheme.Faint));
+            col.AddChild(loading);
+            return;
+        }
 
         var summary = new VPanel
         {
@@ -100,8 +118,8 @@ public partial class ReplaysScreen : ScreenBase
         toolbar.AddChild(search);
         toolbar.AddChild(Btn("REFRESH", VButton.Look.Ghost, () =>
         {
-            LoadEntries();
-            FillRows();
+            EnsureEntriesLoaded(force: true);
+            Rebuild();
         }, 104, 34, 13));
         body.AddChild(toolbar);
 
@@ -151,9 +169,51 @@ public partial class ReplaysScreen : ScreenBase
         return button;
     }
 
-    void LoadEntries()
+    void EnsureEntriesLoaded(bool force = false)
     {
-        entries.Clear();
+        if (entriesTask != null) return;
+        if (!force && entriesReady) return;
+
+        if (!force && sharedEntries != null
+            && DateTime.UtcNow - sharedEntriesAtUtc < TimeSpan.FromSeconds(10))
+        {
+            entries.Clear();
+            entries.AddRange(sharedEntries);
+            entriesError = null;
+            entriesReady = true;
+            return;
+        }
+
+        entriesReady = false;
+        entriesError = null;
+        entriesTask = Task.Run(LoadEntriesWorker);
+    }
+
+    protected override void Tick(float dt)
+    {
+        if (entriesTask is not { IsCompleted: true } completed) return;
+        entriesTask = null;
+        try
+        {
+            entries.Clear();
+            entries.AddRange(completed.GetAwaiter().GetResult());
+            sharedEntries = entries.ToList();
+            sharedEntriesAtUtc = DateTime.UtcNow;
+            entriesError = null;
+        }
+        catch (Exception ex)
+        {
+            entries.Clear();
+            entriesError = "The replay archive could not be read. Use REFRESH to try again.";
+            Log.Error($"[replay-archive] background load failed: {ex.Message}");
+        }
+        entriesReady = true;
+        Rebuild();
+    }
+
+    static List<Entry> LoadEntriesWorker()
+    {
+        var loaded = new List<Entry>();
         foreach (string file in RunTelemetry.ReplayFiles())
         {
             var header = RunTelemetry.ReadHeader(file);
@@ -169,13 +229,14 @@ public partial class ReplaysScreen : ScreenBase
             }
             catch { }
             var metrics = RunMetricsStore.LoadOverview(file);
-            entries.Add(new Entry
+            loaded.Add(new Entry
             {
                 File = file, Run = header, Has3D = has3D, Bytes = bytes,
                 AimAccuracy = metrics?.AimAccuracy,
             });
         }
-        entries.Sort((a, b) => b.Run.When.CompareTo(a.Run.When));
+        loaded.Sort((a, b) => b.Run.When.CompareTo(a.Run.When));
+        return loaded;
     }
 
     static string ModeTitle(string mode) => mode switch
