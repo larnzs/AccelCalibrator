@@ -73,6 +73,10 @@ public sealed class SessionAnalysisTelemetry
     public List<SessionAnalysisEvent> Events { get; } = new(512);
     public SessionAnalysisResult? Result { get; private set; }
     public NativeSessionAnalysisReport? NativeAnalysis { get; private set; }
+    public RawAccelProfileSnapshot? RawAccelProfile { get; private set; }
+    public RawAccelSensFinderResult? RawAccelSearchResult { get; private set; }
+    public RawAccelComparisonResult? RawAccelComparison { get; private set; }
+    public string? RawAccelTelemetryFilePath { get; private set; }
 
     [JsonIgnore] public bool IsSaved { get; private set; }
     [JsonIgnore] public string? SavedFile { get; private set; }
@@ -318,6 +322,18 @@ public sealed class SessionAnalysisTelemetry
     }
 
     public void SetNativeAnalysisReport(NativeSessionAnalysisReport report) => NativeAnalysis = report;
+
+    public void SetRawAccelDetails(
+        RawAccelProfileSnapshot? profile,
+        RawAccelSensFinderResult? searchResult,
+        RawAccelComparisonResult? comparison,
+        string? telemetryFilePath)
+    {
+        RawAccelProfile = profile;
+        RawAccelSearchResult = searchResult;
+        RawAccelComparison = comparison;
+        RawAccelTelemetryFilePath = telemetryFilePath;
+    }
 
     string Folder => ModeKey switch
     {

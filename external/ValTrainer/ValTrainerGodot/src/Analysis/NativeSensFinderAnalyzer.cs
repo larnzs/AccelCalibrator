@@ -23,6 +23,16 @@ public sealed class NativeSensFinderCandidateSummary
     public double? MedianMicroSettleMilliseconds { get; init; }
     public double? MeanMicroClickErrorRadii { get; init; }
     public int MicroOvershoots { get; init; }
+    public int FlickReplayOvershoots { get; init; }
+    public int FlickReplayUndershoots { get; init; }
+    public int MicroReplayOvershoots { get; init; }
+    public int MicroReplayUndershoots { get; init; }
+    public int ReplayFramesAnalyzed { get; init; }
+    public double? MedianFlickOvershootDegrees { get; init; }
+    public double? MedianFlickUndershootDegrees { get; init; }
+    public double? MedianMicroOvershootDegrees { get; init; }
+    public double? MedianMicroUndershootDegrees { get; init; }
+    public double? ReplayStartTimeSeconds { get; init; }
     public int TrackingFrames { get; init; }
     public double? TrackingOnTargetPercent { get; init; }
     public double? MeanTrackingAngularErrorDegrees { get; init; }
@@ -62,6 +72,12 @@ public static class NativeSensFinderAnalyzer
         public double? ClickErrorRadii { get; set; }
         public double? SettleMilliseconds { get; set; }
         public bool Overshot { get; set; }
+        public bool ReplayOvershot { get; set; }
+        public bool ReplayUndershot { get; set; }
+        public double ReplayOvershootDegrees { get; set; }
+        public double ReplayUndershootDegrees { get; set; }
+        public double ReplayStartTimeSeconds { get; set; } = double.NaN;
+        public int ReplayFrameCount { get; set; }
     }
 
     public static NativeSensFinderPerformanceSummary? Analyze(
@@ -115,6 +131,7 @@ public static class NativeSensFinderAnalyzer
                     FocusId = (int)flickId,
                     Scored = flickScored > 0,
                     Task = "flick",
+                    ReplayStartTimeSeconds = e.T,
                 };
                 trials[(pendingFlick.SensitivityKey, pendingFlick.FocusId)] = pendingFlick;
             }
@@ -135,6 +152,7 @@ public static class NativeSensFinderAnalyzer
                     FocusId = (int)microId,
                     Scored = microScored > 0,
                     Task = "micro",
+                    ReplayStartTimeSeconds = e.T,
                 };
                 trials[(pendingMicro.SensitivityKey, pendingMicro.FocusId)] = pendingMicro;
             }
@@ -162,6 +180,50 @@ public static class NativeSensFinderAnalyzer
                 var trial = FindTrial(e.CurrentSensitivity, settleId, "micro");
                 if (trial != null) trial.SettleMilliseconds = settle;
             }
+        }
+
+        // Reconstruct each flick/micro aim path from the same full-rate focus/camera samples written to
+        // the .vtt timeline. The .vtr target track supplies the 3D Rewind; these samples retain render-frame
+        // precision, so static target crossings are not quantized to the 60 Hz entity-pose cadence.
+        var replayFrames = new Dictionary<(int Sensitivity, int FocusId), List<SessionAnalysisFrame>>();
+        foreach (var frame in frames)
+        {
+            if (frame.FocusId == 0 || frame.TrialSensitivity is not { } tested
+                || !float.IsFinite(tested) || !float.IsFinite(frame.FocusYaw) || !float.IsFinite(frame.FocusPitch))
+                continue;
+            var key = (SensitivityKey(tested), frame.FocusId);
+            if (!trials.ContainsKey(key)) continue;
+            if (!replayFrames.TryGetValue(key, out var list))
+                replayFrames[key] = list = new List<SessionAnalysisFrame>();
+            list.Add(frame);
+        }
+
+        foreach (var pair in replayFrames)
+        {
+            if (!trials.TryGetValue(pair.Key, out var trial) || pair.Value.Count < 2) continue;
+            var path = pair.Value.OrderBy(x => x.T).ToList();
+            trial.ReplayStartTimeSeconds = path[0].T;
+            trial.ReplayFrameCount = path.Count;
+
+            var first = path[0];
+            double initialLength = Math.Sqrt(first.FocusYaw * first.FocusYaw + first.FocusPitch * first.FocusPitch);
+            if (!double.IsFinite(initialLength) || initialLength < 1e-5) continue;
+            double ux = first.FocusYaw / initialLength;
+            double uy = first.FocusPitch / initialLength;
+            double radius = double.IsFinite(first.FocusRadiusDeg) ? Math.Max(0.05, first.FocusRadiusDeg) : 0.05;
+            double minimumProjection = double.PositiveInfinity;
+            double finalProjection = 0;
+            foreach (var frame in path)
+            {
+                double projection = frame.FocusYaw * ux + frame.FocusPitch * uy;
+                minimumProjection = Math.Min(minimumProjection, projection);
+                finalProjection = projection;
+            }
+
+            trial.ReplayOvershot = minimumProjection < -radius;
+            trial.ReplayUndershot = !trial.Hit && !trial.ReplayOvershot && finalProjection > radius;
+            trial.ReplayOvershootDegrees = Math.Max(0, -minimumProjection - radius);
+            trial.ReplayUndershootDegrees = trial.ReplayUndershot ? Math.Max(0, finalProjection - radius) : 0;
         }
 
         var trialIds = trials.Keys.Select(x => x.FocusId).ToHashSet();
@@ -205,6 +267,18 @@ public static class NativeSensFinderAnalyzer
                 MeanMicroClickErrorRadii = Mean(micros.Where(x => x.Hit && x.ClickErrorRadii.HasValue)
                     .Select(x => x.ClickErrorRadii!.Value)),
                 MicroOvershoots = micros.Count(x => x.Overshot),
+                FlickReplayOvershoots = flicks.Count(x => x.ReplayOvershot),
+                FlickReplayUndershoots = flicks.Count(x => x.ReplayUndershot),
+                MicroReplayOvershoots = micros.Count(x => x.ReplayOvershot),
+                MicroReplayUndershoots = micros.Count(x => x.ReplayUndershot),
+                ReplayFramesAnalyzed = candidateTrials.Sum(x => x.ReplayFrameCount),
+                MedianFlickOvershootDegrees = Median(flicks.Where(x => x.ReplayOvershot).Select(x => x.ReplayOvershootDegrees)),
+                MedianFlickUndershootDegrees = Median(flicks.Where(x => x.ReplayUndershot).Select(x => x.ReplayUndershootDegrees)),
+                MedianMicroOvershootDegrees = Median(micros.Where(x => x.ReplayOvershot).Select(x => x.ReplayOvershootDegrees)),
+                MedianMicroUndershootDegrees = Median(micros.Where(x => x.ReplayUndershot).Select(x => x.ReplayUndershootDegrees)),
+                ReplayStartTimeSeconds = candidateTrials.Where(x => double.IsFinite(x.ReplayStartTimeSeconds))
+                    .Select(x => x.ReplayStartTimeSeconds).DefaultIfEmpty(double.NaN).Min() is var replayStart
+                    && double.IsFinite(replayStart) ? replayStart : null,
                 TrackingFrames = trackFrames.Count,
                 TrackingOnTargetPercent = trackFrames.Count > 0
                     ? 100.0 * trackFrames.Count(x => x.OnTarget) / trackFrames.Count
@@ -229,8 +303,8 @@ public static class NativeSensFinderAnalyzer
             CompetitiveSensitivities = competitive,
             Candidates = summaryCandidates,
             Status = rawAccelMode
-                ? "Base Sens candidates are ranked using per-block composite scores for the captured DPI and imported Synchronous profile. The range contains only tested values within one standard error of the highest observed mean; it is descriptive, not a guaranteed optimum."
-                : "Sensitivity candidates are ranked using per-block composite scores. The range contains only tested values within one standard error of the highest observed mean; it is descriptive, not a guaranteed optimum.",
+                ? "Base Sens candidates are ranked using per-block composite scores for the captured DPI and imported Synchronous profile. Flick/Micro over- and undershoots are derived from the full-rate target-relative replay timeline; the linked .vtr/.vtt Rewind lets you inspect the same candidate path in 3D."
+                : "Sensitivity candidates are ranked using per-block composite scores. Flick/Micro over- and undershoots are derived from the full-rate target-relative replay timeline; the linked .vtr/.vtt Rewind lets you inspect the same candidate path in 3D. The near-best band contains tested values only; it is not a guaranteed optimum.",
         };
     }
 

@@ -379,7 +379,8 @@ public partial class GameSession : Node3D, IGame
             try { sessionLink = new GameSessionLink(sessionAnalysis); }
             catch (Exception ex) { GD.PushWarning($"AccelCalibrator session link unavailable: {ex.Message}"); }
         }
-        replay = Demo || FreePlay || !Mode.UsesStandardRunHistory ? null : StartReplay(extras); // calibration modes own their telemetry and do not build a standard Rewind
+        bool rewindMode = Mode.UsesStandardRunHistory || Mode.Key is "sensfinder" or "rawaccel_sensfinder";
+        replay = Demo || FreePlay || !rewindMode ? null : StartReplay(extras); // calibration modes own their telemetry and do not build a standard Rewind
         Mode.Begin(this);
         sessionAnalysis?.SetStartingSensitivity(CurrentSens);
         Mark("begin");
@@ -823,9 +824,11 @@ public partial class GameSession : Node3D, IGame
             frameSampleTimestampTicks);
         frameDx = frameDy = 0;
         analysisFirePressedThisFrame = false;
-        if (!Mode.UsesStandardRunHistory) return;
+        bool sensFinderReplay = Mode.Key is "sensfinder" or "rawaccel_sensfinder";
+        if (!Mode.UsesStandardRunHistory && !sensFinderReplay) return;
         Telemetry.Frames.Add(f);
-        replay?.Frame(this, Now, viewmodel != null && viewmodel.Visible); // 3D Rewind (60 Hz, never throws)
+        replay?.Frame(this, Now, viewmodel != null && viewmodel.Visible); // 3D Rewind (60 Hz target/entity capture + full-rate .vtt player path)
+        if (!Mode.UsesStandardRunHistory) return; // Sens Finder gets Rewind frames without entering Stats / Coach.
 
         // Stops (counter-strafe vs release) for the movement coach.
         if (Mover.StopTimesMs.Count > lastStopCount)
@@ -838,7 +841,7 @@ public partial class GameSession : Node3D, IGame
     public void Event(string kind, float a = 0, float b = 0)
     {
         sessionAnalysis?.AddEvent(Now, kind, a, b, CurrentSens);
-        if (Mode.UsesStandardRunHistory)
+        if (Mode.UsesStandardRunHistory || Mode.Key is "sensfinder" or "rawaccel_sensfinder")
             Telemetry.Events.Add(new TelemetryEvent(Now, kind, a, b));
         SkinWatchEvent(kind); // read-only: round_won / round_lost / died drive the skin finishers (SkinSession.cs)
     }
@@ -1107,7 +1110,12 @@ public partial class GameSession : Node3D, IGame
         sessionLink = null;
         try
         {
-            data.AddShots(Telemetry.Shots, analysisShotTimestampTicks);
+            if (Mode is RawAccelSensFinderMode rawAccel)
+                data.SetRawAccelDetails(rawAccel.ProfileSnapshot, rawAccel.SearchResult,
+                    rawAccel.ComparisonResult, rawAccel.TelemetryFile);
+
+            var replayTelemetry = Telemetry;
+            data.AddShots(replayTelemetry.Shots, analysisShotTimestampTicks);
             IEnumerable<(string Label, string Value)> lines;
             try { lines = Mode.ResultLines().ToList(); }
             catch { lines = Array.Empty<(string, string)>(); }
@@ -1116,6 +1124,21 @@ public partial class GameSession : Node3D, IGame
             void Write()
             {
                 var nativeReport = NativeSessionAnalyzer.Analyze(data);
+                if (data.ModeKey is "sensfinder" or "rawaccel_sensfinder"
+                    && replayTelemetry.Replay != null && replayTelemetry.Frames.Count > 1)
+                {
+                    try
+                    {
+                        string replayDir = Paths.DataSubDir("telemetry/sensfinder-replays");
+                        replayTelemetry.Sens = data.StartingSensitivity;
+                        replayTelemetry.Dpi = data.Dpi;
+                        nativeReport.ReplayFilePath = replayTelemetry.Save(replayDir, keep: 200);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Error($"[sensfinder-replay] save failed for {data.ModeKey}: {ex.Message}");
+                    }
+                }
                 data.SetNativeAnalysisReport(nativeReport);
                 string? path = data.Save();
                 if (path != null)
