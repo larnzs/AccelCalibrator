@@ -11,7 +11,7 @@ namespace ValTrainer.Game;
 /// </summary>
 public sealed class RawAccelSessionTelemetry
 {
-    public int SchemaVersion { get; init; } = 2;
+    public int SchemaVersion { get; init; } = 3;
     public string Mode { get; init; } = "rawaccel_sensfinder";
     public DateTimeOffset StartedUtc { get; init; } = DateTimeOffset.UtcNow;
     public string ProfileName { get; init; } = "";
@@ -208,6 +208,8 @@ public sealed class RawAccelBlockResult
     public int MicroSamples { get; init; }
     public float MicroSettleMs { get; init; }
     public int MicroOvershoots { get; init; }
+    public int MicroUndershoots { get; init; }
+    public int MicroUndershootSamples { get; init; }
     public int MicroExits { get; init; }
     public double Score { get; set; }
     public bool Mirrored { get; init; }
@@ -257,6 +259,8 @@ public sealed class RawAccelTrialResult
     public bool Scored { get; init; }
     public int MissesBeforeHit { get; init; }
     public bool Overshot { get; init; }
+    /// <summary>Directional undershoot proxy. Null means the older session schema did not record this measure or it was not classifiable.</summary>
+    public bool? Undershot { get; init; }
     public int Exits { get; init; }
 }
 
