@@ -60,6 +60,9 @@ public partial class IssuesScreen : ScreenBase
     Task<IssueArchiveSnapshot>? backfillTask;
     Task<ReplayOpen?>? replayTask;
     VButton? pendingReplayButton;
+    List<Occurrence> occurrenceIndex = new();
+    Dictionary<string, List<Occurrence>> occurrencesByCode = new(StringComparer.Ordinal);
+    int runsWithIssuesCount;
     readonly Dictionary<string, RunMetricsOverview?> runMetricsCache = new(StringComparer.Ordinal);
     Task<Dictionary<string, RunMetricsOverview?>>? sampleMetricsTask;
     bool sampleMetricsRefreshPending;
