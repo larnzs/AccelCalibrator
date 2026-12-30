@@ -240,7 +240,7 @@ w = 2^{-1/h},quad
 alpha(Delta t)=1-w^{Delta t}
 ]
 
-The cutoff coefficient is derived from (1-sqrt{1-w}). Linear smoothing also maintains a trend estimate and damps that trend between updates. The current implementation keeps the independent input, scale and output states in a per-run processor instance; it must be reset when the device/session stream resets.
+The cutoff coefficient is derived from (1-sqrt{1-w}). Linear smoothing also maintains a trend estimate and damps that trend between updates. ValTrainer does not create or run these per-packet state machines. Their configured half-life values remain read-only profile metadata, and the plotted curve is an instantaneous theoretical curve rather than the driver's history-dependent live output.
 
 A static curve graph deliberately excludes stateful smoothing: the same instantaneous input speed can produce a different smoothed result depending on the preceding movement history.
 
