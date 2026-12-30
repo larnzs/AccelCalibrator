@@ -263,6 +263,9 @@ public partial class ProfileScreen
             v.AddChild(SensTabs(true, true));
             v.AddChild(TestLogFilterRow());
         }
+        if (!sensFinderHistoryComplete)
+            v.AddChild(Lbl("CHECKING LEGACY TEST REPORTS IN THE BACKGROUND · NEWER INDEXED TESTS ARE ALREADY AVAILABLE",
+                UiTheme.Body, 11, UiTheme.Dim));
         string testGuidance = SensFinderHistoryScopeFilter switch
         {
             ProfileScreen.SensFinderHistoryScope.Standard =>
@@ -285,9 +288,18 @@ public partial class ProfileScreen
 
         if (reports.Count == 0)
         {
-            v.AddChild(Lbl(L.N("NO SAVED SENS FINDER TESTS YET"), UiTheme.Display, 20, UiTheme.Text));
-            v.AddChild(Para(L.T("Complete a Sens Finder test. Its detailed result will be added here automatically."),
-                UiTheme.Body, 14, UiTheme.Faint));
+            if (!sensFinderHistoryComplete)
+            {
+                v.AddChild(Lbl("LOADING OLDER SENS FINDER REPORTS…", UiTheme.Display, 20, UiTheme.Text));
+                v.AddChild(Para(L.T("The compact history index is empty. Older reports are being discovered from saved sidecars in the background."),
+                    UiTheme.Body, 14, UiTheme.Faint));
+            }
+            else
+            {
+                v.AddChild(Lbl(L.N("NO SAVED SENS FINDER TESTS YET"), UiTheme.Display, 20, UiTheme.Text));
+                v.AddChild(Para(L.T("Complete a Sens Finder test. Its detailed result will be added here automatically."),
+                    UiTheme.Body, 14, UiTheme.Faint));
+            }
             return panel;
         }
 
