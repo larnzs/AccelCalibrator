@@ -323,8 +323,12 @@ public partial class MenuScreen : ScreenBase
             skins.TooltipText = L.T("Gun skins: original finishes made for ValTrainer, per gun or on every gun (cosmetic, your gun only)");
             skins.AddChild(new UnseenDot { K = k });
             nav.AddChild(skins);
-            var rawAccel = Btn("RAW ACCEL", VButton.Look.Secondary, Main.I.ShowMenu, 150 * bw, 48, fpx);
-            rawAccel.TooltipText = L.T("Return to the game-independent Raw Accel and Base Sens workspace");
+            var rawAccel = Btn("RAW ACCEL", VButton.Look.Secondary, () =>
+            {
+                SettingsScreen.StartPage = SettingsScreen.Page.RawAccel;
+                Main.I.ShowSettings();
+            }, 150 * bw, 48, fpx);
+            rawAccel.TooltipText = L.T("Open the external driver's read-only profile and Base Sens workspace");
             nav.AddChild(rawAccel);
         }
         else
@@ -917,10 +921,7 @@ public partial class MenuScreen : ScreenBase
         rawAccelFinder.TooltipText = L.T("Open the separate Raw Accel Base Sens experiment, driver profile analysis and dedicated history.");
         finderLinks.AddChild(rawAccelFinder);
         content.AddChild(finderLinks);
-        var history = Btn("ALL SENS FINDER TEST LOG", VButton.Look.Ghost,
-            ProfileScreen.OpenSensTestHistory, 0, 34, 12);
-        history.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        content.AddChild(history);
+        // The shared TEST HISTORY destination is already present in the header; keep a single entry point.
     }
 
     static string MenuRawNumber(double? value) =>
