@@ -27,6 +27,13 @@ public static class NativeSessionAnalysisCheck
 
         try
         {
+            Check("Raw Accel math is analysis-only and exposes no movement processor API",
+                !typeof(RawAccelCurveMath).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+                    .Any(method => method.Name.Contains("Process", StringComparison.OrdinalIgnoreCase)
+                        || method.Name.Contains("CreateProcessor", StringComparison.OrdinalIgnoreCase))
+                && !typeof(RawAccelCurveMath).GetNestedTypes(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
+                    .Any(type => type.Name == "Processor"));
+
             var overshootGuidance = IssueGuidanceCatalog.Get("OVERSHOOT");
             var trackingGuidance = IssueGuidanceCatalog.Get("TRACK_BEHIND");
             var historicalGuidance = IssueGuidanceCatalog.Get("HESITATE");
