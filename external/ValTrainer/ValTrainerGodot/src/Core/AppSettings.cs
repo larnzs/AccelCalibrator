@@ -17,7 +17,7 @@ public sealed class AppSettings
     public float MousepadWidthCm = 122f;
     public float MousepadHeightCm = 61f;
     /// <summary>Global aiming style: 0 = Hybrid, 1 = Arm Only, 2 = Wrist Only.</summary>
-    public int MousePlaystyle = MousePlaystyle.Hybrid;
+    public int MousePlaystyle = 0;
     public bool SensFinderShort = false; // Sens Finder: the short test (3 steps, lighter rounds; toggled with Q on its intro screen)
     public bool SensFinderMicro = true; // Sens Finder: include the micro-adjustment test in every round (toggled with M on its intro screen)
     public int SensFinderStyle = 1;     // Sens Finder: aiming style 0 wrist, 1 hybrid, 2 arm (Modes.SfStyle; T on its intro screen)
