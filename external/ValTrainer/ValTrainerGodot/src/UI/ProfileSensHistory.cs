@@ -206,33 +206,49 @@ public partial class ProfileScreen
     {
         float k = K;
         var allReports = NativeSessionAnalyzer.LoadSensFinderHistory();
-        var reports = allReports.Where(r => sensTestFilter switch
+        var reports = allReports.Where(r => SensFinderHistoryScopeFilter switch
         {
-            SensTestFilter.Standard => r.ModeKey == "sensfinder",
-            SensTestFilter.RawAccel => r.ModeKey == "rawaccel_sensfinder",
-            _ => true,
+            ProfileScreen.SensFinderHistoryScope.Standard => r.ModeKey == "sensfinder",
+            ProfileScreen.SensFinderHistoryScope.RawAccel => r.ModeKey == "rawaccel_sensfinder",
+            _ => sensTestFilter switch
+            {
+                SensTestFilter.Standard => r.ModeKey == "sensfinder",
+                SensTestFilter.RawAccel => r.ModeKey == "rawaccel_sensfinder",
+                _ => true,
+            },
         }).ToList();
         int candidateRows = reports.Sum(r => Math.Max(1, r.SensFinderPerformance?.Candidates.Count ?? 0));
         int replayCount = reports.Count(HasReplay);
         var panel = new VPanel
         {
-            Title = "SENS FINDER TEST LOG",
+            Title = SensFinderHistoryScopeFilter switch
+            {
+                ProfileScreen.SensFinderHistoryScope.Standard => "STANDARD SENS FINDER HISTORY",
+                ProfileScreen.SensFinderHistoryScope.RawAccel => "RAW ACCEL SENS FINDER HISTORY",
+                _ => "SENS FINDER TEST LOG",
+            },
             Caption = L.F($"{reports.Count} saved test(s) · {candidateRows} candidate row(s) · {replayCount} Rewind(s)"),
             K = k,
             SizeFlagsVertical = SizeFlags.ExpandFill,
         };
         var v = VBox(9 * k);
         panel.AddChild(v);
-        v.AddChild(SensTabs(true, true));
-        v.AddChild(TestLogFilterRow());
+        if (SensFinderHistoryScopeFilter == null)
+        {
+            v.AddChild(SensTabs(true, true));
+            v.AddChild(TestLogFilterRow());
+        }
         v.AddChild(Para(L.T("One row per tested sensitivity candidate. Flick and Micro REPLAY over/undershoots come from the full-rate target-relative aim path. Raw Accel MICRO UNDER is a separate directional target-geometry proxy; its fraction shows classified samples / eligible samples. MICRO EXITS counts exits during scored micro trials. Use REPLAY to open the 3D Rewind at the first recorded trial for that candidate."),
             UiTheme.Body, 13, UiTheme.Dim));
-        var archiveRow = HBox(8 * k);
-        var archive = Btn("FULL RAW ACCEL TEST ARCHIVE", VButton.Look.Secondary,
-            Main.I.ShowRawAccelHistory, 270, 38, 14);
-        archive.TooltipText = L.T("Open every saved Raw Accel Sens Finder session with full profile, search, stage, block, trial, movement and event details.");
-        archiveRow.AddChild(archive);
-        v.AddChild(archiveRow);
+        if (SensFinderHistoryScopeFilter is null or ProfileScreen.SensFinderHistoryScope.RawAccel)
+        {
+            var archiveRow = HBox(8 * k);
+            var archive = Btn("FULL RAW ACCEL TEST ARCHIVE", VButton.Look.Secondary,
+                Main.I.ShowRawAccelHistory, 270, 38, 14);
+            archive.TooltipText = L.T("Open every saved Raw Accel Sens Finder session with full profile, search, stage, block, trial, movement and event details.");
+            archiveRow.AddChild(archive);
+            v.AddChild(archiveRow);
+        }
 
         if (reports.Count == 0)
         {
@@ -517,6 +533,14 @@ public partial class ProfileScreen
         showSensHistory = true;
         showSensTestLog = true;
         Main.I.ShowSensFinderHistory();
+    }
+
+    public static void OpenStandardSensFinderHistory()
+    {
+        showSensHistory = true;
+        showSensTestLog = true;
+        sensTestFilter = SensTestFilter.Standard;
+        Main.I.ShowSensFinderHistory(ProfileScreen.SensFinderHistoryScope.Standard);
     }
 
     Control TestLogFilterRow()
