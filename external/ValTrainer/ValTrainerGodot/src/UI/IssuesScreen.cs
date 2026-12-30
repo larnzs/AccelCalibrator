@@ -41,10 +41,13 @@ public partial class IssuesScreen : ScreenBase
     static IReadOnlyList<IssueRunArchive>? sharedArchiveCache;
     static DateTime sharedArchiveCacheAtUtc;
     static Task<IReadOnlyList<IssueRunArchive>>? sharedArchiveTask;
+    static Task<IReadOnlyList<IssueRunArchive>>? sharedBackfillTask;
+    static bool sharedBackfillCompleted;
 
     SkillProfile? profile;
     IReadOnlyList<IssueRunArchive>? archives;
     Task<IReadOnlyList<IssueRunArchive>>? historyTask;
+    Task<IReadOnlyList<IssueRunArchive>>? backfillTask;
     Task<ReplayOpen?>? replayTask;
     VButton? pendingReplayButton;
     readonly Dictionary<string, RunMetricsOverview?> runMetricsCache = new(StringComparer.Ordinal);
@@ -114,6 +117,30 @@ public partial class IssuesScreen : ScreenBase
                 if (ReferenceEquals(sharedArchiveTask, history)) sharedArchiveTask = null;
             }
             historyTask = null;
+            RebuildOccurrenceIndex();
+            RequestBackfill();
+            if (selectedTab == IssueTab.Samples) RequestSampleMetrics();
+            changed = true;
+        }
+
+        if (backfillTask is { IsCompleted: true } completedBackfill)
+        {
+            try { archives = completedBackfill.GetAwaiter().GetResult(); }
+            catch (Exception ex)
+            {
+                Log.Error($"[issues] legacy replay backfill failed: {ex.Message}");
+            }
+            backfillTask = null;
+            lock (ArchiveLoadGate)
+            {
+                if (ReferenceEquals(sharedBackfillTask, completedBackfill)) sharedBackfillTask = null;
+                sharedBackfillCompleted = true;
+                if (archives != null)
+                {
+                    sharedArchiveCache = archives;
+                    sharedArchiveCacheAtUtc = DateTime.UtcNow;
+                }
+            }
             RebuildOccurrenceIndex();
             if (selectedTab == IssueTab.Samples) RequestSampleMetrics();
             changed = true;
@@ -327,13 +354,24 @@ public partial class IssuesScreen : ScreenBase
                 && DateTime.UtcNow - sharedArchiveCacheAtUtc < TimeSpan.FromSeconds(8))
                 return Task.FromResult(sharedArchiveCache);
 
-            sharedArchiveTask = Task.Run(() =>
+            // Read the existing compact index first. Legacy Replay parsing is deliberately deferred
+            // until after this result has been displayed.
+            sharedArchiveTask = Task.Run(IssueHistoryStore.LoadAll);
+            return sharedArchiveTask;
+        }
+    }
+
+    void RequestBackfill()
+    {
+        lock (ArchiveLoadGate)
+        {
+            if (sharedBackfillCompleted || backfillTask != null) return;
+            sharedBackfillTask ??= Task.Run(() =>
             {
-                // Legacy replay indexing is a one-time background operation for this cached page load.
                 IssueHistoryStore.BackfillAll();
                 return IssueHistoryStore.LoadAll();
             });
-            return sharedArchiveTask;
+            backfillTask = sharedBackfillTask;
         }
     }
 
