@@ -792,6 +792,8 @@ public partial class RewindScreen
                     "Whether this session completed, was interrupted or ended for another recorded reason."),
                 ("Base Sens / DPI / polling", $"{capture.StartingBaseSens:0.000} / {capture.Dpi:N0} / {(capture.PollingHzConfigured > 0 ? $"{capture.PollingHzConfigured:N0} Hz" : "not configured")}",
                     "Base Sens and user-configured input setup captured at run start. Polling rate is user-entered metadata, not measured by ValTrainer."),
+                ("Playstyle / physical mousepad", $"{capture.Playstyle} / {(capture.MousepadWidthCm > 0 && capture.MousepadHeightCm > 0 ? $"{capture.MousepadWidthCm:0.00} × {capture.MousepadHeightCm:0.00} cm" : "not configured")}",
+                    "User-entered global aiming style and exact physical pad dimensions in centimetres, saved with this session. These values are setup metadata, not sensor measurements."),
                 ("Movement / events / curve points", $"{capture.AppliedMovementSampleCount:N0} / {capture.EventCount:N0} / {capture.TheoreticalCurvePointCount:N0}",
                     "Recorded game-observed movement samples, timestamped events and theoretical curve points in the sidecar."),
                 ("Dropped movement samples", capture.DroppedAppliedMovementSamples.ToString("N0", CultureInfo.InvariantCulture),
@@ -869,7 +871,8 @@ public partial class RewindScreen
                     ("Search / decisive steps", $"{search.SearchSteps} / {search.DecisiveSteps}", "Total search steps and decisive comparisons."),
                     ("Change / direction flips", $"{search.ChangePercent:0.0}% / {search.DirectionFlips}", "Recommended change from starting Base Sens and the number of times the search direction reversed."),
                     ("Confirmation / search limit", $"{(search.Confirmed ? "CONFIRMED" : "NOT CONFIRMED")} / {(search.AtSearchLimit ? "AT LIMIT" : "WITHIN LIMIT")}", "Whether the final comparison was confirmed and whether configured limits were reached."),
-                    ("Style / usable pad width", $"{search.AimingStyle} / {search.MousepadWidthCm} cm", "User-selected Wrist / Hybrid / Arm style and usable pad width; these constrain Base Sens search, not the curve formula."),
+                    ("Playstyle / physical mousepad", $"{search.AimingStyle} / {(search.MousepadWidthCm > 0 && search.MousepadHeightCm > 0 ? $"{search.MousepadWidthCm:0.00} × {search.MousepadHeightCm:0.00} cm" : "not configured")}", "Global Hybrid / Arm Only / Wrist Only preference and exact physical pad dimensions saved for this run."),
+                    ("Base Sens search width", search.BaseSensRangePadCm > 0 ? $"{search.BaseSensRangePadCm} cm" : "automatic / not specified", "The horizontal usable-width limit used for Base Sens search. It is separate from full physical mousepad dimensions.");
                 };
                 foreach (var item in rows)
                 {
@@ -1030,8 +1033,10 @@ public partial class RewindScreen
                         "Recommended change from starting Base Sens, and the number of times the search direction reversed."),
                     ("Confirmation / search limit", $"{(searchSnapshot.Confirmed ? "CONFIRMED" : "NOT CONFIRMED")} / {(searchSnapshot.AtSearchLimit ? "AT LIMIT" : "WITHIN LIMIT")}",
                         "Whether a final comparison was confirmed and whether the search reached configured bounds."),
-                    ("Aiming style / mousepad", $"{searchSnapshot.AimingStyle} / {searchSnapshot.MousepadWidthCm} cm",
-                        "User-selected Wrist / Hybrid / Arm style and usable pad width. These constraints affect the Base Sens search domain, not the Raw Accel curve formula."),
+                    ("Playstyle / physical mousepad", $"{searchSnapshot.AimingStyle} / {(searchSnapshot.MousepadWidthCm > 0 && searchSnapshot.MousepadHeightCm > 0 ? $"{searchSnapshot.MousepadWidthCm:0.00} × {searchSnapshot.MousepadHeightCm:0.00} cm" : "not configured")}",
+                        "Global aiming style and exact physical pad dimensions saved for this Raw Accel Sens Finder run."),
+                    ("Base Sens search width", searchSnapshot.BaseSensRangePadCm > 0 ? $"{searchSnapshot.BaseSensRangePadCm} cm" : "automatic / not specified",
+                        "The horizontal usable-width limit used for Base Sens bounds. It is distinct from physical pad dimensions.");
                 };
                 foreach (var it in searchRows)
                 {
