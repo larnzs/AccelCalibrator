@@ -58,11 +58,14 @@ public sealed class RawAccelSyncProfile
     {
         if (!double.IsFinite(ratio) || ratio <= 0) return 1;
         RawAccelSyncAxis axis = Combined ? X : (vertical ? Y : X);
-        if (!axis.Enabled) return 1;
+        if (!axis.Enabled || axis.Mode.Equals("noaccel", StringComparison.OrdinalIgnoreCase)) return 1;
         double domain = vertical ? DomainY : DomainX;
         double weight = vertical ? RangeY : RangeX;
-        // Sync Speed is compared after Domain weighting; the speed cap is applied before that weighting.
-        double effectiveSpeed = axis.SyncSpeed * ratio;
+        // The graph is normalized to the reference point relevant to the selected curve:
+        // Sync Speed for Synchronous, Jump Input for Jump. Unsupported modes are explicitly flagged.
+        double referenceSpeed = axis.ReferenceSpeed;
+        if (!double.IsFinite(referenceSpeed) || referenceSpeed <= 0) return double.NaN;
+        double effectiveSpeed = referenceSpeed * ratio;
         if (InputSpeedCap > 0 && domain > 0)
             effectiveSpeed = Math.Min(effectiveSpeed, InputSpeedCap * domain);
         return axis.EvaluateMultiplier(effectiveSpeed, weight);
@@ -96,150 +99,39 @@ public sealed class RawAccelSyncProfile
 
     public static IReadOnlyList<RawAccelSyncProfile> ParseCatalog(string json)
     {
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-        if (root.ValueKind != JsonValueKind.Object)
-            throw new FormatException("The selected file is not a Raw Accel settings object.");
-
-        if (!TryProperty(root, "profiles", out var profiles) || profiles.ValueKind != JsonValueKind.Array)
-            throw new FormatException("The file does not contain the official Raw Accel 'profiles' array.");
-
-        var accepted = new List<RawAccelSyncProfile>();
-        var rejected = new List<string>();
-        int index = 0;
-        foreach (var item in profiles.EnumerateArray())
-        {
-            index++;
-            try
-            {
-                var parsed = ParseProfile(item, index);
-                accepted.Add(parsed);
-            }
-            catch (Exception ex) when (ex is FormatException or InvalidOperationException or OverflowException)
-            {
-                rejected.Add($"Profile {index}: {ex.Message}");
-            }
-        }
-
-        if (accepted.Count == 0)
-        {
-            string detail = rejected.Count > 0 ? " " + string.Join(" | ", rejected.Take(3)) : "";
-            throw new FormatException("No supported Synchronous profile was found in this file." + detail);
-        }
-        return accepted;
+        var profiles = RawAccelSettingsService.ParseProfiles(json);
+        if (profiles.Count == 0)
+            throw new FormatException("No profiles were found in the Raw Accel settings file.");
+        return profiles.Select(FromSettingsProfile).ToList();
     }
 
-    static RawAccelSyncProfile ParseProfile(JsonElement p, int index)
+    public static RawAccelSyncProfile FromSettingsProfile(RawAccelSettingsService.Profile profile)
     {
-        string name = GetString(p, "name") ?? $"Profile {index}";
-        if (!TryProperty(p, "inputSpeedArgs", out var speedArgs)
-            && !TryProperty(p, "Input speed calculation parameters", out speedArgs))
-            throw new FormatException("Missing input speed calculation parameters.");
-
-        bool combined = GetBool(speedArgs, "combineMagnitudes",
-            "Whole/combined accel (set false for 'by component' mode)");
-        double lpNorm = GetNumber(speedArgs, 2, "lpNorm");
-        double domainX = GetVectorComponent(p, "domainXY", "x", 1,
-            "Stretches domain for horizontal vs vertical inputs");
-        double domainY = GetVectorComponent(p, "domainXY", "y", 1,
-            "Stretches domain for horizontal vs vertical inputs");
-        double rangeX = GetVectorComponent(p, "rangeXY", "x", 1,
-            "Stretches accel range for horizontal vs vertical inputs");
-        double rangeY = GetVectorComponent(p, "rangeXY", "y", 1,
-            "Stretches accel range for horizontal vs vertical inputs");
-
-        var x = ParseAxis(p, "argsX", "Whole or horizontal accel parameters", "X");
-        // Y is not consulted by Raw Accel in Combined mode; do not reject an unused Y curve of another type.
-        var y = combined
-            ? new RawAccelSyncAxis { Enabled = false, Mode = "unused-combined" }
-            : ParseAxis(p, "argsY", "Vertical accel parameters", "Y");
-        if (combined && !x.Enabled)
-            throw new FormatException("Combined mode requires the horizontal/whole Synchronous curve.");
-        if (!combined && !x.Enabled && !y.Enabled)
-            throw new FormatException("By Component mode has no Synchronous X or Y component.");
-
-        double rotation = GetNumber(p, 0, "rotation", "Degrees of rotation");
-        double snap = GetNumber(p, 0, "snap", "Degrees of angle snapping");
-        double inputSpeedCap = GetNumber(p, 0, "maximumSpeed", "Input Speed Cap");
-        if (inputSpeedCap < 0) throw new FormatException("Input Speed Cap cannot be negative.");
-        if (domainX <= 0 || domainY <= 0) throw new FormatException("Domain X/Y weights must be positive.");
-        if (rangeX < 0 || rangeY < 0) throw new FormatException("Range X/Y weights cannot be negative.");
-        if (lpNorm <= 0) throw new FormatException("Lp norm must be positive.");
-        if (GetNumber(p, 1000, "outputDPI", "Output DPI") <= 0) throw new FormatException("Output DPI must be positive.");
-        if (GetNumber(p, 1, "yxOutputDPIRatio", "Y/X output DPI ratio (vertical sens multiplier)") <= 0)
-            throw new FormatException("Y/X output DPI ratio must be positive.");
-        if (GetNumber(p, 1, "lrOutputDPIRatio", "L/R output DPI ratio (left sens multiplier)") <= 0
-            || GetNumber(p, 1, "udOutputDPIRatio", "U/D output DPI ratio (up sens multiplier)") <= 0)
-            throw new FormatException("Directional output DPI ratios must be positive.");
-        if (Math.Abs(rotation) > 1e-9 || Math.Abs(snap) > 1e-9)
-            throw new FormatException("Rotation and angle snapping are not supported by the first Synchronous analyzer build.");
-
+        ArgumentNullException.ThrowIfNull(profile);
+        bool combined = profile.CombinedInput ?? true;
+        var x = RawAccelSyncAxis.FromSettingsAxis(profile.Horizontal);
+        var y = combined ? x : RawAccelSyncAxis.FromSettingsAxis(profile.Vertical);
         return new RawAccelSyncProfile
         {
-            Name = name,
+            Name = profile.Name,
             Combined = combined,
-            LpNorm = lpNorm,
-            DomainX = domainX,
-            DomainY = domainY,
-            RangeX = rangeX,
-            RangeY = rangeY,
-            OutputDpi = GetNumber(p, 1000, "outputDPI", "Output DPI"),
-            YxOutputDpiRatio = GetNumber(p, 1, "yxOutputDPIRatio", "Y/X output DPI ratio (vertical sens multiplier)"),
-            LrOutputDpiRatio = GetNumber(p, 1, "lrOutputDPIRatio", "L/R output DPI ratio (left sens multiplier)"),
-            UdOutputDpiRatio = GetNumber(p, 1, "udOutputDPIRatio", "U/D output DPI ratio (up sens multiplier)"),
-            RotationDegrees = rotation,
-            SnapDegrees = snap,
-            InputSpeedCap = inputSpeedCap,
-            InputSmoothHalfLife = GetNumber(speedArgs, 0, "inputSmoothHalflife",
-                "Time in ms after which an input is weighted at half its original value."),
-            ScaleSmoothHalfLife = GetNumber(speedArgs, 0, "scaleSmoothHalflife",
-                "Time in ms after which scale is weighted at half its original value."),
-            OutputSmoothHalfLife = GetNumber(speedArgs, 0, "outputSmoothHalflife",
-                "Time in ms after which an output is weighted at half its original value."),
+            LpNorm = profile.LpNorm ?? 2,
+            DomainX = profile.DomainX ?? 1,
+            DomainY = profile.DomainY ?? 1,
+            RangeX = profile.RangeX ?? 1,
+            RangeY = profile.RangeY ?? 1,
+            OutputDpi = profile.OutputDpi ?? 1000,
+            YxOutputDpiRatio = profile.YxOutputDpiRatio ?? 1,
+            LrOutputDpiRatio = profile.LrOutputDpiRatio ?? 1,
+            UdOutputDpiRatio = profile.UdOutputDpiRatio ?? 1,
+            RotationDegrees = profile.RotationDegrees ?? 0,
+            SnapDegrees = profile.AngleSnappingDegrees ?? 0,
+            InputSpeedCap = profile.InputSpeedCap ?? 0,
+            InputSmoothHalfLife = profile.InputHalfLifeMs ?? 0,
+            ScaleSmoothHalfLife = profile.ScaleHalfLifeMs ?? 0,
+            OutputSmoothHalfLife = profile.OutputHalfLifeMs ?? 0,
             X = x,
             Y = y,
-        };
-    }
-
-    static RawAccelSyncAxis ParseAxis(JsonElement profile, string field, string displayField, string axisName)
-    {
-        if (!TryProperty(profile, field, out var args))
-            TryProperty(profile, displayField, out args);
-
-        if (args.ValueKind != JsonValueKind.Object)
-            throw new FormatException($"Missing {axisName} acceleration parameters.");
-
-        string mode = GetString(args, "mode") ?? "";
-        if (mode.Equals("noaccel", StringComparison.OrdinalIgnoreCase))
-            return new RawAccelSyncAxis { Enabled = false, Mode = mode };
-
-        if (!mode.Equals("synchronous", StringComparison.OrdinalIgnoreCase))
-            throw new FormatException($"{axisName} uses '{mode}', not Synchronous or No Accel.");
-
-        bool gain = GetBool(args, "gain", "Gain / Velocity");
-        double motivity = GetNumber(args, double.NaN, "motivity");
-        double gamma = GetNumber(args, double.NaN, "gamma");
-        double syncSpeed = GetNumber(args, double.NaN, "syncSpeed");
-        double smooth = GetNumber(args, double.NaN, "smooth");
-
-        if (!double.IsFinite(motivity) || motivity <= 1)
-            throw new FormatException($"{axisName} Motivity must be greater than 1.");
-        if (!double.IsFinite(gamma) || gamma <= 0)
-            throw new FormatException($"{axisName} Gamma must be greater than zero.");
-        if (!double.IsFinite(syncSpeed) || syncSpeed <= 0)
-            throw new FormatException($"{axisName} Sync Speed must be greater than zero.");
-        if (!double.IsFinite(smooth) || smooth < 0 || smooth > 1)
-            throw new FormatException($"{axisName} Smooth must be between zero and one.");
-
-        return new RawAccelSyncAxis
-        {
-            Enabled = true,
-            Mode = mode,
-            Gain = gain,
-            Motivity = motivity,
-            Gamma = gamma,
-            SyncSpeed = syncSpeed,
-            Smooth = smooth,
         };
     }
 
@@ -308,15 +200,68 @@ public sealed class RawAccelSyncAxis
     public double SyncSpeed { get; init; } = 5;
     public double Smooth { get; init; }
 
+    public double JumpInput { get; init; } = 1;
+    public double JumpOutput { get; init; } = 1;
+    public double? Acceleration { get; init; }
+    public double? DecayRate { get; init; }
+    public double? ExponentClassic { get; init; }
+    public double? Scale { get; init; }
+    public double? ExponentPower { get; init; }
+    public double? Limit { get; init; }
+    public double? InputOffset { get; init; }
+    public double? OutputOffset { get; init; }
+    public string? CapMode { get; init; }
+    public double ReferenceSpeed => Mode.ToLowerInvariant() switch
+    {
+        "synchronous" => SyncSpeed,
+        "jump" => JumpInput,
+        "noaccel" => 1,
+        _ => double.NaN,
+    };
+    public bool CurveSupported => Mode.Equals("noaccel", StringComparison.OrdinalIgnoreCase)
+        || Mode.Equals("jump", StringComparison.OrdinalIgnoreCase)
+        || Mode.Equals("synchronous", StringComparison.OrdinalIgnoreCase);
+
     public RawAccelSyncAxis() { }
 
-    /// <summary>Returns the curve with Raw Accel's Range Weight applied, before output-DPI normalization.</summary>
+    public static RawAccelSyncAxis FromSettingsAxis(RawAccelSettingsService.Axis axis)
+    {
+        string mode = (axis.Mode ?? "").Trim().ToLowerInvariant();
+        return new RawAccelSyncAxis
+        {
+            Enabled = !mode.Equals("noaccel", StringComparison.OrdinalIgnoreCase) && mode.Length > 0,
+            Mode = mode.Length == 0 ? "unknown" : mode,
+            Gain = axis.GainEnabled ?? false,
+            Motivity = axis.Motivity ?? 1,
+            Gamma = axis.Gamma ?? 1,
+            SyncSpeed = axis.SyncSpeed ?? 1,
+            Smooth = axis.Smooth ?? 0,
+            JumpInput = axis.JumpInput ?? 1,
+            JumpOutput = axis.JumpOutput ?? 1,
+            Acceleration = axis.Acceleration,
+            DecayRate = axis.DecayRate,
+            ExponentClassic = axis.ExponentClassic,
+            Scale = axis.Scale,
+            ExponentPower = axis.ExponentPower,
+            Limit = axis.Limit,
+            InputOffset = axis.InputOffset,
+            OutputOffset = axis.OutputOffset,
+            CapMode = axis.CapMode,
+        };
+    }
+
+    /// <summary>Returns the active mode's curve with Raw Accel's Range Weight applied.</summary>
     public double EvaluateMultiplier(double inputSpeed, double rangeWeight)
     {
         if (!Enabled) return 1;
         double speed = Math.Max(0, inputSpeed);
-        double curve = Gain ? EvaluateGain(speed) : EvaluateLegacy(speed);
-        return 1 + (curve - 1) * rangeWeight;
+        double curve = Mode.ToLowerInvariant() switch
+        {
+            "synchronous" => Gain ? EvaluateGain(speed) : EvaluateLegacy(speed),
+            "jump" => RawAccelCurveMath.EvaluateJump(speed, JumpInput, JumpOutput, Smooth, Gain),
+            _ => double.NaN,
+        };
+        return double.IsFinite(curve) ? 1 + (curve - 1) * rangeWeight : double.NaN;
     }
 
     /// <summary>Raw Accel common/accel-synchronous.hpp: activation_framework&lt;LEGACY&gt;.</summary>
@@ -415,23 +360,29 @@ public static class RawAccelProfileStore
     public static string DirectoryPath => Paths.DataSubDir("rawaccel/profiles");
     public static string ImportedConfigPath => Path.Combine(DirectoryPath, "settings.json");
 
-    public static IReadOnlyList<RawAccelSyncProfile> Load()
+    public static RawAccelSettingsService.State LoadState(string? manualPath = null)
     {
-        if (!File.Exists(ImportedConfigPath)) return Array.Empty<RawAccelSyncProfile>();
-        try { return RawAccelSyncProfile.ParseCatalog(File.ReadAllText(ImportedConfigPath)); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or FormatException)
-        {
-            Log.Error($"[rawaccel] profile load failed: {ex.Message}");
-            return Array.Empty<RawAccelSyncProfile>();
-        }
+        string? path = manualPath;
+        if (string.IsNullOrWhiteSpace(path) && Main.I != null)
+            path = Main.I.Settings.RawAccelSettingsPath;
+        var state = RawAccelSettingsService.Load(path);
+        if (state.Discovery.Found || !string.IsNullOrWhiteSpace(path) || !File.Exists(ImportedConfigPath))
+            return state;
+        // Last-known imported copy is a fallback only; a currently discoverable source settings.json always wins.
+        return RawAccelSettingsService.Load(ImportedConfigPath);
     }
+
+    public static IReadOnlyList<RawAccelSyncProfile> Load() =>
+        LoadState().Profiles.Select(RawAccelSyncProfile.FromSettingsProfile).ToList();
 
     public static bool TryImport(string sourcePath, out string message)
     {
         try
         {
             string json = File.ReadAllText(sourcePath);
-            var profiles = RawAccelSyncProfile.ParseCatalog(json);
+            var state = RawAccelSettingsService.Load(sourcePath);
+            if (state.ParseStatus == "error" || !state.Discovery.Found || state.Profiles.Count == 0)
+                throw new FormatException(state.Error ?? "The selected settings file contains no profiles.");
             Directory.CreateDirectory(DirectoryPath);
             if (!Paths.TryWriteAllText(ImportedConfigPath, json))
             {
@@ -440,9 +391,14 @@ public static class RawAccelProfileStore
             }
 
             var settings = Main.I.Settings;
-            settings.RawAccelSelectedProfile = profiles[0].Name;
+            settings.RawAccelSettingsPath = Path.GetFullPath(sourcePath);
+            var resolved = state.ResolveSelectedProfile(settings.RawAccelSelectedProfile);
+            settings.RawAccelSelectedProfile = resolved.Profile?.Name
+                ?? (state.Profiles.Count == 1 ? state.Profiles[0].Name : null);
             settings.Save();
-            message = $"Imported {profiles.Count} Synchronous profile(s).";
+            message = $"Imported {state.Profiles.Count} profile(s). "
+                + (resolved.Profile != null ? $"Selected: {resolved.Profile.Name} ({resolved.Source})."
+                    : "Device profile assignment is ambiguous; select a profile explicitly.");
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or FormatException or InvalidOperationException)
