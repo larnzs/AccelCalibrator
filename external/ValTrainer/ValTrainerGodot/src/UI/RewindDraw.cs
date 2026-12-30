@@ -558,7 +558,7 @@ public partial class RewindScreen
                 "Time-weighted share of valid target intervals where the aim-ray centre was within half the target radius. It measures centering quality more strictly than hitbox inclusion."),
             ("Mean target-normalized error", accuracy.MeanNormalizedTargetError is { } error ? $"{error:0.000}× radius" : "—",
                 "Time-weighted mean angular distance from target centre divided by the target's angular radius. Lower is more centred; 1.0× is the hitbox edge."),
-            ("Centering quality", accuracy.CenteringQualityPercent is { } quality ? $"{quality:0.0}%" : "—",
+            ("Centering quality", accuracy.CenteringQualityPercent is { } centeringPercent ? $"{centeringPercent:0.0}%" : "—",
                 "Time-weighted mean of max(0, 1 − normalized error) × 100. It rewards staying near the target centre, not just barely inside its hitbox."),
             ("Longest continuous lock", $"{accuracy.LongestOnTargetStreakSeconds:0.000}s",
                 "Longest contiguous interval during which the aim-ray centre remained inside the same target hitbox. Frame gaps over 250 ms and target changes break the streak."),
