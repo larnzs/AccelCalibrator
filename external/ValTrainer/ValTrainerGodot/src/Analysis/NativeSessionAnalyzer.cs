@@ -22,6 +22,13 @@ public static class NativeSessionAnalyzer
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
+    // JSON Lines must be compact: each report occupies exactly one physical line.
+    static readonly JsonSerializerOptions SensFinderHistoryJson = new()
+    {
+        WriteIndented = false,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
     readonly record struct VectorSum(double X, double Y);
     sealed record Episode(
         int FocusId, float Start, float End, float InitialError, int Frames, int OnTargetFrames,
@@ -57,6 +64,16 @@ public static class NativeSessionAnalyzer
             SensitivitySource = session.SensitivitySource,
             UserSelectedRawAccelProfile = session.UserSelectedRawAccelProfile,
             UserConfiguredRawAccelBaseSensitivity = session.UserConfiguredRawAccelBaseSensitivity,
+            RawAccelProfile = session.RawAccelProfile,
+            RawAccelSearchResult = session.RawAccelSearchResult,
+            RawAccelComparison = session.RawAccelComparison,
+            RawAccelTelemetryFilePath = session.RawAccelTelemetryFilePath,
+            RawAccelStyle = ReadRawAccelStyle(session.Events),
+            RawAccelMousepadWidthCm = ReadRawAccelRange(session.Events)?.B,
+            RawAccelMinimumBaseSens = ReadRawAccelBaseRange(session.Events)?.A,
+            RawAccelMaximumBaseSens = ReadRawAccelBaseRange(session.Events)?.B,
+            RawAccelInitialMinimumBaseSens = ReadRawAccelInitialRange(session.Events)?.A,
+            RawAccelInitialMaximumBaseSens = ReadRawAccelInitialRange(session.Events)?.B,
             DataQuality = new NativeDataQualitySummary
             {
                 FrameCount = session.Frames.Count,
@@ -88,6 +105,27 @@ public static class NativeSessionAnalyzer
         };
     }
 
+    static string? ReadRawAccelStyle(IReadOnlyList<SessionAnalysisEvent> events)
+    {
+        var e = events.LastOrDefault(x => x.Kind == "rawaccel_sensfinder_range");
+        return e == null ? null : (int)(e.A ?? -1f) switch
+        {
+            0 => "Wrist",
+            1 => "Hybrid",
+            2 => "Arm",
+            _ => null,
+        };
+    }
+
+    static SessionAnalysisEvent? ReadRawAccelRange(IReadOnlyList<SessionAnalysisEvent> events) =>
+        events.LastOrDefault(x => x.Kind == "rawaccel_sensfinder_range");
+
+    static SessionAnalysisEvent? ReadRawAccelBaseRange(IReadOnlyList<SessionAnalysisEvent> events) =>
+        events.LastOrDefault(x => x.Kind == "rawaccel_sensfinder_base_range");
+
+    static SessionAnalysisEvent? ReadRawAccelInitialRange(IReadOnlyList<SessionAnalysisEvent> events) =>
+        events.LastOrDefault(x => x.Kind == "rawaccel_sensfinder_initial_base_range");
+
     static readonly object SensFinderHistoryGate = new();
 
     static bool IsSensFinderReport(NativeSessionAnalysisReport report) =>
@@ -104,7 +142,7 @@ public static class NativeSessionAnalyzer
             string? directory = Path.GetDirectoryName(path);
             if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
             lock (SensFinderHistoryGate)
-                File.AppendAllText(path, JsonSerializer.Serialize(report, ReportJson) + Environment.NewLine);
+                File.AppendAllText(path, JsonSerializer.Serialize(report, SensFinderHistoryJson) + Environment.NewLine);
         }
         catch (Exception ex)
         {
@@ -771,6 +809,17 @@ public sealed class NativeSessionAnalysisReport
     public string SensitivitySource { get; init; } = "";
     public string? UserSelectedRawAccelProfile { get; init; }
     public float? UserConfiguredRawAccelBaseSensitivity { get; init; }
+    public string? ReplayFilePath { get; set; }
+    public RawAccelProfileSnapshot? RawAccelProfile { get; init; }
+    public RawAccelSensFinderResult? RawAccelSearchResult { get; init; }
+    public RawAccelComparisonResult? RawAccelComparison { get; init; }
+    public string? RawAccelTelemetryFilePath { get; init; }
+    public string? RawAccelStyle { get; init; }
+    public float? RawAccelMousepadWidthCm { get; init; }
+    public float? RawAccelMinimumBaseSens { get; init; }
+    public float? RawAccelMaximumBaseSens { get; init; }
+    public float? RawAccelInitialMinimumBaseSens { get; init; }
+    public float? RawAccelInitialMaximumBaseSens { get; init; }
     public NativeDataQualitySummary DataQuality { get; init; } = new();
     public NativeStreamCorrelationSummary StreamCorrelation { get; init; } = new();
     public NativeCameraResponseSummary CameraResponse { get; init; } = new();

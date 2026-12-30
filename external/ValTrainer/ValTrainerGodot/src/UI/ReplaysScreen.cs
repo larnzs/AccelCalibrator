@@ -1,0 +1,271 @@
+using System.Globalization;
+using System.IO;
+using Godot;
+using ValTrainer.Core;
+using ValTrainer.Game;
+using ValTrainer.Game.Replay;
+
+namespace ValTrainer.UI;
+
+/// <summary>
+/// Permanent replay archive. Every non-demo session is represented by its saved .vtt timeline; 3D-capable sessions
+/// additionally have a .vtr sidecar and open the same Rewind screen with the full re-rendered world.
+/// </summary>
+public partial class ReplaysScreen : ScreenBase
+{
+    enum Filter { All, ThreeD, Timeline }
+
+    sealed class Entry
+    {
+        public string File = "";
+        public RunTelemetry Run = null!;
+        public bool Has3D;
+        public long Bytes;
+    }
+
+    static Filter selectedFilter;
+    static string searchText = "";
+
+    readonly List<Entry> entries = new();
+    VBoxContainer? rows;
+    Label? countLabel;
+    LineEdit? search;
+
+    protected override void Build()
+    {
+        float k = K;
+        LoadEntries();
+
+        var root = Margins(VBox(16 * k), 48 * k, 30 * k, 48 * k, 34 * k);
+        root.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        AddChild(root);
+        var col = (VBoxContainer)root.GetChild(0);
+
+        var header = HBox(16 * k);
+        var heading = Heading("REPLAYS", "EVERY SAVED RUN · FULL TIMELINE · 3D WORLD WHEN AVAILABLE");
+        heading.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        header.AddChild(heading);
+        var back = Btn("BACK", VButton.Look.Primary, Main.I.ShowMenu, 150, 52, 20);
+        back.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        header.AddChild(back);
+        col.AddChild(header);
+
+        var summary = new VPanel
+        {
+            Title = "REPLAY ARCHIVE",
+            Caption = L.F($"{entries.Count} saved run(s) · {entries.Count(x => x.Has3D)} with 3D world · {entries.Count(x => !x.Has3D)} timeline-only"),
+            K = k,
+            Pad = 12,
+            CustomMinimumSize = new Vector2(0, 82 * k),
+        };
+        var summaryBody = HBox(28 * k);
+        summaryBody.AddChild(SummaryMetric("SAVED RUNS", entries.Count.ToString(CultureInfo.InvariantCulture), UiTheme.Text));
+        summaryBody.AddChild(SummaryMetric("3D REPLAYS", entries.Count(x => x.Has3D).ToString(CultureInfo.InvariantCulture), UiTheme.Good));
+        summaryBody.AddChild(SummaryMetric("TIMELINE ONLY", entries.Count(x => !x.Has3D).ToString(CultureInfo.InvariantCulture), UiTheme.Teal));
+        summary.AddChild(summaryBody);
+        col.AddChild(summary);
+
+        var panel = new VPanel
+        {
+            Title = "ALL RECORDINGS",
+            Caption = "NO AUTOMATIC REPLAY RETENTION LIMIT",
+            K = k,
+            Pad = 14,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+        };
+        col.AddChild(panel);
+        var body = VBox(10 * k);
+        panel.AddChild(body);
+
+        var toolbar = HBox(8 * k);
+        toolbar.AddChild(FilterButton("ALL", Filter.All));
+        toolbar.AddChild(FilterButton("3D WORLD", Filter.ThreeD));
+        toolbar.AddChild(FilterButton("TIMELINE", Filter.Timeline));
+        toolbar.AddChild(Spacer(8 * k, 0));
+        search = new LineEdit
+        {
+            PlaceholderText = L.T("Search mode, map, weapon or session ID…"),
+            Text = searchText,
+            CustomMinimumSize = new Vector2(300 * k, 34 * k),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            ClearButtonEnabled = true,
+        };
+        search.TextChanged += value =>
+        {
+            searchText = value;
+            FillRows();
+        };
+        toolbar.AddChild(search);
+        toolbar.AddChild(Btn("REFRESH", VButton.Look.Ghost, () =>
+        {
+            LoadEntries();
+            FillRows();
+        }, 104, 34, 13));
+        body.AddChild(toolbar);
+
+        countLabel = Lbl("", UiTheme.Body, 12, UiTheme.Faint);
+        body.AddChild(countLabel);
+
+        var scroll = new ScrollContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
+        };
+        rows = VBox(5 * k);
+        rows.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        scroll.AddChild(rows);
+        body.AddChild(scroll);
+
+        FillRows();
+    }
+
+    Control SummaryMetric(string label, string value, Color tint)
+    {
+        var box = VBox(2 * K);
+        box.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        box.AddChild(Lbl(label, UiTheme.HudWide, 10.5f, UiTheme.Dim));
+        box.AddChild(Lbl(value, UiTheme.Display, 25, tint));
+        return box;
+    }
+
+    VButton FilterButton(string label, Filter filter)
+    {
+        var button = new VButton
+        {
+            Label = label,
+            Kind = VButton.Look.Select,
+            Selected = selectedFilter == filter,
+            K = K,
+            FontPx = 12,
+            CustomMinimumSize = new Vector2(112 * K, 34 * K),
+        };
+        button.Pressed += () =>
+        {
+            selectedFilter = filter;
+            Rebuild();
+        };
+        return button;
+    }
+
+    void LoadEntries()
+    {
+        entries.Clear();
+        foreach (string file in RunTelemetry.ReplayFiles())
+        {
+            var header = RunTelemetry.ReadHeader(file);
+            if (header == null) continue;
+            bool has3D = File.Exists(ReplayFile.SidecarOf(file))
+                && ReplayFile.SupportFor(header.Mode) != ReplaySupport.None;
+            long bytes = 0;
+            try
+            {
+                bytes = new FileInfo(file).Length;
+                string sidecar = ReplayFile.SidecarOf(file);
+                if (File.Exists(sidecar)) bytes += new FileInfo(sidecar).Length;
+            }
+            catch { }
+            entries.Add(new Entry { File = file, Run = header, Has3D = has3D, Bytes = bytes });
+        }
+        entries.Sort((a, b) => b.Run.When.CompareTo(a.Run.When));
+    }
+
+    static string ModeTitle(string mode) => mode switch
+    {
+        "sensfinder" => L.T("SENS FINDER"),
+        "rawaccel_sensfinder" => L.T("RAW ACCEL SENS FINDER"),
+        _ => L.Upper(RewindData.ModeName(mode)),
+    };
+
+    void FillRows()
+    {
+        if (rows == null || !IsInstanceValid(rows)) return;
+        foreach (var child in rows.GetChildren())
+        {
+            rows.RemoveChild(child);
+            child.QueueFree();
+        }
+
+        string q = searchText.Trim();
+        var visible = entries.Where(e =>
+        {
+            if (selectedFilter == Filter.ThreeD && !e.Has3D) return false;
+            if (selectedFilter == Filter.Timeline && e.Has3D) return false;
+            if (q.Length == 0) return true;
+            string haystack = $"{e.Run.Mode} {ModeTitle(e.Run.Mode)} {e.Run.Map} {e.Run.Weapon} {e.Run.SessionId}";
+            return haystack.Contains(q, StringComparison.OrdinalIgnoreCase);
+        }).ToList();
+
+        if (countLabel != null)
+            countLabel.Text = L.F($"SHOWING {visible.Count} OF {entries.Count} SAVED REPLAYS");
+        if (visible.Count == 0)
+        {
+            rows.AddChild(Lbl(entries.Count == 0 ? "NO SAVED REPLAYS YET" : "NO REPLAYS MATCH THIS FILTER",
+                UiTheme.Display, 22, UiTheme.Faint));
+            rows.AddChild(Lbl("Complete a drill or a Sens Finder test. New live runs are added automatically.",
+                UiTheme.Body, 14, UiTheme.Dim));
+            return;
+        }
+
+        int index = 0;
+        foreach (var entry in visible)
+        {
+            var panel = new VPanel
+            {
+                K = K,
+                Pad = 10,
+                Fill = new Color(0.055f, 0.085f, 0.12f, index++ % 2 == 0 ? 0.9f : 0.72f),
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            };
+            var row = HBox(14 * K);
+            row.CustomMinimumSize = new Vector2(0, 50 * K);
+            panel.AddChild(row);
+
+            var mode = Lbl(ModeTitle(entry.Run.Mode), UiTheme.Display, 18, UiTheme.Text);
+            mode.CustomMinimumSize = new Vector2(220 * K, 0);
+            mode.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            row.AddChild(mode);
+
+            var details = VBox(3 * K);
+            details.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            string when = entry.Run.When.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+            string dpi = entry.Run.Dpi > 0 ? $"{entry.Run.Dpi} DPI" : "DPI —";
+            string sensLabel = entry.Run.Mode == "rawaccel_sensfinder" ? "BASE SENS" : "SENS";
+            string sens = entry.Run.Sens > 0 ? $"{sensLabel} {entry.Run.Sens:0.000}" : $"{sensLabel} —";
+            string duration = $"{entry.Run.Duration:0.0}s";
+            details.AddChild(Lbl(when, UiTheme.Body, 13, UiTheme.Text));
+            details.AddChild(Lbl($"{sens} · {dpi} · {entry.Run.Weapon} · {entry.Run.Map} · {duration}",
+                UiTheme.Body, 11.5f, UiTheme.Faint));
+            row.AddChild(details);
+
+            var availability = Lbl(entry.Has3D ? "3D REPLAY" : "TIMELINE",
+                UiTheme.HudWide, 12, entry.Has3D ? UiTheme.Good : UiTheme.Teal);
+            availability.CustomMinimumSize = new Vector2(112 * K, 0);
+            availability.VerticalAlignment = VerticalAlignment.Center;
+            row.AddChild(availability);
+
+            var sizeMb = Lbl(entry.Bytes > 0 ? $"{entry.Bytes / (1024d * 1024d):0.0} MB" : "—",
+                UiTheme.Body, 11, UiTheme.Dim);
+            sizeMb.CustomMinimumSize = new Vector2(62 * K, 0);
+            sizeMb.VerticalAlignment = VerticalAlignment.Center;
+            row.AddChild(sizeMb);
+
+            var open = Btn("OPEN REPLAY", VButton.Look.Secondary, () => OpenEntry(entry), 142, 38, 13);
+            open.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+            row.AddChild(open);
+            rows.AddChild(panel);
+        }
+    }
+
+    void OpenEntry(Entry entry)
+    {
+        var run = RunTelemetry.Load(entry.File);
+        if (run == null || !RewindData.CanRewind(run))
+        {
+            GD.PushWarning("This replay file could not be loaded or does not contain enough timeline frames.");
+            return;
+        }
+        RewindScreen.Open(Main.I, run);
+    }
+}

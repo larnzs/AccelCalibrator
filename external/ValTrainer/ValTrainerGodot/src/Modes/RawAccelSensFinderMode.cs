@@ -72,6 +72,11 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
     RawAccelSessionTelemetry? capture;
     string? telemetryFile;
 
+    public RawAccelProfileSnapshot? ProfileSnapshot => capture?.Profile;
+    public RawAccelSensFinderResult? SearchResult => capture?.SearchResult;
+    public RawAccelComparisonResult? ComparisonResult => capture?.Comparison;
+    public string? TelemetryFile => telemetryFile;
+
     public override string Key => "rawaccel_sensfinder";
     public override string Name => L.N("Sens Finder with Raw Accel");
     public override string Description => L.N("Full multi-stage Sens Finder protocol for an imported external Raw Accel Synchronous profile. Optimizes Raw Accel Base Sens independently.");
@@ -142,6 +147,8 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         RawEvent("rawaccel_sensfinder_config", cfg.Steps, cfg.Micro ? 1 : 0);
         RawEvent("rawaccel_sensfinder_seed", seed, dpi);
         RawEvent("rawaccel_sensfinder_range", (float)style, range.PadCm);
+        RawEvent("rawaccel_sensfinder_base_range", range.MinBaseSens, range.MaxBaseSens);
+        RawEvent("rawaccel_sensfinder_initial_base_range", range.StartMinBaseSens, range.StartMaxBaseSens);
         GD.Print($"[rawaccel-sf] ready base={currentBaseSens:0.000} dpi={dpi} style={style} pad={range.PadCm} base-range={range.MinBaseSens:0.000}-{range.MaxBaseSens:0.000} profiles={profiles.Count} selected={profile?.Name ?? "none"} micro={cfg.Micro} short={cfg.IsShort}");
     }
 

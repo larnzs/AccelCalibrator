@@ -37,11 +37,11 @@ public static partial class ReplayFile
     {
         "gridshot", "flick", "spider", "tracking", "microshot", "microshot_dense", "popup", "strafebots", "peek", "operator", "spray_vandal",
         "spray_phantom", "spray_transfer", "longtaps", "sheriff", "switch", "counterstrafe", "peekduel", "jumppeek", "jigglepeek", "crouchpeek", "strafejump",
-        "peek_mix", "siteclear", "deathmatch", "clutch1v3",
+        "peek_mix", "siteclear", "deathmatch", "clutch1v3", "sensfinder", "rawaccel_sensfinder",
     };
     static readonly HashSet<string> None = new(StringComparer.OrdinalIgnoreCase)
     {
-        "reaction", "sensfinder", "xhairfinder", "crosshairfinder",
+        "reaction", "xhairfinder", "crosshairfinder",
     };
 
     static partial void SupportCore(string modeKey, ref ReplaySupport result)

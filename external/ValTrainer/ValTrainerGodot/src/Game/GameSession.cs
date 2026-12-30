@@ -379,8 +379,9 @@ public partial class GameSession : Node3D, IGame
             try { sessionLink = new GameSessionLink(sessionAnalysis); }
             catch (Exception ex) { GD.PushWarning($"AccelCalibrator session link unavailable: {ex.Message}"); }
         }
-        replay = Demo || FreePlay || !Mode.UsesStandardRunHistory ? null : StartReplay(extras); // calibration modes own their telemetry and do not build a standard Rewind
+        replay = Demo ? null : StartReplay(extras); // Every live 3D run records Rewind independently of Career / Coach history.
         Mode.Begin(this);
+        if (sessionAnalysis != null) Telemetry.SessionId = sessionAnalysis.SessionId;
         sessionAnalysis?.SetStartingSensitivity(CurrentSens);
         Mark("begin");
         if (Main.I.Dev && !Demo) DevAdsArgs(); // --force-ads (AdsSession.cs)
@@ -800,8 +801,8 @@ public partial class GameSession : Node3D, IGame
     void RecordFrame()
     {
         long frameSampleTimestampTicks = System.Diagnostics.Stopwatch.GetTimestamp();
-        // Keep one detailed, shareable sample for every live mode, including Practice and calibration modes.
-        // The compact .vtt history remains limited to modes which participate in the standard Coach pipeline.
+        // Keep one detailed sample for every live mode. Standard Coach drills and the two Sens Finder modes also
+        // write the compact .vtt player path; only Sens Finder explicitly opts into this path outside Coach history.
         var f = new FrameSample { T = Now, Yaw = View.ViewYaw, Pitch = View.ViewPitch, Dx = frameDx, Dy = frameDy, Speed = Mover.Speed };
         if (!Mode.Is2D && Mode.Focus is { } focus)
         {
@@ -823,9 +824,12 @@ public partial class GameSession : Node3D, IGame
             frameSampleTimestampTicks);
         frameDx = frameDy = 0;
         analysisFirePressedThisFrame = false;
-        if (!Mode.UsesStandardRunHistory) return;
-        Telemetry.Frames.Add(f);
-        replay?.Frame(this, Now, viewmodel != null && viewmodel.Visible); // 3D Rewind (60 Hz, never throws)
+        if (!Demo)
+        {
+            Telemetry.Frames.Add(f); // Full-rate timeline for every saved run, including 2D-only drills.
+            replay?.Frame(this, Now, viewmodel != null && viewmodel.Visible); // 3D world + player path, when the mode has a 3D world.
+        }
+        if (!Mode.UsesStandardRunHistory) return; // Only Career / Coach aggregation stays mode-gated.
 
         // Stops (counter-strafe vs release) for the movement coach.
         if (Mover.StopTimesMs.Count > lastStopCount)
@@ -838,8 +842,7 @@ public partial class GameSession : Node3D, IGame
     public void Event(string kind, float a = 0, float b = 0)
     {
         sessionAnalysis?.AddEvent(Now, kind, a, b, CurrentSens);
-        if (Mode.UsesStandardRunHistory)
-            Telemetry.Events.Add(new TelemetryEvent(Now, kind, a, b));
+        if (!Demo) Telemetry.Events.Add(new TelemetryEvent(Now, kind, a, b));
         SkinWatchEvent(kind); // read-only: round_won / round_lost / died drive the skin finishers (SkinSession.cs)
     }
 
@@ -967,7 +970,7 @@ public partial class GameSession : Node3D, IGame
                 shot.ErrPitch = shot.Pitch - fpitch;
                 shot.FocusRadius = AngularRadius(fc.Point, fc.Radius);
             }
-            if (Mode.UsesStandardRunHistory)
+            if (!Demo)
             {
                 Telemetry.Shots.Add(shot);
                 analysisShotTimestampTicks.Add(shotTimestampTicks);
@@ -989,7 +992,7 @@ public partial class GameSession : Node3D, IGame
             if (SkinBullets is { } sb) sb.Impact(p, wallNormal); // the line's impact + the factory bullet hole (SkinSession.cs)
             else Effects.Impact(p, wallNormal, new Color(0.5f, 0.5f, 0.5f));
         }
-        if (record && Mode.UsesStandardRunHistory)
+        if (record && !Demo)
             replay?.PlayerShot(Now, Telemetry.Shots.Count - 1, origin + dir * end, wallNormal);
         return (hitMode, wall);
     }
@@ -1078,8 +1081,8 @@ public partial class GameSession : Node3D, IGame
             try
             {
                 string dir = RunTelemetry.Dir;
+                // SaveAnalysisTelemetry writes the shared .vtt / .vtr pair once. This stable path is stored in stats.json.
                 Record.TelemetryFile = tel.FileIn(dir);
-                Task.Run(() => { try { tel.Save(dir); } catch (Exception e) { Log.Error($"Saving telemetry failed: {e.Message}"); } });
             }
             catch { }
         }
@@ -1102,12 +1105,27 @@ public partial class GameSession : Node3D, IGame
         SetRawInputCaptureEnabled(false, final: true);
         var data = sessionAnalysis;
         if (data == null || Demo || !Main.I.SavesData) return;
+        // Finalize partial / Free Play sessions too. Restart() calls this before replacing the mode, so interrupted
+        // sessions still get a timeline archive and a matching analysis report.
+        Telemetry.Duration = Math.Max(Telemetry.Duration, Now);
+        Telemetry.Replay ??= replay?.Finish(Now);
+        replay = null;
+        Telemetry.SessionId = data.SessionId;
+        bool useCareerTelemetryPath = Mode.UsesStandardRunHistory && !FreePlay
+            && status is "completed" or "practice_completed";
+        string replayDirectory = useCareerTelemetryPath ? RunTelemetry.Dir : RunTelemetry.ReplaysDir;
+        string sessionModeKey = data.ModeKey;
         sessionAnalysis = null; // the snapshot is now immutable; Restart can immediately create the next run
         sessionLink?.Finish(status, exitReason);
         sessionLink = null;
         try
         {
-            data.AddShots(Telemetry.Shots, analysisShotTimestampTicks);
+            if (Mode is RawAccelSensFinderMode rawAccel)
+                data.SetRawAccelDetails(rawAccel.ProfileSnapshot, rawAccel.SearchResult,
+                    rawAccel.ComparisonResult, rawAccel.TelemetryFile);
+
+            var replayTelemetry = Telemetry;
+            data.AddShots(replayTelemetry.Shots, analysisShotTimestampTicks);
             IEnumerable<(string Label, string Value)> lines;
             try { lines = Mode.ResultLines().ToList(); }
             catch { lines = Array.Empty<(string, string)>(); }
@@ -1115,7 +1133,24 @@ public partial class GameSession : Node3D, IGame
                 Mode.Hits, Mode.Kills, Mode.Deaths, lines);
             void Write()
             {
+                string? replayPath = null;
+                if (replayTelemetry.Frames.Count > 1)
+                {
+                    replayTelemetry.SessionId = data.SessionId;
+                    replayTelemetry.Sens = data.StartingSensitivity;
+                    replayTelemetry.Dpi = data.Dpi;
+                    try
+                    {
+                        // One permanent .vtt / .vtr pair for each run. Career and non-Career sessions use separate folders.
+                        replayPath = replayTelemetry.Save(replayDirectory, keep: int.MaxValue);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Error($"[replay-archive] save failed for {sessionModeKey}: {ex.Message}");
+                    }
+                }
                 var nativeReport = NativeSessionAnalyzer.Analyze(data);
+                nativeReport.ReplayFilePath = replayPath;
                 data.SetNativeAnalysisReport(nativeReport);
                 string? path = data.Save();
                 if (path != null)
@@ -1203,7 +1238,7 @@ public partial class GameSession : Node3D, IGame
         try
         {
             var support = ReplayFile.SupportFor(Mode.Key);
-            if (Mode.Is2D || support == ReplaySupport.None) return null;
+            if (Mode.Is2D) return null; // 2D-only modes still save their full .vtt timeline in the universal archive.
             var st = Main.I.Settings;
             var h = new ReplayHeader
             {

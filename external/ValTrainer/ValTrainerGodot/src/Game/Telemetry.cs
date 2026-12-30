@@ -52,6 +52,7 @@ public sealed record TelemetryEvent(float T, string Kind, float A = 0, float B =
 /// <summary>Everything recorded during one run. Saved compactly so the coach can analyse recent sessions.</summary>
 public sealed class RunTelemetry
 {
+    public string SessionId = Guid.NewGuid().ToString("N");
     public string Mode = "";
     public int Tier;
     public float Sens;
@@ -73,8 +74,11 @@ public sealed class RunTelemetry
 
     public static string Dir
     {
-        get => Paths.DataSubDir("telemetry"); // never throws; Save/RecentFiles handle an unwritable folder
+        get => Paths.DataSubDir("telemetry"); // Career / Coach source files.
     }
+
+    /// <summary>Permanent archive for every non-Career run, including 2D timeline-only recordings.</summary>
+    public static string ReplaysDir => Paths.DataSubDir("telemetry/replays");
 
     const int Magic = 0x31545456; // "VTT1"
 
@@ -82,7 +86,13 @@ public sealed class RunTelemetry
     /// <summary>Mode keys can carry an argument ("flashpeek:skye"); ':' and other invalid file-name characters become '-'.</summary>
     static string SafeName(string mode) => string.Concat(mode.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '-' : c));
 
-    public string FileIn(string dir) => Path.Combine(dir, string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{When:yyyyMMdd_HHmmss}_{SafeName(Mode)}.vtt"));
+    public string FileIn(string dir)
+    {
+        string id = string.IsNullOrWhiteSpace(SessionId) ? Guid.NewGuid().ToString("N") : SessionId;
+        string shortId = id.Length > 8 ? id[..8] : id;
+        return Path.Combine(dir, string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"{When:yyyyMMdd_HHmmss_fff}_{SafeName(Mode)}_{shortId}.vtt"));
+    }
 
     public string Save(string? dir = null, int keep = 80)
     {
@@ -92,7 +102,7 @@ public sealed class RunTelemetry
         using (var bw = new BinaryWriter(File.Create(file)))
         {
             bw.Write(Magic);
-            var meta = JsonSerializer.Serialize(new { Mode, Tier, Sens, Dpi, Weapon, Map, When, Duration, HFov, ZoomSensMult });
+            var meta = JsonSerializer.Serialize(new { SessionId, Mode, Tier, Sens, Dpi, Weapon, Map, When, Duration, HFov, ZoomSensMult });
             bw.Write(meta);
             bw.Write(Frames.Count);
             foreach (var f in Frames)
@@ -141,6 +151,7 @@ public sealed class RunTelemetry
             var m = doc.RootElement;
             var t = new RunTelemetry
             {
+                SessionId = m.TryGetProperty("SessionId", out var sid) ? sid.GetString() ?? Guid.NewGuid().ToString("N") : Guid.NewGuid().ToString("N"),
                 Mode = m.GetProperty("Mode").GetString() ?? "",
                 Tier = m.GetProperty("Tier").GetInt32(),
                 Sens = m.GetProperty("Sens").GetSingle(),
@@ -175,11 +186,59 @@ public sealed class RunTelemetry
         catch { return null; }
     }
 
-    /// <summary>Most recent saved runs (newest first).</summary>
+    /// <summary>Most recent saved Career runs (newest first); excludes the universal replay archive.</summary>
     public static IEnumerable<string> RecentFiles(int max = 80)
     {
         try { return Directory.GetFiles(Dir, "*.vtt").OrderByDescending(f => f).Take(max).ToList(); }
-        catch { return Array.Empty<string>(); } // folder missing or unreadable: no history
+        catch { return Array.Empty<string>(); }
+    }
+
+    /// <summary>Every saved run with a timeline recording. No retention cap: this is the source of replay history.</summary>
+    public static IReadOnlyList<string> ReplayFiles()
+    {
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string dir in new[] { Dir, ReplaysDir, Paths.DataSubDir("telemetry/sensfinder-replays") })
+        {
+            try
+            {
+                if (!Directory.Exists(dir)) continue;
+                foreach (string file in Directory.GetFiles(dir, "*.vtt", SearchOption.TopDirectoryOnly))
+                    found.Add(Path.GetFullPath(file));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Log.Error($"[replay-archive] could not list {dir}: {ex.Message}");
+            }
+        }
+        return found.OrderByDescending(File.GetLastWriteTimeUtc).ToList();
+    }
+
+    /// <summary>Reads just the .vtt header; large frame and shot arrays load only when the replay is opened.</summary>
+    public static RunTelemetry? ReadHeader(string file)
+    {
+        try
+        {
+            using var br = new BinaryReader(File.OpenRead(file));
+            if (br.ReadInt32() != Magic) return null;
+            using var doc = JsonDocument.Parse(br.ReadString());
+            var m = doc.RootElement;
+            return new RunTelemetry
+            {
+                SessionId = m.TryGetProperty("SessionId", out var sid) ? sid.GetString() ?? "" : "",
+                Mode = m.GetProperty("Mode").GetString() ?? "",
+                Tier = m.GetProperty("Tier").GetInt32(),
+                Sens = m.GetProperty("Sens").GetSingle(),
+                Dpi = m.GetProperty("Dpi").GetInt32(),
+                Weapon = m.GetProperty("Weapon").GetString() ?? "",
+                Map = m.GetProperty("Map").GetString() ?? "",
+                When = m.GetProperty("When").GetDateTime(),
+                Duration = m.GetProperty("Duration").GetSingle(),
+                HFov = m.TryGetProperty("HFov", out var hf) ? hf.GetSingle() : PlayerView.HipHFov,
+                ZoomSensMult = m.TryGetProperty("ZoomSensMult", out var zm) ? zm.GetSingle() : 1f,
+                SourceFile = file,
+            };
+        }
+        catch { return null; }
     }
 }
 

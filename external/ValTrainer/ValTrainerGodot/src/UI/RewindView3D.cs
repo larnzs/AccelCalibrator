@@ -67,7 +67,7 @@ public partial class RewindScreen
         view.AddChild(over);
 
         try { support = ReplayFile.SupportFor(run.Mode); } catch { support = ReplaySupport.None; }
-        if (support == ReplaySupport.None) return; // 2D-only drill (reaction, finders, 2D modes): nothing to say
+        if (support == ReplaySupport.None) return; // 2D-only drills (reaction, crosshair finders and 2D modes). Sens Finder uses full 3D Rewind.
         if (run.Replay != null) StartStage(run.Replay);
         else if (run.SourceFile is { } f && SidecarExists(f))
         {

@@ -1,7 +1,9 @@
 using System.IO.Compression;
 using System.Diagnostics;
+using System.Text.Json;
 using ValTrainer.Core;
 using ValTrainer.Game;
+using ValTrainer.Game.Replay;
 using ValTrainer.Modes;
 
 namespace ValTrainer.Analysis;
@@ -112,6 +114,9 @@ public static class NativeSessionAnalysisCheck
                 grounded: true, alive: true, moveSpeedScale: 1, engineTimeScale: 1,
                 monotonicTimestampTicks: now + Stopwatch.Frequency / 30);
 
+            session.AddEvent(0.04f, "rawaccel_sensfinder_range", 0, 32, 0.425f);
+            session.AddEvent(0.04f, "rawaccel_sensfinder_base_range", 0.31f, 0.78f, 0.425f);
+            session.AddEvent(0.04f, "rawaccel_sensfinder_initial_base_range", 0.36f, 0.62f, 0.425f);
             session.Complete("calibration_completed", null, 0.02f,
                 isPractice: false, isRealRun: true, score: 0, shots: 0, hits: 0, kills: 0, deaths: 0,
                 resultLines: Array.Empty<(string Label, string Value)>());
@@ -176,11 +181,35 @@ public static class NativeSessionAnalysisCheck
                 rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_block_performance", A = sens, B = one, CurrentSensitivity = sens });
                 rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_block_performance", A = sens, B = two, CurrentSensitivity = sens });
             }
-            var rawReport = NativeSensFinderAnalyzer.Analyze(rawEvents, Array.Empty<SessionAnalysisFrame>(), 800, rawAccelMode: true);
+            rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_flick_identity", A = 101, B = 1, CurrentSensitivity = 0.25f, T = 0.10f });
+            rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_flick", B = 45, CurrentSensitivity = 0.25f, T = 0.20f });
+            rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro_identity", A = 102, B = 1, CurrentSensitivity = 0.25f, T = 0.25f });
+            rawEvents.Add(new SessionAnalysisEvent { Index = rawIndex++, Kind = "rawaccel_micro", B = -1, CurrentSensitivity = 0.25f, T = 0.35f });
+            var replayFrames = new List<SessionAnalysisFrame>
+            {
+                new() { T = 0.11f, TrialSensitivity = 0.25f, FocusId = 101, FocusYaw = 4f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 4f },
+                new() { T = 0.15f, TrialSensitivity = 0.25f, FocusId = 101, FocusYaw = 1f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 1f },
+                new() { T = 0.19f, TrialSensitivity = 0.25f, FocusId = 101, FocusYaw = -1f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 1f },
+                new() { T = 0.26f, TrialSensitivity = 0.25f, FocusId = 102, FocusYaw = 4f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 4f },
+                new() { T = 0.30f, TrialSensitivity = 0.25f, FocusId = 102, FocusYaw = 2f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 2f },
+                new() { T = 0.34f, TrialSensitivity = 0.25f, FocusId = 102, FocusYaw = 1f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 1f },
+            };
+            var rawReport = NativeSensFinderAnalyzer.Analyze(rawEvents, replayFrames, 800, rawAccelMode: true);
             Check("Raw Accel Native report omits cm/360 for every Base Sens candidate",
                 rawReport is { IsRawAccel: true, UsesBaselineCm360: false, Candidates.Count: 4 }
                 && rawReport.Candidates.All(x => x.BaselineCm360 == null)
                 && !rawReport.Status.Contains("cm/360", StringComparison.OrdinalIgnoreCase));
+            var replayCandidate = rawReport?.Candidates.FirstOrDefault(x => Math.Abs(x.Sensitivity - 0.25f) < 0.0005f);
+            Check("Sens Finder replay path classifies flick overshoot and micro undershoot per candidate",
+                replayCandidate is { FlickReplayOvershoots: 1, FlickReplayUndershoots: 0,
+                    MicroReplayOvershoots: 0, MicroReplayUndershoots: 1, ReplayFramesAnalyzed: 6,
+                    ReplayStartTimeSeconds: not null }
+                && Math.Abs(replayCandidate.ReplayStartTimeSeconds!.Value - 0.11) < 0.0001
+                && replayCandidate.MedianFlickOvershootDegrees > 0
+                && replayCandidate.MedianMicroUndershootDegrees > 0);
+            Check("Standard and Raw Accel Sens Finder both request full 3D Rewind",
+                ReplayFile.SupportFor("sensfinder") == ReplaySupport.Full
+                && ReplayFile.SupportFor("rawaccel_sensfinder") == ReplaySupport.Full);
 
             var profileForCheck = new RawAccelSyncProfile
             {
@@ -218,9 +247,22 @@ public static class NativeSessionAnalysisCheck
                 && Math.Abs(rawTelemetry.Profile.SyncSpeedY - 5.5) < 0.00001
                 && Math.Abs(rawTelemetry.Profile.DomainX - 1.25) < 0.00001
                 && Math.Abs(rawTelemetry.Profile.OutputDpi - 1600) < 0.00001);
+            session.SetRawAccelDetails(rawTelemetry.Profile, rawTelemetry.SearchResult,
+                rawTelemetry.Comparison, "synthetic-rawaccel-test.json");
+            var contextReport = NativeSessionAnalyzer.Analyze(session);
+            Check("Native Sens Finder history keeps the full Raw Accel profile, JSON path, style, pad and Base Sens bounds",
+                contextReport.RawAccelProfile?.Name == profileForCheck.Name
+                && contextReport.RawAccelSearchResult?.AimingStyle == "Wrist"
+                && contextReport.RawAccelTelemetryFilePath == "synthetic-rawaccel-test.json"
+                && contextReport.RawAccelStyle == "Wrist"
+                && contextReport.RawAccelMousepadWidthCm == 32
+                && contextReport.RawAccelMinimumBaseSens == 0.31f
+                && contextReport.RawAccelMaximumBaseSens == 0.78f
+                && contextReport.RawAccelInitialMinimumBaseSens == 0.36f
+                && contextReport.RawAccelInitialMaximumBaseSens == 0.62f);
 
             Console.WriteLine("[native-session-e2e] phase: save session");
-            session.SetNativeAnalysisReport(report);
+            session.SetNativeAnalysisReport(contextReport);
             string? telemetryPath = session.Save();
             Console.WriteLine("[native-session-e2e] phase: save session complete");
             Check("session telemetry is saved as a compressed file",
@@ -228,11 +270,19 @@ public static class NativeSessionAnalysisCheck
             if (telemetryPath == null) return failures + 1;
 
             Console.WriteLine("[native-session-e2e] phase: save sidecar");
-            bool sidecarSaved = NativeSessionAnalyzer.SaveSidecar(telemetryPath, report);
+            bool sidecarSaved = NativeSessionAnalyzer.SaveSidecar(telemetryPath, contextReport);
             Console.WriteLine("[native-session-e2e] phase: save sidecar complete");
             string sidecarPath = NativeSessionArtifactStore.ReportPathFor(telemetryPath);
             Check("analysis sidecar is saved beside its source session",
                 sidecarSaved && NativeSessionArtifactStore.HasCompletePair(sidecarPath));
+            string historyIndexPath = Path.Combine(Paths.DataDir, "telemetry", "sensfinder-history.jsonl");
+            bool historyIndexContainsSession = File.Exists(historyIndexPath) && File.ReadLines(historyIndexPath).Any(line =>
+            {
+                try { return JsonSerializer.Deserialize<NativeSessionAnalysisReport>(line)?.SessionId == session.SessionId; }
+                catch (JsonException) { return false; }
+            });
+            Check("Sens Finder history index is one parseable JSON report per line",
+                historyIndexContainsSession);
             Check("detailed Sens Finder history contains every newly saved session",
                 NativeSessionAnalyzer.LoadSensFinderHistory().Any(x => x.SessionId == session.SessionId));
 
@@ -240,9 +290,11 @@ public static class NativeSessionAnalysisCheck
             var loaded = NativeSessionAnalyzer.LoadRecent(20)
                 .FirstOrDefault(x => x.SessionId == session.SessionId);
             Console.WriteLine("[native-session-e2e] phase: load recent complete");
-            Check("recent-report loader reads back the paired Sens Finder report",
+            Check("recent-report loader reads back the paired Sens Finder report and Raw Accel snapshot",
                 loaded != null && loaded.DataQuality.RawInputEventCount == dxValues.Length
-                && loaded.SensFinderPerformance?.Candidates.Count == 4);
+                && loaded.SensFinderPerformance?.Candidates.Count == 4
+                && loaded.RawAccelProfile?.Name == profileForCheck.Name
+                && loaded.RawAccelTelemetryFilePath == "synthetic-rawaccel-test.json");
 
             Console.WriteLine("[native-session-e2e] phase: export ZIP");
             string exportDir = Paths.DataSubDir("native-analysis-check-export");
