@@ -707,8 +707,8 @@ public partial class SettingsScreen : ScreenBase
     {
         float k = K;
         var account = Column(cols, L.N("VALORANT ACCOUNT"), L.N("Choose which local game configuration to import"), 0.72f);
-                v.AddChild(new SectionLabel { Text = "VALORANT ACCOUNT", K = k });
-                v.AddChild(Selector("Account", () =>
+                account.AddChild(new SectionLabel { Text = "VALORANT ACCOUNT", K = k });
+                account.AddChild(Selector("Account", () =>
                     {
                         if (App.Accounts.Count == 0) return L.N("None found");
                         var a = CurrentAccount();
