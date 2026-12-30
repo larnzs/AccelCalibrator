@@ -317,7 +317,7 @@ public partial class MenuScreen : ScreenBase
         strip.CustomMinimumSize = new Vector2(strip.Need(), 22 * k);
         status.AddChild(strip);
         var history = Btn("TEST HISTORY", VButton.Look.Secondary,
-            Main.I.ShowSensFinderHistory, 142, 30, 13);
+            ProfileScreen.OpenSensTestHistory, 142, 30, 13);
         history.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         history.TooltipText = L.T("Open the full Sens Finder workspace: recommendations, all sensitivity history and every recorded test with 3D Rewind.");
         status.AddChild(history);

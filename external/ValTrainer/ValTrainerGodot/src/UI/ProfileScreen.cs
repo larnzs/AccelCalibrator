@@ -50,7 +50,7 @@ public partial class ProfileScreen : ScreenBase
     {
         float k = K;
         spinner = null;
-        var root = Margins(VBox(16 * k), 48 * k, 26 * k, 48 * k, 30 * k);
+        var root = Margins(VBox(16 * k), 48 * k, 30 * k, 48 * k, 34 * k);
         root.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         AddChild(root);
         var col = (VBoxContainer)root.GetChild(0);

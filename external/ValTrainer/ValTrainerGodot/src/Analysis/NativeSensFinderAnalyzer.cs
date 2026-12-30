@@ -238,6 +238,8 @@ public static class NativeSensFinderAnalyzer
                 && SensitivityKey(x.TrialSensitivity.Value) == key
                 && x.FocusId != 0 && !trialIds.Contains(x.FocusId)
                 && float.IsFinite(x.TargetErrorDeg)).ToList();
+            double replayStart = candidateTrials.Where(x => double.IsFinite(x.ReplayStartTimeSeconds))
+                .Select(x => x.ReplayStartTimeSeconds).DefaultIfEmpty(double.NaN).Min();
 
             int flickHits = flicks.Count(x => x.Hit);
             int microHits = micros.Count(x => x.Hit);
@@ -276,9 +278,7 @@ public static class NativeSensFinderAnalyzer
                 MedianFlickUndershootDegrees = Median(flicks.Where(x => x.ReplayUndershot).Select(x => x.ReplayUndershootDegrees)),
                 MedianMicroOvershootDegrees = Median(micros.Where(x => x.ReplayOvershot).Select(x => x.ReplayOvershootDegrees)),
                 MedianMicroUndershootDegrees = Median(micros.Where(x => x.ReplayUndershot).Select(x => x.ReplayUndershootDegrees)),
-                ReplayStartTimeSeconds = candidateTrials.Where(x => double.IsFinite(x.ReplayStartTimeSeconds))
-                    .Select(x => x.ReplayStartTimeSeconds).DefaultIfEmpty(double.NaN).Min() is var replayStart
-                    && double.IsFinite(replayStart) ? replayStart : null,
+                ReplayStartTimeSeconds = double.IsFinite(replayStart) ? replayStart : null,
                 TrackingFrames = trackFrames.Count,
                 TrackingOnTargetPercent = trackFrames.Count > 0
                     ? 100.0 * trackFrames.Count(x => x.OnTarget) / trackFrames.Count

@@ -1,7 +1,9 @@
+using System.IO;
 using Godot;
 using ValTrainer.Analysis;
 using ValTrainer.Core;
 using ValTrainer.Game;
+using ValTrainer.Game.Replay;
 
 namespace ValTrainer.UI;
 
@@ -165,10 +167,10 @@ public partial class ProfileScreen
             return panel;
         }
 
-        const float totalWidth = 3900;
+        const float totalWidth = 4300;
         var tableScroll = new ScrollContainer
         {
-            CustomMinimumSize = new Vector2(0, 420 * k),
+            CustomMinimumSize = new Vector2(0, Mathf.Max(420 * k, GetViewportRect().Size.Y - 380 * k)),
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             HorizontalScrollMode = ScrollContainer.ScrollMode.Auto,
             VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
@@ -223,9 +225,13 @@ public partial class ProfileScreen
         Head("MICRO ERROR R", 84);
         Head("MICRO OVERS", 78);
         Head("FLICK REPLAY OVER", 100);
+        Head("FLICK OVER °", 84);
         Head("FLICK REPLAY UNDER", 104);
+        Head("FLICK UNDER °", 84);
         Head("MICRO REPLAY OVER", 104);
+        Head("MICRO OVER °", 84);
         Head("MICRO REPLAY UNDER", 108);
+        Head("MICRO UNDER °", 84);
         Head("REPLAY FRAMES", 88);
         Head("TRACK ON %", 78);
         Head("TRACK ERROR °", 86);
@@ -237,6 +243,7 @@ public partial class ProfileScreen
         Head("DURATION", 72);
         Head("STATUS", 92);
         Head("REPLAY", 90);
+        Head("RAW DATA", 96);
         table.AddChild(header);
         table.AddChild(new HSeparator());
 
@@ -268,6 +275,7 @@ public partial class ProfileScreen
                 : new NativeSensFinderCandidateSummary?[] { null };
 
             bool replayButtonAdded = false;
+            bool rawDataButtonAdded = false;
             foreach (var candidate in rows)
             {
                 var line = HBox(3 * k);
@@ -325,12 +333,16 @@ public partial class ProfileScreen
                     candidate is { MicroOvershoots: > 0 } ? UiTheme.Warn : UiTheme.Text);
                 Cell(line, candidate?.FlickReplayOvershoots.ToString(Inv) ?? "—", 100,
                     candidate is { FlickReplayOvershoots: > 0 } ? UiTheme.Warn : UiTheme.Text);
+                Cell(line, Number(candidate?.MedianFlickOvershootDegrees, "0.00"), 84, UiTheme.Warn);
                 Cell(line, candidate?.FlickReplayUndershoots.ToString(Inv) ?? "—", 104,
                     candidate is { FlickReplayUndershoots: > 0 } ? UiTheme.Accent : UiTheme.Text);
+                Cell(line, Number(candidate?.MedianFlickUndershootDegrees, "0.00"), 84, UiTheme.Accent);
                 Cell(line, candidate?.MicroReplayOvershoots.ToString(Inv) ?? "—", 104,
                     candidate is { MicroReplayOvershoots: > 0 } ? UiTheme.Warn : UiTheme.Text);
+                Cell(line, Number(candidate?.MedianMicroOvershootDegrees, "0.00"), 84, UiTheme.Warn);
                 Cell(line, candidate?.MicroReplayUndershoots.ToString(Inv) ?? "—", 108,
                     candidate is { MicroReplayUndershoots: > 0 } ? UiTheme.Accent : UiTheme.Text);
+                Cell(line, Number(candidate?.MedianMicroUndershootDegrees, "0.00"), 84, UiTheme.Accent);
                 Cell(line, candidate?.ReplayFramesAnalyzed.ToString("N0", Inv) ?? "—", 88, UiTheme.Text);
                 Cell(line, Number(candidate?.TrackingOnTargetPercent, "0") + (candidate?.TrackingOnTargetPercent.HasValue == true ? "%" : ""),
                     78, UiTheme.Text);
@@ -366,6 +378,22 @@ public partial class ProfileScreen
                     replayButtonAdded = true;
                 }
                 else Cell(line, "·", 90, UiTheme.Faint);
+                if (!rawDataButtonAdded)
+                {
+                    if (report.ModeKey == "rawaccel_sensfinder"
+                        && !string.IsNullOrWhiteSpace(report.RawAccelTelemetryFilePath)
+                        && File.Exists(report.RawAccelTelemetryFilePath))
+                    {
+                        var rawButton = Btn("RAW DATA", VButton.Look.Secondary,
+                            () => OpenRawAccelTelemetry(report), 96, 30, 11);
+                        rawButton.CustomMinimumSize = new Vector2(96 * k, 30 * k);
+                        rawButton.TooltipText = L.T("Open the full saved Raw Accel JSON: profile snapshot, input samples, blocks, trials and comparison data.");
+                        line.AddChild(rawButton);
+                    }
+                    else Cell(line, "—", 96, UiTheme.Faint);
+                    rawDataButtonAdded = true;
+                }
+                else Cell(line, "·", 96, UiTheme.Faint);
                 table.AddChild(line);
                 rowIndex++;
             }
@@ -434,8 +462,23 @@ public partial class ProfileScreen
     static bool HasReplay(NativeSessionAnalysisReport report)
     {
         if (string.IsNullOrWhiteSpace(report.ReplayFilePath) || !File.Exists(report.ReplayFilePath)) return false;
-        try { return ReplayFile.SupportFor(report.ModeKey) != ReplaySupport.None; }
+        try
+        {
+            return ReplayFile.SupportFor(report.ModeKey) != ReplaySupport.None
+                && File.Exists(ReplayFile.SidecarOf(report.ReplayFilePath));
+        }
         catch { return false; }
+    }
+
+    void OpenRawAccelTelemetry(NativeSessionAnalysisReport report)
+    {
+        if (string.IsNullOrWhiteSpace(report.RawAccelTelemetryFilePath)
+            || !File.Exists(report.RawAccelTelemetryFilePath))
+        {
+            GD.PushWarning("The detailed Raw Accel telemetry file is not available for this test.");
+            return;
+        }
+        OS.ShellOpen(report.RawAccelTelemetryFilePath);
     }
 
     void OpenTestReplay(NativeSessionAnalysisReport report, NativeSensFinderCandidateSummary? candidate)
