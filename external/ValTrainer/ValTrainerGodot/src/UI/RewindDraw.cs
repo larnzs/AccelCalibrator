@@ -696,7 +696,7 @@ public partial class RewindScreen
             }
 
             var inputMove = native.InputMovement;
-            HeadingRow("OBSERVED INPUT MOVEMENT", $"{inputMove.Samples} SAMPLES");
+            HeadingRow("OBSERVED INPUT MOVEMENT", inputMove.Status);
             var inputRows = new (string Label, string Value, string Help)[]
             {
                 ("X / Y travel", $"{inputMove.HorizontalTravelCounts:0.##} / {inputMove.VerticalTravelCounts:0.##} counts",
