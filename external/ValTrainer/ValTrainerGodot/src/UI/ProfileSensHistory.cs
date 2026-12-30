@@ -227,6 +227,12 @@ public partial class ProfileScreen
         v.AddChild(TestLogFilterRow());
         v.AddChild(Para(L.T("One row per tested sensitivity candidate. Flick and Micro REPLAY over/undershoots come from the full-rate target-relative aim path. Raw Accel MICRO UNDER is a separate directional target-geometry proxy; its fraction shows classified samples / eligible samples. MICRO EXITS counts exits during scored micro trials. Use REPLAY to open the 3D Rewind at the first recorded trial for that candidate."),
             UiTheme.Body, 13, UiTheme.Dim));
+        var archiveRow = HBox(8 * k);
+        var archive = Btn("FULL RAW ACCEL TEST ARCHIVE", VButton.Look.Secondary,
+            Main.I.ShowRawAccelHistory, 270, 38, 14);
+        archive.TooltipText = L.T("Open every saved Raw Accel Sens Finder session with full profile, search, stage, block, trial, movement and event details.");
+        archiveRow.AddChild(archive);
+        v.AddChild(archiveRow);
 
         if (reports.Count == 0)
         {
