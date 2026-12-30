@@ -68,7 +68,7 @@ public partial class SettingsScreen : ScreenBase
         refreshers.Clear();
         float k = K;
         float vw = GetViewportRect().Size.X;
-        stacked = vw < 920 * k;
+        stacked = vw < 1080f;
         var root = Margins(VBox(14 * k), 48 * k, 26 * k, 48 * k, 30 * k);
         root.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         AddChild(root);
