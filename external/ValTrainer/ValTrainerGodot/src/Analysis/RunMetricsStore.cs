@@ -148,6 +148,27 @@ public sealed class RunMetricsReport
         "Theoretical curve values are evaluated from the imported settings.json profile. Stateful smoothing depends on the preceding physical input stream; actual per-frame driver multipliers are not claimed without verified pre-driver input.";
 }
 
+/// <summary>Lightweight summary read by Coach / Issues; it intentionally omits the high-rate frame arrays.</summary>
+public sealed class RunMetricsOverview
+{
+    public int SchemaVersion { get; set; }
+    public string SessionId { get; set; } = "";
+    public string ReplayFile { get; set; } = "";
+    public string Mode { get; set; } = "";
+    public int Tier { get; set; }
+    public DateTime When { get; set; }
+    public float Duration { get; set; }
+    public float Sensitivity { get; set; }
+    public int Dpi { get; set; }
+    public string Weapon { get; set; } = "";
+    public string Map { get; set; } = "";
+    public Dictionary<string, float> Metrics { get; set; } = new(StringComparer.Ordinal);
+    public RunMetricSummary Summary { get; set; } = new();
+    public RawAccelSettingsService.Profile? RawAccelProfile { get; set; }
+    public string RawAccelProfileStatus { get; set; } = "";
+    public NativeSessionAnalysisReport? NativeAnalysis { get; set; }
+}
+
 /// <summary>Builds, persists, and retrieves the detailed analysis next to each .vtt Replay.</summary>
 public static class RunMetricsStore
 {
@@ -532,6 +553,50 @@ public static class RunMetricsStore
         if (!string.IsNullOrWhiteSpace(run.SourceFile) && File.Exists(run.SourceFile))
             Save(report, run.SourceFile);
         return report;
+    }
+
+    public static RunMetricsOverview? LoadOverview(string replayFile)
+    {
+        string path = FileFor(replayFile);
+        return LoadOverviewFile(path);
+    }
+
+    public static RunMetricsOverview? LoadOverviewFile(string metricsFile)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(metricsFile) || !File.Exists(metricsFile)) return null;
+            var report = JsonSerializer.Deserialize<RunMetricsOverview>(File.ReadAllText(metricsFile), Json);
+            return report is { SchemaVersion: 1 } ? report : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Log.Error($"[run-metrics] summary load failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    public static IReadOnlyList<RunMetricsOverview> LoadRecentOverview(int maximum = 12)
+    {
+        var reports = new Dictionary<string, RunMetricsOverview>(StringComparer.Ordinal);
+        foreach (string dir in new[] { RunTelemetry.Dir, RunTelemetry.ReplaysDir, Paths.DataSubDir("telemetry/sensfinder-replays") })
+        {
+            try
+            {
+                if (!Directory.Exists(dir)) continue;
+                foreach (string file in Directory.GetFiles(dir, "*.metrics.json", SearchOption.TopDirectoryOnly))
+                {
+                    var summary = LoadOverviewFile(file);
+                    if (summary is { SchemaVersion: 1 } && !string.IsNullOrWhiteSpace(summary.SessionId))
+                        reports[summary.SessionId] = summary;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Log.Error($"[run-metrics] could not list summary folder {dir}: {ex.Message}");
+            }
+        }
+        return reports.Values.OrderByDescending(x => x.When).Take(Math.Clamp(maximum, 1, 200)).ToList();
     }
 
     public static IReadOnlyList<RunMetricsReport> LoadRecent(int maximum = 20)
