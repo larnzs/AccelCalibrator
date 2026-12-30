@@ -22,6 +22,28 @@ public partial class ProfileScreen : ScreenBase
     public SensFinderHistoryScope? SensFinderHistoryScopeFilter { get; init; }
     DrawBox? spinner;
     float spinT;
+
+    sealed class ProfileArchiveData
+    {
+        public IReadOnlyList<RunMetricsOverview> RecentMetrics { get; init; } = Array.Empty<RunMetricsOverview>();
+        public IReadOnlyList<CoachHistorySnapshot> RecentCoachHistory { get; init; } = Array.Empty<CoachHistorySnapshot>();
+        public int CoachHistoryCount { get; init; }
+    }
+
+    ProfileArchiveData? archiveData;
+    Task<ProfileArchiveData>? archiveDataTask;
+    IReadOnlyList<CoachHistorySnapshot>? allCoachHistory;
+    Task<IReadOnlyList<CoachHistorySnapshot>>? allCoachHistoryTask;
+    IReadOnlyList<NativeSessionAnalysisReport>? sensFinderReports;
+    Task<IReadOnlyList<NativeSessionAnalysisReport>>? sensFinderReportsTask;
+    static readonly object ArchiveCacheGate = new();
+    static ProfileArchiveData? sharedArchiveData;
+    static Task<ProfileArchiveData>? sharedArchiveDataTask;
+    static DateTime sharedArchiveDataAtUtc;
+    static IReadOnlyList<NativeSessionAnalysisReport>? sharedSensFinderReports;
+    static Task<IReadOnlyList<NativeSessionAnalysisReport>>? sharedSensFinderReportsTask;
+    static DateTime sharedSensFinderReportsAtUtc;
+
     // sensitivity state before "Try it" (restored by undo; static so it survives leaving and reopening the screen)
     static bool? prevUse;
     static float prevSens;
@@ -30,19 +52,121 @@ public partial class ProfileScreen : ScreenBase
     {
         CoachData.Request();
         profile = CoachData.Ready;
+        RequestArchiveData();
+        if (StandaloneSensitivity || (showSensHistory && showSensTestLog))
+            RequestSensFinderHistory();
         base._Ready();
+    }
+
+    void RequestArchiveData()
+    {
+        lock (ArchiveCacheGate)
+        {
+            if (sharedArchiveData != null
+                && DateTime.UtcNow - sharedArchiveDataAtUtc < TimeSpan.FromSeconds(8))
+            {
+                archiveData = sharedArchiveData;
+                return;
+            }
+
+            sharedArchiveDataTask ??= Task.Run(() => new ProfileArchiveData
+            {
+                RecentMetrics = RunMetricsStore.LoadRecentOverview(100),
+                RecentCoachHistory = CoachHistoryStore.LoadRecent(24),
+                CoachHistoryCount = CoachHistoryStore.Count,
+            });
+            archiveDataTask = sharedArchiveDataTask;
+        }
+    }
+
+    void RequestSensFinderHistory()
+    {
+        lock (ArchiveCacheGate)
+        {
+            if (sensFinderReports != null || sensFinderReportsTask != null) return;
+            if (sharedSensFinderReports != null
+                && DateTime.UtcNow - sharedSensFinderReportsAtUtc < TimeSpan.FromSeconds(8))
+            {
+                sensFinderReports = sharedSensFinderReports;
+                return;
+            }
+
+            sharedSensFinderReportsTask ??= Task.Run(NativeSessionAnalyzer.LoadSensFinderHistory);
+            sensFinderReportsTask = sharedSensFinderReportsTask;
+        }
+    }
+
+    void ToggleCoachHistory()
+    {
+        showAllCoachHistory = !showAllCoachHistory;
+        if (showAllCoachHistory && allCoachHistory == null && allCoachHistoryTask == null)
+            allCoachHistoryTask = Task.Run(CoachHistoryStore.LoadAll);
+        Rebuild();
     }
 
     protected override void Tick(float dt)
     {
-        if (profile != null) return;
-        spinT += dt;
-        spinner?.QueueRedraw();
-        if (CoachData.Ready is { } p)
+        bool changed = false;
+        if (profile == null)
         {
-            profile = p;
-            Rebuild();
+            spinT += dt;
+            spinner?.QueueRedraw();
+            if (CoachData.Ready is { } p)
+            {
+                profile = p;
+                changed = true;
+            }
         }
+
+        if (archiveDataTask is { IsCompleted: true } archiveLoad)
+        {
+            try { archiveData = archiveLoad.GetAwaiter().GetResult(); }
+            catch (Exception ex)
+            {
+                archiveData = new ProfileArchiveData();
+                Log.Error($"[coach-history] archive preload failed: {ex.Message}");
+            }
+            archiveDataTask = null;
+            lock (ArchiveCacheGate)
+            {
+                sharedArchiveData = archiveData;
+                sharedArchiveDataAtUtc = DateTime.UtcNow;
+                if (ReferenceEquals(sharedArchiveDataTask, archiveLoad)) sharedArchiveDataTask = null;
+            }
+            changed = true;
+        }
+
+        if (sensFinderReportsTask is { IsCompleted: true } sensLoad)
+        {
+            try { sensFinderReports = sensLoad.GetAwaiter().GetResult(); }
+            catch (Exception ex)
+            {
+                sensFinderReports = Array.Empty<NativeSessionAnalysisReport>();
+                Log.Error($"[native-analysis] Sens Finder history preload failed: {ex.Message}");
+            }
+            sensFinderReportsTask = null;
+            lock (ArchiveCacheGate)
+            {
+                sharedSensFinderReports = sensFinderReports;
+                sharedSensFinderReportsAtUtc = DateTime.UtcNow;
+                if (ReferenceEquals(sharedSensFinderReportsTask, sensLoad)) sharedSensFinderReportsTask = null;
+            }
+            changed = true;
+        }
+
+        if (allCoachHistoryTask is { IsCompleted: true } fullHistory)
+        {
+            try { allCoachHistory = fullHistory.GetAwaiter().GetResult(); }
+            catch (Exception ex)
+            {
+                allCoachHistory = Array.Empty<CoachHistorySnapshot>();
+                Log.Error($"[coach-history] full history load failed: {ex.Message}");
+            }
+            allCoachHistoryTask = null;
+            changed = true;
+        }
+
+        if (changed) Rebuild();
     }
 
     protected override void Build()
@@ -63,7 +187,7 @@ public partial class ProfileScreen : ScreenBase
         var p = profile;
         if (StandaloneSensitivity)
         {
-            var sensitivity = SensPanel(p);
+            var sensitivity = SensPanel(p, archiveData?.RecentMetrics.FirstOrDefault());
             sensitivity.SizeFlagsVertical = SizeFlags.ExpandFill;
             col.AddChild(sensitivity);
             return;
@@ -93,13 +217,14 @@ public partial class ProfileScreen : ScreenBase
         });
         left.AddChild(SkillsPanel(p));
         right.AddChild(RankGapPanel(p));
-        right.AddChild(LatestRunMetricsPanel());
-        right.AddChild(RawAccelHistoryPanel());
-        if (RunMetricsStore.LoadRecentOverview(1).FirstOrDefault()?.RawAccelProfile != null)
-            right.AddChild(RawAccelProfilePanel());
+        var latestMetrics = archiveData?.RecentMetrics.FirstOrDefault();
+        right.AddChild(LatestRunMetricsPanel(latestMetrics, archiveData == null));
+        right.AddChild(RawAccelHistoryPanel(archiveData?.RecentMetrics));
+        if (latestMetrics?.RawAccelProfile != null)
+            right.AddChild(RawAccelProfilePanel(latestMetrics));
         right.AddChild(CoachHistoryPanel(p));
         right.AddChild(StrengthsPanel(p));
-        right.AddChild(SensPanel(p));
+        right.AddChild(SensPanel(p, latestMetrics));
         right.AddChild(IssuesShortcutPanel(p));
         if (Main.I.Dev && Core.CmdLine.Has("--rank-picker") && !devPickerDone)
         {
@@ -478,16 +603,31 @@ public partial class ProfileScreen : ScreenBase
     Control CoachHistoryPanel(SkillProfile p)
     {
         float k = K;
-        int total = CoachHistoryStore.Count;
-        var history = showAllCoachHistory ? CoachHistoryStore.LoadAll() : CoachHistoryStore.LoadRecent(24);
-        var chartHistory = history.TakeLast(24).ToList();
-        var panel = new VPanel
+        var panel = new VPanel { Title = "COACH HISTORY", K = k, Pad = 14 };
+        if (archiveData == null)
         {
-            Title = "COACH HISTORY",
-            Caption = total > 0 ? $"{total} SAVED SNAPSHOTS · FULL HISTORY RETAINED" : "SAVED AFTER EACH NEW RUN-HISTORY REVISION",
-            K = k,
-            Pad = 14,
-        };
+            panel.Caption = "LOADING SAVED COACH SNAPSHOTS";
+            panel.AddChild(Lbl("Loading Coach history in the background…", UiTheme.Body, 13, UiTheme.Dim));
+            return panel;
+        }
+
+        int total = archiveData.CoachHistoryCount;
+        if (showAllCoachHistory && allCoachHistory == null)
+        {
+            if (allCoachHistoryTask == null)
+                allCoachHistoryTask = Task.Run(CoachHistoryStore.LoadAll);
+            panel.Caption = "LOADING COMPLETE HISTORY";
+            panel.AddChild(Lbl("The full snapshot archive is being read in the background…", UiTheme.Body, 13, UiTheme.Dim));
+            return panel;
+        }
+
+        IReadOnlyList<CoachHistorySnapshot> history = showAllCoachHistory
+            ? allCoachHistory!
+            : archiveData.RecentCoachHistory;
+        var chartHistory = history.TakeLast(24).ToList();
+        panel.Caption = total > 0 ? $"{total} SAVED SNAPSHOTS · FULL HISTORY RETAINED"
+            : "SAVED AFTER EACH NEW RUN-HISTORY REVISION";
+
         if (history.Count == 0)
         {
             panel.AddChild(Lbl("Your rank and skill progression will appear here after the first Coach snapshot.",
@@ -546,7 +686,7 @@ public partial class ProfileScreen : ScreenBase
 
         if (total > 24)
             panel.AddChild(Btn(showAllCoachHistory ? "SHOW RECENT 24" : $"VIEW FULL HISTORY · {total}",
-                VButton.Look.Ghost, () => { showAllCoachHistory = !showAllCoachHistory; Rebuild(); }, 230, 36, 13));
+                VButton.Look.Ghost, ToggleCoachHistory, 230, 36, 13));
 
         if (showAllCoachHistory)
         {
@@ -573,11 +713,15 @@ public partial class ProfileScreen : ScreenBase
         return panel;
     }
 
-    Control LatestRunMetricsPanel()
+    Control LatestRunMetricsPanel(RunMetricsOverview? latest, bool loading)
     {
         float k = K;
         var panel = new VPanel { Title = "LATEST RUN · AIM METRICS", Caption = "REPLAY-LINKED · TOOLTIP DEFINITIONS ON HOVER", K = k, Pad = 14 };
-        var latest = RunMetricsStore.LoadRecentOverview(1).FirstOrDefault();
+        if (loading)
+        {
+            panel.AddChild(Lbl("Loading compact run metrics…", UiTheme.Body, 13, UiTheme.Dim));
+            return panel;
+        }
         if (latest == null)
         {
             panel.AddChild(Lbl("Detailed run metrics will appear after your next recorded drill or Sens Finder session.",
@@ -648,7 +792,7 @@ public partial class ProfileScreen : ScreenBase
             RewindScreen.OpenAt(Main.I, run, RunInsights.Build(run), "METRICS", 0);
     }
 
-    Control RawAccelProfilePanel()
+    Control RawAccelProfilePanel(RunMetricsOverview? latest)
     {
         float k = K;
         var panel = new VPanel
@@ -658,7 +802,6 @@ public partial class ProfileScreen : ScreenBase
             K = k,
             Pad = 14,
         };
-        var latest = RunMetricsStore.LoadRecentOverview(1).FirstOrDefault();
         var profile = latest?.RawAccelProfile;
         if (profile == null)
         {
@@ -762,9 +905,8 @@ public partial class ProfileScreen : ScreenBase
 
     // ---------------- sensitivity ----------------
 
-    Control SensPanel(SkillProfile p)
+    Control SensPanel(SkillProfile p, RunMetricsOverview? latestRun)
     {
-        var latestRun = RunMetricsStore.LoadRecentOverview(1).FirstOrDefault();
         if (latestRun?.Mode == "rawaccel_sensfinder")
             return RawAccelBaseSensPanel(latestRun);
 
@@ -893,19 +1035,26 @@ public partial class ProfileScreen : ScreenBase
         return panel;
     }
 
-    Control RawAccelHistoryPanel()
+    Control RawAccelHistoryPanel(IReadOnlyList<RunMetricsOverview>? recentMetrics)
     {
         float k = K;
-        var runs = RunMetricsStore.LoadRecentOverview(100)
-            .Where(x => x.Mode == "rawaccel_sensfinder" && x.RawAccelSearchResult != null)
-            .OrderByDescending(x => x.When).ToList();
         var panel = new VPanel
         {
             Title = "RAW ACCEL · BASE SENS HISTORY",
-            Caption = $"{runs.Count} RECORDED SENS FINDER RUNS · OPEN ANY ORIGINAL REPLAY",
+            Caption = recentMetrics == null ? "LOADING RECORDED TESTS" : "RECORDED SENS FINDER RUNS · OPEN ANY ORIGINAL REPLAY",
             K = k,
             Pad = 14,
         };
+        if (recentMetrics == null)
+        {
+            panel.AddChild(Lbl("Loading recorded Base Sens results in the background…", UiTheme.Body, 12, UiTheme.Dim));
+            return panel;
+        }
+
+        var runs = recentMetrics
+            .Where(x => x.Mode == "rawaccel_sensfinder" && x.RawAccelSearchResult != null)
+            .OrderByDescending(x => x.When).ToList();
+        panel.Caption = $"{runs.Count} RECORDED SENS FINDER RUNS · OPEN ANY ORIGINAL REPLAY";
         if (runs.Count == 0)
         {
             panel.AddChild(Lbl("Completed Raw Accel Sens Finder runs will appear here with their tested Base Sens and original Replay.",
