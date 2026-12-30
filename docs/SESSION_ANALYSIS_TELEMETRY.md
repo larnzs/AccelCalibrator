@@ -4,7 +4,7 @@
 
 ValTrainer writes one detailed analysis file for every live training session, whether or not the run qualifies for stats or personal bests. This includes ordinary drills, Free Play / Practice, standard Sens Finder and Raw Accel Sens Finder.
 
-The compressed JSON stream complements the existing binary .vtt files and Raw Accel .ratt.json sidecars. Neither existing format is replaced. Every non-demo live GameSession now writes one Raw Accel per-run sidecar, even when settings.json could not be discovered; in that case the file records the unavailable-profile status and still preserves the game-observed input timeline.
+The compressed JSON stream complements the existing binary .vtt files and Raw Accel .ratt.json sidecars. Neither existing format is replaced. When persistent data writes are enabled, every non-demo live GameSession writes one Raw Accel per-run sidecar, even when settings.json could not be discovered; in that case the file records the unavailable-profile status and still preserves the game-observed input timeline.
 
 ## Output folders
 
