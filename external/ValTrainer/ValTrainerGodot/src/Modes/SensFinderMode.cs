@@ -927,8 +927,8 @@ public sealed partial class SensFinderMode : TrainingMode
         yield return (L.N("Keep my sens"), () =>
         {
             var s = Main.I.Settings;
-            if (s.UseSensOverride == origUseOverride && s.SensOverride == origOverride) return;
-            s.UseSensOverride = origUseOverride;
+            if (s.SensOverride == origOverride) return;
+            s.UseSensOverride = true;
             s.SensOverride = origOverride;
             s.Save();
         });
