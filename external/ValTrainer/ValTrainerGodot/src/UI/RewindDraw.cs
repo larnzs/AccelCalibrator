@@ -545,6 +545,52 @@ public partial class RewindScreen
             y += rowH;
         }
 
+        HeadingRow("CURRENT REPLAY FRAME", $"PLAYHEAD {t:0.000}s");
+        var currentFrame = FindMetricFrame(metrics.Frames, t);
+        if (currentFrame != null)
+        {
+            var cf = currentFrame;
+            var frameRows = new (string Label, string Value, string Help)[]
+            {
+                ("Observed input ΔX / ΔY", $"{cf.InputDxObserved:0.##} / {cf.InputDyObserved:0.##}",
+                    "Per-frame Godot ScreenRelative values. With Raw Accel active they may already be driver-transformed; these are not verified pre-driver HID counts."),
+                ("Observed input speed", cf.InputSpeedObservedCountsPerSecond is { } ispd ? $"{ispd:0.##} counts/s" : "—",
+                    "Magnitude of this frame's ScreenRelative delta divided by elapsed frame time. It is an observed in-game pointer rate, not physical hand speed."),
+                ("Camera ΔYaw / ΔPitch", $"{Fmt(cf.CameraDeltaYawDeg)}° / {Fmt(cf.CameraDeltaPitchDeg)}°",
+                    "Difference between this frame and the previous recorded camera yaw / pitch. Yaw is wrap-corrected across ±180°."),
+                ("Camera angular speed", cf.CameraAngularSpeedDegPerSecond is { } asp ? $"{asp:0.##}°/s" : "—",
+                    "Angular distance travelled by the camera during this frame divided by real frame time."),
+                ("Camera angular acceleration", cf.CameraAngularAccelerationDegPerSecond2 is { } acc ? $"{acc:0.##}°/s²" : "—",
+                    "Change in camera angular speed per second. It is an observed camera-response derivative, not acceleration of the user's hand."),
+                ("Camera angular jerk", cf.CameraAngularJerkDegPerSecond3 is { } jerk ? $"{jerk:0.##}°/s³" : "—",
+                    "Change in angular acceleration per second. It helps reveal abrupt starts, braking and oscillation in the camera path."),
+                ("Target error", cf.TargetErrorDeg is { } err ? $"{err:0.000}°" : "—",
+                    "Angular distance from the crosshair to the focused target centre."),
+                ("Target-normalized error", cf.TargetErrorRadii is { } radii ? $"{radii:0.000}× radius" : "—",
+                    "Target error divided by the target's angular radius. 1.0× is exactly one target radius from centre."),
+                ("Target error reduction rate", cf.TargetErrorRateDegPerSecond is { } rate ? $"{rate:0.##}°/s" : "—",
+                    "Positive values mean the target-relative angular error decreased between adjacent frames; negative values mean it increased."),
+                ("On target", cf.OnTarget is { } on ? (on ? "YES" : "NO") : "NO FOCUS",
+                    "YES means target-relative angular error was within the recorded target radius on this frame."),
+                ("Player movement speed", $"{cf.PlayerSpeedMetersPerSecond:0.##} m/s",
+                    "In-game ground movement speed. It is independent of mouse movement speed."),
+                ("Frame timing", cf.TimingValid ? $"{cf.DeltaSeconds * 1000:0.00} ms" : "INVALID / GAP",
+                    "Wall-clock interval to the previous recorded frame. Large gaps and invalid intervals are excluded from derivative calculations."),
+            };
+            foreach (var it in frameRows)
+            {
+                var r = new Rect2(x, y, w, rowH);
+                Row(it.Label, it.Value, it.Help, r);
+                y += rowH;
+            }
+        }
+        else
+        {
+            var r = new Rect2(x, y, w, rowH);
+            Row("Current frame metrics", "NOT AVAILABLE", "This replay has no valid frame sample at the current playhead.", r);
+            y += rowH;
+        }
+
         foreach (var group in grouped)
         {
             HeadingRow(RunMetricCatalog.FamilyLabel(group.Key), $"{group.Count()} METRICS");
@@ -555,6 +601,165 @@ public partial class RewindScreen
                 Row(def.Label, RunMetricCatalog.Format(def.Key, value),
                     RunMetricCatalog.Tooltip(def.Key), r);
                 y += rowH;
+            }
+        }
+
+        if (metrics.NativeAnalysis is { } native)
+        {
+            var quality = native.DataQuality;
+            HeadingRow("NATIVE CAPTURE QUALITY", $"{quality.FrameCount:N0} FRAMES · {quality.RawInputEventCount:N0} RAW INPUT");
+            var qualityRows = new (string Label, string Value, string Help)[]
+            {
+                ("Applied / raw input events", $"{quality.AppliedInputEventCount:N0} / {quality.RawInputEventCount:N0}",
+                    "Number of camera-applied input events and passive WM_INPUT packets captured for this session."),
+                ("Dropped applied / raw events", $"{quality.DroppedAppliedInputEvents} / {quality.DroppedRawInputEvents}",
+                    "Events that could not be retained by the session capture buffers. Any non-zero value can affect stream correlation."),
+                ("Raw-input devices", quality.DistinctRawInputDevices.ToString(Inv),
+                    "Number of distinct Windows Raw Input device paths observed during this run."),
+                ("Capture status", quality.RawInputCaptureStatus,
+                    quality.RawInputCaptureMessage),
+                ("Pre-driver physical input", quality.PreDriverPhysicalInputAvailable ? "AVAILABLE" : "NOT AVAILABLE",
+                    "The app cannot currently verify a physical HID stream before Raw Accel. WM_INPUT / ScreenRelative values may already include driver transformation."),
+                ("Raw Accel driver curve replay", quality.RawAccelDriverCurveReplayAvailable ? "AVAILABLE" : "NOT AVAILABLE",
+                    "This flag is only true when the native report has a verified driver-side input/output stream. A theoretical imported curve does not satisfy this flag."),
+            };
+            foreach (var it in qualityRows)
+            {
+                var r = new Rect2(x, y, w, rowH);
+                Row(it.Label, it.Value, it.Help, r);
+                y += rowH;
+            }
+
+            var correlation = native.StreamCorrelation;
+            HeadingRow("INPUT STREAM CORRELATION", correlation.Available ? $"{correlation.SharedBins} SHARED BINS" : correlation.Status);
+            var corrRows = new (string Label, string Value, string Help)[]
+            {
+                ("Best lag", correlation.BestLagMilliseconds is { } lag ? $"{lag} ms" : "—",
+                    "Time offset between passive Raw Input and camera-applied input that maximizes their correlation."),
+                ("Horizontal / vertical correlation", $"{Fmt(correlation.HorizontalPearson)} / {Fmt(correlation.VerticalPearson)}",
+                    "Pearson correlation between the two observable input streams. High correlation suggests a consistent mapping, but does not prove which stream is pre-driver."),
+                ("Multiple physical devices", correlation.MultiplePhysicalDevices ? "YES" : "NO",
+                    "Indicates whether more than one mouse / HID device contributed Raw Input packets during this run."),
+            };
+            foreach (var it in corrRows)
+            {
+                var r = new Rect2(x, y, w, rowH);
+                Row(it.Label, it.Value, it.Help, r);
+                y += rowH;
+            }
+
+            var camera = native.CameraResponse;
+            HeadingRow("CAMERA RESPONSE MODEL", camera.Available ? $"{camera.HorizontalSamples + camera.VerticalSamples} AXIS SAMPLES" : camera.Status);
+            var cameraRows = new (string Label, string Value, string Help)[]
+            {
+                ("Expected / observed yaw per count", $"{Fmt(camera.ExpectedDegreesPerCount)} / {Fmt(camera.ObservedYawDegreesPerCount)}°",
+                    "Expected camera rotation from the current sensitivity and DPI compared with observed yaw rotation per captured count."),
+                ("Observed pitch per count", Fmt(camera.ObservedPitchDegreesPerCount) + "°",
+                    "Observed vertical camera rotation per captured count."),
+                ("Horizontal / vertical RMSE", $"{Fmt(camera.HorizontalRootMeanSquareErrorDegrees)}° / {Fmt(camera.VerticalRootMeanSquareErrorDegrees)}°",
+                    "Root-mean-square error between expected and observed camera transform on each axis. A high value can signal a mismatched input source or non-linear response."),
+                ("Transform consistent", camera.TransformConsistent is { } consistent ? (consistent ? "YES" : "NO") : "UNKNOWN",
+                    "Whether the measured camera response is sufficiently close to the expected linear transform for this run."),
+            };
+            foreach (var it in cameraRows)
+            {
+                var r = new Rect2(x, y, w, rowH);
+                Row(it.Label, it.Value, it.Help, r);
+                y += rowH;
+            }
+
+            var target = native.TargetPerformance;
+            HeadingRow("TARGET PERFORMANCE EPISODES", target.Available ? $"{target.EpisodeCount} EPISODES" : target.Status);
+            var targetRows = new (string Label, string Value, string Help)[]
+            {
+                ("On-target / mean error", $"{Fmt(target.OnTargetPercentage)}% / {Fmt(target.MeanAngularErrorDegrees)}°",
+                    "Aggregate target focus time inside target radius and average angular distance to target centre across focus episodes."),
+                ("RMS / P95 angular error", $"{Fmt(target.RootMeanSquareAngularErrorDegrees)}° / {Fmt(target.P95AngularErrorDegrees)}°",
+                    "RMS emphasizes large errors; P95 describes the 95th-percentile worst error while reducing sensitivity to one extreme outlier."),
+                ("Normalized error", Fmt(target.MeanNormalizedAngularError) + "× radius",
+                    "Angular target error divided by target radius; comparable across different target sizes."),
+                ("Final residual / acquisition", $"{Fmt(target.MedianFinalResidualErrorDegrees)}° / {Fmt(target.MedianAcquisitionMilliseconds)} ms",
+                    "Median remaining error when the engagement settles, and median time required to reach the target."),
+                ("Reversals / stable settles", $"{target.ApproachDirectionReversals} / {target.StableSettleEpisodes}",
+                    "Number of approach-direction reversals and episodes that met the stable-settle condition."),
+                ("Over / under proxies", $"{target.OvershootProxyEpisodes} / {target.UndershootProxyEpisodes}",
+                    "Conservative episode-level proxies from target-relative error. Replay path depth in Flick / Micro is a separate, more direct measure."),
+                ("Shots / hits / misses", $"{target.Shots} / {target.Hits} / {target.Misses}",
+                    "Shot outcomes recorded inside analysed target episodes."),
+            };
+            foreach (var it in targetRows)
+            {
+                var r = new Rect2(x, y, w, rowH);
+                Row(it.Label, it.Value, it.Help, r);
+                y += rowH;
+            }
+
+            var inputMove = native.InputMovement;
+            HeadingRow("OBSERVED INPUT MOVEMENT", $"{inputMove.Samples} SAMPLES");
+            var inputRows = new (string Label, string Value, string Help)[]
+            {
+                ("X / Y travel", $"{inputMove.HorizontalTravelCounts:0.##} / {inputMove.VerticalTravelCounts:0.##} counts",
+                    "Sum of absolute horizontal and vertical counts in the observable input stream. This may already be post-driver."),
+                ("Vector path", $"{inputMove.VectorPathCounts:0.##} counts",
+                    "Sum of the observed movement-vector magnitudes over the session."),
+                ("X / Y reversals", $"{inputMove.HorizontalDirectionReversals} / {inputMove.VerticalDirectionReversals}",
+                    "Number of direction changes by axis in the observable input stream."),
+            };
+            foreach (var it in inputRows)
+            {
+                var r = new Rect2(x, y, w, rowH);
+                Row(it.Label, it.Value, it.Help, r);
+                y += rowH;
+            }
+
+            var pathModels = native.CameraPathModels;
+            HeadingRow("CAMERA PATH MODEL", pathModels.Status);
+            var modelRows = new (string Label, NativeResponseAxisSummary Axis, string AxisName)[]
+            {
+                ("X", pathModels.Horizontal, "Horizontal"),
+                ("Y", pathModels.Vertical, "Vertical"),
+            };
+            foreach (var item in modelRows)
+            {
+                var a = item.Axis;
+                var r = new Rect2(x, y, w, rowH);
+                Row($"{item.AxisName} model · {a.PreferredModel}",
+                    $"{a.Samples} samples · gain {Fmt(a.MeanNormalizedGain)}",
+                    $"Speed band {Fmt(a.MinimumSpeedCountsPerSecond)}–{Fmt(a.MaximumSpeedCountsPerSecond)} counts/s; {a.DistinctLogSpeedBands} log-speed bands; BIC constant {Fmt(a.ConstantBic)}, smooth-log {Fmt(a.SmoothLogSpeedBic)}, slope {Fmt(a.SlopePerLogSpeed)}. Driver curve identifiable: {a.DriverCurveIdentifiable}. {a.Status}",
+                    r);
+                y += rowH;
+            }
+            var modelStatus = new Rect2(x, y, w, rowH);
+            Row("Driver curve identifiable", pathModels.DriverCurveIdentifiable ? "YES" : "NO",
+                "The path model must have sufficient independent input-speed variation and a verified input / output relationship before being interpreted as the active Raw Accel driver's curve.",
+                modelStatus);
+            y += rowH;
+
+            if (native.SensFinderPerformance is { } sf)
+            {
+                HeadingRow(sf.IsRawAccel ? "RAW ACCEL BASE SENS CANDIDATES" : "SENS FINDER CANDIDATES",
+                    $"{sf.Candidates.Count} CANDIDATES · {sf.TotalBlocks} BLOCKS");
+                var searchSummary = new Rect2(x, y, w, rowH);
+                Row(sf.IsRawAccel ? "Best observed Base Sens" : "Best observed Sens",
+                    $"{sf.BestObservedSensitivity:0.000} · range {sf.RangeMinSensitivity:0.000}–{sf.RangeMaxSensitivity:0.000}",
+                    sf.Status, searchSummary);
+                y += rowH;
+                foreach (var candidate in sf.Candidates.OrderBy(c => c.Sensitivity))
+                {
+                    string label = sf.IsRawAccel ? $"BASE SENS {candidate.Sensitivity:0.000}" : $"SENS {candidate.Sensitivity:0.000}";
+                    string value =
+                        $"Flick {candidate.FlickHits}/{candidate.FlickTrials} · Micro {candidate.MicroHits}/{candidate.MicroTrials} · Track {Fmt(candidate.TrackingOnTargetPercent)}%";
+                    string help =
+                        $"Blocks {candidate.Blocks}, stages {candidate.Stages}, composite {candidate.MeanBlockScore:0.###} ± {candidate.BlockScoreStandardError:0.###}. " +
+                        $"Flick Replay over/under {candidate.FlickReplayOvershoots}/{candidate.FlickReplayUndershoots}; " +
+                        $"Micro Replay over/under {candidate.MicroReplayOvershoots}/{candidate.MicroReplayUndershoots}. " +
+                        $"Median replay depth over/under: Flick {Fmt(candidate.MedianFlickOvershootDegrees)}/{Fmt(candidate.MedianFlickUndershootDegrees)}°; " +
+                        $"Micro {Fmt(candidate.MedianMicroOvershootDegrees)}/{Fmt(candidate.MedianMicroUndershootDegrees)}°. " +
+                        $"Replay frames analysed {candidate.ReplayFramesAnalyzed}.";
+                    var r = new Rect2(x, y, w, rowH);
+                    Row(label, value, help, r);
+                    y += rowH;
+                }
             }
         }
 
@@ -637,6 +842,37 @@ public partial class RewindScreen
             }
         }
     }
+
+    RawAccelAppliedSample? FindRawAccelFrame(List<RawAccelAppliedSample> samples, float time)
+    {
+        if (samples.Count == 0) return null;
+        int lo = 0, hi = samples.Count - 1;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) / 2;
+            if (samples[mid].T < time) lo = mid + 1;
+            else hi = mid;
+        }
+        if (lo > 0 && Math.Abs(samples[lo - 1].T - time) < Math.Abs(samples[lo].T - time)) lo--;
+        return samples[lo];
+    }
+
+    RunMetricFrame? FindMetricFrame(List<RunMetricFrame> samples, float time)
+    {
+        if (samples.Count == 0) return null;
+        int lo = 0, hi = samples.Count - 1;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) / 2;
+            if (samples[mid].T < time) lo = mid + 1;
+            else hi = mid;
+        }
+        if (lo > 0 && Math.Abs(samples[lo - 1].T - time) < Math.Abs(samples[lo].T - time)) lo--;
+        return samples[lo];
+    }
+
+    static string Fmt(double? value) => value.HasValue && double.IsFinite(value.Value)
+        ? value.Value.ToString("0.###", CultureInfo.InvariantCulture) : "—";
 
     void DrawMetricHoverTooltip()
     {
