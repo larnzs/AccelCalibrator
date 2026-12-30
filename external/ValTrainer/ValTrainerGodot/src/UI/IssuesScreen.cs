@@ -174,32 +174,35 @@ public partial class IssuesScreen : ScreenBase
         header.AddChild(Btn("BACK", VButton.Look.Primary, Main.I.ShowMenu, 130, 48, 17));
         col.AddChild(header);
 
-        if (profile == null || archives == null)
+        if (archives == null)
         {
             var loading = new VPanel { Title = "BUILDING ISSUE HISTORY", K = k, SizeFlagsVertical = SizeFlags.ExpandFill };
-            loading.AddChild(Lbl(profile == null ? "ANALYSING YOUR COACH PROFILE…" : "INDEXING ALL SAVED REPLAYS AND ISSUE MOMENTS…",
+            loading.AddChild(Lbl("INDEXING SAVED ISSUE MOMENTS…",
                 UiTheme.Body, 18, UiTheme.Dim));
-            loading.AddChild(Lbl("Existing Replays are scanned once and receive a permanent issue index. No Replay files are deleted or rewritten.",
+            loading.AddChild(Lbl("The issue archive is read in the background. Existing Replays remain untouched.",
                 UiTheme.Body, 13, UiTheme.Faint));
             col.AddChild(loading);
             return;
         }
 
         var all = AllOccurrences();
-        int activeCount = profile.Problems.Count;
+        int activeCount = profile?.Problems.Count ?? 0;
         int historicalCount = all.Count;
         int runsWithIssues = runsWithIssuesCount;
 
         var summary = new VPanel
         {
             Title = "ISSUE HISTORY",
-            Caption = $"{archives.Count} indexed runs · {historicalCount} issue moments · permanent archive",
+            Caption = $"{archives.Count} indexed runs · {historicalCount} issue moments · permanent archive"
+                + (profile == null ? " · Coach classification loading" : ""),
             K = k,
             Pad = 12,
             CustomMinimumSize = new Vector2(0, 86 * k),
         };
         var metrics = HBox(24 * k);
-        metrics.AddChild(SummaryMetric("CURRENTLY FLAGGED", activeCount.ToString(CultureInfo.InvariantCulture), activeCount > 0 ? UiTheme.Warn : UiTheme.Good));
+        metrics.AddChild(SummaryMetric("CURRENTLY FLAGGED",
+            profile == null ? "—" : activeCount.ToString(CultureInfo.InvariantCulture),
+            profile == null ? UiTheme.Dim : activeCount > 0 ? UiTheme.Warn : UiTheme.Good));
         metrics.AddChild(SummaryMetric("RECORDED MOMENTS", historicalCount.ToString(CultureInfo.InvariantCulture), UiTheme.Text));
         metrics.AddChild(SummaryMetric("RUNS WITH ISSUES", runsWithIssues.ToString(CultureInfo.InvariantCulture), UiTheme.Teal));
         summary.AddChild(metrics);
@@ -216,6 +219,9 @@ public partial class IssuesScreen : ScreenBase
         col.AddChild(listPanel);
         var body = VBox(10 * k);
         listPanel.AddChild(body);
+        if (profile == null)
+            body.AddChild(Lbl("CURRENT COACH CLASSIFICATION IS STILL LOADING · SAVED ISSUE HISTORY IS AVAILABLE BELOW",
+                UiTheme.Body, 11, UiTheme.Dim));
 
         var toolbar = HBox(8 * k);
         toolbar.AddChild(TabButton("OVERVIEW", IssueTab.Overview));
