@@ -556,9 +556,14 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
 
     string ArchiveTooltip(string label)
     {
+        string key = label.Trim().ToUpperInvariant();
+        // Archive-specific definitions take precedence over similarly named general Flick metrics.
+        if (key.Contains("MICRO OVERSHOOTS") || key.Contains("MICRO UNDER"))
+            return "Micro overshoot / undershoot are directional classifications of the game-space target-relative aim path. Undershoot rate uses only scored trials with a classifiable direction; exits count target departures. These are not physical hand-input measurements.";
+        if (key.Contains("MEAN SETTLE"))
+            return "This recorded value is the time from trial start to the first frame that the target was entered. It is a first-entry proxy, not a stable on-target dwell measurement.";
         string? glossary = RunMetricCatalog.TooltipForVisibleText(label);
         if (!string.IsNullOrWhiteSpace(glossary)) return glossary;
-        string key = label.Trim().ToUpperInvariant();
         if (key.Contains("RUN STATUS") || key.Contains("RESULT / CONFIDENCE"))
             return "Final state and decision metadata from this exact Raw Accel Sens Finder session. Interrupted / aborted sessions remain in the archive and must not be interpreted as completed recommendations.";
         if (key.Contains("SESSION START") || key.Contains("STARTED / ENDED"))
@@ -567,10 +572,6 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
             return "No verified pre-driver physical movement channel is available in this archive build. Game-applied movement can already include driver transformation; the Raw Input ExtraInformation value remains an unverified candidate.";
         if (key.Contains("MEDIAN MOVEMENT TIME"))
             return "Median target-acquisition time for scored successful trials only. Timed-out / missed trials are not included in this median.";
-        if (key.Contains("MEAN SETTLE"))
-            return "This recorded value is the time from trial start to the first frame that the target was entered. It is a first-entry proxy, not a stable on-target dwell measurement.";
-        if (key.Contains("MICRO OVERSHOOTS") || key.Contains("MICRO UNDER"))
-            return "Micro overshoot / undershoot are directional classifications of the game-space target-relative aim path. Undershoot rate uses only scored trials with a classifiable direction; exits count target departures. These are not physical hand-input measurements.";
         if (key.Contains("BASE SENS") || key.Contains("SENSITIVITY"))
             return "Base Sens is the game's constant base sensitivity before Raw Accel's velocity-dependent curve. It is not the final effective sensitivity at every movement speed.";
         if (key.Contains("MOVEMENT / SETTLE / CLICK ERROR"))
