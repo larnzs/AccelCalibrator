@@ -308,9 +308,11 @@ public partial class MenuScreen : ScreenBase
         h.AddChild(title);
 
         var right = VBox(12 * k);
+        right.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         right.Alignment = BoxContainer.AlignmentMode.Center;
-        var nav = HBox(12 * k);
-        nav.Alignment = BoxContainer.AlignmentMode.End;
+        var nav = new HFlowContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        nav.AddThemeConstantOverride("h_separation", (int)(8 * k));
+        nav.AddThemeConstantOverride("v_separation", (int)(6 * k));
         if (trainingLobby)
         {
             var warm = Btn("LOCK IN", VButton.Look.Primary, Main.I.ShowLockIn, 176 * bw, 48, fpx);
@@ -342,6 +344,9 @@ public partial class MenuScreen : ScreenBase
         nav.AddChild(coach);
         nav.AddChild(Btn("ISSUES", VButton.Look.Secondary, Main.I.ShowIssues, 136 * bw, 48, fpx));
         nav.AddChild(Btn("REPLAYS", VButton.Look.Secondary, Main.I.ShowReplays, 136 * bw, 48, fpx));
+        var analysis = Btn("SESSION ANALYSIS", VButton.Look.Secondary, Main.I.ShowSessionAnalysis, 166 * bw, 48, fpx);
+        analysis.TooltipText = L.T("Open the detailed native session analysis workspace.");
+        nav.AddChild(analysis);
         nav.AddChild(Btn("SETTINGS", VButton.Look.Secondary, Main.I.ShowSettings, 156 * bw, 48, fpx));
         nav.AddChild(Btn("STATS", VButton.Look.Secondary, Main.I.ShowStats, 156 * bw, 48, fpx));
         nav.AddChild(Btn("QUIT", VButton.Look.Secondary, Main.I.Quit, 116 * bw, 48, fpx));
@@ -376,8 +381,9 @@ public partial class MenuScreen : ScreenBase
             status.AddChild(coachHint);
         }
         right.AddChild(status);
-        var foot = HBox(14 * k);
-        foot.Alignment = BoxContainer.AlignmentMode.End;
+        var foot = new HFlowContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        foot.AddThemeConstantOverride("h_separation", (int)(10 * k));
+        foot.AddThemeConstantOverride("v_separation", (int)(6 * k));
         var fan = Lbl(trainingLobby
             ? "Fan-made trainer · not endorsed by or affiliated with Riot Games"
             : "Raw Accel remains an external driver · profile import is read-only",
