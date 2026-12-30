@@ -1179,6 +1179,7 @@ public partial class GameSession : Node3D, IGame
                     {
                         Log.Error($"[replay-archive] save failed for {sessionModeKey}: {ex.Message}");
                     }
+                }
                 var nativeReport = NativeSessionAnalyzer.Analyze(data);
                 nativeReport.ReplayFilePath = replayPath;
                 data.SetNativeAnalysisReport(nativeReport);
