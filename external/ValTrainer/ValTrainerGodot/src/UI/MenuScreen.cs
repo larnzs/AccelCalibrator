@@ -410,7 +410,12 @@ public partial class MenuScreen : ScreenBase
 
     public override void _Ready()
     {
-        CoachData.Request(); // background: ready by the time the player looks at the header
+        // Warm the archive indexes while the player is on the menu so navigation opens from memory.
+        CoachData.Request(); // Coach analysis runs in the background.
+        ProfileScreen.PreloadCoachArchives();
+        ProfileScreen.PreloadSensFinderHistoryIndex();
+        ReplaysScreen.Preload();
+        IssuesScreen.Preload(); // Compact index only; legacy Replay backfill starts after the Issues page opens.
         if (TrainingLobby) CheckMatchPrompt(false);
         ProgressToasts.Ensure(); // unlock / level-up toasts (queued while playing, shown on menus and results)
         base._Ready();
