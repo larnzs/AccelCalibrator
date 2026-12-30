@@ -363,7 +363,8 @@ public partial class IssuesScreen : ScreenBase
         text.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         string when = occurrence.Run.When.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
         string mode = RewindData.ModeName(occurrence.Run.Mode);
-        string sens = occurrence.Run.Sens > 0 ? $" · SENS {occurrence.Run.Sens:0.000}" : "";
+        string sensLabel = occurrence.Run.Mode == "rawaccel_sensfinder" ? "BASE SENS" : "SENS";
+        string sens = occurrence.Run.Sens > 0 ? $" · {sensLabel} {occurrence.Run.Sens:0.000}" : "";
         text.AddChild(Lbl($"{when}  ·  {L.Upper(mode)}{sens}  ·  {occurrence.Run.Dpi} DPI",
             UiTheme.Body, 12.5f, UiTheme.Text));
         text.AddChild(Lbl($"{occurrence.Moment.T0:0.00}s – {occurrence.Moment.T1:0.00}s  ·  {occurrence.Moment.Label}",
