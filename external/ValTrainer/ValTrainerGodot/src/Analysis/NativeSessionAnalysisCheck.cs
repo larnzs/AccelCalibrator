@@ -358,6 +358,16 @@ public static class NativeSessionAnalysisCheck
                 && rawTelemetry.SearchResult.MousepadWidthCm == 32
                 && rawTelemetry.SearchResult.MinimumBaseSens == 0.31f
                 && rawTelemetry.SearchResult.MaximumBaseSens == 0.78f);
+            Check("Raw Accel glossary explains game-space Micro undershoot provenance",
+                RunMetricCatalog.TooltipForVisibleText("RAW ACCEL MICRO UNDER")?.Contains("not physical hand movement") == true
+                && RunMetricCatalog.TooltipForVisibleText("MICRO UNDERSHOOT")?.Contains("pre-driver input") == true);
+            Check("Raw Accel glossary marks ExtraInformation as an unverified candidate",
+                RunMetricCatalog.TooltipForVisibleText("Extra Information candidate")?.Contains("unverified") == true);
+            Check("Raw Accel glossary separates game-observed movement from pre-driver HID",
+                RunMetricCatalog.TooltipForVisibleText("Applied movement")?.Contains("pre-driver physical hand movement") == true);
+            Check("Raw Accel glossary distinguishes configured polling from measured polling",
+                RunMetricCatalog.TooltipForVisibleText("Polling Hz configured")?.Contains("not a live measurement") == true);
+
             Check("Raw Accel telemetry captures Base Sens, DPI and the selected Synchronous profile values",
                 Math.Abs(rawTelemetry.StartingBaseSens - 0.425f) < 0.00001f
                 && rawTelemetry.Dpi == 1600
