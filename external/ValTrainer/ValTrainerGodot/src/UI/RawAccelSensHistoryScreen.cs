@@ -118,7 +118,7 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
                 bool selected = string.Equals(entry.FilePath, selectedPath, StringComparison.OrdinalIgnoreCase);
                 string date = entry.StartedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", Inv);
                 string status = entry.Aborted ? "INCOMPLETE / ABORTED"
-                    : string.IsNullOrWhiteSpace(entry.RunStatus) ? "SAVED" : entry.RunStatus.ToUpperInvariant();
+                    : string.IsNullOrWhiteSpace(entry.RunStatus) ? "LEGACY / STATUS UNKNOWN" : entry.RunStatus.ToUpperInvariant();
                 string sub = L.F($"{date} · {status} · {entry.ProfileName} · DPI {entry.Dpi}");
                 string sens = entry.RecommendedBaseSens > 0
                     ? L.F($"Base {entry.StartingBaseSens:0.000} → {entry.RecommendedBaseSens:0.000}")
