@@ -107,8 +107,7 @@ public partial class SettingsScreen
         var use = Btn("USE BUILT-IN", VButton.Look.Primary, () =>
         {
             CrosshairList.Select(CrosshairList.BuiltInIndex);
-            Notice(L.N("ValTrainer built-in crosshair selected. It works without a VALORANT installation."));
-            RefreshAll();
+            Changed();
         }, 175, 38, 15);
         use.TooltipText = L.T("Use the ValTrainer-owned crosshair in every drill. It is saved locally and does not require VALORANT.");
         var reset = Btn("RESET PROFILE", VButton.Look.Secondary, () =>
