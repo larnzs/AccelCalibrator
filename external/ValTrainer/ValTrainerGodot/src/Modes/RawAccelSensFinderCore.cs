@@ -276,7 +276,7 @@ public sealed class RawAccelSfBlock
     public readonly List<double> MicroZ = new();      // micro-adjustment score per scored micro target (RawAccelSfStats.MicroScore)
     public readonly List<float> MicroSettle = new();  // hit: onset → start of the on-head stretch that ended in the click (s)
     public readonly List<float> MicroErr = new();     // hit: crosshair-to-centre distance at the click, in head radii (0 = dead centre)
-    public int MicroHits, MicroAttempts, MicroTimeouts, MicroJudged, MicroOvers, MicroExits; // scored micro targets only
+    public int MicroHits, MicroAttempts, MicroTimeouts, MicroJudged, MicroOvers, MicroUndershoots, MicroUndershootSamples, MicroExits; // scored micro targets only
     public float TrackOn, TrackTotal;                 // scored tracking time on target / total (s)
     public int Hits, Attempts, Timeouts;
     public double Score;        // standardized composite (filled when the stage is scored)
