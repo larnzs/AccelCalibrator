@@ -310,6 +310,74 @@ public static class NativeSessionAnalysisCheck
             Check("ZIP export contains both analysis.json and the original session.json.gz",
                 exported && hasBoth);
             Console.WriteLine("[native-session-e2e] phase: export ZIP complete");
+
+            // Independent, permanent Coach / Issues histories use compact sidecars separate from the .vtt / .vtr Replay.
+            string historyRoot = Path.Combine(Path.GetTempPath(), "coach-issues-history-check-" + Guid.NewGuid().ToString("N"));
+            string issueDir = Path.Combine(historyRoot, "issues");
+            string coachDir = Path.Combine(historyRoot, "coach");
+            Directory.CreateDirectory(issueDir);
+            Directory.CreateDirectory(coachDir);
+            try
+            {
+                string replayFile = Path.Combine(historyRoot, "source.vtt");
+                File.WriteAllText(replayFile, "synthetic replay path marker");
+                var issueRun = new RunTelemetry
+                {
+                    SessionId = "coach-issues-session",
+                    Mode = "flick",
+                    Tier = 2,
+                    Sens = 0.32f,
+                    Dpi = 800,
+                    Weapon = "Vandal",
+                    Map = "range",
+                    When = new DateTime(2026, 12, 30, 10, 0, 0, DateTimeKind.Local),
+                    Duration = 12.5f,
+                };
+                var issueInsights = new RunInsights { Run = issueRun };
+                issueInsights.Moments.Add(new Moment(3.125f, 3.625f, "OVERFLICK", "Overshot by 2.1 degrees", 4));
+                issueInsights.Moments.Add(new Moment(6.0f, 6.4f, "MISS", "Missed a shot", -1)); // plain events are not Issues
+                bool issueSaved = IssueHistoryStore.Save(issueRun, issueInsights, replayFile, issueDir);
+                var issueLoaded = IssueHistoryStore.LoadAll(issueDir);
+                Check("Issues archive round-trips the Session ID, replay path and exact issue-moment timestamps",
+                    issueSaved && issueLoaded.Count == 1
+                    && issueLoaded[0].SessionId == issueRun.SessionId
+                    && issueLoaded[0].ReplayFile == Path.GetFullPath(replayFile)
+                    && issueLoaded[0].Moments.Count == 1
+                    && issueLoaded[0].Moments[0].Code == "OVERFLICK"
+                    && Math.Abs(issueLoaded[0].Moments[0].T0 - 3.125f) < 0.00001f
+                    && Math.Abs(issueLoaded[0].Moments[0].T1 - 3.625f) < 0.00001f);
+                string legacyIdA = RunTelemetry.LegacySessionId(replayFile);
+                string legacyIdB = RunTelemetry.LegacySessionId(replayFile);
+                Check("legacy Replay files receive stable Session IDs for one-time Issues backfill",
+                    legacyIdA.Length == 32 && legacyIdA == legacyIdB);
+
+                var coachProfile = new SkillProfile
+                {
+                    OverallTier = 1.5f,
+                    OverallConfidence = 0.72f,
+                    RunsAnalyzed = 12,
+                };
+                coachProfile.Skills.Add(new SkillRating(Skill.Flicking, 2.0f, 0.8f, 30, "Consistent flicks"));
+                coachProfile.Problems.Add(new Diagnosis("OVERFLICK", Skill.Flicking, Severity.Major,
+                    "Over-flicking", "A test issue", "The primary movement travelled too far.",
+                    new[] { "Reduce the initial flick distance." }, new[] { "flick" }, 12));
+                DateTime latestRun = new(2026, 12, 30, 9, 50, 0, DateTimeKind.Local);
+                bool coachSaved = CoachHistoryStore.SaveIfNew(coachProfile, 12, latestRun, "flick", 0.32f, 800, 1000, coachDir);
+                bool coachDuplicate = CoachHistoryStore.SaveIfNew(coachProfile, 12, latestRun, "flick", 0.32f, 800, 1000, coachDir);
+                var coachLoaded = CoachHistoryStore.LoadAll(coachDir);
+                Check("Coach history keeps a unique snapshot with overall rank and per-skill ratings",
+                    coachSaved && !coachDuplicate && coachLoaded.Count == 1
+                    && coachLoaded[0].RunCount == 12
+                    && Math.Abs(coachLoaded[0].OverallTier - 1.5f) < 0.00001f
+                    && coachLoaded[0].ActiveIssueCount == 1
+                    && coachLoaded[0].Skills.Count == 1
+                    && coachLoaded[0].Skills[0].Skill == Skill.Flicking
+                    && Math.Abs(coachLoaded[0].Skills[0].Tier - 2.0f) < 0.00001f);
+            }
+            finally
+            {
+                try { Directory.Delete(historyRoot, recursive: true); } catch { }
+            }
         }
         catch (Exception ex)
         {

@@ -259,9 +259,9 @@ public partial class MenuScreen : ScreenBase
     Control Header()
     {
         float k = K;
-        // 4:3 / 5:4 and other narrower windows: compact nav buttons so all eight destinations fit beside the title.
-        bool compact = GetViewportRect().Size.X / k - 96 < 1940;
-        float bw = compact ? 0.68f : 1f, fpx = compact ? 15 : 20;
+        // Compact nav buttons so the nine main destinations (including Coach / Issues / Replays) fit at 4:3 and 16:9.
+        bool compact = GetViewportRect().Size.X / k - 96 < 2260;
+        float bw = compact ? 0.58f : 0.84f, fpx = compact ? 13 : 17;
         var h = HBox(20 * k);
         // Translated nav buttons grow to fit their labels (VButton): outside English the title box may shrink to the
         // logo's width so they still fit (the tagline is then fitted to the box).
@@ -302,10 +302,11 @@ public partial class MenuScreen : ScreenBase
         skins.TooltipText = L.T("Gun skins: original finishes made for ValTrainer, per gun or on every gun (cosmetic, your gun only)");
         skins.AddChild(new UnseenDot { K = k }); // new unlocks not looked at yet
         nav.AddChild(skins);
-        var coach = Btn("COACH", VButton.Look.Secondary, Main.I.ShowProfile, 156 * bw, 48, fpx);
-        coach.TooltipText = L.T("Aim coach: your estimated rank per skill, what you do wrong, how to fix it and a sens recommendation");
+        var coach = Btn("COACH", VButton.Look.Secondary, Main.I.ShowProfile, 146 * bw, 48, fpx);
+        coach.TooltipText = L.T("Your estimated aim rank, skill breakdown, sensitivity advice and long-term Coach history");
         nav.AddChild(coach);
-        nav.AddChild(Btn("REPLAYS", VButton.Look.Secondary, Main.I.ShowReplays, 148 * bw, 48, fpx));
+        nav.AddChild(Btn("ISSUES", VButton.Look.Secondary, Main.I.ShowIssues, 136 * bw, 48, fpx));
+        nav.AddChild(Btn("REPLAYS", VButton.Look.Secondary, Main.I.ShowReplays, 136 * bw, 48, fpx));
         nav.AddChild(Btn("SETTINGS", VButton.Look.Secondary, Main.I.ShowSettings, 156 * bw, 48, fpx));
         nav.AddChild(Btn("STATS", VButton.Look.Secondary, Main.I.ShowStats, 156 * bw, 48, fpx));
         nav.AddChild(Btn("QUIT", VButton.Look.Secondary, Main.I.Quit, 116 * bw, 48, fpx));

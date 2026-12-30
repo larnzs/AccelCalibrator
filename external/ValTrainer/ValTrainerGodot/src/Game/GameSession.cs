@@ -1092,6 +1092,7 @@ public partial class GameSession : Node3D, IGame
         {
             app.Stats.Runs.Add(Record);
             app.Stats.Save();
+            CoachData.Request(); // append a new Coach-history snapshot after this run enters the durable run history
         }
         // Calibration-only modes keep their result in their own file and do not enter standard progression/history.
         if (Mode.UsesStandardRunHistory)
@@ -1147,6 +1148,16 @@ public partial class GameSession : Node3D, IGame
                     catch (Exception ex)
                     {
                         Log.Error($"[replay-archive] save failed for {sessionModeKey}: {ex.Message}");
+                    }
+                    if (replayPath != null)
+                    {
+                        try
+                        {
+                            var issueInsights = RunInsights.Build(replayTelemetry);
+                            if (!IssueHistoryStore.Save(replayTelemetry, issueInsights, replayPath))
+                                Log.Error($"[issues] history sidecar was not saved for {sessionModeKey}");
+                        }
+                        catch (Exception ex) { Log.Error($"[issues] analysis failed for {sessionModeKey}: {ex.Message}"); }
                     }
                 }
                 var nativeReport = NativeSessionAnalyzer.Analyze(data);
