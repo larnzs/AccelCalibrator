@@ -278,12 +278,16 @@ public partial class ProfileScreen : ScreenBase
             VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
         };
         col.AddChild(pageScroll);
-        var body = HBox(24 * k);
+        // Keep both Coach columns readable. At compact desktop widths, stack the columns instead
+        // of squeezing the right-side guidance cards into a narrow strip.
+        bool stackedColumns = GetViewportRect().Size.X < 1320f;
+        Control body = stackedColumns ? VBox(18 * k) : HBox(24 * k);
         body.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         pageScroll.AddChild(body);
         float avail = GetViewportRect().Size.X - 96 * k - 24 * k;
         var left = VBox(16 * k);
-        left.CustomMinimumSize = new Vector2(Mathf.Min(900 * k, avail * 0.5f), 0);
+        left.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        left.CustomMinimumSize = new Vector2(stackedColumns ? 0 : Mathf.Min(900 * k, avail * 0.5f), 0);
         body.AddChild(left);
         var right = VBox(16 * k);
         right.SizeFlagsHorizontal = SizeFlags.ExpandFill;
@@ -486,80 +490,72 @@ public partial class ProfileScreen : ScreenBase
     Control RankGapPanel(SkillProfile p)
     {
         float k = K;
-        var panel = new VPanel { K = k, Pad = 18 };
-        var h = HBox(18 * k);
-        panel.AddChild(h);
-        var info = VBox(4 * k);
-        info.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        h.AddChild(info);
+        var panel = new VPanel { K = k, Pad = 18, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        var content = VBox(8 * k);
+        content.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        panel.AddChild(content);
 
         int rank = ActualRank.Value;
         bool set = rank >= 0, ranked = CoachData.HasOverall(p);
-        var row = HBox(10 * k);
-        info.AddChild(row);
-        var tick = new DrawBox
-        {
-            CustomMinimumSize = new Vector2(12 * k, 18 * k), SizeFlagsVertical = SizeFlags.ShrinkCenter,
-            OnDraw = d =>
-            {
-                var c = new Vector2(6 * k, d.Size.Y / 2);
-                d.DrawColoredPolygon(new[] { c + new Vector2(0, -6 * k), c + new Vector2(6 * k, 5 * k), c + new Vector2(-6 * k, 5 * k) },
-                    set ? CoachDraw.ActualColor : new Color(UiTheme.Text, 0.25f));
-            },
-        };
-        row.AddChild(tick);
+        var identity = new HFlowContainer();
+        identity.AddThemeConstantOverride("h_separation", (int)(9 * k));
+        identity.AddThemeConstantOverride("v_separation", (int)(5 * k));
         var cap = Lbl("YOUR VALORANT RANK", UiTheme.HudWide, 13, UiTheme.Dim);
-        cap.SizeFlagsVertical = SizeFlags.ShrinkCenter;
-        row.AddChild(cap);
+        identity.AddChild(cap);
         if (set)
         {
             float rt = ActualRank.Tier(rank);
             var name = Lbl(CoachRank.Name(rt), UiTheme.Display, 24, CoachRank.Col(rt));
-            name.SizeFlagsVertical = SizeFlags.ShrinkCenter;
-            row.AddChild(name);
+            identity.AddChild(name);
             if (ActualRank.SetOn is { } on)
             {
                 bool stale = ActualRank.Stale;
                 string date = on.ToString("MMM d", Inv).ToUpperInvariant();
-                var when = Lbl(stale ? L.F($"SET {date} · STILL RIGHT?") : L.F($"SET {date}"), UiTheme.HudWide, 12, stale ? UiTheme.Warn : UiTheme.Faint);
-                when.SizeFlagsVertical = SizeFlags.ShrinkCenter;
-                row.AddChild(when);
+                identity.AddChild(Lbl(stale ? L.F($"SET {date} · STILL RIGHT?") : L.F($"SET {date}"),
+                    UiTheme.HudWide, 12, stale ? UiTheme.Warn : UiTheme.Faint));
             }
         }
+        content.AddChild(identity);
 
         if (set && ranked && CoachCalibration.Gap(p, rank) is { } gap)
         {
             var gc = gap.Kind == CoachCalibration.GapKind.Matches ? UiTheme.Good : UiTheme.Warn;
-            info.AddChild(Lbl(CoachCalibration.Headline(gap), UiTheme.HudWide, 15, gc));
-            info.AddChild(Para(CoachCalibration.Advice(gap), UiTheme.Body, 15, new Color(UiTheme.Text, 0.85f)));
+            content.AddChild(Para(CoachCalibration.Headline(gap), UiTheme.HudWide, 15, gc));
+            content.AddChild(Para(CoachCalibration.Advice(gap), UiTheme.Body, 15, new Color(UiTheme.Text, 0.85f)));
         }
         else
         {
             string msg = !set
                 ? L.T("Enter your rank to see whether your aim is ahead of or behind it, and what to train. It never changes the estimate.")
                 : L.T("Your aim isn't rated yet: play a few more runs to compare it with your rank.");
-            info.AddChild(Para(msg, UiTheme.Body, 15, UiTheme.Dim));
+            content.AddChild(Para(msg, UiTheme.Body, 15, UiTheme.Dim));
         }
 
-        var buttons = VBox(6 * k);
-        buttons.SizeFlagsVertical = SizeFlags.ShrinkCenter;
-        h.AddChild(buttons);
-        var setBtn = Btn(set ? "CHANGE RANK" : "SET YOUR RANK", set ? VButton.Look.Secondary : VButton.Look.Primary, OpenRankPicker, 230, 44, 17);
+        var actions = new HFlowContainer();
+        actions.AddThemeConstantOverride("h_separation", (int)(8 * k));
+        actions.AddThemeConstantOverride("v_separation", (int)(6 * k));
+        var setBtn = Btn(set ? "CHANGE RANK" : "SET YOUR RANK",
+            set ? VButton.Look.Secondary : VButton.Look.Primary, OpenRankPicker, 230, 44, 17);
         setBtn.TooltipText = L.T("Your rank stays on this PC. The coach only compares it with your aim; it never changes the estimate.");
-        buttons.AddChild(setBtn);
+        actions.AddChild(setBtn);
         if (ranked)
         {
-            VButton? copy = null;
-            copy = Btn("COPY CALIBRATION LINE", VButton.Look.Ghost, () =>
+            var copy = Btn("COPY CALIBRATION LINE", VButton.Look.Ghost, () =>
             {
                 DisplayServer.ClipboardSet(CoachCalibration.Line(p, ActualRank.Value, ActualRank.SetOn));
-                copy!.Label = "COPIED";
-                copy.QueueRedraw();
+                copyLabel();
             }, 230, 34, 14);
             copy.TitleFont = UiTheme.HudWide;
             copy.TooltipText = L.T("Copies one anonymous line (your rank and skill numbers, no names) to paste in #coach-calibration on the ValTrainer Discord. It helps calibrate the rank estimate.");
-            buttons.AddChild(copy);
+            actions.AddChild(copy);
+
+            void copyLabel()
+            {
+                copy.Label = "COPIED";
+                copy.QueueRedraw();
+            }
         }
+        content.AddChild(actions);
         return panel;
     }
 
