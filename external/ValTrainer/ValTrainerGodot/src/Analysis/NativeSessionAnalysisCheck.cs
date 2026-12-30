@@ -473,7 +473,7 @@ public static class NativeSessionAnalysisCheck
                 && persistedMetrics.RawAccelAppliedMovement.Count == 1
                 && persistedMetrics.RawAccelEvents.Count == 1
                 && persistedMetrics.RawAccelBlocks.Count == 1
-                && persistedMetrics.RawAccelTrials.Count == 1
+                && persistedMetrics.RawAccelTrials.Count == 3
                 && persistedMetrics.RawAccelStages.Count == 1
                 && persistedMetrics.RawAccelSearchResult?.RecommendedBaseSens == 0.46f
                 && persistedMetrics.RawAccelComparison?.Winner == 1
