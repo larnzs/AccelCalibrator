@@ -7,9 +7,9 @@ namespace ValTrainer.Core;
 public sealed class AppSettings
 {
     public string? AccountId;          // null = Valorant's last used account
-    public bool UseSensOverride;
-    public float SensOverride = 0.4f;
-    public int Dpi = 800;              // only used to show eDPI and cm/360
+    public bool UseSensOverride = true; // legacy compatibility flag; sensitivity is now always stored locally
+    public float SensOverride = 0.4f;   // local Base Sens; never follows VALORANT after one-time migration
+    public int Dpi = 800;              // user-entered mouse DPI for Base Sens / Raw Accel configuration
     /// <summary>Mouse polling rate in Hz as the player entered it (ValTrainer can't read it from the mouse); 0 = not set.
     /// Saved with every run so the coach's sens history can compare setups (ESC menu or Settings → General).</summary>
     public int PollingHz = 0;
@@ -23,7 +23,7 @@ public sealed class AppSettings
     public string? RawAccelSelectedProfile;
     /// <summary>Optional manually imported Raw Accel settings.json path. Null means use automatic PID/path discovery; the file is always read-only.</summary>
     public string? RawAccelSettingsPath;
-    /// <summary>Raw Accel-only Base Sens recommendation; 0 = start from the imported VALORANT sens.</summary>
+    /// <summary>Raw Accel-only Base Sens value; 0 = use the local SensOverride value.</summary>
     public float RawAccelBaseSens = 0f;
     /// <summary>Raw Accel Sens Finder protocol preferences; intentionally separate from normal Sens Finder.</summary>
     public bool RawAccelSensFinderShort = false;
