@@ -27,6 +27,17 @@ public static class NativeSessionAnalysisCheck
 
         try
         {
+            var overshootGuidance = IssueGuidanceCatalog.Get("OVERSHOOT");
+            var trackingGuidance = IssueGuidanceCatalog.Get("TRACK_BEHIND");
+            var historicalGuidance = IssueGuidanceCatalog.Get("HESITATE");
+            Check("Issues technical guidance covers current and historical findings with actionable steps",
+                overshootGuidance != null && overshootGuidance.Mechanism.Length > 50 && overshootGuidance.Steps.Length >= 3
+                && trackingGuidance != null && trackingGuidance.Mechanism.Contains("pursuit lag", StringComparison.OrdinalIgnoreCase)
+                && trackingGuidance.Steps.Any(x => x.Contains("direction", StringComparison.OrdinalIgnoreCase))
+                && historicalGuidance != null && historicalGuidance.Steps.Length >= 2);
+            Check("Issues guidance lookup is case-insensitive and unknown codes remain unclassified",
+                IssueGuidanceCatalog.Get("track_behind") == trackingGuidance
+                && IssueGuidanceCatalog.Get("UNRECOGNIZED_FUTURE_CODE") == null);
             var nativeCrosshairSettings = new NativeCrosshairSettings
             {
                 Name = "Test native",
