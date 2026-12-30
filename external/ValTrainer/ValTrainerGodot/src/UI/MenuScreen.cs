@@ -283,7 +283,7 @@ public partial class MenuScreen : ScreenBase
                 Gfx.TextRaw(d, UiTheme.Display, "TRAINER", w + 2 * k, baseY, fs, UiTheme.Text);
                 int ss = UiTheme.Fs(15, k);
                 // translations may be longer: kept inside the title box (English draws exactly as designed)
-                Gfx.TextFit(d, UiTheme.HudWide, "AIM · MOVEMENT · UTILITY DRILLS — PLAYED WITH YOUR OWN VALORANT SETTINGS", 3 * k, 104 * k, ss, UiTheme.Dim,
+                Gfx.TextFit(d, UiTheme.HudWide, "RAW ACCEL · BASE SENSITIVITY · AIM TRAINING", 3 * k, 104 * k, ss, UiTheme.Dim,
                     L.IsEnglish ? float.MaxValue : d.Size.X - 3 * k);
             },
         };
@@ -639,79 +639,7 @@ public partial class MenuScreen : ScreenBase
 
     // ---------------- right: imported settings + crosshair ----------------
 
-    void BuildRight(VBoxContainer right)
-    {
-        float k = K;
-        var app = Main.I;
-        var v = app.Valorant;
-
-        var panel = new VPanel { Title = "FROM VALORANT", K = k, Caption = v.Found ? "auto-imported" : "defaults" };
-        right.AddChild(panel);
-        // the match-log card goes between the two panels (the crosshair preview gives up the room)
-        matchSlot = VBox(0);
-        right.AddChild(matchSlot);
-        FillMatchSlot();
-        var rows = VBox(0);
-        panel.AddChild(rows);
-
-        rows.AddChild(new InfoRow
-        {
-            K = k, H = 30, Label = "Source",
-            Value = () => v.Found ? v.SourceText(account: false) : L.N("Not found — set your sens in Settings"),
-            ValueColor = () => v.Found ? UiTheme.Good : UiTheme.Warn,
-        });
-        string Mode(int m) => m switch { 0 => L.N("Fullscreen"), 1 => L.N("Windowed Fullscreen"), _ => L.N("Windowed") };
-        int stripe = 0;
-        void Row(string label, Func<string> value, Func<Color>? color = null, Func<Color?>? swatch = null, Func<string?>? tag = null) =>
-            rows.AddChild(new InfoRow { K = k, Label = label, Value = value, ValueColor = color, Swatch = swatch, Tag = tag, Stripe = stripe++ % 2 == 0 });
-
-        var inv = CultureInfo.InvariantCulture;
-        Row("Sensitivity", () => app.Sens.ToString("0.###", inv), tag: () => app.Settings.UseSensOverride ? L.N("CUSTOM") : null);
-        Row("eDPI / cm per 360", () => L.F($"{app.Sens * app.Settings.Dpi:0} · {PlayerView.Cm360(app.Sens, app.Settings.Dpi):0.0} cm @ {app.Settings.Dpi} DPI"));
-        Row("Scoped / ADS multiplier", () => $"{v.ZoomedSensMult.ToString("0.###", inv)} / {v.AdsSensMult.ToString("0.###", inv)}");
-        Row("Enemy highlight", () => UiTheme.EnemyColorNames[Math.Clamp(app.EnemyColorIndex, 0, 3)], () => app.EnemyColor, () => app.EnemyColor,
-            () => app.Settings.EnemyColorOverride >= 0 ? L.N("OVERRIDE") : null);
-        Row("Resolution", () => $"{app.Resolution.X}×{app.Resolution.Y} · {L.T(Mode(app.WindowMode))} · #{app.Monitor + 1}",
-            tag: () => app.Settings.ResolutionOverride != null ? L.N("OVERRIDE") : null);
-        Row("FPS cap / VSync", () => $"{(app.FpsCap <= 0 ? L.T("Unlimited") : app.FpsCap.ToString(inv))} / {L.T(app.VSync ? "On" : "Off")}");
-        Row("Anti-aliasing", () => SettingsScreen.AaName(v.AntiAliasing));
-        // the crosshair name is the player's: never translated
-        Row("Crosshair profile", () => L.Raw($"{Valorant.CrosshairCode.Effective.Name} · {Valorant.CrosshairList.CountText}"));
-
-        // crosshair preview
-        var xp = new VPanel { Title = "CROSSHAIR", K = k, Caption = "real pixel size", SizeFlagsVertical = SizeFlags.ExpandFill };
-        right.AddChild(xp);
-        var col = new VBoxContainer { SizeFlagsVertical = SizeFlags.ExpandFill };
-        col.AddThemeConstantOverride("separation", (int)(8 * k));
-        xp.AddChild(col);
-        col.AddChild(CrosshairSwitchRow());
-        // PRIMARY / ADS / SNIPER tabs only for a split profile (own ADS crosshair or sniper dot): the menu is tight.
-        var preview = new CrosshairPreview
-        {
-            K = k, BoxHeight = matchSlot.Visible ? 80 : 130, Backdrop = DrawRange, TabsOnlyWhenSplit = true, Caption = false,
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-            TooltipText = L.T("Scroll the mouse wheel here to switch crosshairs (ValTrainer only)"),
-        };
-        // the mouse wheel over the preview scrolls through the crosshairs, like the profile list in VALORANT
-        preview.GuiInput += e =>
-        {
-            if (e is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.WheelUp or MouseButton.WheelDown } wh) return;
-            preview.AcceptEvent();
-            StepCrosshair(wh.ButtonIndex == MouseButton.WheelUp ? -1 : 1);
-        };
-        col.AddChild(preview);
-        VButton? copy = null;
-        copy = Btn("COPY CROSSHAIR CODE", VButton.Look.Secondary, () =>
-        {
-            DisplayServer.ClipboardSet(Valorant.CrosshairCode.EffectiveCode);
-            copy!.Label = "COPIED ✓";
-            copy.QueueRedraw();
-            GetTree().CreateTimer(2.0).Timeout += () => { if (IsInstanceValid(copy)) { copy.Label = "COPY CROSSHAIR CODE"; copy.QueueRedraw(); } };
-        }, 0, 38, 15);
-        copy.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        copy.TooltipText = L.T("The VALORANT code of this crosshair: paste it in VALORANT → Settings → Crosshair → Import Profile Code");
-        col.AddChild(copy);
-    }
+    void BuildRight(VBoxContainer right) => BuildRawAccelDashboard(right);
 
     DrawBox? xhName;
 
