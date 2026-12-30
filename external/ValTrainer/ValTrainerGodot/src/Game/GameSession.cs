@@ -539,7 +539,8 @@ public partial class GameSession : Node3D, IGame
         {
             if (State is St.Countdown or St.Running && Input.MouseMode == Input.MouseModeEnum.Captured)
             {
-                // Raw counts (Godot uses Windows raw input while captured). ScreenRelative ignores stretch scaling.
+                // This is the mouse-motion delta as delivered to the game. An external driver such as Raw Accel may
+                // already have transformed it. Never treat ScreenRelative as pre-driver HID or run Raw Accel math on it.
                 long inputTimestampTicks = System.Diagnostics.Stopwatch.GetTimestamp();
                 float zoomSensitivityMultiplier = ZoomSensMultFor(weaponDef);
                 float viewYawBefore = View.ViewYaw;
