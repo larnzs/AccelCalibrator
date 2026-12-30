@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using ValTrainer.Core;
 using ValTrainer.Game;
 
 namespace ValTrainer.Analysis;
@@ -101,6 +102,37 @@ public static class CoachHistoryStore
                 Log.Error($"[coach-history] could not save snapshot: {ex.Message}");
                 return false;
             }
+        }
+    }
+
+    /// <summary>Loads only the newest snapshots for the Coach overview graph; older snapshots remain in the archive.</summary>
+    public static IReadOnlyList<CoachHistorySnapshot> LoadRecent(int maximum = 24, string? directory = null)
+    {
+        string dir = directory ?? Dir;
+        try
+        {
+            if (!Directory.Exists(dir)) return Array.Empty<CoachHistorySnapshot>();
+            var files = Directory.GetFiles(dir, "*.coach.json", SearchOption.TopDirectoryOnly)
+                .OrderByDescending(File.GetLastWriteTimeUtc).Take(Math.Clamp(maximum, 1, 200)).ToList();
+            var items = new List<CoachHistorySnapshot>();
+            foreach (string file in files)
+            {
+                try
+                {
+                    var value = JsonSerializer.Deserialize<CoachHistorySnapshot>(File.ReadAllText(file), Json);
+                    if (value is { SchemaVersion: 1 }) items.Add(value);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+                {
+                    Log.Error($"[coach-history] skipped unreadable snapshot {Path.GetFileName(file)}: {ex.Message}");
+                }
+            }
+            return items.OrderBy(x => x.CapturedAtUtc).ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Error($"[coach-history] could not read recent snapshots: {ex.Message}");
+            return Array.Empty<CoachHistorySnapshot>();
         }
     }
 

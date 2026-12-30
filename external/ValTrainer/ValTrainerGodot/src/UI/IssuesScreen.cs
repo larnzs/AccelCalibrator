@@ -369,8 +369,9 @@ public partial class IssuesScreen : ScreenBase
             UiTheme.Body, 12, UiTheme.Dim));
         row.AddChild(text);
 
-        var open = Btn("OPEN REPLAY", VButton.Look.Secondary,
-            () => OpenOccurrence(occurrence, null), 136, 36, 12);
+        VButton? open = null;
+        open = Btn("OPEN REPLAY", VButton.Look.Secondary,
+            () => OpenOccurrence(occurrence, open), 136, 36, 12);
         open.Disabled = string.IsNullOrWhiteSpace(occurrence.Run.ReplayFile) || !File.Exists(occurrence.Run.ReplayFile);
         open.TooltipText = L.T(open.Disabled ? "The source Replay is unavailable" : "Open the exact moment in the original Replay");
         row.AddChild(open);

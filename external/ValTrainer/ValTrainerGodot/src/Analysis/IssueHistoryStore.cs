@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using ValTrainer.Core;
 using ValTrainer.Game;
 
 namespace ValTrainer.Analysis;

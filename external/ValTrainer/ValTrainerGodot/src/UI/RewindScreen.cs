@@ -624,6 +624,20 @@ public partial class RewindScreen : CanvasLayer
         return r;
     }
 
+    /// <summary>Opens a saved issue moment at its exact run time, paused and focused on that diagnosis code.</summary>
+    public static RewindScreen OpenAt(Node parent, RunTelemetry run, RunInsights? insights, string code, float at)
+    {
+        var r = new RewindScreen(run, insights ?? RewindData.Ready(run), code)
+        {
+            Name = "Rewind",
+            StartAt = float.IsFinite(at) ? Math.Max(0, at) : -1f,
+            StartPaused = true,
+        };
+        ApplyDevArgs(r);
+        parent.AddChild(r);
+        return r;
+    }
+
     /// <summary>Dev-only screenshot switches: --rewind-at S (paused at S seconds), --rewind-zoom 4, --rewind-tab 0|1|2,
     /// --rewind-play (keep playing), --rewind-2d (start in the 2D view).</summary>
     static void ApplyDevArgs(RewindScreen r)
