@@ -54,6 +54,12 @@ public partial class MetricTooltipScanner : Node
                 if (!string.IsNullOrWhiteSpace(help)) panel.TooltipText = help;
                 break;
             }
+            case SectionLabel section when string.IsNullOrWhiteSpace(section.TooltipText):
+            {
+                string? help = RunMetricCatalog.TooltipForVisibleText(section.Text);
+                if (!string.IsNullOrWhiteSpace(help)) section.TooltipText = help;
+                break;
+            }
         }
 
         foreach (Node child in node.GetChildren())
