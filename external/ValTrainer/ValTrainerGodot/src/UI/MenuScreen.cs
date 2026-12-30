@@ -259,9 +259,9 @@ public partial class MenuScreen : ScreenBase
     Control Header()
     {
         float k = K;
-        // 4:3 / 5:4 and other narrower windows: smaller nav buttons so all seven fit next to the title
-        bool compact = GetViewportRect().Size.X / k - 96 < 1800;
-        float bw = compact ? 0.78f : 1f, fpx = compact ? 17 : 20;
+        // 4:3 / 5:4 and other narrower windows: compact nav buttons so all eight destinations fit beside the title.
+        bool compact = GetViewportRect().Size.X / k - 96 < 1940;
+        float bw = compact ? 0.68f : 1f, fpx = compact ? 15 : 20;
         var h = HBox(20 * k);
         // Translated nav buttons grow to fit their labels (VButton): outside English the title box may shrink to the
         // logo's width so they still fit (the tagline is then fitted to the box).
@@ -305,6 +305,7 @@ public partial class MenuScreen : ScreenBase
         var coach = Btn("COACH", VButton.Look.Secondary, Main.I.ShowProfile, 156 * bw, 48, fpx);
         coach.TooltipText = L.T("Aim coach: your estimated rank per skill, what you do wrong, how to fix it and a sens recommendation");
         nav.AddChild(coach);
+        nav.AddChild(Btn("REPLAYS", VButton.Look.Secondary, Main.I.ShowReplays, 148 * bw, 48, fpx));
         nav.AddChild(Btn("SETTINGS", VButton.Look.Secondary, Main.I.ShowSettings, 156 * bw, 48, fpx));
         nav.AddChild(Btn("STATS", VButton.Look.Secondary, Main.I.ShowStats, 156 * bw, 48, fpx));
         nav.AddChild(Btn("QUIT", VButton.Look.Secondary, Main.I.Quit, 116 * bw, 48, fpx));

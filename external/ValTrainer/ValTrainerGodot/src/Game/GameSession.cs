@@ -379,9 +379,9 @@ public partial class GameSession : Node3D, IGame
             try { sessionLink = new GameSessionLink(sessionAnalysis); }
             catch (Exception ex) { GD.PushWarning($"AccelCalibrator session link unavailable: {ex.Message}"); }
         }
-        bool rewindMode = Mode.UsesStandardRunHistory || Mode.Key is "sensfinder" or "rawaccel_sensfinder";
-        replay = Demo || FreePlay || !rewindMode ? null : StartReplay(extras); // Sens Finder uses the shared Rewind recorder without joining standard Coach history.
+        replay = Demo ? null : StartReplay(extras); // Every live 3D run records Rewind independently of Career / Coach history.
         Mode.Begin(this);
+        if (sessionAnalysis != null) Telemetry.SessionId = sessionAnalysis.SessionId;
         sessionAnalysis?.SetStartingSensitivity(CurrentSens);
         Mark("begin");
         if (Main.I.Dev && !Demo) DevAdsArgs(); // --force-ads (AdsSession.cs)
@@ -824,11 +824,12 @@ public partial class GameSession : Node3D, IGame
             frameSampleTimestampTicks);
         frameDx = frameDy = 0;
         analysisFirePressedThisFrame = false;
-        bool sensFinderReplay = Mode.Key is "sensfinder" or "rawaccel_sensfinder";
-        if (!Mode.UsesStandardRunHistory && !sensFinderReplay) return;
-        Telemetry.Frames.Add(f);
-        replay?.Frame(this, Now, viewmodel != null && viewmodel.Visible); // 3D Rewind (60 Hz target/entity capture + full-rate .vtt player path)
-        if (!Mode.UsesStandardRunHistory) return; // Sens Finder gets Rewind frames without entering Stats / Coach.
+        if (!Demo)
+        {
+            Telemetry.Frames.Add(f); // Full-rate timeline for every saved run, including 2D-only drills.
+            replay?.Frame(this, Now, viewmodel != null && viewmodel.Visible); // 3D world + player path, when the mode has a 3D world.
+        }
+        if (!Mode.UsesStandardRunHistory) return; // Only Career / Coach aggregation stays mode-gated.
 
         // Stops (counter-strafe vs release) for the movement coach.
         if (Mover.StopTimesMs.Count > lastStopCount)
@@ -841,8 +842,7 @@ public partial class GameSession : Node3D, IGame
     public void Event(string kind, float a = 0, float b = 0)
     {
         sessionAnalysis?.AddEvent(Now, kind, a, b, CurrentSens);
-        if (Mode.UsesStandardRunHistory || Mode.Key is "sensfinder" or "rawaccel_sensfinder")
-            Telemetry.Events.Add(new TelemetryEvent(Now, kind, a, b));
+        if (!Demo) Telemetry.Events.Add(new TelemetryEvent(Now, kind, a, b));
         SkinWatchEvent(kind); // read-only: round_won / round_lost / died drive the skin finishers (SkinSession.cs)
     }
 
@@ -970,7 +970,7 @@ public partial class GameSession : Node3D, IGame
                 shot.ErrPitch = shot.Pitch - fpitch;
                 shot.FocusRadius = AngularRadius(fc.Point, fc.Radius);
             }
-            if (Mode.UsesStandardRunHistory)
+            if (!Demo)
             {
                 Telemetry.Shots.Add(shot);
                 analysisShotTimestampTicks.Add(shotTimestampTicks);
@@ -992,7 +992,7 @@ public partial class GameSession : Node3D, IGame
             if (SkinBullets is { } sb) sb.Impact(p, wallNormal); // the line's impact + the factory bullet hole (SkinSession.cs)
             else Effects.Impact(p, wallNormal, new Color(0.5f, 0.5f, 0.5f));
         }
-        if (record && Mode.UsesStandardRunHistory)
+        if (record && !Demo)
             replay?.PlayerShot(Now, Telemetry.Shots.Count - 1, origin + dir * end, wallNormal);
         return (hitMode, wall);
     }
@@ -1082,7 +1082,7 @@ public partial class GameSession : Node3D, IGame
             {
                 string dir = RunTelemetry.Dir;
                 Record.TelemetryFile = tel.FileIn(dir);
-                Task.Run(() => { try { tel.Save(dir); } catch (Exception e) { Log.Error($"Saving telemetry failed: {e.Message}"); } });
+                Task.Run(() => { try { tel.Save(dir, keep: int.MaxValue); } catch (Exception e) { Log.Error($"Saving telemetry failed: {e.Message}"); } });
             }
             catch { }
         }
@@ -1105,6 +1105,12 @@ public partial class GameSession : Node3D, IGame
         SetRawInputCaptureEnabled(false, final: true);
         var data = sessionAnalysis;
         if (data == null || Demo || !Main.I.SavesData) return;
+        // Finalize partial / Free Play sessions too. Restart() calls this before replacing the mode, so interrupted
+        // sessions still get a timeline archive and a matching analysis report.
+        Telemetry.Duration = Math.Max(Telemetry.Duration, Now);
+        Telemetry.Replay ??= replay?.Finish(Now);
+        replay = null;
+        Telemetry.SessionId = data.SessionId;
         sessionAnalysis = null; // the snapshot is now immutable; Restart can immediately create the next run
         sessionLink?.Finish(status, exitReason);
         sessionLink = null;
@@ -1124,19 +1130,26 @@ public partial class GameSession : Node3D, IGame
             void Write()
             {
                 var nativeReport = NativeSessionAnalyzer.Analyze(data);
-                if (data.ModeKey is "sensfinder" or "rawaccel_sensfinder"
-                    && replayTelemetry.Replay != null && replayTelemetry.Frames.Count > 1)
+                if (replayTelemetry.Frames.Count > 1)
                 {
-                    try
+                    replayTelemetry.SessionId = data.SessionId;
+                    replayTelemetry.Sens = data.StartingSensitivity;
+                    replayTelemetry.Dpi = data.Dpi;
+                    if (Mode.UsesStandardRunHistory)
                     {
-                        string replayDir = Paths.DataSubDir("telemetry/sensfinder-replays");
-                        replayTelemetry.Sens = data.StartingSensitivity;
-                        replayTelemetry.Dpi = data.Dpi;
-                        nativeReport.ReplayFilePath = replayTelemetry.Save(replayDir, keep: 200);
+                        // Career keeps its established telemetry path for Stats / Coach, but no longer prunes old runs.
+                        nativeReport.ReplayFilePath = replayTelemetry.FileIn(RunTelemetry.Dir);
                     }
-                    catch (Exception ex)
+                    else
                     {
-                        Log.Error($"[sensfinder-replay] save failed for {data.ModeKey}: {ex.Message}");
+                        try
+                        {
+                            nativeReport.ReplayFilePath = replayTelemetry.Save(RunTelemetry.ReplaysDir, keep: int.MaxValue);
+                        }
+                        catch (Exception ex)
+                        {
+                            Log.Error($"[replay-archive] save failed for {data.ModeKey}: {ex.Message}");
+                        }
                     }
                 }
                 data.SetNativeAnalysisReport(nativeReport);

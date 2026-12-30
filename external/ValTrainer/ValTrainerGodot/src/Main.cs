@@ -382,6 +382,7 @@ public partial class Main : Node
             case "about": SettingsScreen.StartPage = SettingsScreen.Page.About; Callable.From(ShowSettings).CallDeferred(); break;
             case "keybinds": SettingsScreen.StartPage = SettingsScreen.Page.Keybinds; Callable.From(ShowSettings).CallDeferred(); break;
             case "stats": Callable.From(ShowStats).CallDeferred(); break;
+            case "replays": Callable.From(ShowReplays).CallDeferred(); break;
             case "analysis": Callable.From(ShowSessionAnalysis).CallDeferred(); break;
             case "warmup" or "lockin": Callable.From(ShowLockIn).CallDeferred(); break;
             case "playlists": Callable.From(ShowPlaylists).CallDeferred(); break; // + --playlist-edit <id>|new, --playlist-import CODE (PlaylistsScreen)
@@ -460,6 +461,7 @@ public partial class Main : Node
 
     public void ShowSettings() => SetScreen(new SettingsScreen());
     public void ShowStats() => SetScreen(new StatsScreen());
+    public void ShowReplays() => SetScreen(new ReplaysScreen());
     public void ShowSessionAnalysis() => SetScreen(new SessionAnalysisScreen());
     public void ShowProfile() => SetScreen(new ProfileScreen());
     public void ShowSensFinderHistory() => SetScreen(new ProfileScreen { StandaloneSensitivity = true });

@@ -536,12 +536,7 @@ public partial class ProfileScreen
     static bool HasReplay(NativeSessionAnalysisReport report)
     {
         if (string.IsNullOrWhiteSpace(report.ReplayFilePath) || !File.Exists(report.ReplayFilePath)) return false;
-        try
-        {
-            return ReplayFile.SupportFor(report.ModeKey) != ReplaySupport.None
-                && File.Exists(ReplayFile.SidecarOf(report.ReplayFilePath));
-        }
-        catch { return false; }
+        return true; // .vtt is the always-available timeline; the neighbouring .vtr adds the optional 3D world.
     }
 
     void OpenRawAccelTelemetry(NativeSessionAnalysisReport report)
@@ -567,7 +562,7 @@ public partial class ProfileScreen
         var run = RunTelemetry.Load(file);
         if (run == null || !RewindData.CanRewind(run))
         {
-            GD.PushWarning("The saved Rewind file could not be loaded or has no target frames.");
+            GD.PushWarning("The saved replay could not be loaded or has fewer than two timeline frames.");
             return;
         }
 

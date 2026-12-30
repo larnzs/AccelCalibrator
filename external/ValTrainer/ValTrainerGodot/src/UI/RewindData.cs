@@ -39,13 +39,8 @@ public static class RewindData
         return task.IsCompletedSuccessfully ? task.Result : null;
     }
 
-    /// <summary>The run has something to rewind: frames with a target in them.</summary>
-    public static bool CanRewind(RunTelemetry? t)
-    {
-        if (t == null || t.Frames.Count < 2) return false;
-        foreach (var f in t.Frames) if (f.FocusId != 0) return true;
-        return false;
-    }
+    /// <summary>A saved timeline with at least two frames can be replayed; target IDs are optional for 2D-only drills.</summary>
+    public static bool CanRewind(RunTelemetry? t) => t != null && t.Frames.Count >= 2;
 
     // ---------------- "Show me" search ----------------
 
