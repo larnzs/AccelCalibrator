@@ -418,6 +418,7 @@ public static class NativeSessionAnalysisCheck
                 Dpi = 1600,
                 RawAccelProfile = runProfile,
                 RawAccelTelemetryFile = rawTelemetryFile,
+                RawAccelRunTelemetry = rawTelemetry.ToInfo(),
             };
             string rawAccelReplayFile = metricsRun.Save(Paths.DataDir);
             var metricsReport = RunMetricsStore.Build(metricsRun, replayFile: rawAccelReplayFile);
@@ -467,6 +468,7 @@ public static class NativeSessionAnalysisCheck
                 Dpi = 1600,
                 RawAccelProfile = jumpProfile,
                 RawAccelTelemetryFile = genericRawAccelFile,
+                RawAccelRunTelemetry = genericRawAccel.ToInfo(),
             };
             genericRun.Frames.Add(new FrameSample { T = 0, Yaw = 0, Pitch = 0 });
             genericRun.Frames.Add(new FrameSample { T = 0.25f, Yaw = 1.5f, Pitch = -0.5f, Dx = 3, Dy = -2 });
@@ -494,7 +496,8 @@ public static class NativeSessionAnalysisCheck
                 && genericMetricsLoaded.RawAccelRunTelemetry.AppliedMovementSampleCount == 1
                 && genericMetricsLoaded.RawAccelRunTelemetry.EventCount == 1
                 && genericMetricsLoaded.RawAccelRunTelemetry.TheoreticalCurvePointCount == 97
-                && genericMetricsLoaded.RawAccelRunCurve.Count == 97
+                && genericMetricsLoaded.RawAccelRunCurve.Count == 0
+                && genericMetricsLoaded.RawAccelTheoreticalCurve.Count > 0
                 && genericSidecarSamples == 1
                 && genericSidecarEvents == 1
                 && genericSidecarGameState == "Running"
@@ -502,6 +505,13 @@ public static class NativeSessionAnalysisCheck
                 && genericMetricsLoaded.RawAccelEvents.Count == 0
                 && genericMetricsLoaded.RawAccelSensFinderProfile == null
                 && genericMetricsLoaded.RawAccelSearchResult == null);
+            var genericReplayHeader = RunTelemetry.ReadHeader(genericReplayFile);
+            Check("Replay VTT header persists the compact Raw Accel session identity and capture-quality metadata",
+                genericReplayHeader?.RawAccelRunTelemetry?.Mode == "flick"
+                && genericReplayHeader.RawAccelRunTelemetry.SessionId == "generic-rawaccel-session"
+                && genericReplayHeader.RawAccelRunTelemetry.Profile?.ModeX == "jump"
+                && genericReplayHeader.RawAccelRunTelemetry.AppliedMovementSampleCount == 1
+                && genericReplayHeader.RawAccelRunTelemetry.EventCount == 1);
             Check("Coach / Issues overview exposes universal Raw Accel session metadata without loading high-rate arrays",
                 genericOverview?.RawAccelRunTelemetry?.Mode == "flick"
                 && genericOverview.RawAccelRunTelemetry.SessionId == "generic-rawaccel-session"
