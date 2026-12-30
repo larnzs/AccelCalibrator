@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using ValTrainer.Core;
 
 namespace ValTrainer.Modes;
@@ -14,6 +15,7 @@ public static class RawAccelCurveMath
     const double TrendDampening = 0.75;
     const double InputTrendHalfLifeMs = 1.25;
     const double OutputTrendHalfLifeMs = 0.7;
+    static readonly ConcurrentDictionary<(bool Gain, double Motivity, double Gamma, double SyncSpeed, double Smooth), RawAccelSyncAxis> SyncAxisCache = new();
 
     public readonly record struct AxisResult(string Mode, double InputSpeed, double CurveMultiplier,
         double RangeAdjustedMultiplier, bool Supported);
@@ -74,7 +76,7 @@ public static class RawAccelCurveMath
         {
             double decay = Decay(x);
             double logTerm = double.IsPositiveInfinity(decay) ? smoothRate * (jumpInput - x)
-                : Math.Log1p(decay);
+                : LogOnePlus(decay);
             return step * (x + logTerm / smoothRate);
         }
 
@@ -203,14 +205,25 @@ public static class RawAccelCurveMath
             "jump" when axis.JumpInput is { } ji && axis.JumpOutput is { } jo =>
                 EvaluateJump(domainWeightedInputSpeed, ji, jo, axis.Smooth ?? 0, axis.GainEnabled ?? true),
             "synchronous" when axis.Motivity is { } m && axis.Gamma is { } g && axis.SyncSpeed is { } ss =>
-                (axis.GainEnabled ?? true)
-                    ? EvaluateSynchronousGain(domainWeightedInputSpeed, m, g, ss, axis.Smooth ?? 0)
-                    : EvaluateSynchronous(domainWeightedInputSpeed, m, g, ss, axis.Smooth ?? 0),
+                GetSyncAxis(axis).EvaluateMultiplier(domainWeightedInputSpeed, rangeWeight),
             _ => double.NaN,
         };
         bool supported = double.IsFinite(curve);
-        return new AxisResult(mode, domainWeightedInputSpeed, curve,
-            supported ? 1.0 + (curve - 1.0) * rangeWeight : double.NaN, supported);
+        // Synchronous EvaluateMultiplier already includes Range Weight; Jump and No Accel need it applied here.
+        double adjusted = mode == "synchronous" ? curve
+            : supported ? 1.0 + (curve - 1.0) * rangeWeight : double.NaN;
+        double rawCurve = mode == "synchronous" && supported
+            ? GetSyncAxis(axis).EvaluateMultiplier(domainWeightedInputSpeed, 1.0)
+            : curve;
+        return new AxisResult(mode, domainWeightedInputSpeed, rawCurve, adjusted, supported);
+    }
+
+    static RawAccelSyncAxis GetSyncAxis(RawAccelSettingsService.Axis axis)
+    {
+        bool gain = axis.GainEnabled ?? true;
+        double m = axis.Motivity ?? 1.5, g = axis.Gamma ?? 1, ss = axis.SyncSpeed ?? 5, smooth = axis.Smooth ?? 0;
+        return SyncAxisCache.GetOrAdd((gain, m, g, ss, smooth),
+            key => RawAccelSyncAxis.Create(key.Gain, key.Motivity, key.Gamma, key.SyncSpeed, key.Smooth));
     }
 
     /// <summary>
@@ -432,6 +445,8 @@ public static class RawAccelCurveMath
             return Math.Min(windowTotal, cutoffTotal);
         }
     }
+
+    static double LogOnePlus(double value) => value > 1e-8 ? Math.Log(1.0 + value) : value - value * value / 2.0;
 
     static double Hypot(double x, double y) => Math.Sqrt(x * x + y * y);
 
