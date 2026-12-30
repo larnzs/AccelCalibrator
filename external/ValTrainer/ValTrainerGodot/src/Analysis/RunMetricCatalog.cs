@@ -298,6 +298,20 @@ public static class RunMetricCatalog
             return "P95: the 95th percentile. 95% of valid samples are at or below this value; it describes the upper tail without relying on a single maximum outlier.";
         if (value.Contains("CONFIDENCE") || value.Contains("STANDARD ERROR"))
             return "Uncertainty measure: it describes how precisely the observed result is estimated. A small performance difference with a large standard error is not a decisive winner.";
+        if (value.Contains("LP NORM"))
+            return "Lp Norm: controls how the Domain-weighted X/Y vector speeds are combined in Whole / Combined mode. p=2 is Euclidean magnitude; high p approaches the maximum axis component.";
+        if (value.Contains("INPUT SPEED CAP"))
+            return "Input Speed Cap: clamps the input-vector speed before Domain weighting. Zero means no configured cap. It is not a cap on camera speed or on the final multiplier.";
+        if (value.Contains("OUTPUT DPI"))
+            return "Output DPI: Raw Accel's output-DPI scaling relative to the configured input-device DPI. This is separate from the game's Base Sens.";
+        if (value.Contains("ANGLE SNAP") || value.Contains("ROTATION"))
+            return "Rotation / Angle Snap: transforms the input reference vector before curve evaluation. Non-zero values are currently reported as unsupported by the validated theoretical processor rather than approximated.";
+        if (value.Contains("GAIN MODE") || value == "GAIN")
+            return "Gain mode integrates the acceleration curve over all lower input speeds and divides by current speed. It therefore approaches its configured high-speed gain progressively instead of switching directly to the LEGACY multiplier.";
+        if (value.Contains("SMOOTH") && !value.Contains("HALF-LIFE"))
+            return "Curve Smooth controls the activation transition shape. It is distinct from Input Smooth Half-life, Scale Smooth Half-life and Output Smooth Half-life, which are stateful time filters.";
+        if (value.Contains("FRAME RATE") || value == "FPS")
+            return "Observed frame rate: number of rendered / captured game frames per second. It affects sample timing and should be considered when interpreting movement derivatives.";
         return null;
     }
 
