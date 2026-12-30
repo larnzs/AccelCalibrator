@@ -454,6 +454,8 @@ public partial class DrawBox : Control
 public partial class InfoRow : Control
 {
     public string Label = "";
+    /// <summary>Optional glossary text. Tooltip hit-testing is enabled only for rows that provide help.</summary>
+    public string Tooltip = "";
     public Func<string> Value = () => "";
     public Func<Color>? ValueColor;
     public Func<Color?>? Swatch;
@@ -468,6 +470,12 @@ public partial class InfoRow : Control
     {
         CustomMinimumSize = new Vector2(0, H * K);
         SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        if (!string.IsNullOrWhiteSpace(Tooltip))
+        {
+            // Pass preserves the parent ScrollContainer's wheel / drag handling while allowing hover help.
+            MouseFilter = MouseFilterEnum.Pass;
+            TooltipText = Tooltip;
+        }
     }
 
     public override void _Draw()
