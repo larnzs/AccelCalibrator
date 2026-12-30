@@ -541,7 +541,8 @@ public partial class Main : Node
         }
         if (devRenderSize) return;
         // Everything (3D, HUD, crosshair, menus) lays out and renders at the render size: viewport sizes read by the
-        // crosshair / HUD scale and the camera aspect are that size, and the mouse look uses raw counts (ScreenRelative).
+        // crosshair / HUD scale and camera aspect are that size; mouse look uses the game-observed ScreenRelative delta,
+        // which an external driver may already have transformed (it is not verified pre-driver HID).
         var root = GetTree().Root;
         RenderSize = render;
         if (render is { } rs)
