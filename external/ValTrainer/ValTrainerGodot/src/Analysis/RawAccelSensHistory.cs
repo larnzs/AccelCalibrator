@@ -110,8 +110,8 @@ public sealed class RawAccelSensHistoryEntry
             NearBestMin = search?.NearBestRangeMinBaseSens ?? best,
             NearBestMax = search?.NearBestRangeMaxBaseSens ?? best,
             Confidence = search?.Confidence ?? compare?.Confidence ?? "",
-            Aborted = search?.Aborted ?? compare?.Aborted
-                ?? (!string.IsNullOrWhiteSpace(telemetry.RunStatus)
+            Aborted = search?.Aborted == true || compare?.Aborted == true
+                || (!string.IsNullOrWhiteSpace(telemetry.RunStatus)
                     && !string.Equals(telemetry.RunStatus, "completed", StringComparison.OrdinalIgnoreCase)
                     && !string.Equals(telemetry.RunStatus, "complete", StringComparison.OrdinalIgnoreCase)),
             AbortReason = !string.IsNullOrWhiteSpace(search?.AbortReason)
