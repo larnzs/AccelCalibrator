@@ -240,7 +240,15 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
             $"{Fmt(entry.MeanTrackingErrorDegrees)}° / {Fmt(entry.MeanTargetRadiusDegrees)}°");
         AddNote(detailBody, $"Tracking samples: {telemetry.AppliedMovement.Count(x => x.Task == "tracking"):N0} game-applied frames.");
 
-        AddRawAccelProfile(detailBody, telemetry.Profile);
+        if (telemetry.Profile is { } profile)
+            AddRawAccelProfile(detailBody, profile);
+        else
+        {
+            AddSection(detailBody, "PROFILE SNAPSHOT · READ ONLY", UiTheme.Warn);
+            AddNote(detailBody, telemetry.RawAccelProfileStatus.Length > 0
+                ? telemetry.RawAccelProfileStatus
+                : "No Raw Accel settings.json snapshot was available for this run.");
+        }
         AddSearchDecision(detailBody, telemetry);
         AddCurveLedger(detailBody, telemetry);
         AddStageLedger(detailBody, telemetry);
