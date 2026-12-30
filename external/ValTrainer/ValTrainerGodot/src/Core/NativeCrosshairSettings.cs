@@ -80,8 +80,11 @@ public sealed class NativeCrosshairSettings
 
     public void Reset()
     {
+        string id = Id;
+        string name = Name;
         var fresh = new NativeCrosshairSettings();
-        Name = fresh.Name;
+        Id = id;
+        Name = name;
         ScaleToResolution = fresh.ScaleToResolution;
         ColorR = fresh.ColorR; ColorG = fresh.ColorG; ColorB = fresh.ColorB; ColorA = fresh.ColorA;
         OutlineEnabled = fresh.OutlineEnabled;
