@@ -23,6 +23,9 @@ public sealed class NativeSensFinderCandidateSummary
     public double? MedianMicroSettleMilliseconds { get; init; }
     public double? MeanMicroClickErrorRadii { get; init; }
     public int MicroOvershoots { get; init; }
+    public int MicroUndershoots { get; init; }
+    public int MicroUndershootSamples { get; init; }
+    public int MicroExits { get; init; }
     public int FlickReplayOvershoots { get; init; }
     public int FlickReplayUndershoots { get; init; }
     public int MicroReplayOvershoots { get; init; }
@@ -72,6 +75,8 @@ public static class NativeSensFinderAnalyzer
         public double? ClickErrorRadii { get; set; }
         public double? SettleMilliseconds { get; set; }
         public bool Overshot { get; set; }
+        public bool? Undershot { get; set; }
+        public int Exits { get; set; }
         public bool ReplayOvershot { get; set; }
         public bool ReplayUndershot { get; set; }
         public double ReplayOvershootDegrees { get; set; }
@@ -175,6 +180,18 @@ public static class NativeSensFinderAnalyzer
                 var trial = FindTrial(e.CurrentSensitivity, overshootId, "micro");
                 if (trial != null) trial.Overshot = overshot > 0;
             }
+            else if (e.Kind == prefix + "micro_undershoot" && e.A is { } undershootId && e.B is { } undershot)
+            {
+                var trial = FindTrial(e.CurrentSensitivity, undershootId, "micro");
+                if (trial != null && float.IsFinite(undershot) && undershot >= 0)
+                    trial.Undershot = undershot > 0;
+            }
+            else if (e.Kind == prefix + "micro_exits" && e.A is { } exitsId && e.B is { } exits)
+            {
+                var trial = FindTrial(e.CurrentSensitivity, exitsId, "micro");
+                if (trial != null && float.IsFinite(exits))
+                    trial.Exits = Math.Max(0, (int)exits);
+            }
             else if (e.Kind == prefix + "micro_settle_ms" && e.A is { } settleId && e.B is { } settle)
             {
                 var trial = FindTrial(e.CurrentSensitivity, settleId, "micro");
@@ -269,6 +286,9 @@ public static class NativeSensFinderAnalyzer
                 MeanMicroClickErrorRadii = Mean(micros.Where(x => x.Hit && x.ClickErrorRadii.HasValue)
                     .Select(x => x.ClickErrorRadii!.Value)),
                 MicroOvershoots = micros.Count(x => x.Overshot),
+                MicroUndershoots = micros.Count(x => x.Undershot == true),
+                MicroUndershootSamples = micros.Count(x => x.Undershot.HasValue),
+                MicroExits = micros.Sum(x => x.Exits),
                 FlickReplayOvershoots = flicks.Count(x => x.ReplayOvershot),
                 FlickReplayUndershoots = flicks.Count(x => x.ReplayUndershot),
                 MicroReplayOvershoots = micros.Count(x => x.ReplayOvershot),
