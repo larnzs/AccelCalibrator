@@ -467,8 +467,8 @@ public partial class RewindScreen
         float w = c.Size.X;
         float rowH = 29 * k;
         float groupH = 28 * k;
-        var definitions = RunMetricCatalog.For(metrics.Metrics).ToList();
-        var grouped = definitions.GroupBy(d => d.Family).ToList();
+        var grouped = cachedMetricGroups
+            ?? RunMetricCatalog.For(metrics.Metrics).GroupBy(definition => definition.Family).ToList();
         float contentHeight = 12 * k;
 
         contentHeight += groupH;
@@ -487,11 +487,21 @@ public partial class RewindScreen
         void HeadingRow(string title, string? note = null)
         {
             var r = new Rect2(x, y, w, groupH);
-            view.DrawRect(new Rect2(x, y + groupH - 1, w, 1), new Color(UiTheme.Text, 0.12f));
-            Gfx.Text(view, UiTheme.HudWide, title, x + 3 * k, y + 18 * k, UiTheme.Fs(12, k), UiTheme.Accent);
-            if (!string.IsNullOrEmpty(note))
-                Gfx.TextR(view, UiTheme.Body, note, x + w - 3 * k, y + 18 * k, UiTheme.Fs(10, k), UiTheme.Faint);
-            if (r.HasPoint(mouse))
+            bool visible = r.End.Y >= c.Position.Y && r.Position.Y <= c.End.Y;
+            if (visible)
+            {
+                view.DrawRect(new Rect2(x, y + groupH - 1, w, 1), new Color(UiTheme.Text, 0.12f));
+                int titleSize = UiTheme.Fs(12, k), noteSize = UiTheme.Fs(10, k);
+                float noteWidth = string.IsNullOrEmpty(note) ? 0f
+                    : Math.Min(w * 0.44f, Gfx.TextW(UiTheme.Body, note!, noteSize));
+                float titleWidth = Math.Max(20 * k, w - noteWidth - 22 * k);
+                Gfx.TextFit(view, UiTheme.HudWide, title, x + 3 * k, y + 18 * k,
+                    titleSize, UiTheme.Accent, titleWidth);
+                if (noteWidth > 0)
+                    Gfx.TextFit(view, UiTheme.Body, note!, x + w - noteWidth - 3 * k,
+                        y + 18 * k, noteSize, UiTheme.Faint, noteWidth, HorizontalAlignment.Right);
+            }
+            if (visible && r.HasPoint(mouse))
             {
                 hoverHelpTitle = title;
                 hoverHelpText = note ?? "Metric family. Values are calculated from the original full-rate Replay timeline.";
@@ -502,13 +512,19 @@ public partial class RewindScreen
 
         void Row(string label, string value, string help, Rect2 r)
         {
-            bool hovered = r.HasPoint(mouse);
-            if (hovered) view.DrawRect(r, new Color(UiTheme.Text, 0.055f));
-            view.DrawRect(new Rect2(r.Position, new Vector2(2 * k, r.Size.Y)), new Color(UiTheme.Text, hovered ? 0.65f : 0.13f));
-            Gfx.TextFit(view, UiTheme.Body, label, r.Position.X + 9 * k, r.Position.Y + 18 * k,
-                UiTheme.Fs(11.5f, k), hovered ? UiTheme.Text : UiTheme.Dim, r.Size.X * 0.66f);
-            Gfx.TextR(view, UiTheme.HudWide, value, r.End.X - 5 * k, r.Position.Y + 18 * k,
-                UiTheme.Fs(12, k), UiTheme.Text);
+            bool visible = r.End.Y >= c.Position.Y && r.Position.Y <= c.End.Y;
+            bool hovered = visible && r.HasPoint(mouse);
+            if (visible)
+            {
+                if (hovered) view.DrawRect(r, new Color(UiTheme.Text, 0.055f));
+                view.DrawRect(new Rect2(r.Position, new Vector2(2 * k, r.Size.Y)), new Color(UiTheme.Text, hovered ? 0.65f : 0.13f));
+                float valueWidth = Math.Min(r.Size.X * 0.56f, Math.Max(34 * k, r.Size.X * 0.43f));
+                float labelWidth = Math.Max(20 * k, r.Size.X - valueWidth - 24 * k);
+                Gfx.TextFit(view, UiTheme.Body, label, r.Position.X + 9 * k, r.Position.Y + 18 * k,
+                    UiTheme.Fs(11.5f, k), hovered ? UiTheme.Text : UiTheme.Dim, labelWidth);
+                Gfx.TextFit(view, UiTheme.HudWide, value, r.End.X - 5 * k - valueWidth,
+                    r.Position.Y + 18 * k, UiTheme.Fs(12, k), UiTheme.Text, valueWidth, HorizontalAlignment.Right);
+            }
             if (hovered)
             {
                 hoverHelpTitle = label;
@@ -993,14 +1009,19 @@ public partial class RewindScreen
             if (metrics.RawAccelEvents.Count > 0)
             {
                 HeadingRow("RAW ACCEL SESSION EVENTS", $"{metrics.RawAccelEvents.Count} EVENTS");
-                foreach (var rawEvent in metrics.RawAccelEvents.OrderBy(x => x.T))
+                var eventOrder = sortedRawAccelEventIndices
+                    ?? Enumerable.Range(0, metrics.RawAccelEvents.Count).ToList();
+                int firstVisibleEvent = Math.Clamp((int)MathF.Floor((c.Position.Y - y) / rowH), 0, eventOrder.Count);
+                int lastVisibleEvent = Math.Clamp((int)MathF.Ceiling((c.End.Y - y) / rowH), firstVisibleEvent, eventOrder.Count);
+                for (int eventIndex = firstVisibleEvent; eventIndex < lastVisibleEvent; eventIndex++)
                 {
+                    var rawEvent = metrics.RawAccelEvents[eventOrder[eventIndex]];
                     Row($"{rawEvent.T:0.000}s · {rawEvent.Kind}",
                         $"A {rawEvent.A:0.###} · B {rawEvent.B:0.###}",
                         "Timestamped event from the linked per-run Raw Accel .ratt.json sidecar. A / B are the original numeric payloads; their meaning depends on the event kind and is not reinterpreted here.",
-                        new Rect2(x, y, w, rowH));
-                    y += rowH;
+                        new Rect2(x, y + (eventIndex - firstVisibleEvent) * rowH, w, rowH));
                 }
+                y += eventOrder.Count * rowH;
             }
 
             if (metrics.RawAccelTheoreticalCurve.Count > 0)
@@ -1207,13 +1228,18 @@ public partial class RewindScreen
             if (metrics.RawAccelEvents.Count > 0)
             {
                 HeadingRow("RAW ACCEL SESSION EVENTS", $"{metrics.RawAccelEvents.Count} EVENTS");
-                foreach (var rawEvent in metrics.RawAccelEvents.OrderBy(item => item.T))
+                var eventOrder = sortedRawAccelEventIndices
+                    ?? Enumerable.Range(0, metrics.RawAccelEvents.Count).ToList();
+                int firstVisibleEvent = Math.Clamp((int)MathF.Floor((c.Position.Y - y) / rowH), 0, eventOrder.Count);
+                int lastVisibleEvent = Math.Clamp((int)MathF.Ceiling((c.End.Y - y) / rowH), firstVisibleEvent, eventOrder.Count);
+                for (int eventIndex = firstVisibleEvent; eventIndex < lastVisibleEvent; eventIndex++)
                 {
-                    var r = new Rect2(x, y, w, rowH);
+                    var rawEvent = metrics.RawAccelEvents[eventOrder[eventIndex]];
+                    var r = new Rect2(x, y + (eventIndex - firstVisibleEvent) * rowH, w, rowH);
                     Row($"{rawEvent.T:0.000}s · {rawEvent.Kind}", $"A {rawEvent.A:0.###} · B {rawEvent.B:0.###}",
                         "Original timestamped event payload from the per-run Raw Accel sidecar.", r);
-                    y += rowH;
                 }
+                y += eventOrder.Count * rowH;
             }
         }
         if (metrics.RawAccelTheoreticalCurve.Count == 0 && metrics.RawAccelSensFinderCurve.Count > 0)
