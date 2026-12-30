@@ -53,8 +53,11 @@ public sealed class RawAccelSessionTelemetry
     public RawAccelProfileSnapshot Profile { get; init; } = new();
     public List<RawAccelCurvePoint> TheoreticalCurve { get; } = new();
     public List<RawAccelAppliedSample> AppliedMovement { get; } = new();
+    public int AppliedMovementSampleCount => AppliedMovement.Count;
     public int DroppedAppliedMovementSamples { get; private set; }
     public List<RawAccelEvent> Events { get; } = new();
+    public int EventCount => Events.Count;
+    public int TheoreticalCurvePointCount => TheoreticalCurve.Count;
     public List<RawAccelBlockResult> Blocks { get; } = new();
     public List<RawAccelTrialResult> Trials { get; } = new();
     public List<RawAccelStageResult> Stages { get; } = new();
@@ -64,6 +67,7 @@ public sealed class RawAccelSessionTelemetry
 
     public string? Save()
     {
+        string? temporaryFile = null;
         try
         {
             string dir = Paths.DataSubDir("rawaccel/telemetry");
@@ -74,21 +78,16 @@ public sealed class RawAccelSessionTelemetry
             string file = !string.IsNullOrWhiteSpace(SavedFile)
                 ? SavedFile
                 : Path.Combine(dir, $"{stamp}_{safeMode}_{Guid.NewGuid():N}.ratt.json");
-            string temp = file + ".tmp";
+            temporaryFile = file + ".tmp";
             string json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(temp, json, new System.Text.UTF8Encoding(false));
-            File.Move(temp, file, overwrite: true);
+            File.WriteAllText(temporaryFile, json, new System.Text.UTF8Encoding(false));
+            File.Move(temporaryFile, file, overwrite: true);
             SavedFile = file;
             return file;
         }
         catch (Exception ex)
         {
-            try
-            {
-                if (!string.IsNullOrWhiteSpace(SavedFile) && File.Exists(SavedFile + ".tmp"))
-                    File.Delete(SavedFile + ".tmp");
-            }
-            catch { }
+            try { if (temporaryFile != null && File.Exists(temporaryFile)) File.Delete(temporaryFile); } catch { }
             Log.Error($"[rawaccel] telemetry save failed: {ex.Message}");
             return null;
         }
@@ -290,6 +289,9 @@ public sealed class RawAccelRunTelemetryInfo
     public RawAccelSettingsService.Device? Device { get; set; }
     public string RawAccelProfileStatus { get; set; } = "";
     public RawAccelProfileSnapshot? Profile { get; set; }
+    public int AppliedMovementSampleCount { get; set; }
+    public int EventCount { get; set; }
+    public int TheoreticalCurvePointCount { get; set; }
     public int DroppedAppliedMovementSamples { get; set; }
 }
 
