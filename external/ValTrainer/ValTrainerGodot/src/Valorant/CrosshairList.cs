@@ -154,7 +154,7 @@ public static class CrosshairList
         get
         {
             var st = Main.I.Settings;
-            var profiles = NativeProfiles(st);
+            var profiles = GetNativeProfiles(st);
             string? id = st.CrosshairChoice?.Kind == "builtin" ? st.CrosshairChoice.NativeProfileId : null;
             return profiles.FirstOrDefault(p => p.Id == id) ?? profiles[0];
         }
