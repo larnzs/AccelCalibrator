@@ -18,8 +18,6 @@ public partial class ProfileScreen : ScreenBase
 
     SkillProfile? profile;
     public bool StandaloneSensitivity { get; set; }
-    readonly HashSet<string> expanded = new();
-    bool expandInit;
     DrawBox? spinner;
     float spinT;
     // sensitivity state before "Try it" (restored by undo; static so it survives leaving and reopening the screen)
@@ -35,7 +33,6 @@ public partial class ProfileScreen : ScreenBase
 
     protected override void Tick(float dt)
     {
-        PollShowMe();
         if (profile != null) return;
         spinT += dt;
         spinner?.QueueRedraw();
@@ -69,13 +66,6 @@ public partial class ProfileScreen : ScreenBase
             col.AddChild(sensitivity);
             return;
         }
-        if (!expandInit)
-        {
-            expandInit = true;
-            if (p.Problems.Count > 0) expanded.Add(p.Problems[0].Id);
-            if (Main.I.Dev && Core.CmdLine.After("--showme") is { } sc) expanded.Add(sc); // dev: open the card being shown
-        }
-
         var pageScroll = new ScrollContainer
         {
             SizeFlagsVertical = SizeFlags.ExpandFill,
@@ -472,195 +462,6 @@ public partial class ProfileScreen : ScreenBase
         Gfx.TextC(d, UiTheme.Body, legend, d.Size.X / 2, ly, ls, UiTheme.Faint);
     }
 
-    // ---------------- problems & strengths ----------------
-
-    Control ProblemsPanel(SkillProfile p)
-    {
-        float k = K;
-        bool overall = CoachData.HasOverall(p), any = p.Problems.Count > 0;
-        var panel = new VPanel
-        {
-            Title = any || overall ? "WHAT TO FIX" : "GET RATED",
-            Caption = any ? L.F($"{p.Problems.Count} found · most important first · click to expand") : null,
-            K = k, SizeFlagsVertical = SizeFlags.ExpandFill,
-        };
-        var scroll = new ScrollContainer { HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled, SizeFlagsVertical = SizeFlags.ExpandFill };
-        panel.AddChild(scroll);
-        var list = VBox(12 * k);
-        list.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        var pad = Margins(list, 0, 2 * k, 14 * k, 6 * k);
-        pad.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        scroll.AddChild(pad);
-
-        int idx = 1;
-        foreach (var d in p.Problems) list.AddChild(ProblemCard(d, idx++, p));
-        if (!overall)
-        {
-            if (any) list.AddChild(Spacer(0, 4 * k));
-            list.AddChild(GetRated(p, any || p.Skills.Any(CoachRank.Rated)));
-        }
-        else if (!any)
-            list.AddChild(Para(L.T("No problems found in your recent runs — solid fundamentals. Keep playing: the coach re-checks after every run."),
-                UiTheme.Body, 16, UiTheme.Text));
-
-        if (p.Strengths.Count > 0)
-        {
-            list.AddChild(Spacer(0, 2 * k));
-            list.AddChild(new SectionLabel { Text = "WHAT YOU DO WELL", K = k });
-            foreach (var s in p.Strengths) list.AddChild(Bullet(s, UiTheme.Good, check: true));
-        }
-        return panel;
-    }
-
-    Control ProblemCard(Diagnosis d, int index, SkillProfile p)
-    {
-        float k = K;
-        var skill = p.Skills.FirstOrDefault(s => s.Skill == d.Skill);
-        var frame = new CardFrame { K = k, Strip = CoachSkills.SeverityColor(d.Severity), SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        var v = VBox(0);
-        frame.AddChild(v);
-        bool open = expanded.Contains(d.Id);
-        var header = new ProblemHeader
-        {
-            D = d, Index = index, Possible = d.Severity != Severity.Tip && skill != null && skill.Confidence < 0.5f, Expanded = open, K = k,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-        };
-        header.CustomMinimumSize = new Vector2(0, header.WantedHeight);
-        v.AddChild(header);
-        var details = Margins(Details(d), 24 * k, 0, 24 * k, 20 * k);
-        details.Visible = open;
-        v.AddChild(details);
-        header.Pressed += () =>
-        {
-            bool now = !details.Visible;
-            details.Visible = now;
-            header.Expanded = now;
-            header.CustomMinimumSize = new Vector2(0, header.WantedHeight);
-            header.QueueRedraw();
-            if (now) expanded.Add(d.Id); else expanded.Remove(d.Id);
-        };
-        return frame;
-    }
-
-    Control Details(Diagnosis d)
-    {
-        float k = K;
-        var v = VBox(6 * k);
-        if (d.Evidence.Length > 0) v.AddChild(Para(d.Evidence, UiTheme.Body, 16.5f, UiTheme.Text));
-        if (d.Why.Length > 0)
-        {
-            v.AddChild(Spacer(0, 2 * k));
-            v.AddChild(new SectionLabel { Text = "WHY IT HAPPENS", K = k });
-            v.AddChild(Para(d.Why, UiTheme.Body, 15, new Color(UiTheme.Text, 0.78f)));
-        }
-        if (d.Fixes is { Length: > 0 })
-        {
-            v.AddChild(Spacer(0, 2 * k));
-            v.AddChild(new SectionLabel { Text = "HOW TO FIX", K = k });
-            foreach (var f in d.Fixes) v.AddChild(Bullet(f, UiTheme.Accent));
-        }
-        var drills = (d.Drills ?? Array.Empty<string>()).Where(CoachData.HasDrill).Distinct().Take(3).ToList();
-        v.AddChild(Spacer(0, 6 * k));
-        var row = HBox(10 * k);
-        if (drills.Count > 0)
-        {
-            var cap = Lbl("PRACTISE", UiTheme.HudWide, 13, UiTheme.Dim);
-            cap.SizeFlagsVertical = SizeFlags.ShrinkCenter;
-            row.AddChild(cap);
-            row.AddChild(Spacer(4 * k, 0));
-            foreach (var key in drills)
-            {
-                string name = L.Upper(L.T(CoachData.DrillName(key)));
-                float w = Gfx.TextW(UiTheme.Display, name, UiTheme.Fs(18, k)) / k + 60;
-                var b = Btn(name, VButton.Look.Secondary, () => CoachData.StartDrill(key, CoachData.FocusFrom(d)), Mathf.Max(150, w), 42, 18);
-                b.TooltipText = L.F($"Start {L.T(CoachData.DrillName(key))} now");
-                row.AddChild(b);
-            }
-            row.AddChild(Spacer(8 * k, 0));
-        }
-        // "Show me": replay a moment from a recent run where this happened (searched on a worker thread)
-        var status = Lbl("", UiTheme.Body, 14, UiTheme.Dim);
-        status.SizeFlagsVertical = SizeFlags.ShrinkCenter;
-        status.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        status.AutowrapMode = TextServer.AutowrapMode.WordSmart;
-        status.CustomMinimumSize = new Vector2(60 * k, 0);
-        VButton? sm = null;
-        sm = Btn("SHOW ME", VButton.Look.Ghost, () => ShowMe(d, sm!, status), 130, 42, 17);
-        sm.TitleFont = UiTheme.HudWide;
-        sm.TooltipText = L.T("Replay a moment from your recent runs where this happened");
-        row.AddChild(sm);
-        row.AddChild(status);
-        v.AddChild(row);
-        if (Main.I.Dev && !devShowMeDone && Core.CmdLine.After("--showme") == d.Id)
-        {
-            devShowMeDone = true; // dev screenshots: --screen profile --showme CODE
-            Callable.From(() => { if (IsInstanceValid(sm)) ShowMe(d, sm, status); }).CallDeferred();
-        }
-        return v;
-    }
-
-    // ---------------- "Show me" ----------------
-
-    static bool devShowMeDone;
-    Task<(RunTelemetry Run, RunInsights Ins)?>? search;
-    /// <summary>The found run's 3D replay being read (after <see cref="search"/>; the button says "LOADING RUN…").</summary>
-    Task? loading;
-    (string Code, string Drill, VButton Btn, Label Status)? searchFor;
-
-    void ShowMe(Diagnosis d, VButton b, Label status)
-    {
-        if (search != null) return;
-        string drill = (d.Drills ?? Array.Empty<string>()).Where(CoachData.HasDrill).Select(CoachData.DrillName).FirstOrDefault() is { } dn ? L.T(dn) : L.T("a few drills");
-        b.Disabled = true;
-        b.Label = "SEARCHING…";
-        b.QueueRedraw();
-        status.Text = "";
-        searchFor = (d.Id, drill, b, status);
-        search = RewindData.FindExample(d.Id);
-    }
-
-    void PollShowMe()
-    {
-        if (search is not { IsCompleted: true } task || searchFor is not { } sf) return;
-        var found = task.IsCompletedSuccessfully ? task.Result : null;
-        if (found is { } run && loading == null && run.Run.Replay == null && run.Run.SourceFile != null)
-        {
-            // Found: read its 3D replay (.vtr sidecar) on a worker too, so the Rewind opens ready to build the 3D view.
-            loading = Task.Run(() => { try { run.Run.Replay ??= Game.Replay.ReplayFile.For(run.Run); } catch { /* 2D only */ } });
-            if (IsInstanceValid(sf.Btn)) { sf.Btn.Label = "LOADING RUN…"; sf.Btn.QueueRedraw(); }
-            return;
-        }
-        if (loading is { IsCompleted: false }) return;
-        loading = null;
-        search = null;
-        searchFor = null;
-        if (IsInstanceValid(sf.Btn)) { sf.Btn.Disabled = false; sf.Btn.Label = "SHOW ME"; sf.Btn.QueueRedraw(); }
-        if (found is { } f) RewindScreen.Open(Main.I, f.Run, f.Ins, sf.Code); // not a child: a resize rebuilds this screen
-        else if (IsInstanceValid(sf.Status)) sf.Status.Text = L.F($"No recorded example yet. Play {sf.Drill}.");
-    }
-
-    Control GetRated(SkillProfile p, bool partial)
-    {
-        float k = K;
-        var v = VBox(10 * k);
-        int need = CoachData.RunsNeeded();
-        if (partial) v.AddChild(new SectionLabel { Text = "UNLOCK YOUR OVERALL RANK", K = k });
-        int more = need > 0 ? need : 3;
-        v.AddChild(Para(
-            L.P(more, $"Play Head Flicks, Strafe Tracking, Peek Practice, Counter-Strafe and Vandal Spray a few times — the coach needs about {more} more run to estimate your rank. Every run is analysed automatically.",
-                $"Play Head Flicks, Strafe Tracking, Peek Practice, Counter-Strafe and Vandal Spray a few times — the coach needs about {more} more runs to estimate your rank. Every run is analysed automatically."),
-            UiTheme.Body, 16, UiTheme.Text));
-        var grid = new GridContainer { Columns = 2, SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        grid.AddThemeConstantOverride("h_separation", (int)(10 * k));
-        grid.AddThemeConstantOverride("v_separation", (int)(10 * k));
-        foreach (var (key, target, rates) in CoachData.Starter)
-            if (CoachData.HasDrill(key))
-                grid.AddChild(new DrillTile { Key = key, Target = target, Rates = rates, Runs = CoachData.CoachedRuns(key), K = k });
-        v.AddChild(grid);
-        if (Main.I.Dev && CoachData.LastError is { } err) v.AddChild(Para(L.Raw($"Coach error: {err}"), UiTheme.Body, 13, UiTheme.Warn)); // dev only
-        return v;
-    }
-
     // ---------------- Coach history / strengths / Issues shortcut ----------------
 
     Control CoachHistoryPanel(SkillProfile p)
@@ -982,24 +783,4 @@ public partial class ProfileScreen : ScreenBase
         return l;
     }
 
-    Control Bullet(string text, Color c, bool check = false)
-    {
-        float k = K;
-        var h = HBox(10 * k);
-        var dot = new DrawBox
-        {
-            CustomMinimumSize = new Vector2(16 * k, 22 * k),
-            SizeFlagsVertical = SizeFlags.ShrinkBegin,
-            OnDraw = d =>
-            {
-                if (!check) { Gfx.Diamond(d, new Vector2(7 * k, 12 * k), 4 * k, 4 * k, c); return; }
-                Span<Vector2> pts = stackalloc Vector2[3];
-                pts[0] = new(2 * k, 12 * k); pts[1] = new(6.5f * k, 16.5f * k); pts[2] = new(14 * k, 6 * k);
-                d.Polyline(pts, c, Mathf.Max(1.5f, 2.4f * k), true);
-            },
-        };
-        h.AddChild(dot);
-        h.AddChild(Para(text, UiTheme.Body, 15.5f, UiTheme.Text));
-        return h;
-    }
 }
