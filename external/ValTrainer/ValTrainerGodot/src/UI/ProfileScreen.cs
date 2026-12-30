@@ -89,7 +89,7 @@ public partial class ProfileScreen : ScreenBase
         bool testLogOnly = StandaloneSensitivity && showSensHistory && showSensTestLog;
         if (!testLogOnly) CoachData.Request();
         profile = CoachData.Ready;
-        if (!StandaloneSensitivity) RequestArchiveData();
+        if (!testLogOnly) RequestArchiveData();
         if (StandaloneSensitivity || (showSensHistory && showSensTestLog))
             RequestSensFinderHistory();
         base._Ready();
