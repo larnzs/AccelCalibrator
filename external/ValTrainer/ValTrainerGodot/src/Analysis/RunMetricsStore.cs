@@ -505,9 +505,10 @@ public static class RunMetricsStore
 
     public static string? Save(RunMetricsReport report, string replayFile)
     {
+        string? path = null;
         try
         {
-            string path = FileFor(replayFile);
+            path = FileFor(replayFile);
             string temp = path + ".tmp";
             report.ReplayFile = Path.GetFullPath(replayFile);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
