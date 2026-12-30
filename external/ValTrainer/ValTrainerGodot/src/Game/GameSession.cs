@@ -1186,6 +1186,7 @@ public partial class GameSession : Node3D, IGame
                 data.SetRawAccelDetails(rawAccel.ProfileSnapshot, rawAccel.SearchResult,
                     rawAccel.ComparisonResult, rawAccelPath);
                 Telemetry.RawAccelTelemetryFile = rawAccelPath;
+                Telemetry.RawAccelRunTelemetry = rawAccel.TelemetryInfo;
                 if (rawAccelPath == null)
                     Log.Error($"[rawaccel] Sens Finder telemetry sidecar was not saved for {sessionModeKey}");
             }
@@ -1197,6 +1198,7 @@ public partial class GameSession : Node3D, IGame
                 rawAccelRun.IsRealRun = isRealRun;
                 rawAccelRun.DurationSeconds = Telemetry.Duration;
                 rawAccelRun.EndedUtc = DateTimeOffset.UtcNow;
+                Telemetry.RawAccelRunTelemetry = rawAccelRun.ToInfo();
                 string? rawAccelPath = rawAccelRun.Save();
                 Telemetry.RawAccelTelemetryFile = rawAccelPath;
                 data.SetRawAccelDetails(rawAccelRun.Profile, null, null, rawAccelPath);
