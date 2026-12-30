@@ -76,6 +76,13 @@ public static class NativeSessionAnalysisCheck
                 && explicitNativePickState.CrosshairChoice?.Kind == "builtin"
                 && !explicitNativePickState.UseFinderCrosshair);
 
+            Check("Aim accuracy glossary distinguishes time-weighted target-hitbox inclusion from crosshair artwork overlap",
+                RunMetricCatalog.TooltipForVisibleText("AIM ACCURACY")?.Contains("weighted by its elapsed time") == true
+                && RunMetricCatalog.TooltipForVisibleText("AIM ACCURACY")?.Contains("not rasterized") == true);
+            Check("Tracking lock glossary explains continuous streak and reacquisition boundaries",
+                RunMetricCatalog.TooltipForVisibleText("Longest continuous lock")?.Contains("250 ms") == true
+                && RunMetricCatalog.TooltipForVisibleText("Reacquisition")?.Contains("re-entries") == true);
+
             var accuracyFrames = new List<RunMetricFrame>
             {
                 new() { T = 0.00f, FocusId = 7, TargetErrorRadii = 1.2f },
