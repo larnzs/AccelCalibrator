@@ -247,4 +247,59 @@ public static class RunMetricCatalog
     {
         control.TooltipText = Tooltip(key);
     }
+    /// <summary>Maps visible technical labels to a short learner-facing tooltip for every game screen.</summary>
+    public static string? TooltipForVisibleText(string? label)
+    {
+        if (string.IsNullOrWhiteSpace(label)) return null;
+        string value = label.Trim().ToUpperInvariant();
+        if (value.Contains("UNDERSHOOT") || value.Contains("UNDERFLICK"))
+            return "Undershoot: the primary aim movement stopped before crossing the near edge of a stationary target. Count and angular depth are reported separately; a miss alone is not automatically an undershoot.";
+        if (value.Contains("OVERSHOOT") || value.Contains("OVERFLICK"))
+            return "Overshoot: the primary aim path crossed the far edge of a stationary target. The report separates occurrence count, share of off-target endpoints and angular depth beyond the edge.";
+        if (value.Contains("JITTER"))
+            return "Jitter: small, rapid direction changes in the aim path. It is calculated from the recorded camera / target-relative trajectory and should be interpreted with sample count and frame timing.";
+        if (value.Contains("LAG") || value.Contains("TRACK BEHIND"))
+            return "Tracking lag: aim remains behind the moving target. Angular lag, normalized lag, response time and reacquisition are separate measurements.";
+        if (value.Contains("OVERRUN") || value.Contains("TRACK OVER"))
+            return "Tracking overrun: aim carries past the target after a direction change. It is distinct from stationary-target Flick / Micro overshoot.";
+        if (value.Contains("REACQ"))
+            return "Reacquisition time: elapsed time to regain the target after its direction changes. It should be considered alongside lag and reversal count.";
+        if (value.Contains("SETTLE"))
+            return "Settle time: time from the primary movement ending until aim becomes stable inside the target area. Longer settle can indicate extra corrections or overshoot.";
+        if (value.Contains("DWELL"))
+            return "Dwell time: time spent on target before the shot. A high value can reflect hesitation, but it is not automatically a sensitivity problem.";
+        if (value.Contains("BASE SENS"))
+            return "Base Sens: the game's base sensitivity before Raw Accel's velocity-dependent curve. With acceleration, effective sensitivity changes with movement speed, so a fixed cm/360 does not describe the whole profile.";
+        if (value.Contains("CM/360"))
+            return "cm/360: physical mouse travel needed for a 360-degree camera turn under a fixed sensitivity. It is meaningful for standard constant sensitivity, not as one fixed value for a velocity-dependent Raw Accel profile.";
+        if (value.Contains("MOTIVITY"))
+            return "Motivity: sets the low-speed / high-speed multiplier range of the Synchronous curve. It is not the final sensitivity and should be read with Sync Speed, Gamma and the selected mode.";
+        if (value.Contains("GAMMA"))
+            return "Gamma: shapes the logarithmic Synchronous transition around Sync Speed. It changes how quickly the curve moves between its low-speed and high-speed response.";
+        if (value.Contains("SYNC SPEED"))
+            return "Sync Speed: the reference input speed where the Synchronous LEGACY curve crosses multiplier 1.0, after Domain weighting.";
+        if (value.Contains("JUMP INPUT"))
+            return "Jump Input: the input-speed threshold where the Jump curve begins transitioning away from its base multiplier. Smooth controls how sharply the transition occurs.";
+        if (value.Contains("JUMP OUTPUT"))
+            return "Jump Output: the high-speed multiplier plateau in LEGACY mode. In GAIN mode the displayed gain is integrated over speed and approaches the configured output progressively.";
+        if (value.Contains("DOMAIN"))
+            return "Domain: scales input speed before evaluating the acceleration curve. It shifts where a given physical input speed lands on the curve.";
+        if (value.Contains("RANGE"))
+            return "Range: scales only the acceleration delta: 1 + (curve multiplier − 1) × Range. Zero disables the curve delta; one applies it unchanged.";
+        if (value.Contains("HALF-LIFE"))
+            return "Half-life: time required for a smoothing state to reduce the previous contribution by half. Input, Scale and Output half-lives affect different stages and are not interchangeable.";
+        if (value.Contains("NORMALIZED") && value.Contains("RADIUS"))
+            return "Normalized target error: angular distance from crosshair to target centre divided by target angular radius. 1.0× is one full target radius from centre.";
+        if (value.Contains("ANGULAR ACCELERATION"))
+            return "Camera angular acceleration: change in camera angular speed per second. It describes the in-game camera response, not physical acceleration of the user's hand.";
+        if (value.Contains("ANGULAR JERK"))
+            return "Camera angular jerk: change in angular acceleration per second. It can reveal abrupt starts, braking and oscillation in the recorded camera path.";
+        if (value.Contains("P95"))
+            return "P95: the 95th percentile. 95% of valid samples are at or below this value; it describes the upper tail without relying on a single maximum outlier.";
+        if (value.Contains("CONFIDENCE") || value.Contains("STANDARD ERROR"))
+            return "Uncertainty measure: it describes how precisely the observed result is estimated. A small performance difference with a large standard error is not a decisive winner.";
+        return null;
+    }
+
+
 }
