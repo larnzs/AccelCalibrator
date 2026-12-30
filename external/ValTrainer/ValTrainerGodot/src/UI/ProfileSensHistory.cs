@@ -133,6 +133,69 @@ public partial class ProfileScreen
     }
 
     /// <summary>Detailed, per-session Sens Finder history, separate from the aggregate drill-run sensitivity buckets.</summary>
+    /// <summary>Latest Raw Accel Base Sens recommendation, separate from the game's standard sensitivity advice.</summary>
+    Control? RawAccelRecommendationPanel()
+    {
+        float k = K;
+        var latest = NativeSessionAnalyzer.LoadSensFinderHistory()
+            .Where(x => x.ModeKey == "rawaccel_sensfinder" && x.RawAccelSearchResult != null)
+            .OrderByDescending(x => x.StartedAtUtc)
+            .FirstOrDefault();
+        if (latest?.RawAccelSearchResult is not { } result) return null;
+
+        var panel = new VPanel
+        {
+            Title = "RAW ACCEL BASE SENS",
+            Caption = L.F($"latest test · {latest.StartedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm} · {result.Confidence} confidence"),
+            K = k,
+            Pad = 14,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        var body = VBox(8 * k);
+        panel.AddChild(body);
+
+        var metrics = HBox(20 * k);
+        void Metric(string title, string value, Color tint)
+        {
+            var block = VBox(2 * k);
+            block.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            block.AddChild(Lbl(L.N(title), UiTheme.HudWide, 10.5f, UiTheme.Dim));
+            block.AddChild(Lbl(value, UiTheme.Display, 25, tint));
+            metrics.AddChild(block);
+        }
+
+        Metric("RECOMMENDED BASE SENS", result.RecommendedBaseSens.ToString("0.000", Inv), UiTheme.Good);
+        Metric("BEST OBSERVED", result.BestObservedBaseSens.ToString("0.000", Inv), UiTheme.Teal);
+        Metric("NEAR-BEST TESTED RANGE",
+            $"{result.NearBestRangeMinBaseSens:0.000}–{result.NearBestRangeMaxBaseSens:0.000}", UiTheme.Text);
+        Metric("CHANGE FROM START", $"{result.ChangePercent:+0.0;-0.0;0.0}%", UiTheme.Text);
+        body.AddChild(metrics);
+
+        var profile = latest.RawAccelProfile;
+        string profileLine = L.F($"Profile: {profile?.Name ?? latest.UserSelectedRawAccelProfile ?? "unknown"} · " +
+            $"{result.AimingStyle} · {result.MousepadWidthCm} cm pad · {latest.Dpi} DPI");
+        body.AddChild(Para(profileLine, UiTheme.Body, 13, UiTheme.Faint));
+        var note = Para(L.T("Saving this value changes only ValTrainer's stored Raw Accel Base Sens. It does not edit Raw Accel settings.json or assign a profile to the driver."),
+            UiTheme.Body, 12, UiTheme.Warn);
+        body.AddChild(note);
+
+        var actions = HBox(10 * k);
+        var use = Btn("USE AS SAVED BASE SENS", VButton.Look.Secondary, () =>
+        {
+            Main.I.Settings.RawAccelBaseSens = result.RecommendedBaseSens;
+            Main.I.Settings.Save();
+            use.Label = "BASE SENS SAVED ✓";
+            use.QueueRedraw();
+        }, 220, 38, 14);
+        use.TooltipText = L.T("Store this recommendation in ValTrainer only. Raw Accel's driver configuration is not changed.");
+        actions.AddChild(use);
+        var openLog = Btn("VIEW TEST IN LOG", VButton.Look.Ghost, OpenSensTestHistory, 165, 38, 13);
+        openLog.TooltipText = L.T("Open the detailed test log, including its replay and candidate-level metrics.");
+        actions.AddChild(openLog);
+        body.AddChild(actions);
+        return panel;
+    }
+
     Control SensFinderTestHistoryPanel()
     {
         float k = K;
