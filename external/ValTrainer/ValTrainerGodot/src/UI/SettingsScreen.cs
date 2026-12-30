@@ -1175,14 +1175,19 @@ public partial class SettingsScreen : ScreenBase
 
     int SelectedRawAccelProfileIndex()
     {
-        var profiles = rawAccelState?.Profiles;
-        if (profiles == null || profiles.Count == 0) return 0;
+        var state = rawAccelState;
+        if (state == null || state.Profiles.Count == 0) return 0;
+        var resolved = state.ResolveSelectedProfile(St.RawAccelSelectedProfile);
+        if (resolved.Profile != null)
+        {
+            int assigned = state.Profiles.ToList().FindIndex(x =>
+                string.Equals(x.Name, resolved.Profile.Name, StringComparison.OrdinalIgnoreCase));
+            if (assigned >= 0) return assigned;
+        }
         if (!string.IsNullOrWhiteSpace(St.RawAccelSelectedProfile))
         {
-            int found = -1;
-            for (int i = 0; i < profiles.Count; i++)
-                if (string.Equals(profiles[i].Name, St.RawAccelSelectedProfile, StringComparison.Ordinal))
-                { found = i; break; }
+            int found = state.Profiles.ToList().FindIndex(x =>
+                string.Equals(x.Name, St.RawAccelSelectedProfile, StringComparison.OrdinalIgnoreCase));
             if (found >= 0) return found;
         }
         return 0;
@@ -1259,37 +1264,37 @@ public partial class SettingsScreen : ScreenBase
         RawAccelSettingsService.Axis axis, float k, Color tint)
     {
         var rows = AddRawAccelSection(details, title, k);
-        string mode = axis.Mode ?? "";
+        string mode = (axis.Mode ?? "").Trim().ToLowerInvariant();
         AddRawAccelField(rows, "Mode", RawAccelModeName(axis.Mode), k, tint);
 
+        if (mode == "noaccel")
+        {
+            AddRawAccelField(rows, "Effective curve", L.N("Unity · no acceleration"), k, tint);
+            return;
+        }
+
         if (axis.GainEnabled is { } gain)
-            AddRawAccelField(rows, "Processing", gain ? L.N("Gain") : L.N("Velocity"), k, tint);
+            AddRawAccelField(rows, "Processing", gain ? L.N("Gain / Velocity integral") : L.N("Velocity / Legacy"), k, tint);
 
-        if (mode.Contains("sync", StringComparison.OrdinalIgnoreCase))
+        switch (mode)
         {
-            AddRawAccelField(rows, "Sync Speed", RawNumber(axis.SyncSpeed), k, tint);
-            AddRawAccelField(rows, "Motivity", RawNumber(axis.Motivity), k, tint);
-            AddRawAccelField(rows, "Gamma", RawNumber(axis.Gamma), k, tint);
+            case "synchronous":
+                AddRawAccelField(rows, "Sync Speed", RawNumber(axis.SyncSpeed), k, tint);
+                AddRawAccelField(rows, "Motivity", RawNumber(axis.Motivity), k, tint);
+                AddRawAccelField(rows, "Gamma", RawNumber(axis.Gamma), k, tint);
+                AddRawAccelField(rows, "Smooth", RawNumber(axis.Smooth), k, tint);
+                break;
+            case "jump":
+                AddRawAccelField(rows, "Jump input", RawNumber(axis.JumpInput), k, tint);
+                AddRawAccelField(rows, "Jump output", RawNumber(axis.JumpOutput), k, tint);
+                AddRawAccelField(rows, "Smooth", RawNumber(axis.Smooth), k, tint);
+                if (!string.IsNullOrWhiteSpace(axis.CapMode))
+                    AddRawAccelField(rows, "Cap mode", axis.CapMode!, k, tint);
+                break;
+            default:
+                AddRawAccelField(rows, "Curve support", L.N("Not yet interpreted by the ValTrainer curve analyzer"), k, UiTheme.Warn);
+                break;
         }
-        else if (mode.Contains("jump", StringComparison.OrdinalIgnoreCase))
-        {
-            AddRawAccelField(rows, "Jump input", RawNumber(axis.JumpInput), k, tint);
-            AddRawAccelField(rows, "Jump output", RawNumber(axis.JumpOutput), k, tint);
-        }
-
-        AddRawAccelOptionalField(rows, "Smooth", axis.Smooth, k, tint);
-        if (!string.IsNullOrWhiteSpace(axis.CapMode))
-            AddRawAccelField(rows, "Cap mode", axis.CapMode!, k, tint);
-        AddRawAccelOptionalField(rows, "Input offset", axis.InputOffset, k, tint);
-        AddRawAccelOptionalField(rows, "Output offset", axis.OutputOffset, k, tint);
-        AddRawAccelOptionalField(rows, "Acceleration", axis.Acceleration, k, tint);
-        AddRawAccelOptionalField(rows, "Decay rate", axis.DecayRate, k, tint);
-        AddRawAccelOptionalField(rows, "Classic exponent", axis.ExponentClassic, k, tint);
-        AddRawAccelOptionalField(rows, "Scale", axis.Scale, k, tint);
-        AddRawAccelOptionalField(rows, "Power exponent", axis.ExponentPower, k, tint);
-        AddRawAccelOptionalField(rows, "Limit", axis.Limit, k, tint);
-        if (axis.LutPointCount is { } points)
-            AddRawAccelField(rows, "LUT points", points.ToString(Inv), k, tint);
     }
 
     void BuildRawAccelDetails(VBoxContainer details, RawAccelSettingsService.State state, float k)
@@ -1312,13 +1317,17 @@ public partial class SettingsScreen : ScreenBase
             return;
         }
 
-        int selected = !string.IsNullOrWhiteSpace(St.RawAccelSelectedProfile)
-            ? state.Profiles.ToList().FindIndex(p => p.Name == St.RawAccelSelectedProfile)
-            : 0;
-        var profile = state.Profiles[Math.Clamp(selected, 0, state.Profiles.Count - 1)];
+        var resolution = state.ResolveSelectedProfile(St.RawAccelSelectedProfile);
+        int selected = resolution.Profile == null
+            ? state.Profiles.ToList().FindIndex(p => string.Equals(p.Name, St.RawAccelSelectedProfile, StringComparison.OrdinalIgnoreCase))
+            : state.Profiles.ToList().FindIndex(p => string.Equals(p.Name, resolution.Profile.Name, StringComparison.OrdinalIgnoreCase));
+        if (selected < 0) selected = 0;
+        var profile = state.Profiles[selected];
 
         var profileRows = AddRawAccelSection(details, "PROFILE & OUTPUT", k);
         AddRawAccelField(profileRows, "Profile name", profile.Name, k, UiTheme.Text);
+        AddRawAccelField(profileRows, "Profile source", resolution.Source, k,
+            resolution.Profile != null ? UiTheme.Good : UiTheme.Warn);
         AddRawAccelField(profileRows, "Output DPI", RawNumber(profile.OutputDpi), k, UiTheme.Teal);
         AddRawAccelField(profileRows, "Y / X output ratio", RawNumber(profile.YxOutputDpiRatio), k, UiTheme.Teal);
         AddRawAccelField(profileRows, "Left / right ratio", RawNumber(profile.LrOutputDpiRatio), k, UiTheme.Teal);
@@ -1336,8 +1345,13 @@ public partial class SettingsScreen : ScreenBase
         AddRawAccelOptionalField(inputRows, "Lp norm", profile.LpNorm, k, Color.Color8(130, 180, 245));
         AddRawAccelOptionalField(inputRows, "Input speed cap", profile.InputSpeedCap, k, Color.Color8(130, 180, 245));
 
-        AddRawAccelAxisDetails(details, "X AXIS", profile.Horizontal, k, UiTheme.Teal);
-        AddRawAccelAxisDetails(details, "Y AXIS", profile.Vertical, k, UiTheme.Warn);
+        if (profile.CombinedInput == true)
+            AddRawAccelAxisDetails(details, "WHOLE / HORIZONTAL AXIS · USED", profile.Horizontal, k, UiTheme.Teal);
+        else
+        {
+            AddRawAccelAxisDetails(details, "X / HORIZONTAL AXIS", profile.Horizontal, k, UiTheme.Teal);
+            AddRawAccelAxisDetails(details, "Y / VERTICAL AXIS", profile.Vertical, k, UiTheme.Warn);
+        }
 
         var advancedRows = AddRawAccelSection(details, "FILTERING & DEFAULT DEVICE", k);
         AddRawAccelField(advancedRows, "Input half-life", $"{RawNumber(profile.InputHalfLifeMs)} ms", k, UiTheme.Text);
@@ -1380,6 +1394,13 @@ public partial class SettingsScreen : ScreenBase
     void RefreshRawAccelData()
     {
         rawAccelState = RawAccelSettingsService.Load(St.RawAccelSettingsPath);
+        var resolved = rawAccelState.ResolveSelectedProfile(St.RawAccelSelectedProfile);
+        if (resolved.Profile != null
+            && !string.Equals(St.RawAccelSelectedProfile, resolved.Profile.Name, StringComparison.Ordinal))
+        {
+            St.RawAccelSelectedProfile = resolved.Profile.Name;
+            St.Save();
+        }
         refreshRawAccelUi?.Invoke();
     }
 
