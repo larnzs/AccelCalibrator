@@ -599,6 +599,9 @@ public static class NativeSessionAnalysisCheck
                 Y = new RawAccelSyncAxis { Enabled = true, Motivity = 1.4, Gamma = 1.1, SyncSpeed = 5.5, Smooth = 0.08, Gain = true },
             };
             var rawTelemetry = RawAccelSessionTelemetry.Create(profileForCheck, 0.425f, 1600, 1000);
+            rawTelemetry.MousepadWidthCm = 122f;
+            rawTelemetry.MousepadHeightCm = 61f;
+            rawTelemetry.Playstyle = "Hybrid";
             rawTelemetry.SearchResult = new RawAccelSensFinderResult
             {
                 StartingBaseSens = 0.425f,
@@ -607,16 +610,23 @@ public static class NativeSessionAnalysisCheck
                 NearBestRangeMinBaseSens = 0.43f,
                 NearBestRangeMaxBaseSens = 0.48f,
                 Confidence = "High",
-                AimingStyle = "Wrist",
-                MousepadWidthCm = 32,
+                AimingStyle = "Hybrid",
+                MousepadWidthCm = 122f,
+                MousepadHeightCm = 61f,
+                BaseSensRangePadCm = 32,
                 MinimumBaseSens = 0.31f,
                 MaximumBaseSens = 0.78f,
                 InitialMinimumBaseSens = 0.36f,
                 InitialMaximumBaseSens = 0.62f,
             };
-            Check("Raw Accel telemetry captures style and pad-derived Base Sens bounds",
-                rawTelemetry.SearchResult.AimingStyle == "Wrist"
-                && rawTelemetry.SearchResult.MousepadWidthCm == 32
+            Check("Raw Accel telemetry captures global playstyle, physical mousepad and separate Base Sens search width",
+                rawTelemetry.SearchResult.AimingStyle == "Hybrid"
+                && rawTelemetry.SearchResult.MousepadWidthCm == 122f
+                && rawTelemetry.SearchResult.MousepadHeightCm == 61f
+                && rawTelemetry.SearchResult.BaseSensRangePadCm == 32
+                && Math.Abs(rawTelemetry.MousepadWidthCm - 122f) < 0.001f
+                && Math.Abs(rawTelemetry.MousepadHeightCm - 61f) < 0.001f
+                && rawTelemetry.Playstyle == "Hybrid"
                 && rawTelemetry.SearchResult.MinimumBaseSens == 0.31f
                 && rawTelemetry.SearchResult.MaximumBaseSens == 0.78f);
             Check("Raw Accel glossary explains game-space Micro undershoot provenance",
@@ -785,6 +795,27 @@ public static class NativeSessionAnalysisCheck
 
             // Generic per-run telemetry is independent from the dedicated Sens Finder payload and
             // must round-trip mixed Jump / Gain profile data for every normal drill.
+            // Generic per-run telemetry must capture the full physical pad and global playstyle.
+            var genericPadTelemetry = RawAccelSessionTelemetry.Create(
+                null, 0.42f, 800, 1000, "flick", "synthetic-pad-session", null,
+                "No Raw Accel profile", "Flick", "Aim", 1, "rifle", "range", false,
+                122.00f, 61.00f, "Arm Only");
+            var genericPadInfo = genericPadTelemetry.ToInfo();
+            Check("Mousepad size and playstyle round-trip in generic and Replay session metadata",
+                Math.Abs(genericPadTelemetry.MousepadWidthCm - 122f) < 0.001f
+                && Math.Abs(genericPadTelemetry.MousepadHeightCm - 61f) < 0.001f
+                && genericPadTelemetry.Playstyle == "Arm Only"
+                && Math.Abs(genericPadInfo.MousepadWidthCm - 122f) < 0.001f
+                && Math.Abs(genericPadInfo.MousepadHeightCm - 61f) < 0.001f
+                && genericPadInfo.Playstyle == "Arm Only");
+            Check("Global playstyle maps consistently into Standard and Raw Accel Sens Finder legacy style enums",
+                MousePlaystyle.ToSensFinderStyle(MousePlaystyle.Hybrid) == 1
+                && MousePlaystyle.ToSensFinderStyle(MousePlaystyle.ArmOnly) == 2
+                && MousePlaystyle.ToSensFinderStyle(MousePlaystyle.WristOnly) == 0
+                && MousePlaystyle.FromSensFinderStyle(1) == MousePlaystyle.Hybrid
+                && MousePlaystyle.FromSensFinderStyle(2) == MousePlaystyle.ArmOnly
+                && MousePlaystyle.FromSensFinderStyle(0) == MousePlaystyle.WristOnly);
+
             var genericRawAccel = RawAccelSessionTelemetry.Create(
                 jumpProfile, 0.425f, 1600, 1000, "flick", "generic-rawaccel-session",
                 null, "Read-only synthetic settings.json profile; active driver assignment not verified.",
@@ -946,12 +977,14 @@ public static class NativeSessionAnalysisCheck
             session.SetRawAccelDetails(rawTelemetry.Profile, rawTelemetry.SearchResult,
                 rawTelemetry.Comparison, "synthetic-rawaccel-test.json");
             var contextReport = NativeSessionAnalyzer.Analyze(session);
-            Check("Native Sens Finder history keeps the full Raw Accel profile, JSON path, style, pad and Base Sens bounds",
+            Check("Native Sens Finder history keeps the full Raw Accel profile, JSON path, global playstyle, physical pad and separate search width",
                 contextReport.RawAccelProfile?.Name == profileForCheck.Name
-                && contextReport.RawAccelSearchResult?.AimingStyle == "Wrist"
+                && contextReport.RawAccelSearchResult?.AimingStyle == "Hybrid"
                 && contextReport.RawAccelTelemetryFilePath == "synthetic-rawaccel-test.json"
-                && contextReport.RawAccelStyle == "Wrist"
-                && contextReport.RawAccelMousepadWidthCm == 32
+                && contextReport.RawAccelStyle == "Hybrid"
+                && contextReport.RawAccelMousepadWidthCm == 122f
+                && contextReport.RawAccelMousepadHeightCm == 61f
+                && contextReport.RawAccelBaseSensRangePadCm == 32
                 && contextReport.RawAccelMinimumBaseSens == 0.31f
                 && contextReport.RawAccelMaximumBaseSens == 0.78f
                 && contextReport.RawAccelInitialMinimumBaseSens == 0.36f

@@ -68,8 +68,11 @@ public static class NativeSessionAnalyzer
             RawAccelSearchResult = session.RawAccelSearchResult,
             RawAccelComparison = session.RawAccelComparison,
             RawAccelTelemetryFilePath = session.RawAccelTelemetryFilePath,
-            RawAccelStyle = ReadRawAccelStyle(session.Events),
-            RawAccelMousepadWidthCm = ReadRawAccelRange(session.Events)?.B,
+            RawAccelStyle = session.RawAccelSearchResult?.AimingStyle ?? ReadRawAccelStyle(session.Events),
+            RawAccelMousepadWidthCm = session.RawAccelSearchResult?.MousepadWidthCm,
+            RawAccelMousepadHeightCm = session.RawAccelSearchResult?.MousepadHeightCm,
+            RawAccelBaseSensRangePadCm = session.RawAccelSearchResult?.BaseSensRangePadCm
+                ?? (int?)ReadRawAccelRange(session.Events)?.B,
             RawAccelMinimumBaseSens = ReadRawAccelBaseRange(session.Events)?.A,
             RawAccelMaximumBaseSens = ReadRawAccelBaseRange(session.Events)?.B,
             RawAccelInitialMinimumBaseSens = ReadRawAccelInitialRange(session.Events)?.A,
@@ -815,7 +818,10 @@ public sealed class NativeSessionAnalysisReport
     public RawAccelComparisonResult? RawAccelComparison { get; init; }
     public string? RawAccelTelemetryFilePath { get; init; }
     public string? RawAccelStyle { get; init; }
+    /// <summary>Physical mousepad dimensions entered by the user, separate from usable Sens Finder range.</summary>
     public float? RawAccelMousepadWidthCm { get; init; }
+    public float? RawAccelMousepadHeightCm { get; init; }
+    public int? RawAccelBaseSensRangePadCm { get; init; }
     public float? RawAccelMinimumBaseSens { get; init; }
     public float? RawAccelMaximumBaseSens { get; init; }
     public float? RawAccelInitialMinimumBaseSens { get; init; }

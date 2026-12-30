@@ -367,8 +367,13 @@ public partial class ProfileScreen
                 var rawResult = report.RawAccelSearchResult;
                 var rawProfile = report.RawAccelProfile;
                 Cell(line, rawResult != null
-                    ? $"{rawResult.AimingStyle} · {rawResult.MousepadWidthCm} cm"
-                    : report.RawAccelStyle is { } style && report.RawAccelMousepadWidthCm is { } pad ? $"{style} · {pad:0} cm" : "—", 118, UiTheme.Teal);
+                    ? $"{rawResult.AimingStyle} · {rawResult.MousepadWidthCm:0.00}×{rawResult.MousepadHeightCm:0.00} cm"
+                    : report.RawAccelStyle is { } style && report.RawAccelMousepadWidthCm is { } pad
+                        ? $"{style} · {pad:0.00} cm" : "—", 145, UiTheme.Teal);
+                Cell(line, rawResult?.BaseSensRangePadCm > 0
+                    ? $"Search {rawResult.BaseSensRangePadCm} cm"
+                    : report.RawAccelBaseSensRangePadCm is { } searchPad ? $"Search {searchPad} cm" : "Search —",
+                    92, UiTheme.Faint);
                 Cell(line, rawResult != null
                     ? $"{rawResult.MinimumBaseSens:0.000}–{rawResult.MaximumBaseSens:0.000}"
                     : report.RawAccelMinimumBaseSens is { } rMin && report.RawAccelMaximumBaseSens is { } rMax ? $"{rMin:0.000}–{rMax:0.000}" : "—", 112, UiTheme.Text);

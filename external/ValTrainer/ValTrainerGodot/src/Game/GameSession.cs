@@ -424,7 +424,9 @@ public partial class GameSession : Node3D, IGame
                     rawAccelRunTelemetry = RawAccelSessionTelemetry.Create(
                         Telemetry.RawAccelProfile, baseSens, Main.I.Settings.Dpi, Main.I.Settings.PollingHz,
                         Mode.Key, sessionAnalysis.SessionId, Telemetry.RawAccelDevice, Telemetry.RawAccelProfileStatus,
-                        Mode.Name, Mode.Category, Tier, Mode.ActiveWeapon.ToString(), Mode.Map?.Key ?? "range", FreePlay);
+                        Mode.Name, Mode.Category, Tier, Mode.ActiveWeapon.ToString(), Mode.Map?.Key ?? "range", FreePlay,
+                        Main.I.Settings.MousepadWidthCm, Main.I.Settings.MousepadHeightCm,
+                        MousePlaystyle.Name(Main.I.Settings.MousePlaystyle));
                 }
                 catch (Exception ex)
                 {
