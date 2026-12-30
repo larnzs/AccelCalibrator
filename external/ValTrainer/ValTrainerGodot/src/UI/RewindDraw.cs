@@ -1463,8 +1463,12 @@ public partial class RewindScreen
         view.DrawArc(o, pr, 0, Mathf.Tau, 48, new Color(enemy, 0.8f), Mathf.Max(1, 1.5f * k), true);
         Gfx.Text(view, UiTheme.Body, "target", o.X + pr * 0.72f, o.Y - pr * 0.78f, UiTheme.Fs(11, k), new Color(enemy, 0.9f));
         float trT0 = tr?.T0 ?? -1, trT1 = tr?.TEnd + 0.1f ?? -1;
-        foreach (var s in I.Scatter)
+        // Scatter is a full recording, but the preview only needs one sample every few pixels at this zoom.
+        // Keep the original list untouched for counts and analysis; cap drawing work at 800 points.
+        int scatterStep = Math.Max(1, (I.Scatter.Count + 799) / 800);
+        for (int scatterIndex = 0; scatterIndex < I.Scatter.Count; scatterIndex += scatterStep)
         {
+            var s = I.Scatter[scatterIndex];
             var v = new Vector2(s.X, -s.Y);
             bool outside = v.Length() > range * 0.96f;
             if (outside) v = v.Normalized() * range * 0.96f;
