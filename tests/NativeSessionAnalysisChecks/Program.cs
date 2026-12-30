@@ -70,15 +70,19 @@ Check("one-standard-error band contains only tested competitive values",
 // Sens Finder analysis produces one candidate table from scored Block results and task events.
 var normalEvents = new List<SessionAnalysisEvent>();
 int eventIndex = 0;
-void AddEvent(string kind, float current, float? a = null, float? b = null) =>
+void AddEvent(string kind, float current, float? a = null, float? b = null)
+{
+    int index = eventIndex++;
     normalEvents.Add(new SessionAnalysisEvent
     {
-        Index = eventIndex++,
+        Index = index,
+        T = index * 0.01f,
         Kind = kind,
         CurrentSensitivity = current,
         A = a,
         B = b,
     });
+}
 AddEvent("sens_stage_start", 0.25f, 1, 1.4f);
 foreach (var (sens, one, two) in new[]
 {
@@ -96,14 +100,31 @@ AddEvent("sf_flick", 0.25f, 25, 210);
 AddEvent("sf_flick_identity", 0.25f, 102, 1);
 AddEvent("sf_flick", 0.25f, 25, -1);
 AddEvent("sf_micro_identity", 0.25f, 201, 1);
-AddEvent("sf_micro", 0.25f, 2, 145);
+AddEvent("sf_micro", 0.25f, 2, -1); // miss: replay should classify a stopped-short path
 AddEvent("sf_micro_detail", 0.25f, 201, 0.25f);
 AddEvent("sf_micro_overshoot", 0.25f, 201, 0);
 AddEvent("sf_micro_settle_ms", 0.25f, 201, 75);
+AddEvent("sf_micro_identity", 0.25f, 202, 1);
+AddEvent("sf_micro", 0.25f, 2, 145); // successful Micro remains in the hit-rate sample
+AddEvent("sf_micro_detail", 0.25f, 202, 0.25f);
+AddEvent("sf_micro_overshoot", 0.25f, 202, 0);
+AddEvent("sf_micro_settle_ms", 0.25f, 202, 75);
 var normalFrames = new[]
 {
-    new SessionAnalysisFrame { TrialSensitivity = 0.25f, FocusId = 301, TargetErrorDeg = 0.5f, OnTarget = true },
-    new SessionAnalysisFrame { TrialSensitivity = 0.25f, FocusId = 301, TargetErrorDeg = 1.5f, OnTarget = false },
+    new SessionAnalysisFrame { T = 0.01f, TrialSensitivity = 0.25f, FocusId = 301, TargetErrorDeg = 0.5f, OnTarget = true },
+    new SessionAnalysisFrame { T = 0.02f, TrialSensitivity = 0.25f, FocusId = 301, TargetErrorDeg = 1.5f, OnTarget = false },
+    new SessionAnalysisFrame { T = 0.11f, TrialSensitivity = 0.25f, FocusId = 101, FocusYaw = 4f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 4f },
+    new SessionAnalysisFrame { T = 0.15f, TrialSensitivity = 0.25f, FocusId = 101, FocusYaw = 1f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 1f },
+    new SessionAnalysisFrame { T = 0.19f, TrialSensitivity = 0.25f, FocusId = 101, FocusYaw = -1f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 1f },
+    new SessionAnalysisFrame { T = 0.21f, TrialSensitivity = 0.25f, FocusId = 201, FocusYaw = 4f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 4f },
+    new SessionAnalysisFrame { T = 0.25f, TrialSensitivity = 0.25f, FocusId = 201, FocusYaw = 2f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 2f },
+    new SessionAnalysisFrame { T = 0.29f, TrialSensitivity = 0.25f, FocusId = 201, FocusYaw = 1f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 1f },
+    new SessionAnalysisFrame { T = 0.31f, TrialSensitivity = 0.25f, FocusId = 401, FocusYaw = 4f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 4f },
+    new SessionAnalysisFrame { T = 0.35f, TrialSensitivity = 0.25f, FocusId = 401, FocusYaw = 1f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 1f },
+    new SessionAnalysisFrame { T = 0.39f, TrialSensitivity = 0.25f, FocusId = 401, FocusYaw = -1f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 1f },
+    new SessionAnalysisFrame { T = 0.41f, TrialSensitivity = 0.25f, FocusId = 501, FocusYaw = 4f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 4f },
+    new SessionAnalysisFrame { T = 0.45f, TrialSensitivity = 0.25f, FocusId = 501, FocusYaw = 2f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 2f },
+    new SessionAnalysisFrame { T = 0.49f, TrialSensitivity = 0.25f, FocusId = 501, FocusYaw = 1f, FocusPitch = 0f, FocusRadiusDeg = 0.5f, TargetErrorDeg = 1f },
 };
 var normalReport = NativeSensFinderAnalyzer.Analyze(normalEvents, normalFrames, 800, rawAccelMode: false);
 Check("standard Sens Finder report includes candidate band, per-task metrics and standard cm/360",
@@ -115,22 +136,28 @@ Check("standard Sens Finder report includes candidate band, per-task metrics and
         && x.BaselineCm360.HasValue
         && x.FlickHits == 1 && x.FlickTrials == 2
         && Math.Abs((x.FlickHitRatePercent ?? 0) - 50) < 0.001
-        && x.MicroHits == 1 && x.MicroTrials == 1
+        && x.MicroHits == 1 && x.MicroTrials == 2
         && Math.Abs((x.MedianMicroSettleMilliseconds ?? 0) - 75) < 0.001
-        && Math.Abs((x.TrackingOnTargetPercent ?? 0) - 50) < 0.001));
+        && Math.Abs((x.TrackingOnTargetPercent ?? 0) - 50) < 0.001
+        && x.FlickReplayOvershoots == 1 && x.MicroReplayUndershoots == 1
+        && x.MedianFlickOvershootDegrees > 0 && x.MedianMicroUndershootDegrees > 0));
 
 // Raw Accel mode uses the same candidate ranking, but deliberately does not produce cm/360.
 var rawEvents = new List<SessionAnalysisEvent>();
 eventIndex = 0;
-void AddRawEvent(string kind, float current, float? a = null, float? b = null) =>
+void AddRawEvent(string kind, float current, float? a = null, float? b = null)
+{
+    int index = eventIndex++;
     rawEvents.Add(new SessionAnalysisEvent
     {
-        Index = eventIndex++,
+        Index = index,
+        T = index * 0.01f,
         Kind = kind,
         CurrentSensitivity = current,
         A = a,
         B = b,
     });
+}
 AddRawEvent("rawaccel_sens_stage_start", 0.25f, 1, 1.4f);
 foreach (var (sens, one, two) in new[]
 {
@@ -146,7 +173,7 @@ foreach (var (sens, one, two) in new[]
 AddRawEvent("rawaccel_flick_identity", 0.25f, 401, 1);
 AddRawEvent("rawaccel_flick", 0.25f, 25, 180);
 AddRawEvent("rawaccel_micro_identity", 0.25f, 501, 1);
-AddRawEvent("rawaccel_micro", 0.25f, 2, 125);
+AddRawEvent("rawaccel_micro", 0.25f, 2, -1);
 AddRawEvent("rawaccel_micro_detail", 0.25f, 501, 0.30f);
 AddRawEvent("rawaccel_micro_overshoot", 0.25f, 501, 1);
 AddRawEvent("rawaccel_micro_settle_ms", 0.25f, 501, 80);
@@ -158,7 +185,9 @@ Check("Raw Accel Sens Finder report is Base Sens-only and omits cm/360",
     && !rawReport.Status.Contains("cm/360", StringComparison.OrdinalIgnoreCase)
     && rawReport.Candidates.Any(x => Math.Abs(x.Sensitivity - 0.25f) < 0.0005f
         && !x.BaselineCm360.HasValue
-        && x.MicroOvershoots == 1));
+        && x.MicroOvershoots == 1
+        && x.FlickReplayOvershoots == 1 && x.MicroReplayUndershoots == 1
+        && x.MedianFlickOvershootDegrees > 0 && x.MedianMicroUndershootDegrees > 0));
 
 // Retention and export must preserve a complete report + source-telemetry pair.
 string tempRoot = Path.Combine(Path.GetTempPath(), "native-session-check-" + Guid.NewGuid().ToString("N"));
