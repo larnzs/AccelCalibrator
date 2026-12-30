@@ -23,6 +23,9 @@ public sealed class NativeSensFinderCandidateSummary
     public double? MedianMicroSettleMilliseconds { get; init; }
     public double? MeanMicroClickErrorRadii { get; init; }
     public int MicroOvershoots { get; init; }
+    public int MicroUndershoots { get; init; }
+    public int MicroUndershootSamples { get; init; }
+    public int MicroExits { get; init; }
     public int TrackingFrames { get; init; }
     public double? TrackingOnTargetPercent { get; init; }
     public double? MeanTrackingAngularErrorDegrees { get; init; }
@@ -62,6 +65,8 @@ public static class NativeSensFinderAnalyzer
         public double? ClickErrorRadii { get; set; }
         public double? SettleMilliseconds { get; set; }
         public bool Overshot { get; set; }
+        public bool? Undershot { get; set; }
+        public int Exits { get; set; }
     }
 
     public static NativeSensFinderPerformanceSummary? Analyze(
@@ -162,6 +167,18 @@ public static class NativeSensFinderAnalyzer
                 var trial = FindTrial(e.CurrentSensitivity, settleId, "micro");
                 if (trial != null) trial.SettleMilliseconds = settle;
             }
+            else if (e.Kind == prefix + "micro_undershoot" && e.A is { } undershootId && e.B is { } undershot)
+            {
+                var trial = FindTrial(e.CurrentSensitivity, undershootId, "micro");
+                if (trial != null && undershot >= 0)
+                    trial.Undershot = undershot > 0;
+            }
+            else if (e.Kind == prefix + "micro_exits" && e.A is { } exitsId && e.B is { } exits)
+            {
+                var trial = FindTrial(e.CurrentSensitivity, exitsId, "micro");
+                if (trial != null && float.IsFinite(exits))
+                    trial.Exits = Math.Max(0, (int)exits);
+            }
         }
 
         var trialIds = trials.Keys.Select(x => x.FocusId).ToHashSet();
@@ -205,6 +222,9 @@ public static class NativeSensFinderAnalyzer
                 MeanMicroClickErrorRadii = Mean(micros.Where(x => x.Hit && x.ClickErrorRadii.HasValue)
                     .Select(x => x.ClickErrorRadii!.Value)),
                 MicroOvershoots = micros.Count(x => x.Overshot),
+                MicroUndershoots = micros.Count(x => x.Undershot == true),
+                MicroUndershootSamples = micros.Count(x => x.Undershot.HasValue),
+                MicroExits = micros.Sum(x => x.Exits),
                 TrackingFrames = trackFrames.Count,
                 TrackingOnTargetPercent = trackFrames.Count > 0
                     ? 100.0 * trackFrames.Count(x => x.OnTarget) / trackFrames.Count
