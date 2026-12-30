@@ -5,9 +5,10 @@ using ValTrainer.Modes;
 namespace ValTrainer.Game;
 
 /// <summary>
-/// Raw Accel-only session telemetry. Theoretical curve X values are dimensionless multiples of Sync Speed.
-/// Hardware HID movement is absent until the USB/HID capture bridge is connected and verified. AppliedMovement is
-/// what ValTrainer received from Godot; with Raw Accel active it may already have been transformed by the driver.
+/// Per-run Raw Accel telemetry sidecar for all live ValTrainer modes. Theoretical curve X values are dimensionless
+/// multiples of each axis's configured reference speed. Hardware HID movement is absent until a verified capture
+/// bridge is connected. AppliedMovement is what ValTrainer received from Godot; with Raw Accel active it may already
+/// have been transformed by the driver.
 /// </summary>
 public sealed class RawAccelSessionTelemetry
 {
@@ -131,6 +132,9 @@ public sealed class RawAccelSessionTelemetry
             RawAccelProfileStatus = string.IsNullOrWhiteSpace(profileSelectionStatus)
                 ? "No Raw Accel settings profile was available for this run."
                 : profileSelectionStatus,
+            ProfileSelectionStatus = profile == null
+                ? "No Raw Accel settings profile was available; active kernel-driver state is not verified."
+                : "A read-only settings.json profile was selected for analysis; manual driver confirmation is not recorded.",
             Profile = profile == null ? new RawAccelProfileSnapshot() : RawAccelProfileSnapshot.From(profile),
         };
 
