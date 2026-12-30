@@ -407,7 +407,7 @@ public partial class ProfileScreen
                 ? TimeSpan.FromSeconds(report.DurationSeconds).ToString(@"m\:ss", Inv) : "—", UiTheme.Text);
             AddSessionMetric("SESSION ID", report.SessionId, UiTheme.Faint, "Full session identifier. The short ID is also shown in the session heading.");
             AddSessionMetric("SESSION STATUS", status,
-                report.Status.Contains("complete", StringComparison.OrdinalIgnoreCase) ? UiTheme.Good : UiTheme.Warn,
+                !string.IsNullOrWhiteSpace(report.Status) && report.Status.Contains("complete", StringComparison.OrdinalIgnoreCase) ? UiTheme.Good : UiTheme.Warn,
                 report.Status);
 
             if (isRaw)
@@ -464,11 +464,11 @@ public partial class ProfileScreen
             }
             if (sessionActions.GetChildCount() > 0) sessionBody.AddChild(sessionActions);
 
-            IEnumerable<NativeSensFinderCandidateSummary?> candidateRows = candidates is { Count: > 0 }
+            IEnumerable<NativeSensFinderCandidateSummary?> candidateCandidates = candidates is { Count: > 0 }
                 ? candidates.Cast<NativeSensFinderCandidateSummary?>()
                 : new NativeSensFinderCandidateSummary?[] { null };
 
-            foreach (var candidate in candidateRows)
+            foreach (var candidate in candidateCandidates)
             {
                 if (rowIndex >= sensTestRowsLimit) break;
 
