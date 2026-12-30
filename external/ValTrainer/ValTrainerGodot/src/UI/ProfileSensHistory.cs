@@ -288,11 +288,14 @@ public partial class ProfileScreen
                 var rawResult = report.RawAccelSearchResult;
                 var rawProfile = report.RawAccelProfile;
                 Cell(line, rawResult != null
-                    ? $"{rawResult.AimingStyle} · {rawResult.MousepadWidthCm} cm" : "—", 118, UiTheme.Teal);
+                    ? $"{rawResult.AimingStyle} · {rawResult.MousepadWidthCm} cm"
+                    : report.RawAccelStyle is { } style && report.RawAccelMousepadWidthCm is { } pad ? $"{style} · {pad:0} cm" : "—", 118, UiTheme.Teal);
                 Cell(line, rawResult != null
-                    ? $"{rawResult.MinimumBaseSens:0.000}–{rawResult.MaximumBaseSens:0.000}" : "—", 112, UiTheme.Text);
+                    ? $"{rawResult.MinimumBaseSens:0.000}–{rawResult.MaximumBaseSens:0.000}"
+                    : report.RawAccelMinimumBaseSens is { } rMin && report.RawAccelMaximumBaseSens is { } rMax ? $"{rMin:0.000}–{rMax:0.000}" : "—", 112, UiTheme.Text);
                 Cell(line, rawResult != null
-                    ? $"{rawResult.InitialMinimumBaseSens:0.000}–{rawResult.InitialMaximumBaseSens:0.000}" : "—", 112, UiTheme.Text);
+                    ? $"{rawResult.InitialMinimumBaseSens:0.000}–{rawResult.InitialMaximumBaseSens:0.000}"
+                    : report.RawAccelInitialMinimumBaseSens is { } iMin && report.RawAccelInitialMaximumBaseSens is { } iMax ? $"{iMin:0.000}–{iMax:0.000}" : "—", 112, UiTheme.Text);
                 Cell(line, rawResult != null ? rawResult.RecommendedBaseSens.ToString("0.000", Inv) : "—", 100, UiTheme.Good);
                 Cell(line, rawResult != null
                     ? $"{rawResult.Confidence} · {rawResult.SearchSteps} steps · {(rawResult.ShortProtocol ? "SHORT" : "FULL")} · {(rawResult.MicroEnabled ? "MICRO" : "NO MICRO")}{(rawResult.Aborted ? " · ABORTED" : "")}"
