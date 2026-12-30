@@ -66,6 +66,8 @@ public sealed class AppSettings
     /// <summary>Crosshair codes saved in ValTrainer (Settings → Crosshair: PASTE / SAVE CURRENT), in cycle order, at most
     /// <see cref="Valorant.CrosshairList.MaxSaved"/>. Null = none.</summary>
     public List<SavedCrosshair>? SavedCrosshairs;
+    /// <summary>ValTrainer-owned crosshair profile. Works independently of any VALORANT installation or profile import.</summary>
+    public NativeCrosshairSettings NativeCrosshair = new();
     /// <summary>Settings → Keybinds: ValTrainer-only overrides on top of the VALORANT import, "Action.primary|secondary" →
     /// "key:Q" / "mouse:Xbutton1" / "none" (see Valorant.CustomBinds). Null = every bind follows VALORANT. VALORANT is never changed.</summary>
     public Dictionary<string, string>? CustomBinds;
