@@ -14,12 +14,12 @@ public sealed class RawAccelSessionTelemetry
     public int SchemaVersion { get; init; } = 3;
     public string SessionId { get; set; } = "";
     public string Mode { get; init; } = "rawaccel_sensfinder";
-    public string ModeName { get; init; } = "";
-    public string ModeCategory { get; init; } = "";
-    public string SessionKind { get; init; } = "drill";
+    public string ModeName { get; set; } = "";
+    public string ModeCategory { get; set; } = "";
+    public string SessionKind { get; set; } = "drill";
     public string RunStatus { get; set; } = "running";
     public string? ExitReason { get; set; }
-    public bool FreePlay { get; init; }
+    public bool FreePlay { get; set; }
     public bool IsPractice { get; set; }
     public bool IsRealRun { get; set; }
     public int Tier { get; init; }
@@ -48,7 +48,7 @@ public sealed class RawAccelSessionTelemetry
         "Not captured: the USB/HID hardware capture bridge is not connected in this build.";
     public RawAccelSettingsService.Profile? SettingsProfile { get; init; }
     public RawAccelSettingsService.Device? Device { get; init; }
-    public string RawAccelProfileStatus { get; init; } =
+    public string RawAccelProfileStatus { get; set; } =
         "Read-only settings.json profile snapshot; active kernel-driver assignment is not programmatically verified.";
     public RawAccelProfileSnapshot Profile { get; init; } = new();
     public List<RawAccelCurvePoint> TheoreticalCurve { get; } = new();
@@ -71,14 +71,24 @@ public sealed class RawAccelSessionTelemetry
                 System.Globalization.CultureInfo.InvariantCulture);
             string safeMode = string.Concat(Mode.Select(c =>
                 char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '-'));
-            string file = Path.Combine(dir, $"{stamp}_{safeMode}_{Guid.NewGuid():N}.ratt.json");
+            string file = !string.IsNullOrWhiteSpace(SavedFile)
+                ? SavedFile
+                : Path.Combine(dir, $"{stamp}_{safeMode}_{Guid.NewGuid():N}.ratt.json");
+            string temp = file + ".tmp";
             string json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
-            if (!Paths.TryWriteAllText(file, json)) return null;
+            File.WriteAllText(temp, json, new System.Text.UTF8Encoding(false));
+            File.Move(temp, file, overwrite: true);
             SavedFile = file;
             return file;
         }
         catch (Exception ex)
         {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(SavedFile) && File.Exists(SavedFile + ".tmp"))
+                    File.Delete(SavedFile + ".tmp");
+            }
+            catch { }
             Log.Error($"[rawaccel] telemetry save failed: {ex.Message}");
             return null;
         }
