@@ -412,7 +412,7 @@ public partial class ProfileScreen
 
             if (isRaw)
             {
-                AddSessionMetric("SELECTED PROFILE", report.UserSelectedRawAccelProfile ?? "—", UiTheme.Teal,
+                AddSessionMetric("SELECTED PROFILE", report.UserSelectedRawAccelProfile ?? rawProfile?.Name ?? "—", UiTheme.Teal,
                     RawAccelProfileTooltip(rawProfile));
                 AddSessionMetric("AIMING STYLE / PHYSICAL PAD", rawResult != null
                     ? $"{rawResult.AimingStyle} · {rawResult.MousepadWidthCm:0.00} × {rawResult.MousepadHeightCm:0.00} cm"
@@ -435,20 +435,23 @@ public partial class ProfileScreen
                     ? $"{rawResult.Confidence} · {rawResult.SearchSteps} steps · {(rawResult.ShortProtocol ? "SHORT" : "FULL")} · {(rawResult.MicroEnabled ? "MICRO" : "NO MICRO")}{(rawResult.Aborted ? " · ABORTED" : "")}"
                     : report.RawAccelComparison != null ? "PAIR COMPARE" : "—",
                     rawResult?.Aborted == true ? UiTheme.Warn : UiTheme.Text, RawAccelSearchTooltip(report));
-                AddSessionMetric("X AXIS PROFILE", RawAxisText(rawProfile, false), UiTheme.Teal, RawAccelProfileTooltip(rawProfile));
-                AddSessionMetric("Y AXIS PROFILE", RawAxisText(rawProfile, true), UiTheme.Warn, RawAccelProfileTooltip(rawProfile));
-                AddSessionMetric("INPUT DOMAIN X / Y", rawProfile != null
-                    ? $"{rawProfile.DomainX:0.###} / {rawProfile.DomainY:0.###}" : "—", UiTheme.Text);
-                AddSessionMetric("INPUT RANGE X / Y", rawProfile != null
-                    ? $"{rawProfile.RangeX:0.###} / {rawProfile.RangeY:0.###}" : "—", UiTheme.Text);
-                AddSessionMetric("OUTPUT DPI / RATIOS", rawProfile != null
-                    ? $"{rawProfile.OutputDpi:0} · Y/X {rawProfile.YxOutputDpiRatio:0.##} · L/R {rawProfile.LrOutputDpiRatio:0.##} · U/D {rawProfile.UdOutputDpiRatio:0.##}"
-                    : "—", UiTheme.Text, RawAccelProfileTooltip(rawProfile));
-                AddSessionMetric("INPUT / SCALE / OUTPUT FILTERING", rawProfile != null
-                    ? $"{rawProfile.InputSmoothHalfLife:0.#} / {rawProfile.ScaleSmoothHalfLife:0.#} / {rawProfile.OutputSmoothHalfLife:0.#} ms · cap {rawProfile.InputSpeedCap:0.##}"
-                    : "—", UiTheme.Text, RawAccelProfileTooltip(rawProfile));
             }
 
+            // A generic Raw Accel settings snapshot can also be attached to a Standard Sens Finder run.
+            // Keep those read-only profile details visible rather than hiding them just because the mode is not Raw Accel Sens Finder.
+            if (rawProfile != null)
+            {
+                AddSessionMetric("X AXIS PROFILE", RawAxisText(rawProfile, false), UiTheme.Teal, RawAccelProfileTooltip(rawProfile));
+                AddSessionMetric("Y AXIS PROFILE", RawAxisText(rawProfile, true), UiTheme.Warn, RawAccelProfileTooltip(rawProfile));
+                AddSessionMetric("INPUT DOMAIN X / Y", $"{rawProfile.DomainX:0.###} / {rawProfile.DomainY:0.###}", UiTheme.Text);
+                AddSessionMetric("INPUT RANGE X / Y", $"{rawProfile.RangeX:0.###} / {rawProfile.RangeY:0.###}", UiTheme.Text);
+                AddSessionMetric("OUTPUT DPI / RATIOS",
+                    $"{rawProfile.OutputDpi:0} · Y/X {rawProfile.YxOutputDpiRatio:0.##} · L/R {rawProfile.LrOutputDpiRatio:0.##} · U/D {rawProfile.UdOutputDpiRatio:0.##}",
+                    UiTheme.Text, RawAccelProfileTooltip(rawProfile));
+                AddSessionMetric("INPUT / SCALE / OUTPUT FILTERING",
+                    $"{rawProfile.InputSmoothHalfLife:0.#} / {rawProfile.ScaleSmoothHalfLife:0.#} / {rawProfile.OutputSmoothHalfLife:0.#} ms · cap {rawProfile.InputSpeedCap:0.##}",
+                    UiTheme.Text, RawAccelProfileTooltip(rawProfile));
+            }
             var sessionActions = new HFlowContainer();
             sessionActions.AddThemeConstantOverride("h_separation", (int)(8 * k));
             sessionActions.AddThemeConstantOverride("v_separation", (int)(6 * k));
