@@ -47,6 +47,15 @@ public partial class ReplaysScreen : ScreenBase
     bool metricsReady;
     string? entriesError;
 
+    /// <summary>Starts the cheap Replay header scan while the main menu is visible.</summary>
+    public static void Preload()
+    {
+        if (sharedEntries != null
+            && DateTime.UtcNow - sharedEntriesAtUtc < TimeSpan.FromSeconds(10))
+            return;
+        sharedEntriesTask ??= Task.Run(LoadEntriesWorker);
+    }
+
     protected override void Build()
     {
         float k = K;
