@@ -180,12 +180,16 @@ public partial class ProfileScreen
         body.AddChild(note);
 
         var actions = HBox(10 * k);
-        var use = Btn("USE AS SAVED BASE SENS", VButton.Look.Secondary, () =>
+        VButton? use = null;
+        use = Btn("USE AS SAVED BASE SENS", VButton.Look.Secondary, () =>
         {
             Main.I.Settings.RawAccelBaseSens = result.RecommendedBaseSens;
             Main.I.Settings.Save();
-            use.Label = "BASE SENS SAVED ✓";
-            use.QueueRedraw();
+            if (use != null)
+            {
+                use.Label = "BASE SENS SAVED ✓";
+                use.QueueRedraw();
+            }
         }, 220, 38, 14);
         use.TooltipText = L.T("Store this recommendation in ValTrainer only. Raw Accel's driver configuration is not changed.");
         actions.AddChild(use);
