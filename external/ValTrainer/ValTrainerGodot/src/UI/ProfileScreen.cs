@@ -687,7 +687,7 @@ public partial class ProfileScreen : ScreenBase
         Add("Gamma X / Y", $"{profile.Horizontal.Gamma:0.###} / {profile.Vertical.Gamma:0.###}",
             "Gamma changes the logarithmic Synchronous curve shape and how quickly it transitions around Sync Speed.");
         Add("Jump Input / Output X",
-            profile.Horizontal.Mode.Equals("jump", StringComparison.OrdinalIgnoreCase)
+            string.Equals(profile.Horizontal.Mode, "jump", StringComparison.OrdinalIgnoreCase)
                 ? $"{profile.Horizontal.JumpInput:0.###} / {profile.Horizontal.JumpOutput:0.###}" : "— (not a Jump curve)",
             "Jump Input is the speed threshold; Jump Output is the high-speed multiplier plateau in LEGACY mode, or integrated gain limit in GAIN mode. This pair applies only when the imported X curve mode is Jump.");
         Add("Domain X / Y", $"{profile.DomainX:0.###} / {profile.DomainY:0.###}",
