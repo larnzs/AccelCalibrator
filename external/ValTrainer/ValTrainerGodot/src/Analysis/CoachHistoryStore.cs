@@ -54,7 +54,7 @@ public static class CoachHistoryStore
 
     public static bool SaveIfNew(
         SkillProfile profile, int runCount, DateTime latestRunWhen, string latestRunMode,
-        float sensitivity, int dpi, int pollingHz)
+        float sensitivity, int dpi, int pollingHz, string? directory = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         if (runCount <= 0) return false;
@@ -85,12 +85,13 @@ public static class CoachHistoryStore
 
         lock (Gate)
         {
-            string path = Path.Combine(Dir, item.SnapshotId + ".coach.json");
+            string dir = directory ?? Dir;
+            string path = Path.Combine(dir, item.SnapshotId + ".coach.json");
             if (File.Exists(path)) return false;
             string temporary = path + ".tmp";
             try
             {
-                Directory.CreateDirectory(Dir);
+                Directory.CreateDirectory(dir);
                 File.WriteAllText(temporary, JsonSerializer.Serialize(item, Json), new UTF8Encoding(false));
                 File.Move(temporary, path, overwrite: false);
                 return true;
