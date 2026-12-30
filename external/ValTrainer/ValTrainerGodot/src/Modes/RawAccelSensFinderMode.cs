@@ -224,7 +224,7 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
         var selected = profile;
-        return $"{path}|{stamp}|{selected?.Name}|{(selected == null ? "" : AxisSignature(selected.X) + "/" + AxisSignature(selected.Y))}|{profileState?.ParseStatus}";
+        return $"{path}|{stamp}|{selected?.Name}|{(selected == null ? "" : AxisSignature(selected.X) + "/" + AxisSignature(selected.Y))}|{selectedDevice?.Id}|{selectedDevice?.ProfileName}|{profileSelectionSource}|{profileState?.ParseStatus}";
     }
 
     string ProfileModeLabel()
@@ -1282,19 +1282,22 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
         float x = r.Position.X + 34 * k, right = r.End.X - 34 * k, y = r.Position.Y + 54 * k;
         Gfx.Text(c, UiTheme.Display, "SENS FINDER WITH RAW ACCEL", x, y, UiTheme.Fs(34, k), UiTheme.Text);
         y += 38 * k;
-        Gfx.Text(c, UiTheme.HudWide, "EXTERNAL DRIVER · SYNCHRONOUS PROFILE · BASE SENS TEST", x, y, UiTheme.Fs(13, k), UiTheme.Teal);
+        Gfx.Text(c, UiTheme.HudWide, "EXTERNAL KERNEL DRIVER · MODE-AWARE PROFILE · BASE SENS TEST", x, y, UiTheme.Fs(13, k), UiTheme.Teal);
         y += 36 * k;
 
         if (profile == null)
         {
-            Gfx.TextFit(c, UiTheme.Body,
-                L.N("No supported Synchronous profile is imported. Press I to select the Raw Accel settings.json file. ValTrainer will read a copy and will never activate or modify the driver."),
+            string message = profiles.Count == 0
+                ? L.N("No Raw Accel profiles were found. Press I to import settings.json or check the detected source file.")
+                : L.N("The file contains multiple profiles but no unambiguous device assignment. Press P to choose one.");
+            Gfx.TextFit(c, UiTheme.Body, message,
                 x, y, UiTheme.Fs(19, k), UiTheme.Warn, right - x);
             y += 66 * k;
-            Gfx.Text(c, UiTheme.HudWide, "I  IMPORT PROFILE", x, y, UiTheme.Fs(17, k), UiTheme.Accent);
+            Gfx.Text(c, UiTheme.HudWide, "I  IMPORT / P  SELECT PROFILE",
+                x, y, UiTheme.Fs(17, k), UiTheme.Accent);
             y += 34 * k;
             Gfx.TextFit(c, UiTheme.Body,
-                L.N("Only Synchronous profiles are listed in this first build. Other acceleration modes are left untouched and will be added independently later."),
+                L.N("The settings snapshot is read-only. ValTrainer never activates, modifies or re-applies the external kernel driver."),
                 x, y, UiTheme.Fs(16, k), UiTheme.Dim, right - x);
         }
         else
@@ -1307,16 +1310,28 @@ public sealed partial class RawAccelSensFinderMode : TrainingMode
             }
             y += 30 * k;
 
-            string xInfo = profile.X.Enabled
-                ? L.F($"X · M {profile.X.Motivity:0.###} · Gamma {profile.X.Gamma:0.###} · Sync {profile.X.SyncSpeed:0.###} · Smooth {profile.X.Smooth:0.###} · {(profile.X.Gain ? "Gain" : "Legacy")}")
-                : L.N("X · No Accel");
-            string yInfo = profile.Y.Enabled
-                ? L.F($"Y · M {profile.Y.Motivity:0.###} · Gamma {profile.Y.Gamma:0.###} · Sync {profile.Y.SyncSpeed:0.###} · Smooth {profile.Y.Smooth:0.###} · {(profile.Y.Gain ? "Gain" : "Legacy")}")
-                : L.N("Y · No Accel / unused in Combined mode");
-            Gfx.TextFit(c, UiTheme.Body, xInfo, x, y, UiTheme.Fs(16, k), UiTheme.Text, right - x);
-            y += 25 * k;
-            Gfx.TextFit(c, UiTheme.Body, yInfo, x, y, UiTheme.Fs(16, k), UiTheme.Text, right - x);
-            y += 25 * k;
+            string AxisInfo(string axisName, RawAccelSyncAxis axis)
+            {
+                string mode = axis.Mode.ToLowerInvariant();
+                if (mode == "noaccel") return L.F($"{axisName} · NO ACCEL");
+                if (mode == "synchronous")
+                    return L.F($"{axisName} · SYNCHRONOUS · Gamma {axis.Gamma:0.###} · Motivity {axis.Motivity:0.###} · Sync Speed {axis.SyncSpeed:0.###} · Smooth {axis.Smooth:0.###} · {(axis.Gain ? "Gain" : "Velocity")}");
+                if (mode == "jump")
+                    return L.F($"{axisName} · JUMP · Input {axis.JumpInput:0.###} · Output {axis.JumpOutput:0.###} · Smooth {axis.Smooth:0.###} · {(axis.Gain ? "Gain" : "Legacy")}");
+                return L.F($"{axisName} · {axis.Mode.ToUpperInvariant()} · curve not interpreted by this analyzer");
+            }
+            string xInfo = AxisInfo(profile.Combined ? "WHOLE" : "X", profile.X);
+            string yInfo = profile.Combined
+                ? L.N("Y · unused in Whole / Combined mode")
+                : AxisInfo("Y", profile.Y);
+            Gfx.TextFit(c, UiTheme.Body, xInfo, x, y, UiTheme.Fs(15, k), UiTheme.Text, right - x);
+            y += 24 * k;
+            Gfx.TextFit(c, UiTheme.Body, yInfo, x, y, UiTheme.Fs(15, k), UiTheme.Text, right - x);
+            y += 24 * k;
+            Gfx.TextFit(c, UiTheme.Body,
+                L.F($"Profile selection: {profileSelectionSource} · active driver profile is not programmatically verified"),
+                x, y, UiTheme.Fs(13, k), UiTheme.Warn, right - x);
+            y += 22 * k;
             Gfx.TextFit(c, UiTheme.Body,
                 L.F($"Domain X/Y {profile.DomainX:0.###}/{profile.DomainY:0.###} · Range X/Y {profile.RangeX:0.###}/{profile.RangeY:0.###} · Lp {profile.LpNorm:0.###} · Output DPI {profile.OutputDpi:0.###} · Y/X {profile.YxOutputDpiRatio:0.###}"),
                 x, y, UiTheme.Fs(15, k), UiTheme.Dim, right - x);
