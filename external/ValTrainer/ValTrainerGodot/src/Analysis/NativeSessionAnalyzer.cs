@@ -22,6 +22,13 @@ public static class NativeSessionAnalyzer
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
+    // JSON Lines must be compact: each report occupies exactly one physical line.
+    static readonly JsonSerializerOptions SensFinderHistoryJson = new()
+    {
+        WriteIndented = false,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
     readonly record struct VectorSum(double X, double Y);
     sealed record Episode(
         int FocusId, float Start, float End, float InitialError, int Frames, int OnTargetFrames,
@@ -135,7 +142,7 @@ public static class NativeSessionAnalyzer
             string? directory = Path.GetDirectoryName(path);
             if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
             lock (SensFinderHistoryGate)
-                File.AppendAllText(path, JsonSerializer.Serialize(report, ReportJson) + Environment.NewLine);
+                File.AppendAllText(path, JsonSerializer.Serialize(report, SensFinderHistoryJson) + Environment.NewLine);
         }
         catch (Exception ex)
         {
