@@ -382,8 +382,30 @@ public static class NativeSessionAnalysisCheck
             });
             rawTelemetry.Trials.Add(new RawAccelTrialResult
             {
-                Task = "flick", StageIndex = 1, BlockIndex = 0, BaseSens = 0.425f, Hit = true, Scored = true,
+                Task = "flick", TargetId = 7, StageIndex = 1, BlockIndex = 0,
+                BaseSens = 0.425f, Hit = true, Scored = true,
             });
+            rawTelemetry.Trials.Add(new RawAccelTrialResult
+            {
+                Task = "micro", TargetId = 8, StageIndex = 1, BlockIndex = 0,
+                BaseSens = 0.46f, MovementTimeSeconds = 0.18f,
+                ErrorInTargetRadii = 0.2f, Hit = false, Scored = true,
+                MissesBeforeHit = 1, Overshot = false, Undershot = true, Exits = 2,
+            });
+            rawTelemetry.Trials.Add(new RawAccelTrialResult
+            {
+                Task = "micro", TargetId = 9, StageIndex = 1, BlockIndex = 0,
+                BaseSens = 0.425f, MovementTimeSeconds = 0.16f, SettleMilliseconds = 64f,
+                ErrorInTargetRadii = 0.1f, Hit = true, Scored = true, Undershot = false,
+            });
+            var archiveEntry = RawAccelSensHistoryEntry.FromFile("synthetic-rawaccel.ratt.json", rawTelemetry);
+            Check("Raw Accel history archive keeps per-session outcomes and classifiable micro undershoot denominators",
+                archiveEntry.FlickTrials == 1 && archiveEntry.FlickHits == 1
+                && archiveEntry.MicroTrials == 2 && archiveEntry.MicroHits == 1
+                && archiveEntry.MicroUndershoots == 1 && archiveEntry.MicroUndershootSamples == 2
+                && archiveEntry.MicroUndershootRatePercent == 50
+                && archiveEntry.MicroExits == 2
+                && archiveEntry.MeanMicroSettleMs == 64);
             rawTelemetry.Stages.Add(new RawAccelStageResult
             {
                 Step = 1, Sens0 = 0.425f, Sens1 = 0.46f, Winner = 1,
@@ -547,6 +569,35 @@ public static class NativeSessionAnalysisCheck
                 mismatchedReplayReport.RawAccelAppliedMovement.Count == 0
                 && mismatchedReplayReport.RawAccelEvents.Count == 0
                 && mismatchedReplayReport.RawAccelRunTelemetry == null);
+
+            if (rawTelemetryFile != null && genericRawAccelFile != null)
+            {
+                string archiveDirectory = Path.Combine(Path.GetTempPath(), "rawaccel-history-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(archiveDirectory);
+                try
+                {
+                    string archivedSensFinder = Path.Combine(archiveDirectory, "sensfinder.ratt.json");
+                    string archivedGeneric = Path.Combine(archiveDirectory, "generic-flick.ratt.json");
+                    File.Copy(rawTelemetryFile, archivedSensFinder);
+                    File.Copy(genericRawAccelFile, archivedGeneric);
+                    var archiveEntries = RawAccelSensHistoryStore.LoadAll(archiveDirectory, out int unreadableArchiveFiles);
+                    Check("Raw Accel archive indexes Sens Finder sidecars without mixing in generic drill traces",
+                        archiveEntries.Count == 1
+                        && archiveEntries[0].FilePath == archivedSensFinder
+                        && archiveEntries[0].RunStatus == "completed"
+                        && unreadableArchiveFiles == 0
+                        && File.Exists(archivedSensFinder)
+                        && File.Exists(archivedGeneric));
+                }
+                finally
+                {
+                    try { Directory.Delete(archiveDirectory, recursive: true); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        Log.Error($"[native-check] temporary Raw Accel history fixture cleanup failed: {ex.Message}");
+                    }
+                }
+            }
 
             var genericReplayHeader = RunTelemetry.ReadHeader(genericReplayFile);
             Check("Replay VTT header persists the compact Raw Accel session identity and capture-quality metadata",
