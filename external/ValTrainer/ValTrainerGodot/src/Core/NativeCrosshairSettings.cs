@@ -7,6 +7,8 @@ namespace ValTrainer.Core;
 /// serialization never depends on VALORANT profile data, saved codes or the VALORANT installation.</summary>
 public sealed class NativeCrosshairSettings
 {
+    /// <summary>Stable identity so a selected native crosshair survives renames and list reordering.</summary>
+    public string Id = Guid.NewGuid().ToString("N");
     public string Name = "ValTrainer";
     public bool ScaleToResolution;
     public float ColorR = 0.10f, ColorG = 1f, ColorB = 0.45f, ColorA = 1f;
@@ -57,6 +59,25 @@ public sealed class NativeCrosshairSettings
         };
     }
 
+    /// <summary>Deep copy for a new, independently editable named profile.</summary>
+    public NativeCrosshairSettings Clone(string? name = null)
+    {
+        return new NativeCrosshairSettings
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Name = string.IsNullOrWhiteSpace(name) ? (Name + " Copy") : name.Trim(),
+            ScaleToResolution = ScaleToResolution,
+            ColorR = ColorR, ColorG = ColorG, ColorB = ColorB, ColorA = ColorA,
+            OutlineEnabled = OutlineEnabled,
+            OutlineThickness = OutlineThickness, OutlineOpacity = OutlineOpacity,
+            OutlineR = OutlineR, OutlineG = OutlineG, OutlineB = OutlineB, OutlineA = OutlineA,
+            CenterDotEnabled = CenterDotEnabled,
+            CenterDotSize = CenterDotSize, CenterDotOpacity = CenterDotOpacity,
+            Inner = Inner.Clone(),
+            Outer = Outer.Clone(),
+        };
+    }
+
     public void Reset()
     {
         var fresh = new NativeCrosshairSettings();
@@ -86,6 +107,21 @@ public sealed class NativeCrosshairLineSettings
     public float MovementErrorScale = 1f;
     public bool ShootingError;
     public float FiringErrorScale = 1f;
+
+    public NativeCrosshairLineSettings Clone() => new()
+    {
+        Show = Show,
+        Thickness = Thickness,
+        Length = Length,
+        LengthVertical = LengthVertical,
+        Gap = Gap,
+        Opacity = Opacity,
+        SeparateVerticalLength = SeparateVerticalLength,
+        MovementError = MovementError,
+        MovementErrorScale = MovementErrorScale,
+        ShootingError = ShootingError,
+        FiringErrorScale = FiringErrorScale,
+    };
 
     public CrosshairLines ToRuntime() => new()
     {
