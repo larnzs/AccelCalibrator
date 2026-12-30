@@ -185,7 +185,7 @@ public static class RunMetricCatalog
         string family = key.Contains('.') ? key[..key.IndexOf('.')] : "run";
         if (Exact.TryGetValue(key, out var item))
             return new RunMetricDefinition(key, family, item.Label, item.Unit, item.Description);
-        string label = string.Join(' ', key.Split('.').Last().Split('_').Select(x => x.Length == 0 ? x : char.ToUpperInvariant(x[0]) + x[1..]));
+        string label = string.Join(" ", key.Split('.').Last().Split('_').Select(x => x.Length == 0 ? x : char.ToUpperInvariant(x[0]) + x[1..]));
         string unit = key.EndsWith("_ms", StringComparison.Ordinal) ? "ms"
             : key.EndsWith("_deg", StringComparison.Ordinal) ? "°"
             : key.EndsWith("_pct", StringComparison.Ordinal) ? "%"
@@ -240,9 +240,7 @@ public static class RunMetricCatalog
     public static string Tooltip(string key)
     {
         var d = Get(key);
-        return $"{d.Label}  ·  {d.Unit}
-{d.Description}
-Metric key: {d.Key}";
+        return $"{d.Label}  ·  {d.Unit}\\n{d.Description}\\nMetric key: {d.Key}";
     }
 
     public static void Attach(Control control, string key)
