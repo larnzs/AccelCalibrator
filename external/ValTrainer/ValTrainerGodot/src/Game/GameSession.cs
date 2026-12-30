@@ -59,6 +59,7 @@ public partial class GameSession : Node3D, IGame
     public RunTelemetry Telemetry { get; private set; } = new();
     float frameDx, frameDy;
     SessionAnalysisTelemetry? sessionAnalysis;
+    RawAccelSessionTelemetry? rawAccelRunTelemetry;
     GameSessionLink? sessionLink;
     WindowsRawInputCapture? rawInputCapture;
     string rawInputCaptureInitMessage = "Raw Input capture has not been initialized.";
@@ -407,8 +408,33 @@ public partial class GameSession : Node3D, IGame
             catch (Exception ex) { GD.PushWarning($"AccelCalibrator session link unavailable: {ex.Message}"); }
         }
         replay = Demo ? null : StartReplay(extras); // Every live 3D run records Rewind independently of Career / Coach history.
+        if (sessionAnalysis != null)
+        {
+            Telemetry.SessionId = sessionAnalysis.SessionId;
+            rawAccelRunTelemetry = null;
+            // Raw Accel Sens Finder keeps its dedicated experiment trace. Every other live run gets a generic
+            // profile + input timeline, including normal drills, normal Sens Finder and Free Play sessions.
+            if (Main.I.SavesData)
+            {
+                try
+                {
+                    float baseSens = Main.I.Settings.RawAccelBaseSens > 0
+                        ? Main.I.Settings.RawAccelBaseSens
+                        : Telemetry.Sens;
+                    rawAccelRunTelemetry = RawAccelSessionTelemetry.Create(
+                        Telemetry.RawAccelProfile, baseSens, Main.I.Settings.Dpi, Main.I.Settings.PollingHz,
+                        Mode.Key, sessionAnalysis.SessionId, Telemetry.RawAccelDevice, Telemetry.RawAccelProfileStatus,
+                        Mode.Name, Mode.Category, Tier, Mode.ActiveWeapon.ToString(), Mode.Map?.Key ?? "range", FreePlay);
+                }
+                catch (Exception ex)
+                {
+                    GD.PushWarning($"[rawaccel] run telemetry could not be initialized for {Mode.Key}: {ex.Message}");
+                }
+            }
+        }
         Mode.Begin(this);
-        if (sessionAnalysis != null) Telemetry.SessionId = sessionAnalysis.SessionId;
+        if (Mode is RawAccelSensFinderMode rawAccelFinder && rawAccelFinder.HasTelemetryCapture)
+            rawAccelRunTelemetry = null; // The specialized capture owns this Sens Finder run.
         sessionAnalysis?.SetStartingSensitivity(CurrentSens);
         Mark("begin");
         if (Main.I.Dev && !Demo) DevAdsArgs(); // --force-ads (AdsSession.cs)
@@ -849,6 +875,10 @@ public partial class GameSession : Node3D, IGame
             fireHeld, analysisFirePressedThisFrame, adsHeld || Gun?.Scoped == true, Mover.Crouching,
             Mover.Grounded, !Player.Dead, MoveSpeedScale, (float)Engine.TimeScale,
             frameSampleTimestampTicks);
+        rawAccelRunTelemetry?.AddObservedFrame(
+            f.T, Mode.Key, State.ToString(), currentSimulationDelta, currentRealFrameDelta, CurrentSens,
+            f.FocusId, analysisFirePressedThisFrame, f.Dx, f.Dy, Mover.Speed,
+            f.Yaw, f.Pitch, f.FocusYaw, f.FocusPitch, f.FocusRadius, f.FocusErr);
         frameDx = frameDy = 0;
         analysisFirePressedThisFrame = false;
         if (!Demo)
@@ -869,6 +899,7 @@ public partial class GameSession : Node3D, IGame
     public void Event(string kind, float a = 0, float b = 0)
     {
         sessionAnalysis?.AddEvent(Now, kind, a, b, CurrentSens);
+        rawAccelRunTelemetry?.AddEvent(Now, kind, a, b);
         if (!Demo) Telemetry.Events.Add(new TelemetryEvent(Now, kind, a, b));
         SkinWatchEvent(kind); // read-only: round_won / round_lost / died drive the skin finishers (SkinSession.cs)
     }
@@ -1148,11 +1179,32 @@ public partial class GameSession : Node3D, IGame
         sessionLink = null;
         try
         {
-            if (Mode is RawAccelSensFinderMode rawAccel)
+            if (Mode is RawAccelSensFinderMode rawAccel && rawAccel.HasTelemetryCapture)
             {
+                string? rawAccelPath = rawAccel.FinalizeTelemetry(
+                    data.SessionId, status, isPractice, isRealRun, FreePlay, Telemetry.Duration, exitReason);
                 data.SetRawAccelDetails(rawAccel.ProfileSnapshot, rawAccel.SearchResult,
-                    rawAccel.ComparisonResult, rawAccel.TelemetryFile);
-                Telemetry.RawAccelTelemetryFile = rawAccel.TelemetryFile;
+                    rawAccel.ComparisonResult, rawAccelPath);
+                Telemetry.RawAccelTelemetryFile = rawAccelPath;
+                Telemetry.RawAccelRunTelemetry = rawAccel.TelemetryInfo;
+                if (rawAccelPath == null)
+                    Log.Error($"[rawaccel] Sens Finder telemetry sidecar was not saved for {sessionModeKey}");
+            }
+            else if (rawAccelRunTelemetry is { } rawAccelRun)
+            {
+                rawAccelRun.RunStatus = status;
+                rawAccelRun.ExitReason = exitReason;
+                rawAccelRun.IsPractice = isPractice;
+                rawAccelRun.IsRealRun = isRealRun;
+                rawAccelRun.DurationSeconds = Telemetry.Duration;
+                rawAccelRun.EndedUtc = DateTimeOffset.UtcNow;
+                Telemetry.RawAccelRunTelemetry = rawAccelRun.ToInfo();
+                string? rawAccelPath = rawAccelRun.Save();
+                Telemetry.RawAccelTelemetryFile = rawAccelPath;
+                data.SetRawAccelDetails(rawAccelRun.Profile, null, null, rawAccelPath);
+                if (rawAccelPath == null)
+                    Log.Error($"[rawaccel] generic telemetry sidecar was not saved for {sessionModeKey}");
+                rawAccelRunTelemetry = null;
             }
 
             var replayTelemetry = Telemetry;

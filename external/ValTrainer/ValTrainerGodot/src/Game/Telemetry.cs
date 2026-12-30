@@ -70,6 +70,8 @@ public sealed class RunTelemetry
     public RawAccelSettingsService.Device? RawAccelDevice;
     public string RawAccelProfileStatus = "Raw Accel settings have not been read for this run.";
     public string? RawAccelTelemetryFile;
+    /// <summary>Compact per-run Raw Accel header; high-rate samples remain in the .ratt.json sidecar.</summary>
+    public RawAccelRunTelemetryInfo? RawAccelRunTelemetry;
     public readonly List<FrameSample> Frames = new(16384);
     public readonly List<ShotSample> Shots = new(512);
     public readonly List<TelemetryEvent> Events = new(256);
@@ -109,7 +111,7 @@ public sealed class RunTelemetry
         {
             bw.Write(Magic);
             var meta = JsonSerializer.Serialize(new { SessionId, Mode, Tier, Sens, Dpi, Weapon, Map, When, Duration, HFov, ZoomSensMult,
-                RawAccelProfile, RawAccelDevice, RawAccelProfileStatus, RawAccelTelemetryFile });
+                RawAccelProfile, RawAccelDevice, RawAccelProfileStatus, RawAccelTelemetryFile, RawAccelRunTelemetry });
             bw.Write(meta);
             bw.Write(Frames.Count);
             foreach (var f in Frames)
@@ -174,6 +176,9 @@ public sealed class RunTelemetry
                     : null,
                 RawAccelProfileStatus = m.TryGetProperty("RawAccelProfileStatus", out var rs) ? rs.GetString() ?? "" : "No Raw Accel profile snapshot exists in this legacy Replay.",
                 RawAccelTelemetryFile = m.TryGetProperty("RawAccelTelemetryFile", out var rat) ? rat.GetString() : null,
+                RawAccelRunTelemetry = m.TryGetProperty("RawAccelRunTelemetry", out var rrt) && rrt.ValueKind == JsonValueKind.Object
+                    ? JsonSerializer.Deserialize<RawAccelRunTelemetryInfo>(rrt.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+                    : null,
                 SourceFile = file, // its .vtr sidecar (3D Rewind) sits next to it
             };
             int n = br.ReadInt32();
@@ -256,6 +261,9 @@ public sealed class RunTelemetry
                     : null,
                 RawAccelProfileStatus = m.TryGetProperty("RawAccelProfileStatus", out var rs) ? rs.GetString() ?? "" : "No Raw Accel profile snapshot exists in this legacy Replay.",
                 RawAccelTelemetryFile = m.TryGetProperty("RawAccelTelemetryFile", out var rat) ? rat.GetString() : null,
+                RawAccelRunTelemetry = m.TryGetProperty("RawAccelRunTelemetry", out var rrt) && rrt.ValueKind == JsonValueKind.Object
+                    ? JsonSerializer.Deserialize<RawAccelRunTelemetryInfo>(rrt.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+                    : null,
                 SourceFile = file,
             };
         }

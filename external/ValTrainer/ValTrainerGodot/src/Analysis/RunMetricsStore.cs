@@ -143,6 +143,8 @@ public sealed class RunMetricsReport
     public string InputInterpretation { get; set; } =
         "Dx/Dy are Godot ScreenRelative values recorded by ValTrainer; with Raw Accel enabled they may already be driver-transformed. Derived speed is game-observed, not physical hand speed.";
     public string? RawAccelTelemetryFile { get; set; }
+    public RawAccelRunTelemetryInfo? RawAccelRunTelemetry { get; set; }
+    public List<RawAccelCurvePoint> RawAccelRunCurve { get; set; } = new();
     public List<RawAccelCurveReference> RawAccelTheoreticalCurve { get; set; } = new();
     public string RawAccelCurveNote { get; set; } =
         "Theoretical curve values are evaluated from the imported settings.json profile. Stateful smoothing depends on the preceding physical input stream; actual per-frame driver multipliers are not claimed without verified pre-driver input.";
@@ -180,6 +182,7 @@ public sealed class RunMetricsOverview
     public RawAccelProfileSnapshot? RawAccelSensFinderProfile { get; set; }
     public RawAccelSensFinderResult? RawAccelSearchResult { get; set; }
     public RawAccelComparisonResult? RawAccelComparison { get; set; }
+    public RawAccelRunTelemetryInfo? RawAccelRunTelemetry { get; set; }
     public string RawAccelProfileStatus { get; set; } = "";
     public NativeSessionAnalysisReport? NativeAnalysis { get; set; }
 }
@@ -220,6 +223,7 @@ public static class RunMetricsStore
             RawAccelProfileStatus = run.RawAccelProfileStatus,
             PreDriverPhysicalInputAvailable = false,
             RawAccelTelemetryFile = run.RawAccelTelemetryFile,
+            RawAccelRunTelemetry = run.RawAccelRunTelemetry,
         };
 
         report.Trials = insights.Trials.Select(t => new RunMetricTrial
@@ -258,9 +262,15 @@ public static class RunMetricsStore
         if (run.RawAccelProfile != null)
             report.RawAccelTheoreticalCurve = BuildRawAccelCurve(run.RawAccelProfile);
 
-        // Sens Finder stores its high-resolution experiment trace in a separate .ratt.json file.
-        // Fold it into the Replay's canonical .metrics.json so Replay / Coach / Issues consume one run report.
-        LoadRawAccelTelemetry(report.RawAccelTelemetryFile, report);
+        // Generic run metadata and the theoretical curve come from the compact .vtt header and the read-only
+        // settings snapshot above. Do not open the potentially large high-rate .ratt sidecar while building metrics.
+        // Only Raw Accel Sens Finder's specialized (comparatively small) experiment payload needs expansion here.
+        bool hasDedicatedRawAccelSensFinderTrace =
+            string.Equals(report.RawAccelRunTelemetry?.SessionKind, "rawaccel_sensfinder", StringComparison.OrdinalIgnoreCase)
+            || report.RawAccelRunTelemetry == null
+                && string.Equals(report.Mode, "rawaccel_sensfinder", StringComparison.OrdinalIgnoreCase);
+        if (hasDedicatedRawAccelSensFinderTrace)
+            LoadRawAccelTelemetry(report.RawAccelTelemetryFile, report);
 
         report.FrameRateSampleCount = report.Frames.Count;
         return report;
@@ -415,10 +425,15 @@ public static class RunMetricsStore
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
         try
         {
+            // This loader is only called for Raw Accel Sens Finder, whose experiment trace remains small enough
+            // to include in its Replay metrics. Generic all-mode .ratt files are never deserialized here.
             using var document = JsonDocument.Parse(File.ReadAllText(path));
             var root = document.RootElement;
+            report.RawAccelRunTelemetry ??= JsonSerializer.Deserialize<RawAccelRunTelemetryInfo>(
+                root.GetRawText(), Json);
+            report.RawAccelRunCurve = ReadArray<RawAccelCurvePoint>(root, "TheoreticalCurve");
             report.RawAccelSensFinderProfile = ReadObject<RawAccelProfileSnapshot>(root, "Profile");
-            report.RawAccelSensFinderCurve = ReadArray<RawAccelCurvePoint>(root, "TheoreticalCurve");
+            report.RawAccelSensFinderCurve = report.RawAccelRunCurve;
             report.RawAccelAppliedMovement = ReadArray<RawAccelAppliedSample>(root, "AppliedMovement");
             report.RawAccelEvents = ReadArray<RawAccelEvent>(root, "Events");
             report.RawAccelBlocks = ReadArray<RawAccelBlockResult>(root, "Blocks");

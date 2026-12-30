@@ -5,15 +5,30 @@ using ValTrainer.Modes;
 namespace ValTrainer.Game;
 
 /// <summary>
-/// Raw Accel-only session telemetry. Theoretical curve X values are dimensionless multiples of Sync Speed.
-/// Hardware HID movement is absent until the USB/HID capture bridge is connected and verified. AppliedMovement is
-/// what ValTrainer received from Godot; with Raw Accel active it may already have been transformed by the driver.
+/// Per-run Raw Accel telemetry sidecar for all live ValTrainer modes. Theoretical curve X values are dimensionless
+/// multiples of each axis's configured reference speed. Hardware HID movement is absent until a verified capture
+/// bridge is connected. AppliedMovement is what ValTrainer received from Godot; with Raw Accel active it may already
+/// have been transformed by the driver.
 /// </summary>
 public sealed class RawAccelSessionTelemetry
 {
-    public int SchemaVersion { get; init; } = 2;
+    public int SchemaVersion { get; init; } = 3;
+    public string SessionId { get; set; } = "";
     public string Mode { get; init; } = "rawaccel_sensfinder";
+    public string ModeName { get; set; } = "";
+    public string ModeCategory { get; set; } = "";
+    public string SessionKind { get; set; } = "drill";
+    public string RunStatus { get; set; } = "running";
+    public string? ExitReason { get; set; }
+    public bool FreePlay { get; set; }
+    public bool IsPractice { get; set; }
+    public bool IsRealRun { get; set; }
+    public int Tier { get; init; }
+    public string Weapon { get; init; } = "";
+    public string Map { get; init; } = "";
     public DateTimeOffset StartedUtc { get; init; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? EndedUtc { get; set; }
+    public float DurationSeconds { get; set; }
     public string ProfileName { get; init; } = "";
     public string AccelMode { get; init; } = "synchronous";
     public string InputMode { get; init; } = "";
@@ -32,10 +47,18 @@ public sealed class RawAccelSessionTelemetry
     public bool HardwareMovementAvailable { get; init; }
     public string HardwareMovementStatus { get; init; } =
         "Not captured: the USB/HID hardware capture bridge is not connected in this build.";
+    public RawAccelSettingsService.Profile? SettingsProfile { get; init; }
+    public RawAccelSettingsService.Device? Device { get; init; }
+    public string RawAccelProfileStatus { get; set; } =
+        "Read-only settings.json profile snapshot; active kernel-driver assignment is not programmatically verified.";
     public RawAccelProfileSnapshot Profile { get; init; } = new();
     public List<RawAccelCurvePoint> TheoreticalCurve { get; } = new();
     public List<RawAccelAppliedSample> AppliedMovement { get; } = new();
+    public int AppliedMovementSampleCount => AppliedMovement.Count;
+    public int DroppedAppliedMovementSamples { get; private set; }
     public List<RawAccelEvent> Events { get; } = new();
+    public int EventCount => Events.Count;
+    public int TheoreticalCurvePointCount => TheoreticalCurve.Count;
     public List<RawAccelBlockResult> Blocks { get; } = new();
     public List<RawAccelTrialResult> Trials { get; } = new();
     public List<RawAccelStageResult> Stages { get; } = new();
@@ -43,24 +66,210 @@ public sealed class RawAccelSessionTelemetry
     public RawAccelComparisonResult? Comparison { get; set; }
     public string? SavedFile { get; private set; }
 
+    /// <summary>Compact metadata for the corresponding .vtt / .metrics.json header.</summary>
+    public RawAccelRunTelemetryInfo ToInfo() => new()
+    {
+        SchemaVersion = SchemaVersion,
+        SessionId = SessionId,
+        Mode = Mode,
+        ModeName = ModeName,
+        ModeCategory = ModeCategory,
+        SessionKind = SessionKind,
+        RunStatus = RunStatus,
+        ExitReason = ExitReason,
+        FreePlay = FreePlay,
+        IsPractice = IsPractice,
+        IsRealRun = IsRealRun,
+        Tier = Tier,
+        Weapon = Weapon,
+        Map = Map,
+        StartedUtc = StartedUtc,
+        EndedUtc = EndedUtc,
+        DurationSeconds = DurationSeconds,
+        ProfileName = ProfileName,
+        AccelMode = AccelMode,
+        InputMode = InputMode,
+        StartingBaseSens = StartingBaseSens,
+        Dpi = Dpi,
+        PollingHzConfigured = PollingHzConfigured,
+        AppliedInputSource = AppliedInputSource,
+        ActiveDriverProfileVerified = ActiveDriverProfileVerified,
+        ProfileManuallyConfirmed = ProfileManuallyConfirmed,
+        ProfileSelectionStatus = ProfileSelectionStatus,
+        HardwareMovementAvailable = HardwareMovementAvailable,
+        HardwareMovementStatus = HardwareMovementStatus,
+        RawAccelProfileStatus = RawAccelProfileStatus,
+        Profile = Profile,
+        AppliedMovementSampleCount = AppliedMovement.Count,
+        EventCount = Events.Count,
+        TheoreticalCurvePointCount = TheoreticalCurve.Count,
+        DroppedAppliedMovementSamples = DroppedAppliedMovementSamples,
+    };
+
     public string? Save()
     {
+        string? temporaryFile = null;
         try
         {
             string dir = Paths.DataSubDir("rawaccel/telemetry");
-            string stamp = DateTimeOffset.UtcNow.ToString("yyyyMMdd_HHmmss_fff",
+            string stamp = StartedUtc.UtcDateTime.ToString("yyyyMMdd_HHmmss_fff",
                 System.Globalization.CultureInfo.InvariantCulture);
-            string file = Path.Combine(dir, $"{stamp}_synchronous_{Guid.NewGuid():N}.ratt.json");
-            string json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
-            if (!Paths.TryWriteAllText(file, json)) return null;
+            string safeMode = string.Concat(Mode.Select(c =>
+                char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '-'));
+            string file = !string.IsNullOrWhiteSpace(SavedFile)
+                ? SavedFile
+                : Path.Combine(dir, $"{stamp}_{safeMode}_{Guid.NewGuid():N}.ratt.json");
+            temporaryFile = file + ".tmp";
+            var options = new JsonSerializerOptions { WriteIndented = true };
+            using (var stream = new FileStream(temporaryFile, FileMode.Create, FileAccess.Write, FileShare.None,
+                bufferSize: 64 * 1024, options: FileOptions.SequentialScan))
+                JsonSerializer.Serialize(stream, this, options);
+            File.Move(temporaryFile, file, overwrite: true);
             SavedFile = file;
             return file;
         }
         catch (Exception ex)
         {
+            try { if (temporaryFile != null && File.Exists(temporaryFile)) File.Delete(temporaryFile); } catch { }
             Log.Error($"[rawaccel] telemetry save failed: {ex.Message}");
             return null;
         }
+    }
+
+    /// <summary>
+    /// Creates a per-run capture from the read-only settings.json model. This overload covers every ValTrainer mode;
+    /// the Synchronous-only overload below remains for the dedicated Raw Accel Sens Finder experiment.
+    /// </summary>
+    public static RawAccelSessionTelemetry Create(
+        RawAccelSettingsService.Profile? profile, float baseSens, int dpi, int pollingHz,
+        string mode, string sessionId, RawAccelSettingsService.Device? device,
+        string? profileSelectionStatus, string modeName, string modeCategory,
+        int tier, string weapon, string map, bool freePlay)
+    {
+        var yAxis = profile == null ? null : profile.CombinedInput == true ? profile.Horizontal : profile.Vertical;
+        string modeX = (profile?.Horizontal.Mode ?? "").Trim().ToLowerInvariant();
+        string modeY = (yAxis?.Mode ?? "").Trim().ToLowerInvariant();
+        string accelMode = profile == null ? "unavailable"
+            : modeX == modeY ? modeX : $"{modeX}/{modeY}";
+        var t = new RawAccelSessionTelemetry
+        {
+            SessionId = sessionId,
+            Mode = string.IsNullOrWhiteSpace(mode) ? "unknown" : mode,
+            ModeName = modeName ?? "",
+            ModeCategory = modeCategory ?? "",
+            SessionKind = freePlay ? "practice" : mode == "sensfinder" ? "sensfinder" : "drill",
+            FreePlay = freePlay,
+            IsPractice = freePlay,
+            Tier = Math.Clamp(tier, 0, 4),
+            Weapon = weapon ?? "",
+            Map = map ?? "",
+            ProfileName = profile?.Name ?? "",
+            AccelMode = accelMode,
+            InputMode = profile == null ? "unknown" : profile.CombinedInput == true ? "Combined" : "By Component",
+            StartingBaseSens = baseSens,
+            Dpi = dpi,
+            PollingHzConfigured = Math.Max(0, pollingHz),
+            SettingsProfile = profile,
+            Device = device,
+            RawAccelProfileStatus = string.IsNullOrWhiteSpace(profileSelectionStatus)
+                ? "No Raw Accel settings profile was available for this run."
+                : profileSelectionStatus,
+            ProfileSelectionStatus = profile == null
+                ? "No Raw Accel settings profile was available; active kernel-driver state is not verified."
+                : "A read-only settings.json profile was selected for analysis; manual driver confirmation is not recorded.",
+            Profile = profile == null ? new RawAccelProfileSnapshot() : RawAccelProfileSnapshot.From(profile),
+        };
+
+        // Each axis is plotted against its configured reference speed: Sync Speed, Jump Input,
+        // or a unity reference for No Accel. These are theoretical values, never physical samples.
+        if (profile != null && yAxis != null)
+        {
+            var (referenceX, labelX) = ReferenceSpeed(profile.Horizontal);
+            var (referenceY, labelY) = ReferenceSpeed(yAxis);
+            double domainX = Math.Max(1e-9, profile.DomainX ?? 1);
+            double domainY = Math.Max(1e-9, profile.DomainY ?? 1);
+            for (int i = 0; i <= 96; i++)
+            {
+                double ratio = 0.125 * Math.Pow(2, i / 8.0);
+                // Raw Accel's reference speeds are compared after Domain weighting. EvaluateAxis accepts
+                // the pre-Domain speed, so convert the desired reference ratio back through each Domain.
+                var x = RawAccelCurveMath.EvaluateAxis(profile, vertical: false,
+                    referenceX * ratio / domainX, profile.RangeX ?? 1);
+                var y = RawAccelCurveMath.EvaluateAxis(profile, vertical: true,
+                    referenceY * ratio / domainY, profile.RangeY ?? 1);
+                t.TheoreticalCurve.Add(new RawAccelCurvePoint
+                {
+                    InputSpeedSyncRatio = ratio,
+                    HorizontalMultiplier = x.Supported ? x.RangeAdjustedMultiplier : 1,
+                    VerticalMultiplier = y.Supported ? y.RangeAdjustedMultiplier : 1,
+                    HorizontalSupported = x.Supported,
+                    VerticalSupported = y.Supported,
+                    HorizontalSpeedReference = labelX,
+                    VerticalSpeedReference = labelY,
+                });
+            }
+        }
+        return t;
+    }
+
+    static (double Speed, string Label) ReferenceSpeed(RawAccelSettingsService.Axis axis)
+    {
+        string mode = (axis.Mode ?? "").Trim().ToLowerInvariant();
+        return mode switch
+        {
+            "synchronous" => (Math.Max(1e-9, axis.SyncSpeed ?? 1), "Sync Speed"),
+            "jump" => (Math.Max(1e-9, axis.JumpInput ?? 1), "Jump Input"),
+            "noaccel" => (1, "No Accel reference"),
+            _ => (1, "Unsupported mode reference"),
+        };
+    }
+
+    /// <summary>Append one game-observed frame. Dx/Dy are not raw HID counts or driver-output measurements.</summary>
+    public void AddObservedFrame(
+        float t, string task, string gameState, float simulationDeltaSeconds, float realFrameDeltaSeconds,
+        float baseSens, int targetId, bool clicked, float dx, float dy, float playerMovementSpeed,
+        float viewYaw, float viewPitch, float focusYaw, float focusPitch, float focusRadiusDeg,
+        float targetErrorDeg)
+    {
+        const int maximumSamples = 1_000_000;
+        if (AppliedMovement.Count >= maximumSamples)
+        {
+            DroppedAppliedMovementSamples++;
+            return;
+        }
+        float realDelta = Math.Max(0.0001f, realFrameDeltaSeconds);
+        float magnitude = MathF.Sqrt(dx * dx + dy * dy);
+        AppliedMovement.Add(new RawAccelAppliedSample
+        {
+            T = t,
+            Task = task ?? "",
+            GameState = gameState ?? "",
+            BaseSens = baseSens,
+            TargetId = targetId,
+            Clicked = clicked,
+            AppliedDx = dx,
+            AppliedDy = dy,
+            SimulationDeltaSeconds = Math.Max(0, simulationDeltaSeconds),
+            RealFrameDeltaSeconds = realDelta,
+            AppliedDeltaMagnitude = magnitude,
+            AppliedDeltaMagnitudePerSecond = magnitude / realDelta,
+            ObservedFrameRateHz = 1f / realDelta,
+            PlayerMovementSpeed = playerMovementSpeed,
+            ViewYaw = viewYaw,
+            ViewPitch = viewPitch,
+            FocusYaw = focusYaw,
+            FocusPitch = focusPitch,
+            FocusRadiusDeg = focusRadiusDeg,
+            TargetErrorDeg = targetErrorDeg,
+            OnTarget = targetId != 0 && focusRadiusDeg > 0 && targetErrorDeg <= focusRadiusDeg,
+        });
+    }
+
+    /// <summary>Record a game event without reinterpreting its A/B payload.</summary>
+    public void AddEvent(float t, string kind, float a = 0, float b = 0)
+    {
+        if (Events.Count >= 500_000) return;
+        Events.Add(new RawAccelEvent { T = t, Kind = kind ?? "", A = a, B = b });
     }
 
     public static RawAccelSessionTelemetry Create(RawAccelSyncProfile profile, float baseSens, int dpi, int pollingHz)
@@ -90,6 +299,50 @@ public sealed class RawAccelSessionTelemetry
     }
 }
 
+/// <summary>
+/// Compact header projection embedded into each Replay metrics report. High-rate movement remains in the
+/// .ratt.json sidecar and is loaded separately, so Coach / Issues can inspect session identity and capture quality
+/// without copying the entire trace into their lightweight overview.
+/// </summary>
+public sealed class RawAccelRunTelemetryInfo
+{
+    public int SchemaVersion { get; set; }
+    public string SessionId { get; set; } = "";
+    public string Mode { get; set; } = "";
+    public string ModeName { get; set; } = "";
+    public string ModeCategory { get; set; } = "";
+    public string SessionKind { get; set; } = "";
+    public string RunStatus { get; set; } = "";
+    public string? ExitReason { get; set; }
+    public bool FreePlay { get; set; }
+    public bool IsPractice { get; set; }
+    public bool IsRealRun { get; set; }
+    public int Tier { get; set; }
+    public string Weapon { get; set; } = "";
+    public string Map { get; set; } = "";
+    public DateTimeOffset StartedUtc { get; set; }
+    public DateTimeOffset? EndedUtc { get; set; }
+    public float DurationSeconds { get; set; }
+    public string ProfileName { get; set; } = "";
+    public string AccelMode { get; set; } = "";
+    public string InputMode { get; set; } = "";
+    public float StartingBaseSens { get; set; }
+    public int Dpi { get; set; }
+    public int PollingHzConfigured { get; set; }
+    public string AppliedInputSource { get; set; } = "";
+    public bool ActiveDriverProfileVerified { get; set; }
+    public bool ProfileManuallyConfirmed { get; set; }
+    public string ProfileSelectionStatus { get; set; } = "";
+    public bool HardwareMovementAvailable { get; set; }
+    public string HardwareMovementStatus { get; set; } = "";
+    public string RawAccelProfileStatus { get; set; } = "";
+    public RawAccelProfileSnapshot? Profile { get; set; }
+    public int AppliedMovementSampleCount { get; set; }
+    public int EventCount { get; set; }
+    public int TheoreticalCurvePointCount { get; set; }
+    public int DroppedAppliedMovementSamples { get; set; }
+}
+
 public sealed class RawAccelProfileSnapshot
 {
     public string Name { get; init; } = "";
@@ -116,6 +369,8 @@ public sealed class RawAccelProfileSnapshot
     public double LrOutputDpiRatio { get; init; }
     public double UdOutputDpiRatio { get; init; }
     public double InputSpeedCap { get; init; }
+    public double RotationDegrees { get; init; }
+    public double AngleSnappingDegrees { get; init; }
     public string InputSpeedFloorAssumption { get; init; } =
         "Raw Accel's official JSON omits its hidden minimum speed floor; this analysis assumes the default floor of zero.";
     public double InputSmoothHalfLife { get; init; }
@@ -151,15 +406,62 @@ public sealed class RawAccelProfileSnapshot
         InputSmoothHalfLife = p.InputSmoothHalfLife,
         ScaleSmoothHalfLife = p.ScaleSmoothHalfLife,
         OutputSmoothHalfLife = p.OutputSmoothHalfLife,
+        RotationDegrees = p.RotationDegrees,
+        AngleSnappingDegrees = p.SnapDegrees,
     };
+
+    public static RawAccelProfileSnapshot From(RawAccelSettingsService.Profile p)
+    {
+        var x = p.Horizontal;
+        var y = p.CombinedInput == true ? p.Horizontal : p.Vertical;
+        return new RawAccelProfileSnapshot
+        {
+            Name = p.Name,
+            InputMode = p.CombinedInput == true ? "Combined" : "By Component",
+            MotivityX = x.Motivity ?? 0,
+            GammaX = x.Gamma ?? 0,
+            SyncSpeedX = x.SyncSpeed ?? 0,
+            SmoothX = x.Smooth ?? 0,
+            GainX = x.GainEnabled ?? false,
+            ModeX = x.Mode ?? "",
+            MotivityY = y.Motivity ?? 0,
+            GammaY = y.Gamma ?? 0,
+            SyncSpeedY = y.SyncSpeed ?? 0,
+            SmoothY = y.Smooth ?? 0,
+            GainY = y.GainEnabled ?? false,
+            ModeY = y.Mode ?? "",
+            DomainX = p.DomainX ?? 1,
+            DomainY = p.DomainY ?? 1,
+            RangeX = p.RangeX ?? 1,
+            RangeY = p.RangeY ?? 1,
+            LpNorm = p.LpNorm ?? 2,
+            OutputDpi = p.OutputDpi ?? 1000,
+            YxOutputDpiRatio = p.YxOutputDpiRatio ?? 1,
+            LrOutputDpiRatio = p.LrOutputDpiRatio ?? 1,
+            UdOutputDpiRatio = p.UdOutputDpiRatio ?? 1,
+            InputSpeedCap = p.InputSpeedCap ?? 0,
+            InputSmoothHalfLife = p.InputHalfLifeMs ?? 0,
+            ScaleSmoothHalfLife = p.ScaleHalfLifeMs ?? 0,
+            OutputSmoothHalfLife = p.OutputHalfLifeMs ?? 0,
+            RotationDegrees = p.RotationDegrees ?? 0,
+            AngleSnappingDegrees = p.AngleSnappingDegrees ?? 0,
+        };
+    }
 }
 
 public sealed class RawAccelCurvePoint
 {
-    /// <summary>Input speed divided by the relevant axis's Sync Speed; not an absolute device speed.</summary>
+    /// <summary>
+    /// Ratio to each axis's configured reference (Sync Speed, Jump Input, or the No Accel reference).
+    /// The historical JSON property name is retained for compatibility; this is not an absolute device speed.
+    /// </summary>
     public double InputSpeedSyncRatio { get; init; }
     public double HorizontalMultiplier { get; init; }
     public double VerticalMultiplier { get; init; }
+    public bool HorizontalSupported { get; init; } = true;
+    public bool VerticalSupported { get; init; } = true;
+    public string HorizontalSpeedReference { get; init; } = "";
+    public string VerticalSpeedReference { get; init; } = "";
 }
 
 /// <summary>Applied input + game aim state at one ValTrainer frame. Dx/Dy are not raw HID counts.</summary>
@@ -167,8 +469,9 @@ public sealed class RawAccelAppliedSample
 {
     public float T { get; init; }
     public string Task { get; init; } = "";
-    public int StageIndex { get; init; }
-    public int BlockIndex { get; init; }
+    public int StageIndex { get; init; } = -1;
+    public int BlockIndex { get; init; } = -1;
+    public string GameState { get; init; } = "";
     public float BaseSens { get; init; }
     public int TargetId { get; init; }
     public bool Clicked { get; init; }
