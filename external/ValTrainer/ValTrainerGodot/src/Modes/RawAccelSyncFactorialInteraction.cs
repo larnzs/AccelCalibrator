@@ -296,6 +296,8 @@ public static class RawAccelSyncFactorialInteraction
 
     public static int TotalSessions(RawAccelSyncFactorialInteractionPlan? plan) => plan?.SessionOrder.Count ?? 0;
     public static int ConditionAt(RawAccelSyncFactorialInteractionPlan plan, int slot) => plan.SessionOrder[slot];
+    public static string ConditionCode(RawAccelSyncFactorialInteractionPlan plan, int slot) =>
+        Code(ConditionAt(plan, slot));
     public static string Code(int index) => index switch { 0 => "00", 1 => "10", 2 => "01", 3 => "11", _ => "??" };
 
     public static bool Validate(RawAccelSyncFactorialInteractionPlan? p, out string reason)
