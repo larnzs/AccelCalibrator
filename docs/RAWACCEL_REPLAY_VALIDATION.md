@@ -57,6 +57,19 @@ The report is diagnostic only. Failure to replay or a poor match does not affect
 
 USBPcap/HID report capture remains deferred. This phase validates the Raw Accel ExtraInformation original channel against post-driver Raw Input; it does not yet infer physical USB report timing or claim to reproduce the game camera's complete input queue and yaw/pitch path. The synchronized ValTrainer camera-applied event stream remains a separate evidence channel for subsequent cross-stream analysis.
 
+## Live Synchronous Finder integration (Section 15.4)
+
+The same Original Input channel is now available in live Synchronous Finder sessions, independently of the offline replay workflow above.
+
+- F9 is an explicit per-recording consent toggle; capture is off by default. Revocation scrubs buffered original-count fields from that session.
+- The device gate reads `setExtraInfo` from a valid settings snapshot, matches the WM_INPUT interface path to the Raw Accel BusQueryDeviceID prefix, gives a unique per-device entry precedence over the default configuration, and rejects ambiguous mappings.
+- Raw Accel writes the signed original pair into `MOUSE_INPUT_DATA.ExtraInformation` before its own transform. ValTrainer decodes signed X from the low word and Y from the high word. It is still observed via WM_INPUT after the filter stack, not through an independent USB/HID report capture.
+- Poll Time Lock uses the persisted `minimumTime` as the fixed interval. Auto timing uses a per-device WM_INPUT inter-arrival estimate and the configured min/max clamp; callback batching remains unknowable.
+- The Native Session report and `.ratt.json` / Replay metadata include consent provenance, per-device configuration provenance, DPI normalization state, timestamp-integrity counters, speed quantiles and task-specific Synchronous curve exposure. The same summary is attached to each Synchronous History run.
+- Curve exposure is withheld if Device DPI is unresolved, stateful half-life smoothing is active, directional transforms are non-neutral, or the active axis is not Synchronous.
+
+This live channel is named **Raw Accel Original Input**. Do not relabel it raw HID, physical sensor movement, or proof of live kernel-driver profile state. A physical Windows validation session remains required before relying on the channel in production recommendations.
+
 ## Upstream references
 
 - Raw Accel 1.7.0 driver callback and modifier pipeline: https://github.com/RawAccelOfficial/rawaccel/blob/master/driver/driver.cpp and https://github.com/RawAccelOfficial/rawaccel/blob/master/common/rawaccel.hpp
