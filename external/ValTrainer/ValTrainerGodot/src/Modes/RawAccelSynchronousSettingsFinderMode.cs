@@ -406,7 +406,14 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
         DateTimeOffset now = DateTimeOffset.UtcNow;
         orderRestElapsedSeconds = 0;
-        if (orderSchedule.LastCompletedUtc is { } previous)
+        // A completed-but-invalid attempt does not advance the slot, but it still consumes a real session
+        // and must be followed by the same rest interval before retrying that slot.
+        var lastAttempt = RawAccelSyncSettingsHistory.Load()
+            .Where(x => string.Equals(x.OrderScheduleId, orderSchedule.ScheduleId, StringComparison.Ordinal)
+                && x.OrderSlotIndex == orderSlotIndex)
+            .OrderByDescending(x => x.CreatedUtc).FirstOrDefault();
+        DateTimeOffset? restAnchor = lastAttempt?.CreatedUtc ?? orderSchedule.LastCompletedUtc;
+        if (restAnchor is { } previous)
         {
             orderRestElapsedSeconds = Math.Max(0, (now - previous).TotalSeconds);
             double remaining = orderSchedule.MinimumRestSeconds - orderRestElapsedSeconds;
@@ -1672,6 +1679,18 @@ public static class RawAccelSyncSettingsHistory
             reason = "The comparison must differ by exactly one controlled parameter: " + changedParameter;
             return false;
         }
+        foreach (var priorCandidate in groupRecords.Where(x => !x.IsBaseline && !x.IsHoldout
+                     && x.Metrics.ValidBlocks > 0))
+        {
+            if (!RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
+                    baseline.Profile, priorCandidate.Profile, out string priorParameter)
+                || !string.Equals(priorParameter, changedParameter, StringComparison.Ordinal))
+            {
+                reason = "Every candidate in one baseline group must change the same single parameter. "
+                    + $"Found '{changedParameter}' for the selected candidate and '{priorParameter}' for {priorCandidate.CandidateId}.";
+                return false;
+            }
+        }
         if (LoadProfileOrderSchedule(groupId, candidateId, stage) != null)
         {
             reason = "A profile-order schedule for this candidate and stage already exists and is immutable.";
@@ -2490,7 +2509,7 @@ public static class RawAccelSyncSettingsHistory
                 "Pre-registered non-inferiority margins:"
             }).Concat(nonInferiorGuardrails).Concat(new[]
             {
-                "The simultaneous intervals use independent sessions as observations and Bonferroni family-wise control across the six predeclared outcomes. Candidate-order counterbalancing and a pre-registered power/stopping plan remain necessary for stronger confirmatory claims."
+                "The simultaneous intervals use independent sessions as observations and Bonferroni family-wise control across the six predeclared outcomes. The persisted ABBA/BAAB order balances a linear position trend but cannot remove all carryover, adaptation, fatigue or day effects; a pre-registered power/stopping plan remains necessary for stronger confirmatory claims."
             }).ToArray()
         };
     }
