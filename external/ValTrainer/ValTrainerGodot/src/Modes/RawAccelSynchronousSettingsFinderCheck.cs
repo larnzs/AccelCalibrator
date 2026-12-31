@@ -728,6 +728,15 @@ public static class RawAccelSynchronousSettingsFinderCheck
             Check("inferential intervals become available only after the fixed-N order completes",
                 completedUncertainty.Count == 2
                 && completedUncertainty.All(x => x.IndependentSessions >= orderSchedule.TargetSessionsPerCondition));
+            Check("registered family-wise alpha and candidate × endpoint multiplicity reach every screening interval",
+                completedUncertainty.All(x =>
+                    x.FlickHitRate95?.SimultaneousComparisons == powerPlan!.SimultaneousHypotheses
+                    && Math.Abs(x.FlickHitRate95.FamilywiseAlpha - powerPlan.FamilywiseAlpha) < 1e-12
+                    && x.MicroHitRate95?.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
+                    && x.FlickOvershootRate95?.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
+                    && x.FlickUnderreachRate95?.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
+                    && x.MicroEndpointError95?.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
+                    && x.TrackingError95?.SimultaneousComparisons == powerPlan.SimultaneousHypotheses));
             string scheduleIdentity = string.Join("|", orderTestGroup, "order-candidate", RawAccelSyncProfileOrder.StageScreening);
             string scheduleKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scheduleIdentity)));
             string schedulePath = Path.Combine(RawAccelSyncSettingsHistory.DirectoryPath, "profile-order-" + scheduleKey + ".json");
@@ -871,7 +880,19 @@ public static class RawAccelSynchronousSettingsFinderCheck
         Check("new baseline separates later parameter experiments",
             nextStage.Status == "Baseline required" && nextStage.ParetoCandidateIds.Contains("winner"));
 
-        var insufficientBaseline = baselineRecords.Take(2).Concat(winnerRecords)
+        var intervalPilot = new[] { 0.4, 0.55, 0.65, 0.8, 0.9, 1.05 };
+        var nominalInterval = RawAccelSyncStatistics.MeanConfidenceInterval(intervalPilot);
+        var familywiseInterval = RawAccelSyncStatistics.MeanConfidenceInterval(
+            intervalPilot, familywiseAlpha: 0.05, simultaneousComparisons: 6);
+        Check("Bonferroni screening intervals widen to protect the registered candidate × endpoint family",
+            nominalInterval != null && familywiseInterval != null
+            && familywiseInterval.LowerBound < nominalInterval.LowerBound
+            && familywiseInterval.UpperBound > nominalInterval.UpperBound
+            && Math.Abs(familywiseInterval.ConfidenceLevel - 0.95) < 1e-12
+            && familywiseInterval.SimultaneousComparisons == 6
+            && RawAccelSyncStatistics.MeanConfidenceInterval(intervalPilot, 0, 6) == null);
+
+                var insufficientBaseline = baselineRecords.Take(2).Concat(winnerRecords)
             .Concat(baselineHoldoutRecords).Concat(winnerHoldoutRecords).ToArray();
         Check("recommendation withholds uncertainty-based selection when fewer than three baseline sessions exist",
             RawAccelSyncSettingsHistory.Recommendation(insufficientBaseline).Status == "More baseline sessions required");
