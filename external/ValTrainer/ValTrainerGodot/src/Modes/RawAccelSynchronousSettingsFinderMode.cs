@@ -65,6 +65,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     bool previousHumanRest;
     bool previousHumanInterruption;
     bool taskInterruptionKeyDown;
+    bool currentTaskInterrupted;
     bool humanFeedbackInterrupted;
     DateTimeOffset humanFeedbackCapturedUtc;
     DateTimeOffset humanRestStartedUtc;
@@ -965,6 +966,13 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
     void CompleteRun()
     {
+        if (!RawAccelSyncTaskExperienceValidation.Validate(humanFeedback, out string feedbackError))
+        {
+            phase = Phase.Blocked;
+            message = L.F($"The required human-feedback captures are incomplete: {feedbackError}");
+            target.Visible = false;
+            return;
+        }
         phase = Phase.Complete;
         target.Visible = false;
         trackingAnalysis = RawAccelSyncTrialAnalyzer.AnalyzeTracking(trackingAimSamples);
@@ -977,7 +985,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (manuallyConfirmed && !profileChanged)
         {
             var record = new RawAccelSyncSettingsRunRecord(
-                4,
+                5,
                 runId,
                 createdUtc,
                 candidateId,
@@ -1022,7 +1030,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 orderSchedule?.WarmupSeconds ?? 0,
                 orderSchedule?.MinimumRestSeconds ?? 0,
                 orderSchedule == null ? null : orderRestElapsedSeconds,
-                orderSchedule != null && orderRestAcknowledged);
+                orderSchedule != null && orderRestAcknowledged,
+                humanFeedback.ToArray());
             savedRecordPath = RawAccelSyncSettingsHistory.Save(record);
 
             if (savedRecordPath != null && orderSchedule != null)
@@ -1657,7 +1666,8 @@ public sealed record RawAccelSyncSettingsRunRecord(
     double OrderWarmupSeconds = 0,
     double OrderMinimumRestSeconds = 0,
     double? OrderRestElapsedSeconds = null,
-    bool OrderRestAcknowledged = false);
+    bool OrderRestAcknowledged = false,
+    IReadOnlyList<RawAccelSyncTaskExperience>? HumanFeedback = null);
 
 public sealed record RawAccelSyncNonInferiorityMargins(
     int SchemaVersion,
@@ -2495,6 +2505,7 @@ public static class RawAccelSyncSettingsHistory
         bool valid = run != null
             && run.DriverProfileManuallyConfirmed
             && run.Metrics.ValidBlocks > 0
+            && (run.SchemaVersion < 5 || RawAccelSyncTaskExperienceValidation.Validate(run.HumanFeedback, out _))
             && string.Equals(run.ExperimentGroupId, schedule.ExperimentGroupId, StringComparison.Ordinal)
             && string.Equals(run.ExperimentContextId, schedule.ExperimentContextId, StringComparison.Ordinal)
             && string.Equals(run.OrderScheduleId, schedule.ScheduleId, StringComparison.Ordinal)
@@ -2729,7 +2740,7 @@ public static class RawAccelSyncSettingsHistory
                 {
                     using var stream = File.OpenRead(path);
                     var record = JsonSerializer.Deserialize<RawAccelSyncSettingsRunRecord>(stream);
-                    if (record is { SchemaVersion: 1 or 2 or 3 or 4, DriverProfileManuallyConfirmed: true })
+                    if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5, DriverProfileManuallyConfirmed: true })
                         result.Add(record);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
