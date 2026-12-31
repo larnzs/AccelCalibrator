@@ -1488,11 +1488,151 @@ public static class RawAccelSyncNonInferiority
     }
 }
 
+public sealed record RawAccelSyncPowerEndpointInput(
+    string MetricKey,
+    double PilotStandardDeviation,
+    double SmallestMeaningfulDifference);
+
+public sealed record RawAccelSyncPowerEndpointPlan(
+    string MetricKey,
+    string DisplayName,
+    string Unit,
+    bool HigherIsBetter,
+    double PilotStandardDeviation,
+    double SmallestMeaningfulDifference,
+    int RequiredSessionsPerCondition);
+
+public sealed record RawAccelSyncPowerPlan(
+    int SchemaVersion,
+    string PlanId,
+    string ExperimentGroupId,
+    string ExperimentContextId,
+    string BaselineCandidateId,
+    string BaselineProfileSignature,
+    IReadOnlyList<string> CandidateIds,
+    DateTimeOffset RegisteredUtc,
+    double FamilywiseAlpha,
+    double TargetPower,
+    int SimultaneousHypotheses,
+    IReadOnlyList<RawAccelSyncPowerEndpointPlan> Endpoints,
+    int MaximumRequiredSessionsPerCondition,
+    int PlannedSessionsPerCondition,
+    string PilotDataSource,
+    string MdeRationale,
+    string SampleSizeMethod,
+    string StoppingRule);
+
+public static class RawAccelSyncPowerPlanning
+{
+    public const string SampleSizeMethod =
+        "Balanced two-sample normal approximation with Bonferroni family-wise alpha across candidate × endpoint hypotheses.";
+    public const string FixedNStoppingRule =
+        "Fixed N: no interim efficacy looks and no early stopping. Stop only after the planned number of valid independent sessions per condition; invalid attempts do not count. If the completed data remain inconclusive, report inconclusive rather than extending the sample retrospectively.";
+
+    public static IReadOnlyList<(string MetricKey, string DisplayName, string Unit, bool HigherIsBetter)> EndpointDefinitions =>
+        new[]
+        {
+            ("FlickHitRate", "Flick hit rate", "pp", true),
+            ("MicroHitRate", "Micro hit rate", "pp", true),
+            ("FlickOvershootRate", "Flick overshoot rate", "pp", false),
+            ("FlickUnderreachRate", "Flick underreach rate", "pp", false),
+            ("MicroEndpointError", "Micro endpoint error", "R", false),
+            ("TrackingNormalizedErrorRms", "Tracking normalized-error RMS", "R", false),
+        };
+
+    public static int? RoundToBalancedSessionsPerCondition(int requiredSessions)
+    {
+        if (requiredSessions < 3 || requiredSessions > int.MaxValue - (RawAccelSyncProfileOrder.SessionsPerConditionPerBlock - 1))
+            return null;
+        int block = RawAccelSyncProfileOrder.SessionsPerConditionPerBlock;
+        return ((requiredSessions + block - 1) / block) * block;
+    }
+
+    public static bool Validate(RawAccelSyncPowerPlan? plan, string expectedGroupId, out string reason)
+    {
+        reason = "";
+        var definitions = EndpointDefinitions;
+        if (plan == null
+            || plan.SchemaVersion != 1
+            || string.IsNullOrWhiteSpace(expectedGroupId)
+            || !string.Equals(plan.ExperimentGroupId, expectedGroupId, StringComparison.Ordinal)
+            || string.IsNullOrWhiteSpace(plan.PlanId)
+            || string.IsNullOrWhiteSpace(plan.ExperimentContextId)
+            || string.IsNullOrWhiteSpace(plan.BaselineCandidateId)
+            || string.IsNullOrWhiteSpace(plan.BaselineProfileSignature)
+            || plan.CandidateIds == null || plan.CandidateIds.Count == 0
+            || plan.CandidateIds.Any(string.IsNullOrWhiteSpace)
+            || plan.CandidateIds.Distinct(StringComparer.Ordinal).Count() != plan.CandidateIds.Count
+            || plan.CandidateIds.Contains(plan.BaselineCandidateId, StringComparer.Ordinal)
+            || plan.RegisteredUtc == default
+            || !double.IsFinite(plan.FamilywiseAlpha) || plan.FamilywiseAlpha <= 0 || plan.FamilywiseAlpha >= 0.5
+            || !double.IsFinite(plan.TargetPower) || plan.TargetPower <= 0.5 || plan.TargetPower >= 1
+            || plan.SimultaneousHypotheses != plan.CandidateIds.Count * definitions.Count
+            || plan.Endpoints == null || plan.Endpoints.Count != definitions.Count
+            || plan.Endpoints.Select(x => x.MetricKey).Distinct(StringComparer.Ordinal).Count() != definitions.Count
+            || string.IsNullOrWhiteSpace(plan.PilotDataSource)
+            || string.IsNullOrWhiteSpace(plan.MdeRationale)
+            || !string.Equals(plan.SampleSizeMethod, SampleSizeMethod, StringComparison.Ordinal)
+            || !string.Equals(plan.StoppingRule, FixedNStoppingRule, StringComparison.Ordinal))
+        {
+            reason = "The power plan failed schema, group identity, multiplicity, fixed-N, or required-input validation.";
+            return false;
+        }
+
+        int maximumRequired = 0;
+        foreach (var definition in definitions)
+        {
+            var endpoint = plan.Endpoints.FirstOrDefault(x =>
+                string.Equals(x.MetricKey, definition.MetricKey, StringComparison.Ordinal));
+            if (endpoint == null
+                || !string.Equals(endpoint.DisplayName, definition.DisplayName, StringComparison.Ordinal)
+                || !string.Equals(endpoint.Unit, definition.Unit, StringComparison.Ordinal)
+                || endpoint.HigherIsBetter != definition.HigherIsBetter
+                || !double.IsFinite(endpoint.PilotStandardDeviation) || endpoint.PilotStandardDeviation <= 0
+                || !double.IsFinite(endpoint.SmallestMeaningfulDifference) || endpoint.SmallestMeaningfulDifference <= 0)
+            {
+                reason = $"Power endpoint '{definition.MetricKey}' is missing, uses the wrong unit/direction, or has an invalid pilot SD / MDE.";
+                return false;
+            }
+
+            int? expected = RawAccelSyncStatistics.RequiredSessionsPerCondition(
+                endpoint.PilotStandardDeviation,
+                endpoint.SmallestMeaningfulDifference,
+                plan.FamilywiseAlpha,
+                plan.TargetPower,
+                plan.SimultaneousHypotheses);
+            if (expected == null || endpoint.RequiredSessionsPerCondition != expected.Value)
+            {
+                reason = $"Power endpoint '{definition.MetricKey}' has an invalid or inconsistent sample-size result.";
+                return false;
+            }
+            maximumRequired = Math.Max(maximumRequired, expected.Value);
+        }
+
+        int? planned = RoundToBalancedSessionsPerCondition(maximumRequired);
+        if (planned == null
+            || plan.MaximumRequiredSessionsPerCondition != maximumRequired
+            || plan.PlannedSessionsPerCondition != planned.Value)
+        {
+            reason = "The fixed-N sample target does not match the maximum endpoint requirement rounded to complete balanced blocks.";
+            return false;
+        }
+        return true;
+    }
+}
+
 public static class RawAccelSyncProfileOrder
 {
     public const string StageScreening = "Screening";
     public const string StageHoldout = "Holdout";
-    public const int SessionCount = 8;
+    public const int SessionCount = 8; // One complete balanced A/B order block.
+    public const int SessionsPerConditionPerBlock = 4;
+
+    public static int TotalSessionCount(RawAccelSyncProfileOrderSchedule? schedule) =>
+        schedule == null ? SessionCount
+            : schedule.SchemaVersion >= 2
+                ? checked(schedule.TargetSessionsPerCondition * 2)
+                : SessionCount;
 
     // Four A (baseline) and four B (candidate) sessions; both conditions have equal summed period positions.
     public static string PatternForOrdinal(int ordinal) =>
@@ -1502,9 +1642,9 @@ public static class RawAccelSyncProfileOrder
 
     public static string ConditionAt(string pattern, int zeroBasedIndex)
     {
-        if (!IsValidPattern(pattern) || zeroBasedIndex < 0 || zeroBasedIndex >= SessionCount)
+        if (!IsValidPattern(pattern) || zeroBasedIndex < 0)
             throw new ArgumentOutOfRangeException(nameof(zeroBasedIndex));
-        return Sequence(pattern)[zeroBasedIndex].ToString();
+        return Sequence(pattern)[zeroBasedIndex % SessionCount].ToString();
     }
 
     public static bool IsValidPattern(string pattern)
@@ -1541,7 +1681,9 @@ public sealed record RawAccelSyncProfileOrderSchedule(
     double MinimumRestSeconds,
     DateTimeOffset CreatedUtc,
     IReadOnlyList<string> CompletedRunIds,
-    DateTimeOffset? LastCompletedUtc = null);
+    DateTimeOffset? LastCompletedUtc = null,
+    int TargetSessionsPerCondition = 4,
+    string PowerPlanId = "");
 
 public static class RawAccelSyncSettingsHistory
 {
