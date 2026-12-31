@@ -115,6 +115,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             foreach (string tradeoff in recommendation.Tradeoffs)
                 summary.AddChild(Paragraph(L.T("TRADE-OFF · " + tradeoff), UiTheme.Body, 13, UiTheme.Dim));
             stagePanel.AddChild(BuildPowerPlanPanel(group.Key, groupRecords, k));
+            stagePanel.AddChild(BuildTaskPriorityPolicyPanel(group.Key, groupRecords, k));
             stagePanel.AddChild(BuildNonInferiorityMarginsPanel(group.Key, groupRecords, marginPolicy, k));
             body.AddChild(stagePanel);
 
@@ -236,6 +237,39 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 AddRow(rows, "Tracking spectrum quality",
                     latest.TrackingAnalysis?.SpectrumStatus ?? "Unavailable",
                     latest.TrackingAnalysis?.SpectrumValid == true ? UiTheme.Good : UiTheme.Dim);
+
+                var experienceEntries = validScreeningRecords
+                    .SelectMany(run => (run.HumanFeedback ?? Array.Empty<RawAccelSyncTaskExperience>())
+                        .Select(feedback => (RunId: run.RunId, Feedback: feedback)))
+                    .ToArray();
+                foreach (string task in RawAccelSyncTaskExperienceValidation.RequiredTasks)
+                {
+                    var taskEntries = experienceEntries
+                        .Where(x => string.Equals(x.Feedback.Task, task, StringComparison.Ordinal))
+                        .ToArray();
+                    if (taskEntries.Length == 0)
+                    {
+                        AddRow(rows, $"Player report · {task}",
+                            "Not captured in the available historical sessions", UiTheme.Dim);
+                        continue;
+                    }
+
+                    int independentSessions = taskEntries.Select(x => x.RunId).Distinct(StringComparer.Ordinal).Count();
+                    double meanControl = taskEntries.Average(x => (double)x.Feedback.ControlQuality);
+                    double meanSmoothness = taskEntries.Average(x => (double)x.Feedback.Smoothness);
+                    double meanConfidence = taskEntries.Average(x => (double)x.Feedback.Confidence);
+                    double meanEffort = taskEntries.Average(x => (double)x.Feedback.Effort);
+                    double meanFatigue = taskEntries.Average(x => (double)x.Feedback.Fatigue);
+                    int interruptedSessions = taskEntries.Where(x => x.Feedback.Interrupted)
+                        .Select(x => x.RunId).Distinct(StringComparer.Ordinal).Count();
+                    double meanRestSeconds = taskEntries.Average(x => x.Feedback.RestDurationSeconds);
+                    AddRow(rows, $"Player report · {task} · 1–7",
+                        $"n={independentSessions} sessions · control {meanControl:0.0} · smoothness {meanSmoothness:0.0} · confidence {meanConfidence:0.0} · effort {meanEffort:0.0} · fatigue {meanFatigue:0.0} · interrupted {interruptedSessions} · mean rest {meanRestSeconds:0.0}s",
+                        UiTheme.Teal);
+                }
+                rows.AddChild(Paragraph(L.T(
+                    "Player ratings are subjective secondary outcomes reported after each task block. Higher control, smoothness and confidence are favorable; lower effort and fatigue are favorable. They are descriptive only and are not inferred from aim telemetry, pooled into objective metrics, or used in power/CI calculations."),
+                    UiTheme.Body, 11, UiTheme.Dim));
                 }
                 AddRow(rows, "Raw input interpretation",
                     "Game-observed target-relative trajectory · not physical HID speed", UiTheme.Dim);
@@ -730,6 +764,200 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         body.AddChild(Paragraph(L.T(
             "Sequence order alternates between ABBA-BAAB and BAAB-ABBA as schedules are created. A is the unchanged baseline; B is this one-parameter candidate. The same target-layout seed is used across profiles within the stage. Each session requires manual profile confirmation, rest and an unscored warm-up. The active kernel driver is not verified by the app."),
             UiTheme.Body, 12, UiTheme.Dim));
+        return panel;
+    }
+
+    Control BuildTaskPriorityPolicyPanel(
+        string groupId,
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
+        float k)
+    {
+        var panel = new VPanel
+        {
+            Title = "PRE-REGISTER PLAYER TASK PRIORITY",
+            Caption = "BALANCED · FLICK PRIORITY · TRACKING PRIORITY · IMMUTABLE BEFORE SCREENING",
+            K = k,
+        };
+        var body = VBox(6 * k);
+        panel.AddChild(body);
+
+        var plan = RawAccelSyncSettingsHistory.LoadPowerPlan(groupId);
+        var policy = RawAccelSyncSettingsHistory.LoadTaskPriorityPolicy(groupId);
+        bool fileExists = RawAccelSyncSettingsHistory.TaskPriorityPolicyFileExists(groupId);
+        var schedules = RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(groupId);
+        bool collectionStarted = schedules.Count > 0
+            || groupRecords.Any(x => x.IsHoldout || !string.IsNullOrWhiteSpace(x.OrderScheduleId));
+
+        if (policy != null)
+        {
+            AddRow(body, "Task-priority policy", policy.PriorityMode + " · REGISTERED / LOCKED", UiTheme.Good);
+            AddRow(body, "Registered weights",
+                $"Flick {policy.FlickWeightPercent:0.###}% · Micro {policy.MicroWeightPercent:0.###}% · Tracking {policy.TrackingWeightPercent:0.###}%",
+                UiTheme.Teal);
+            AddRow(body, "Player rationale", policy.Rationale, UiTheme.Text);
+            AddRow(body, "Registered",
+                policy.RegisteredUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", Inv), UiTheme.Dim);
+            body.AddChild(Paragraph(L.T(RawAccelSyncTaskPriority.WeightingMethod),
+                UiTheme.Body, 12, UiTheme.Text));
+            body.AddChild(Paragraph(L.T(RawAccelSyncTaskPriority.GuardrailPolicy),
+                UiTheme.Body, 12, UiTheme.Warn));
+            body.AddChild(Paragraph(L.T(
+                "The utility score is shown only for candidates on the objective Pareto frontier. Each task score is expressed in registered MDE units; it does not alter the primary endpoints, fixed-N sample target, confidence intervals or holdout non-inferiority analysis."),
+                UiTheme.Body, 12, UiTheme.Dim));
+            return panel;
+        }
+
+        if (fileExists)
+        {
+            body.AddChild(Paragraph(L.T(
+                "A task-priority policy file exists but is invalid or was registered too late. It cannot be overwritten. Preserve the experiment history and investigate the stored policy; do not make another policy for this group."),
+                UiTheme.Body, 13, UiTheme.Warn));
+            return panel;
+        }
+
+        if (collectionStarted)
+        {
+            body.AddChild(Paragraph(L.T(
+                "This experiment already contains a counterbalanced order or holdout data but has no pre-registered task-priority policy. It remains Pareto-only; task priorities cannot be added retrospectively. Start a new baseline group to use this feature."),
+                UiTheme.Body, 13, UiTheme.Warn));
+            return panel;
+        }
+
+        if (plan == null)
+        {
+            body.AddChild(Paragraph(L.T(
+                "Register the six-endpoint power analysis and fixed-N stopping plan first. Then choose task priorities before creating the first screening order."),
+                UiTheme.Body, 13, UiTheme.Dim));
+            return panel;
+        }
+
+        bool hasBaseline = groupRecords.Any(x => x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0);
+        var candidateIds = groupRecords.Where(x => !x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)
+            .Select(x => x.CandidateId).Distinct(StringComparer.Ordinal).ToArray();
+        bool hasCompletePreviewFamily = hasBaseline
+            && candidateIds.OrderBy(x => x, StringComparer.Ordinal)
+                .SequenceEqual(plan.CandidateIds.OrderBy(x => x, StringComparer.Ordinal), StringComparer.Ordinal);
+        if (!hasCompletePreviewFamily)
+        {
+            body.AddChild(Paragraph(L.T(
+                "Complete the valid exploratory baseline and one valid preview for every candidate in the locked power plan before registering task priorities."),
+                UiTheme.Body, 13, UiTheme.Dim));
+            return panel;
+        }
+
+        body.AddChild(Paragraph(L.T(
+            "Choose the player's task preference before any screening result is collected. Balanced uses exactly one third per task. Flick-priority and Tracking-priority require three positive user-entered weights totalling 100%, with the selected task strictly heavier than the other two. There is no automatic default."),
+            UiTheme.Body, 13, UiTheme.Text));
+
+        var choice = new OptionButton
+        {
+            CustomMinimumSize = new Vector2(360 * k, 38 * k),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            Selected = -1,
+        };
+        choice.AddItem("Select priority policy…", 0);
+        choice.AddItem("Balanced · equal task weights", 1);
+        choice.AddItem("Flick priority · custom weights", 2);
+        choice.AddItem("Tracking priority · custom weights", 3);
+        body.AddChild(choice);
+
+        LineEdit AddWeightField(string label, string placeholder)
+        {
+            var row = new HBoxContainer
+            {
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                CustomMinimumSize = new Vector2(0, 42 * k),
+            };
+            row.AddChild(new Label
+            {
+                Text = label + " · %",
+                CustomMinimumSize = new Vector2(220 * k, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            });
+            var input = new LineEdit
+            {
+                PlaceholderText = placeholder,
+                CustomMinimumSize = new Vector2(150 * k, 36 * k),
+                SizeFlagsHorizontal = SizeFlags.ShrinkEnd,
+            };
+            row.AddChild(input);
+            body.AddChild(row);
+            return input;
+        }
+
+        var flickWeight = AddWeightField("Flick weight", "Required for priority modes");
+        var microWeight = AddWeightField("Micro weight", "Required for priority modes");
+        var trackingWeight = AddWeightField("Tracking weight", "Required for priority modes");
+        var rationale = new LineEdit
+        {
+            PlaceholderText = "Required · why this task priority reflects your playstyle",
+            CustomMinimumSize = new Vector2(420 * k, 38 * k),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        body.AddChild(rationale);
+
+        var save = new Button
+        {
+            Text = "SAVE AND LOCK TASK PRIORITIES",
+            CustomMinimumSize = new Vector2(320 * k, 44 * k),
+        };
+        var status = new Label
+        {
+            Text = "Select a policy, enter its required weights and provide a rationale.",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        save.Pressed += () =>
+        {
+            string mode = choice.GetSelectedId() switch
+            {
+                1 => RawAccelSyncTaskPriority.Balanced,
+                2 => RawAccelSyncTaskPriority.FlickPriority,
+                3 => RawAccelSyncTaskPriority.TrackingPriority,
+                _ => "",
+            };
+            if (mode.Length == 0)
+            {
+                status.Text = "Select Balanced, Flick-priority or Tracking-priority. No default is assumed.";
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(rationale.Text))
+            {
+                status.Text = "Enter the reason for this task-priority choice.";
+                return;
+            }
+
+            double flick = 100.0 / 3.0;
+            double micro = 100.0 / 3.0;
+            double tracking = 100.0 / 3.0;
+            if (mode != RawAccelSyncTaskPriority.Balanced
+                && (!double.TryParse(flickWeight.Text, NumberStyles.Float, Inv, out flick) || !double.IsFinite(flick)
+                    || !double.TryParse(microWeight.Text, NumberStyles.Float, Inv, out micro) || !double.IsFinite(micro)
+                    || !double.TryParse(trackingWeight.Text, NumberStyles.Float, Inv, out tracking) || !double.IsFinite(tracking)))
+            {
+                status.Text = "Enter all three task weights as finite numbers.";
+                return;
+            }
+
+            var registered = new RawAccelSyncTaskPriorityPolicy(
+                1, groupId, DateTimeOffset.UtcNow, mode, flick, micro, tracking, rationale.Text.Trim());
+            if (!RawAccelSyncTaskPriority.Validate(registered, groupId, out string validationReason))
+            {
+                status.Text = validationReason;
+                return;
+            }
+            if (RawAccelSyncSettingsHistory.TrySaveTaskPriorityPolicy(groupRecords, registered, out string saveReason))
+                Main.I.ShowRawAccelSyncSettingsHistory();
+            else
+                status.Text = saveReason;
+        };
+        body.AddChild(save);
+        body.AddChild(status);
+        body.AddChild(Paragraph(L.T(RawAccelSyncTaskPriority.WeightingMethod),
+            UiTheme.Body, 12, UiTheme.Dim));
+        body.AddChild(Paragraph(L.T(RawAccelSyncTaskPriority.GuardrailPolicy),
+            UiTheme.Body, 12, UiTheme.Warn));
         return panel;
     }
 

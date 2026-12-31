@@ -15,7 +15,7 @@ namespace ValTrainer.Modes;
 /// </summary>
 public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 {
-    enum Phase { AwaitConfirmation, Warmup, ReadyToStart, Flick, Micro, Tracking, Complete, Blocked, Aborted }
+    enum Phase { AwaitConfirmation, Warmup, ReadyToStart, Flick, Micro, Tracking, HumanFeedback, HumanRest, Complete, Blocked, Aborted }
 
     sealed record TrialCondition(
         string DistanceStratum, float DistanceMinimum, float DistanceMaximum,
@@ -54,6 +54,21 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     float warmupStarted;
     double orderRestElapsedSeconds;
     bool orderRestAcknowledged;
+    readonly List<RawAccelSyncTaskExperience> humanFeedback = new();
+    static readonly string[] HumanFeedbackLabels = { "Control quality", "Smoothness", "Confidence", "Effort", "Fatigue" };
+    readonly int[] humanFeedbackRatings = new int[5];
+    readonly bool[] previousHumanRatingKeys = new bool[8];
+    string humanFeedbackTask = "";
+    int humanFeedbackRatingIndex;
+    bool humanFeedbackKeysArmed;
+    bool previousHumanContinue;
+    bool previousHumanRest;
+    bool previousHumanInterruption;
+    bool taskInterruptionKeyDown;
+    bool currentTaskInterrupted;
+    bool humanFeedbackInterrupted;
+    DateTimeOffset humanFeedbackCapturedUtc;
+    DateTimeOffset humanRestStartedUtc;
     int sensorDpi;
     float mousepadWidthCm;
     float mousepadHeightCm;
@@ -176,6 +191,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (phase == Phase.Flick) yield return L.F($"FLICK  {Math.Min(attempts, FlickTargetCount)} / {FlickTargetCount}");
         if (phase == Phase.Micro) yield return L.F($"MICRO  {Math.Min(attempts, MicroTargetCount)} / {MicroTargetCount}");
         if (phase == Phase.Tracking) yield return L.N("TRACKING · FOLLOW THE MOVING TARGET");
+        if (phase == Phase.HumanFeedback)
+            yield return L.F($"PLAYER FEEDBACK · {humanFeedbackTask.ToUpperInvariant()} · {Math.Min(humanFeedbackRatingIndex, HumanFeedbackLabels.Length)}/{HumanFeedbackLabels.Length}");
+        if (phase == Phase.HumanRest)
+            yield return L.F($"REST BREAK · {Math.Max(0, (DateTimeOffset.UtcNow - humanRestStartedUtc).TotalSeconds):0} s");
         if (phase == Phase.AwaitConfirmation)
             yield return L.F($"TRIAL TYPE  {(orderSchedule != null ? $"{orderSchedule.Stage} · {(orderCondition == "A" ? "BASELINE A" : "CANDIDATE B")}" : repeatBaselineRun ? "BASELINE REPEAT" : baselineRun ? "BASELINE" : holdoutRun ? "HOLDOUT" : "CANDIDATE SCREENING")}");
         if (orderSchedule != null)
@@ -210,6 +229,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         Phase.Flick => L.N("Flick to the head and click once. Prioritize controlled stops, not speed alone."),
         Phase.Micro => L.N("Make small corrections, settle on the head, then click."),
         Phase.Tracking => L.N("Follow the moving target smoothly. Avoid chasing every small movement."),
+        Phase.HumanFeedback => HumanFeedbackPrompt(),
+        Phase.HumanRest => L.N("Rest as long as needed. Press P when you are ready; press I once to mark an interruption."),
         Phase.Blocked => L.N("Preflight or profile-order validation failed. Return to Synchronous History and resolve the listed requirements."),
         Phase.Aborted => L.N("The Raw Accel settings changed during the run. This result is discarded."),
         Phase.Complete => L.N("The run is saved. Continue with the next scheduled profile-order slot from Synchronous History."),
@@ -288,6 +309,12 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         bool holdout = Input.IsKeyPressed(Godot.Key.H);
         bool baseline = Input.IsKeyPressed(Godot.Key.B);
         bool repeatBaseline = Input.IsKeyPressed(Godot.Key.R);
+
+        if (phase is Phase.HumanFeedback or Phase.HumanRest)
+        {
+            UpdateHumanFeedback();
+            return;
+        }
 
         if (phase == Phase.Warmup)
         {
@@ -379,6 +406,16 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         previousBaseline = baseline;
         previousRepeatBaseline = repeatBaseline;
 
+        bool interruptionDown = Input.IsKeyPressed(Godot.Key.I);
+        if (interruptionDown && !taskInterruptionKeyDown && (phase is Phase.Flick or Phase.Micro or Phase.Tracking))
+        {
+            currentTaskInterrupted = true;
+            Event(phase == Phase.Flick ? "rawaccel_sync_flick_interrupted"
+                : phase == Phase.Micro ? "rawaccel_sync_micro_interrupted"
+                : "rawaccel_sync_tracking_interrupted");
+        }
+        taskInterruptionKeyDown = interruptionDown;
+
         if (phase is Phase.Flick or Phase.Micro)
         {
             SampleStaticTarget();
@@ -391,10 +428,181 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         {
             UpdateTracking(dt);
             if (Now - trackingStartTime >= TrackingDuration)
-                CompleteRun();
+                BeginHumanFeedback("Tracking");
         }
     }
 
+    string HumanFeedbackPrompt()
+    {
+        if (humanFeedbackRatingIndex >= HumanFeedbackLabels.Length)
+            return L.N("Ratings complete. Press P to continue, or R to take a rest break first. Press I once to mark an interruption.");
+        string label = HumanFeedbackLabels[humanFeedbackRatingIndex];
+        string scale = humanFeedbackRatingIndex <= 2
+            ? "1 = very poor / low, 7 = excellent / high"
+            : "1 = very low, 7 = very high";
+        return L.F($"Rate {label} for the {humanFeedbackTask} block: press 1–7 ({scale}). Press I once if this block was interrupted.");
+    }
+
+    static bool HumanRatingKeyDown(int rating) => rating switch
+    {
+        1 => Input.IsKeyPressed(Godot.Key.Key1),
+        2 => Input.IsKeyPressed(Godot.Key.Key2),
+        3 => Input.IsKeyPressed(Godot.Key.Key3),
+        4 => Input.IsKeyPressed(Godot.Key.Key4),
+        5 => Input.IsKeyPressed(Godot.Key.Key5),
+        6 => Input.IsKeyPressed(Godot.Key.Key6),
+        7 => Input.IsKeyPressed(Godot.Key.Key7),
+        _ => false,
+    };
+
+    void BeginHumanFeedback(string task)
+    {
+        target.Visible = false;
+        humanFeedbackTask = task;
+        humanFeedbackRatingIndex = 0;
+        Array.Clear(humanFeedbackRatings);
+        Array.Clear(previousHumanRatingKeys);
+        humanFeedbackKeysArmed = false;
+        previousHumanContinue = false;
+        previousHumanRest = false;
+        previousHumanInterruption = false;
+        humanFeedbackInterrupted = currentTaskInterrupted;
+        humanFeedbackCapturedUtc = default;
+        humanRestStartedUtc = default;
+        phase = Phase.HumanFeedback;
+        message = L.F($"The {task} scored block is complete. Enter five brief 1–7 player ratings.");
+        Event($"rawaccel_sync_{task.ToLowerInvariant()}_human_feedback_started");
+    }
+
+    void UpdateHumanFeedback()
+    {
+        bool continueDown = Input.IsKeyPressed(Godot.Key.P);
+        bool restDown = Input.IsKeyPressed(Godot.Key.R);
+        bool interruptionDown = Input.IsKeyPressed(Godot.Key.I);
+        bool[] ratingDown = new bool[8];
+        bool allReleased = !continueDown && !restDown && !interruptionDown;
+        for (int rating = 1; rating <= 7; rating++)
+        {
+            ratingDown[rating] = HumanRatingKeyDown(rating);
+            allReleased &= !ratingDown[rating];
+        }
+
+        if (!humanFeedbackKeysArmed)
+        {
+            if (allReleased) humanFeedbackKeysArmed = true;
+            Array.Copy(ratingDown, previousHumanRatingKeys, ratingDown.Length);
+            previousHumanContinue = continueDown;
+            previousHumanRest = restDown;
+            previousHumanInterruption = interruptionDown;
+            return;
+        }
+
+        bool continuePressed = continueDown && !previousHumanContinue;
+        bool restPressed = restDown && !previousHumanRest;
+        bool interruptionPressed = interruptionDown && !previousHumanInterruption;
+        if (interruptionPressed)
+        {
+            humanFeedbackInterrupted = true;
+            currentTaskInterrupted = true;
+            message = L.N("Interruption marked for this task block.");
+        }
+
+        if (phase == Phase.HumanRest)
+        {
+            if (continuePressed)
+            {
+                double restSeconds = Math.Max(0, (DateTimeOffset.UtcNow - humanRestStartedUtc).TotalSeconds);
+                CompleteHumanFeedback(restSeconds);
+                return;
+            }
+        }
+        else if (humanFeedbackRatingIndex < HumanFeedbackLabels.Length)
+        {
+            for (int rating = 1; rating <= 7; rating++)
+            {
+                if (ratingDown[rating] && !previousHumanRatingKeys[rating])
+                {
+                    humanFeedbackRatings[humanFeedbackRatingIndex] = rating;
+                    humanFeedbackRatingIndex++;
+                    if (humanFeedbackRatingIndex == HumanFeedbackLabels.Length)
+                        humanFeedbackCapturedUtc = DateTimeOffset.UtcNow;
+                    message = humanFeedbackRatingIndex < HumanFeedbackLabels.Length
+                        ? L.F($"Recorded rating {humanFeedbackRatingIndex}/5. Next: {HumanFeedbackLabels[humanFeedbackRatingIndex]}.")
+                        : L.N("All five player ratings are recorded. Press P to continue, or R to take a rest break.");
+                    break;
+                }
+            }
+        }
+        else if (restPressed)
+        {
+            humanRestStartedUtc = DateTimeOffset.UtcNow;
+            phase = Phase.HumanRest;
+            message = L.N("Rest break started. Press P when ready to continue; the elapsed time will be saved.");
+        }
+        else if (continuePressed)
+        {
+            CompleteHumanFeedback(0);
+            return;
+        }
+
+        Array.Copy(ratingDown, previousHumanRatingKeys, ratingDown.Length);
+        previousHumanContinue = continueDown;
+        previousHumanRest = restDown;
+        previousHumanInterruption = interruptionDown;
+    }
+
+    void CompleteHumanFeedback(double restDurationSeconds)
+    {
+        if (humanFeedbackRatingIndex != HumanFeedbackLabels.Length
+            || humanFeedbackCapturedUtc == default
+            || !double.IsFinite(restDurationSeconds) || restDurationSeconds < 0)
+        {
+            phase = Phase.Blocked;
+            message = L.N("Player feedback is incomplete or invalid. This run cannot be saved as a completed session.");
+            return;
+        }
+
+        humanFeedback.Add(new RawAccelSyncTaskExperience(
+            humanFeedbackTask,
+            humanFeedbackCapturedUtc,
+            humanFeedbackRatings[0],
+            humanFeedbackRatings[1],
+            humanFeedbackRatings[2],
+            humanFeedbackRatings[3],
+            humanFeedbackRatings[4],
+            humanFeedbackInterrupted,
+            restDurationSeconds));
+        // Detailed ratings, interruption status and rest seconds are persisted in the session record.
+        // Event telemetry records only stage markers; do not duplicate user-reported values into frame telemetry.
+        Event($"rawaccel_sync_{humanFeedbackTask.ToLowerInvariant()}_human_feedback_completed");
+
+        taskInterruptionKeyDown = Input.IsKeyPressed(Godot.Key.I);
+        string completedTask = humanFeedbackTask;
+        humanFeedbackTask = "";
+        if (completedTask == "Flick")
+        {
+            phase = Phase.Micro;
+            attempts = 0;
+            phaseStarted = Now;
+            currentTaskInterrupted = false;
+            Event("rawaccel_sync_stage_start", 1);
+            SpawnTrial();
+        }
+        else if (completedTask == "Micro")
+        {
+            currentTaskInterrupted = false;
+            StartTracking();
+        }
+        else if (completedTask == "Tracking")
+        {
+            CompleteRun();
+        }
+        else
+        {
+            phase = Phase.Blocked;
+            message = L.N("Unknown human-feedback task. This run cannot continue.");
+        }
+    }
     void StartScheduledWarmup()
     {
         if (orderSchedule == null)
@@ -437,6 +645,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     void StartScoredTrials()
     {
         manuallyConfirmed = true;
+        currentTaskInterrupted = false;
+        taskInterruptionKeyDown = false;
+        humanFeedback.Clear();
         phase = Phase.Flick;
         phaseStarted = Now;
         attempts = 0;
@@ -489,14 +700,12 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     {
         if (phase == Phase.Flick && attempts >= FlickTargetCount)
         {
-            phase = Phase.Micro;
-            attempts = 0;
-            phaseStarted = Now;
-            Event("rawaccel_sync_stage_start", 1);
+            BeginHumanFeedback("Flick");
+            return;
         }
         if (phase == Phase.Micro && attempts >= MicroTargetCount)
         {
-            StartTracking();
+            BeginHumanFeedback("Micro");
             return;
         }
 
@@ -701,6 +910,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         trackingAnalysis = null;
         previousTrackingError = Vector2.Zero;
         previousTrackingPreviousError = Vector2.Zero;
+        currentTaskInterrupted = false;
         Event("rawaccel_sync_stage_start", 2);
         Event("rawaccel_sync_tracking_start", targetId, trackingTargetDistance);
     }
@@ -758,6 +968,13 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
     void CompleteRun()
     {
+        if (!RawAccelSyncTaskExperienceValidation.Validate(humanFeedback, out string feedbackError))
+        {
+            phase = Phase.Blocked;
+            message = L.F($"The required human-feedback captures are incomplete: {feedbackError}");
+            target.Visible = false;
+            return;
+        }
         phase = Phase.Complete;
         target.Visible = false;
         trackingAnalysis = RawAccelSyncTrialAnalyzer.AnalyzeTracking(trackingAimSamples);
@@ -770,7 +987,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (manuallyConfirmed && !profileChanged)
         {
             var record = new RawAccelSyncSettingsRunRecord(
-                4,
+                5,
                 runId,
                 createdUtc,
                 candidateId,
@@ -815,7 +1032,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 orderSchedule?.WarmupSeconds ?? 0,
                 orderSchedule?.MinimumRestSeconds ?? 0,
                 orderSchedule == null ? null : orderRestElapsedSeconds,
-                orderSchedule != null && orderRestAcknowledged);
+                orderSchedule != null && orderRestAcknowledged,
+                humanFeedback.ToArray());
             savedRecordPath = RawAccelSyncSettingsHistory.Save(record);
 
             if (savedRecordPath != null && orderSchedule != null)
@@ -1450,7 +1668,8 @@ public sealed record RawAccelSyncSettingsRunRecord(
     double OrderWarmupSeconds = 0,
     double OrderMinimumRestSeconds = 0,
     double? OrderRestElapsedSeconds = null,
-    bool OrderRestAcknowledged = false);
+    bool OrderRestAcknowledged = false,
+    IReadOnlyList<RawAccelSyncTaskExperience>? HumanFeedback = null);
 
 public sealed record RawAccelSyncNonInferiorityMargins(
     int SchemaVersion,
@@ -1775,6 +1994,126 @@ public static class RawAccelSyncSettingsHistory
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             return null;
+        }
+    }
+
+    public static string TaskPriorityPolicyFilePath(string experimentGroupId)
+    {
+        byte[] identity = Encoding.UTF8.GetBytes(experimentGroupId ?? "");
+        string key = Convert.ToHexString(SHA256.HashData(identity));
+        return Path.Combine(DirectoryPath, "task-priority-" + key + ".json");
+    }
+
+    public static bool TaskPriorityPolicyFileExists(string experimentGroupId) =>
+        !string.IsNullOrWhiteSpace(experimentGroupId)
+        && File.Exists(TaskPriorityPolicyFilePath(experimentGroupId));
+
+    public static RawAccelSyncTaskPriorityPolicy? LoadTaskPriorityPolicy(string experimentGroupId)
+    {
+        if (string.IsNullOrWhiteSpace(experimentGroupId)) return null;
+        string path = TaskPriorityPolicyFilePath(experimentGroupId);
+        try
+        {
+            if (!File.Exists(path)) return null;
+            using var stream = File.OpenRead(path);
+            var policy = JsonSerializer.Deserialize<RawAccelSyncTaskPriorityPolicy>(stream, JsonOptions);
+            var plan = LoadPowerPlan(experimentGroupId);
+            var schedules = LoadProfileOrderSchedules(experimentGroupId);
+            return RawAccelSyncTaskPriority.Validate(policy, experimentGroupId, out _)
+                && plan != null
+                && policy!.RegisteredUtc >= plan.RegisteredUtc
+                && (schedules.Count == 0 || policy.RegisteredUtc < schedules.Min(x => x.CreatedUtc))
+                ? policy : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Registers immutable player task priorities after power planning and before any order schedule.</summary>
+    public static bool TrySaveTaskPriorityPolicy(
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
+        RawAccelSyncTaskPriorityPolicy policy,
+        out string reason)
+    {
+        reason = "";
+        if (groupRecords == null || groupRecords.Count == 0
+            || groupRecords.Any(x => !string.Equals(x.ExperimentGroupId, groupRecords[0].ExperimentGroupId, StringComparison.Ordinal))
+            || string.IsNullOrWhiteSpace(groupRecords[0].ExperimentGroupId))
+        {
+            reason = "A single non-empty experiment group is required.";
+            return false;
+        }
+
+        string groupId = groupRecords[0].ExperimentGroupId;
+        string path = TaskPriorityPolicyFilePath(groupId);
+        if (File.Exists(path))
+        {
+            reason = "A task-priority policy file already exists for this group. It is immutable and cannot be replaced.";
+            return false;
+        }
+
+        var plan = LoadPowerPlan(groupId);
+        if (plan == null || !RawAccelSyncPowerPlanning.Validate(plan, groupId, out _))
+        {
+            reason = "Register a valid six-endpoint power and fixed-N stopping plan before task priorities.";
+            return false;
+        }
+        if (LoadProfileOrderSchedules(groupId).Count > 0
+            || groupRecords.Any(x => x.IsHoldout || !string.IsNullOrWhiteSpace(x.OrderScheduleId)))
+        {
+            reason = "Task priorities must be registered before the first counterbalanced order or holdout session. They cannot be added retrospectively.";
+            return false;
+        }
+        if (!RawAccelSyncTaskPriority.Validate(policy, groupId, out reason))
+            return false;
+        if (policy.RegisteredUtc < plan.RegisteredUtc)
+        {
+            reason = "The task-priority policy timestamp must follow the registered power plan.";
+            return false;
+        }
+
+        var baseline = groupRecords.Where(x => x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)
+            .OrderBy(x => x.CreatedUtc).FirstOrDefault();
+        var previews = groupRecords.Where(x => !x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)
+            .GroupBy(x => x.CandidateId, StringComparer.Ordinal)
+            .Select(x => x.OrderBy(r => r.CreatedUtc).First()).ToArray();
+        var previewIds = previews.Select(x => x.CandidateId).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        var plannedIds = plan.CandidateIds.OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        bool familyMatches = baseline != null
+            && string.Equals(baseline.CandidateId, plan.BaselineCandidateId, StringComparison.Ordinal)
+            && string.Equals(baseline.ProfileSignature, plan.BaselineProfileSignature, StringComparison.Ordinal)
+            && string.Equals(baseline.ExperimentContextId, plan.ExperimentContextId, StringComparison.Ordinal)
+            && previewIds.SequenceEqual(plannedIds, StringComparer.Ordinal);
+        foreach (var preview in previews)
+        {
+            int index = Array.FindIndex(plan.CandidateIds.ToArray(), id =>
+                string.Equals(id, preview.CandidateId, StringComparison.Ordinal));
+            if (index < 0 || !string.Equals(plan.CandidateProfileSignatures[index], preview.ProfileSignature, StringComparison.Ordinal))
+                familyMatches = false;
+        }
+        if (!familyMatches)
+        {
+            reason = "The baseline and complete candidate preview family must still match the immutable power plan before task priorities can be saved.";
+            return false;
+        }
+
+        string? temporary = null;
+        try
+        {
+            Directory.CreateDirectory(DirectoryPath);
+            temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, System.IO.FileAccess.Write, FileShare.None))
+                JsonSerializer.Serialize(stream, policy, JsonOptions);
+            File.Move(temporary, path, overwrite: false);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            try { if (temporary != null && File.Exists(temporary)) File.Delete(temporary); } catch { }
+            reason = "Could not save the immutable task-priority policy: " + ex.Message;
+            return false;
         }
     }
 
@@ -2113,6 +2452,27 @@ public static class RawAccelSyncSettingsHistory
             reason = "Register the six-endpoint power analysis and fixed-N stopping plan before creating a counterbalanced order. The plan cannot be added after scheduled data collection.";
             return false;
         }
+        var existingScreeningSchedules = LoadProfileOrderSchedules(groupId)
+            .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
+        var taskPriorityPolicy = LoadTaskPriorityPolicy(groupId);
+        if ((TaskPriorityPolicyFileExists(groupId) && taskPriorityPolicy == null)
+            || (taskPriorityPolicy == null && existingScreeningSchedules.Length == 0))
+        {
+            reason = taskPriorityPolicy == null && existingScreeningSchedules.Length == 0
+                ? "Register a balanced, Flick-priority or Tracking-priority policy before creating the first screening order. Existing studies cannot add priorities retrospectively."
+                : "The persisted task-priority policy is invalid or was registered after an order schedule; investigate it or start a fresh baseline group.";
+            return false;
+        }
+        if (taskPriorityPolicy != null
+            && (!RawAccelSyncTaskPriority.Validate(taskPriorityPolicy, groupId, out reason)
+                || taskPriorityPolicy.RegisteredUtc < powerPlan.RegisteredUtc
+                || LoadProfileOrderSchedules(groupId).Any(x => taskPriorityPolicy.RegisteredUtc >= x.CreatedUtc)))
+        {
+            reason = string.IsNullOrWhiteSpace(reason)
+                ? "The task-priority policy must be registered after the power plan and before every profile-order schedule."
+                : reason;
+            return false;
+        }
         if (!powerPlan.CandidateIds.Contains(candidateId, StringComparer.Ordinal))
         {
             reason = "This candidate was not included in the immutable pre-registered comparison family. Start a new baseline group to add another candidate.";
@@ -2208,8 +2568,16 @@ public static class RawAccelSyncSettingsHistory
             }
             var orderedScreening = OrderScreeningRecords(groupRecords, groupId)
                 .Where(x => x.Metrics.ValidBlocks > 0).ToArray();
+            var selectionMetrics = AggregateCandidates(orderedScreening);
             var provisional = RawAccelSynchronousSettingsFinder.Recommend(
-                AggregateCandidates(orderedScreening), holdoutConfirmed: false);
+                selectionMetrics, holdoutConfirmed: false);
+            if (taskPriorityPolicy != null)
+            {
+                var baselineMetrics = selectionMetrics.FirstOrDefault(x =>
+                    string.Equals(x.CandidateId, powerPlan.BaselineCandidateId, StringComparison.Ordinal));
+                provisional = RawAccelSyncTaskPriority.Apply(
+                    provisional, selectionMetrics, baselineMetrics, powerPlan, taskPriorityPolicy);
+            }
             if (!string.Equals(provisional.CandidateId, candidateId, StringComparison.Ordinal))
             {
                 reason = "A holdout schedule can only be created for the current provisional screening winner.";
@@ -2288,6 +2656,7 @@ public static class RawAccelSyncSettingsHistory
         bool valid = run != null
             && run.DriverProfileManuallyConfirmed
             && run.Metrics.ValidBlocks > 0
+            && (run.SchemaVersion < 5 || RawAccelSyncTaskExperienceValidation.Validate(run.HumanFeedback, out _))
             && string.Equals(run.ExperimentGroupId, schedule.ExperimentGroupId, StringComparison.Ordinal)
             && string.Equals(run.ExperimentContextId, schedule.ExperimentContextId, StringComparison.Ordinal)
             && string.Equals(run.OrderScheduleId, schedule.ScheduleId, StringComparison.Ordinal)
@@ -2514,7 +2883,8 @@ public static class RawAccelSyncSettingsHistory
                              string name = Path.GetFileName(path);
                              return !name.StartsWith("profile-order-", StringComparison.Ordinal)
                                  && !name.StartsWith("holdout-noninferiority-", StringComparison.Ordinal)
-                                  && !name.StartsWith("power-plan-", StringComparison.Ordinal);
+                                  && !name.StartsWith("power-plan-", StringComparison.Ordinal)
+                                  && !name.StartsWith("task-priority-", StringComparison.Ordinal);
                          })
                          .OrderByDescending(File.GetLastWriteTimeUtc).Take(Math.Clamp(maximumRuns, 1, 5000)))
             {
@@ -2522,7 +2892,7 @@ public static class RawAccelSyncSettingsHistory
                 {
                     using var stream = File.OpenRead(path);
                     var record = JsonSerializer.Deserialize<RawAccelSyncSettingsRunRecord>(stream);
-                    if (record is { SchemaVersion: 1 or 2 or 3 or 4, DriverProfileManuallyConfirmed: true })
+                    if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5, DriverProfileManuallyConfirmed: true })
                         result.Add(record);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
@@ -2721,6 +3091,15 @@ public static class RawAccelSyncSettingsHistory
         var screeningSchedules = LoadProfileOrderSchedules(latestRecord.ExperimentGroupId)
             .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
         var powerPlan = LoadPowerPlan(latestRecord.ExperimentGroupId);
+        var taskPriorityPolicy = LoadTaskPriorityPolicy(latestRecord.ExperimentGroupId);
+        if (TaskPriorityPolicyFileExists(latestRecord.ExperimentGroupId) && taskPriorityPolicy == null)
+            return new("Task priority policy invalid", null, previousPareto,
+                new[] { "The persisted task-priority policy is invalid or was registered after screening began. Do not replace it or apply weights retrospectively; investigate the file or start a new baseline group." },
+                Array.Empty<string>(), "None");
+        if (taskPriorityPolicy != null && powerPlan == null)
+            return new("Task priority policy invalid", null, previousPareto,
+                new[] { "A task-priority policy exists without its valid registered power plan. The policy cannot be applied." },
+                Array.Empty<string>(), "None");
         var candidatePreviewRecords = screening.Where(x => !x.IsBaseline && x.Metrics.ValidBlocks > 0)
             .GroupBy(x => x.CandidateId, StringComparer.Ordinal)
             .Select(x => x.OrderBy(r => r.CreatedUtc).First()).ToArray();
@@ -2761,6 +3140,11 @@ public static class RawAccelSyncSettingsHistory
                 return new("Power plan profile family mismatch", null, previousPareto,
                     new[] { "The marked baseline or candidate preview profiles no longer match the immutable pre-registered power plan. Do not pool these sessions; start a new baseline group for a different comparison family." },
                     Array.Empty<string>(), "None");
+
+            if (taskPriorityPolicy == null && screeningSchedules.Length == 0 && candidatePreviewRecords.Length > 0)
+                return new("Task priority policy required", null, previousPareto,
+                    new[] { "Before creating the first screening order, open Synchronous History and register Balanced, Flick-priority or Tracking-priority weights plus a rationale. Priorities cannot be added after outcomes begin." },
+                    Array.Empty<string>(), "Low");
 
             if (screeningSchedules.Length != powerPlan.CandidateIds.Count)
                 return new("Power plan schedules required", null, previousPareto,
@@ -2849,6 +3233,23 @@ public static class RawAccelSyncSettingsHistory
 
         var screeningMetrics = AggregateCandidates(validScreening);
         var provisional = RawAccelSynchronousSettingsFinder.Recommend(screeningMetrics, holdoutConfirmed: false);
+        if (taskPriorityPolicy != null && powerPlan != null)
+        {
+            var baselineMetrics = screeningMetrics.FirstOrDefault(x =>
+                string.Equals(x.CandidateId, powerPlan.BaselineCandidateId, StringComparison.Ordinal));
+            provisional = RawAccelSyncTaskPriority.Apply(
+                provisional, screeningMetrics, baselineMetrics, powerPlan, taskPriorityPolicy);
+        }
+        else if (powerPlan != null && screeningSchedules.Length > 0)
+        {
+            provisional = provisional with
+            {
+                Reasons = provisional.Reasons.Concat(new[]
+                {
+                    "This fixed-N group began before task-priority policies were available. Its original Pareto-only decision is preserved; priorities cannot be registered retrospectively."
+                }).ToArray()
+            };
+        }
         if (provisional.CandidateId == null)
             return provisional with
             {

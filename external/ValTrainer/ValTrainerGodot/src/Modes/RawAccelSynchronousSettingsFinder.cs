@@ -182,6 +182,275 @@ public sealed record RawAccelSyncRecommendation(
     IReadOnlyList<string> Tradeoffs,
     string Confidence);
 
+
+public sealed record RawAccelSyncTaskExperience(
+    string Task,
+    DateTimeOffset CapturedUtc,
+    int ControlQuality,
+    int Smoothness,
+    int Confidence,
+    int Effort,
+    int Fatigue,
+    bool Interrupted,
+    double RestDurationSeconds);
+
+public static class RawAccelSyncTaskExperienceValidation
+{
+    public static readonly IReadOnlyList<string> RequiredTasks = new[] { "Flick", "Micro", "Tracking" };
+
+    public static bool Validate(IReadOnlyList<RawAccelSyncTaskExperience>? captures, out string reason)
+    {
+        reason = "";
+        if (captures == null || captures.Count != RequiredTasks.Count
+            || captures.Any(x => x == null)
+            || captures.Select(x => x.Task).Distinct(StringComparer.Ordinal).Count() != RequiredTasks.Count
+            || RequiredTasks.Any(task => !captures.Any(x => string.Equals(x.Task, task, StringComparison.Ordinal))))
+        {
+            reason = "Human feedback must contain exactly one capture for each scored task: Flick, Micro and Tracking.";
+            return false;
+        }
+
+        foreach (var capture in captures)
+        {
+            if (capture == null || capture.CapturedUtc == default
+                || capture.ControlQuality is < 1 or > 7
+                || capture.Smoothness is < 1 or > 7
+                || capture.Confidence is < 1 or > 7
+                || capture.Effort is < 1 or > 7
+                || capture.Fatigue is < 1 or > 7
+                || !double.IsFinite(capture.RestDurationSeconds)
+                || capture.RestDurationSeconds < 0)
+            {
+                reason = $"Human feedback for '{capture?.Task ?? "unknown"}' has a missing timestamp, invalid 1–7 rating, or invalid rest duration.";
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+public sealed record RawAccelSyncTaskPriorityPolicy(
+    int SchemaVersion,
+    string ExperimentGroupId,
+    DateTimeOffset RegisteredUtc,
+    string PriorityMode,
+    double FlickWeightPercent,
+    double MicroWeightPercent,
+    double TrackingWeightPercent,
+    string Rationale);
+
+public sealed record RawAccelSyncTaskPriorityScore(
+    string CandidateId,
+    double FlickScore,
+    double MicroScore,
+    double TrackingScore,
+    double OverallScore);
+
+/// <summary>
+/// Applies the player's pre-registered task preference only within the objective Pareto frontier.
+/// Each task score is the mean of practical improvements measured in the corresponding registered MDE units.
+/// This is a transparent decision utility, not an inferential endpoint or a replacement for holdout guardrails.
+/// </summary>
+public static class RawAccelSyncTaskPriority
+{
+    public const string Balanced = "Balanced";
+    public const string FlickPriority = "Flick";
+    public const string TrackingPriority = "Tracking";
+    public const string WeightingMethod =
+        "For each task, average its endpoint improvements divided by their registered MDE; combine the three task scores using the pre-registered positive task weights.";
+    public const string GuardrailPolicy =
+        "Weights are applied only among objective Pareto candidates. The six registered holdout non-inferiority guardrails remain mandatory and cannot be overridden by task weights.";
+
+    public static bool Validate(
+        RawAccelSyncTaskPriorityPolicy? policy,
+        string expectedGroupId,
+        out string reason)
+    {
+        reason = "";
+        if (policy == null
+            || policy.SchemaVersion != 1
+            || string.IsNullOrWhiteSpace(expectedGroupId)
+            || !string.Equals(policy.ExperimentGroupId, expectedGroupId, StringComparison.Ordinal)
+            || policy.RegisteredUtc == default
+            || policy.PriorityMode is not (Balanced or FlickPriority or TrackingPriority)
+            || !double.IsFinite(policy.FlickWeightPercent)
+            || !double.IsFinite(policy.MicroWeightPercent)
+            || !double.IsFinite(policy.TrackingWeightPercent)
+            || policy.FlickWeightPercent <= 0
+            || policy.MicroWeightPercent <= 0
+            || policy.TrackingWeightPercent <= 0
+            || Math.Abs(policy.FlickWeightPercent + policy.MicroWeightPercent + policy.TrackingWeightPercent - 100.0) > 1e-6
+            || string.IsNullOrWhiteSpace(policy.Rationale)
+            || policy.Rationale.Trim().Length > 1000)
+        {
+            reason = "The task-priority policy failed its schema, group, weights, or rationale validation.";
+            return false;
+        }
+
+        if (policy.PriorityMode == Balanced)
+        {
+            double equalWeight = 100.0 / 3.0;
+            if (Math.Abs(policy.FlickWeightPercent - equalWeight) > 1e-6
+                || Math.Abs(policy.MicroWeightPercent - equalWeight) > 1e-6
+                || Math.Abs(policy.TrackingWeightPercent - equalWeight) > 1e-6)
+            {
+                reason = "Balanced mode requires exactly equal one-third weights for Flick, Micro and Tracking.";
+                return false;
+            }
+        }
+        else if (policy.PriorityMode == FlickPriority
+            && !(policy.FlickWeightPercent > policy.MicroWeightPercent
+                && policy.FlickWeightPercent > policy.TrackingWeightPercent))
+        {
+            reason = "Flick-priority mode requires the Flick weight to be strictly greater than both other positive task weights.";
+            return false;
+        }
+        else if (policy.PriorityMode == TrackingPriority
+            && !(policy.TrackingWeightPercent > policy.FlickWeightPercent
+                && policy.TrackingWeightPercent > policy.MicroWeightPercent))
+        {
+            reason = "Tracking-priority mode requires the Tracking weight to be strictly greater than both other positive task weights.";
+            return false;
+        }
+        return true;
+    }
+
+    public static bool TryScore(
+        RawAccelSyncTaskMetrics candidate,
+        RawAccelSyncTaskMetrics baseline,
+        RawAccelSyncPowerPlan plan,
+        RawAccelSyncTaskPriorityPolicy policy,
+        out RawAccelSyncTaskPriorityScore? score,
+        out string reason)
+    {
+        score = null;
+        reason = "";
+        if (candidate == null || baseline == null || plan == null || policy == null || plan.Endpoints == null)
+        {
+            reason = "Candidate, baseline, power plan and task-priority policy are all required.";
+            return false;
+        }
+        if (!Validate(policy, plan.ExperimentGroupId, out reason)
+            || policy.RegisteredUtc < plan.RegisteredUtc
+            || !string.Equals(baseline.CandidateId, plan.BaselineCandidateId, StringComparison.Ordinal)
+            || (!string.Equals(candidate.CandidateId, plan.BaselineCandidateId, StringComparison.Ordinal)
+                && !plan.CandidateIds.Contains(candidate.CandidateId, StringComparer.Ordinal)))
+        {
+            reason = string.IsNullOrWhiteSpace(reason)
+                ? "The baseline, candidate or task-priority registration does not match the locked power-plan family."
+                : reason;
+            return false;
+        }
+
+        double? flickHitMde = plan.Endpoints.FirstOrDefault(x => x.MetricKey == "FlickHitRate")?.SmallestMeaningfulDifference;
+        double? flickOvershootMde = plan.Endpoints.FirstOrDefault(x => x.MetricKey == "FlickOvershootRate")?.SmallestMeaningfulDifference;
+        double? flickUnderreachMde = plan.Endpoints.FirstOrDefault(x => x.MetricKey == "FlickUnderreachRate")?.SmallestMeaningfulDifference;
+        double? microHitMde = plan.Endpoints.FirstOrDefault(x => x.MetricKey == "MicroHitRate")?.SmallestMeaningfulDifference;
+        double? microEndpointMde = plan.Endpoints.FirstOrDefault(x => x.MetricKey == "MicroEndpointError")?.SmallestMeaningfulDifference;
+        double? trackingErrorMde = plan.Endpoints.FirstOrDefault(x => x.MetricKey == "TrackingNormalizedErrorRms")?.SmallestMeaningfulDifference;
+        if (!ValidMde(flickHitMde) || !ValidMde(flickOvershootMde)
+            || !ValidMde(flickUnderreachMde) || !ValidMde(microHitMde)
+            || !ValidMde(microEndpointMde) || !ValidMde(trackingErrorMde))
+        {
+            reason = "The six registered MDE values are not all finite and positive; a task-priority score cannot be calculated.";
+            return false;
+        }
+
+        if (!Finite(candidate.FlickHitRate) || !Finite(baseline.FlickHitRate)
+            || !Finite(candidate.FlickOvershootRate) || !Finite(baseline.FlickOvershootRate)
+            || !Finite(candidate.FlickUnderreachRate) || !Finite(baseline.FlickUnderreachRate)
+            || !Finite(candidate.MicroHitRate) || !Finite(baseline.MicroHitRate)
+            || !Finite(candidate.MedianMicroEndpointErrorRadii) || !Finite(baseline.MedianMicroEndpointErrorRadii)
+            || !Finite(candidate.TrackingNormalizedErrorRms) || !Finite(baseline.TrackingNormalizedErrorRms))
+        {
+            reason = $"Candidate '{candidate.CandidateId}' or the baseline is missing one or more finite task endpoints.";
+            return false;
+        }
+
+        double flick = (
+            (candidate.FlickHitRate!.Value - baseline.FlickHitRate!.Value) * 100.0 / flickHitMde!.Value
+            + (baseline.FlickOvershootRate!.Value - candidate.FlickOvershootRate!.Value) * 100.0 / flickOvershootMde!.Value
+            + (baseline.FlickUnderreachRate!.Value - candidate.FlickUnderreachRate!.Value) * 100.0 / flickUnderreachMde!.Value) / 3.0;
+        double micro = (
+            (candidate.MicroHitRate!.Value - baseline.MicroHitRate!.Value) * 100.0 / microHitMde!.Value
+            + (baseline.MedianMicroEndpointErrorRadii!.Value - candidate.MedianMicroEndpointErrorRadii!.Value) / microEndpointMde!.Value) / 2.0;
+        double tracking = (baseline.TrackingNormalizedErrorRms!.Value - candidate.TrackingNormalizedErrorRms!.Value) / trackingErrorMde!.Value;
+        double overall = (policy.FlickWeightPercent * flick
+            + policy.MicroWeightPercent * micro
+            + policy.TrackingWeightPercent * tracking) / 100.0;
+        if (!double.IsFinite(flick) || !double.IsFinite(micro)
+            || !double.IsFinite(tracking) || !double.IsFinite(overall))
+        {
+            reason = $"Candidate '{candidate.CandidateId}' produced a non-finite task-priority score.";
+            return false;
+        }
+
+        score = new RawAccelSyncTaskPriorityScore(candidate.CandidateId, flick, micro, tracking, overall);
+        return true;
+    }
+
+    public static RawAccelSyncRecommendation Apply(
+        RawAccelSyncRecommendation recommendation,
+        IReadOnlyList<RawAccelSyncTaskMetrics> candidateMetrics,
+        RawAccelSyncTaskMetrics? baseline,
+        RawAccelSyncPowerPlan plan,
+        RawAccelSyncTaskPriorityPolicy policy)
+    {
+        if (recommendation.ParetoCandidateIds.Count <= 1)
+            return recommendation;
+
+        var frontier = candidateMetrics.Where(x => recommendation.ParetoCandidateIds.Contains(x.CandidateId, StringComparer.Ordinal))
+            .ToArray();
+        if (frontier.Length != recommendation.ParetoCandidateIds.Count || baseline == null)
+            return new("Task-priority score unavailable", null, recommendation.ParetoCandidateIds,
+                recommendation.Reasons.Concat(new[] { "The objective Pareto set or baseline metrics are incomplete; no weighted selection was made." }).ToArray(),
+                recommendation.Tradeoffs, "Low");
+
+        var scores = new List<RawAccelSyncTaskPriorityScore>();
+        foreach (var candidate in frontier)
+        {
+            if (!TryScore(candidate, baseline, plan, policy, out var score, out string reason) || score == null)
+                return new("Task-priority score unavailable", null, recommendation.ParetoCandidateIds,
+                    recommendation.Reasons.Concat(new[] { reason }).ToArray(),
+                    recommendation.Tradeoffs, "Low");
+            scores.Add(score);
+        }
+
+        var ranked = scores.OrderByDescending(x => x.OverallScore).ThenBy(x => x.CandidateId, StringComparer.Ordinal).ToArray();
+        if (ranked.Length < 2 || Math.Abs(ranked[0].OverallScore - ranked[1].OverallScore) <= 1e-9)
+            return new("No unique winner", null, recommendation.ParetoCandidateIds,
+                recommendation.Reasons.Concat(new[]
+                {
+                    "The pre-registered task-priority utility is tied within numerical tolerance; retain the Pareto trade-off and do not invent a winner.",
+                    FormatScores(scores)
+                }).ToArray(),
+                recommendation.Tradeoffs, "Low");
+
+        var selected = ranked[0];
+        return new("Priority-selected provisional candidate", selected.CandidateId, recommendation.ParetoCandidateIds,
+            recommendation.Reasons.Concat(new[]
+            {
+                $"The pre-registered {policy.PriorityMode} policy selected {selected.CandidateId} within the objective Pareto frontier.",
+                FormatScores(scores),
+                WeightDescription(policy),
+                "Scores are practical improvements in registered MDE units, not probabilities, p-values, confidence intervals or guarantees of improvement. The six holdout non-inferiority guardrails remain mandatory."
+            }).ToArray(),
+            recommendation.Tradeoffs, recommendation.Confidence);
+    }
+
+    static bool ValidMde(double? value) => value is { } x && double.IsFinite(x) && x > 0;
+    static bool Finite(double? value) => value is { } x && double.IsFinite(x);
+
+    static string WeightDescription(RawAccelSyncTaskPriorityPolicy policy) =>
+        $"Weights: Flick {policy.FlickWeightPercent:0.###}%, Micro {policy.MicroWeightPercent:0.###}%, Tracking {policy.TrackingWeightPercent:0.###}%. {WeightingMethod}";
+
+    static string FormatScores(IEnumerable<RawAccelSyncTaskPriorityScore> scores) =>
+        "Task-priority utility (Flick / Micro / Tracking / overall, MDE units): "
+        + string.Join("; ", scores.OrderBy(x => x.CandidateId, StringComparer.Ordinal)
+            .Select(x => $"{x.CandidateId}: {x.FlickScore:0.###} / {x.MicroScore:0.###} / {x.TrackingScore:0.###} / {x.OverallScore:0.###}"));
+}
+
+
 /// <summary>
 /// Read-only Synchronous Settings Finder domain logic. It resolves the input-speed scale, evaluates the official
 /// Synchronous response semantics, builds controlled search brackets, and compares measured task outcomes.
@@ -858,7 +1127,6 @@ public static class RawAccelSynchronousSettingsFinder
             (a.TrackingJitterRms, b.TrackingJitterRms, false),
             (a.TrackingLagMs, b.TrackingLagMs, false),
             (a.TrackingReversalError, b.TrackingReversalError, false),
-            (a.ComfortScore, b.ComfortScore, true),
         };
 
         bool strictlyBetter = false;
