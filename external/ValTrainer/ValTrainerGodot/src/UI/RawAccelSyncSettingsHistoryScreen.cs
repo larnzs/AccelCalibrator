@@ -64,6 +64,9 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             var groupRecords = group.OrderBy(x => x.CreatedUtc).ToArray();
             var baseline = groupRecords.FirstOrDefault(x => x.IsBaseline);
             var marginPolicy = RawAccelSyncSettingsHistory.LoadNonInferiorityMargins(group.Key);
+            var powerPlan = RawAccelSyncSettingsHistory.LoadPowerPlan(group.Key);
+            bool usesCurrentProtocol = groupRecords.Any(x => x.SchemaVersion >= 4
+                || !string.IsNullOrWhiteSpace(x.OrderScheduleId));
             var recommendation = RawAccelSyncSettingsHistory.Recommendation(groupRecords, marginPolicy);
             var candidates = RawAccelSyncSettingsHistory.AggregateCandidates(groupRecords);
             var uncertaintyByCandidate = RawAccelSyncSettingsHistory.Uncertainty(groupRecords)
@@ -227,8 +230,12 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 }
                 else
                 {
-                    AddRow(rows, "Statistical uncertainty",
-                        "Unavailable · fewer than 3 independent sessions", UiTheme.Dim);
+                    string uncertaintyStatus = powerPlan != null
+                        ? "Withheld until every pre-registered fixed-N screening schedule is complete; no interim efficacy look."
+                        : usesCurrentProtocol
+                            ? "Withheld until a valid power/stopping plan is registered. Existing previews remain exploratory."
+                            : "Unavailable · fewer than 3 independent sessions";
+                    AddRow(rows, "Statistical uncertainty", uncertaintyStatus, UiTheme.Dim);
                 }
 
                 if (!isBaseline)
