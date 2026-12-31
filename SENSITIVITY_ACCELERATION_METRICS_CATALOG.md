@@ -493,6 +493,78 @@ These fields extend the existing per-frame target-relative data into candidate-l
 - A theoretical Raw Accel curve, a derived effective sensitivity, and measured player performance are separate evidence layers and must remain separately labelled.
 
 
+
+## 7.5 Synchronous response-curve analysis fields
+
+These fields describe the theoretical Raw Accel response and the player's observed task outcomes. They must remain separate data groups.
+
+### Theoretical curve descriptors
+
+| Proposed field | Status | Intended meaning |
+|---|---|---|
+| Input Speed | [DERIVED] | The input-speed value supplied to the theoretical driver curve, with its unit and normalization state attached. |
+| Output Velocity | [DERIVED] | The theoretical output-speed magnitude for the given input speed and selected profile. |
+| Effective Sensitivity | [DERIVED] | Output velocity divided by input speed. |
+| Actual Gain | [DERIVED] | Derivative of output velocity with respect to input velocity. Do not equate this with the selected Synchronous curve when Gain is OFF. |
+| Response Elasticity | [DERIVED] | Dimensionless \(d\ln F / d\ln v\), describing percentage output-velocity change per percentage input-speed change. |
+| Transition Progress | [DERIVED] | Normalized position between the low and high Synchronous response limits. |
+| Transition Occupancy | [DERIVED, PLANNED] | Share of verified input-speed samples falling in low, transition and high response regions. |
+| Transition Width / Steepest Region | [DERIVED] | Input-speed span and speed location of the strongest theoretical transition. |
+| Response Curvature | [DERIVED] | Local change in actual Gain / response elasticity over log input speed; a model descriptor, not a direct player metric. |
+| Curve Exposure by Task | [DERIVED, PLANNED] | Distribution of verified input-speed ratios relative to Sync Speed, stratified by Flick, Micro, Tracking, braking and correction phases. |
+| Candidate Curve Snapshot | [RECORDED] | Exact imported settings plus generated output-velocity, sensitivity and Gain curves for that candidate. |
+
+### DPI provenance and speed-unit resolution
+
+| Proposed / existing field | Status | Intended meaning |
+|---|---|---|
+| Game Settings DPI | [RECORDED] | Configured DPI read from the game's settings. In the current Raw Accel Sens Finder path this is Main.I.Settings.Dpi. |
+| Game DPI Source / Validity | [DERIVED] | Provenance and validity of the value supplied by the game; it is not proof of hardware-probed sensor CPI. |
+| Raw Accel Default Device DPI | [RECORDED] | DPI-normalization value in the settings.json default-device configuration. |
+| Raw Accel Matched Device DPI | [RECORDED] | DPI-normalization value associated with the resolved device entry. |
+| Resolved DPI Normalization State | [DERIVED, PLANNED] | Whether the actual matched device's input-speed unit is counts/ms or normalized inches/second. Must remain unknown if device assignment is ambiguous. |
+| Resolved Raw Accel Device Identity | [PARTIAL] | Device identity and assignment source used to resolve the settings profile / DPI normalization. |
+| Sync Speed Candidate Unit | [DERIVED] | The unit for every Sync Speed candidate after resolving device normalization. |
+| Game DPI / Raw Accel DPI Consistency | [DERIVED, PLANNED] | Warning when game-configured DPI and Raw Accel's normalization configuration disagree or cannot be reconciled. |
+
+DPI rules:
+
+- Use Game Settings DPI automatically; do not prompt for the same value again.
+- Keep Game Settings DPI separate from Raw Accel Device DPI normalization.
+- Do not silently assume a default DPI when the Game Settings value is invalid.
+- Do not apply the proportional physical-DPI conversion when Raw Accel already normalizes the matched device to the 1000-DPI reference domain.
+- Record the source and unit on every candidate and session so old results remain interpretable if the user's DPI configuration changes.
+
+### Verified input-speed distribution
+
+| Proposed field | Status | Intended meaning |
+|---|---|---|
+| Pre-driver Speed P10 / P25 / P50 / P75 / P90 / P95 / P99 | [PLANNED] | Quantiles of verified pre-driver input speed, separately by task / phase. |
+| Speed Ratio Quantiles | [DERIVED, PLANNED] | Quantiles of input speed divided by the matching Sync Speed. |
+| Low / Transition / High Curve Exposure | [DERIVED, PLANNED] | Fraction of intentional movement samples in each normalized curve region. |
+| Flick / Micro / Tracking Speed Distribution | [DERIVED, PLANNED] | Per-task input-speed distributions, including separate tracking reversal and braking phases. |
+| Input-speed Reconstruction Confidence | [DERIVED, PLANNED] | Trust score / status based on device mapping, time source, matched sample count, replay match quality and skipped samples. |
+
+Do not calculate these distributions from game-side AppliedDeltaMagnitudePerSecond and label them physical hand speed. That value is post-driver / game-observed and may include aggregation by frame timing.
+
+## 7.6 Recommendation diagnosis and experiment-quality fields
+
+| Proposed field | Status | Intended meaning |
+|---|---|---|
+| Baseline Profile Snapshot | [RECORDED] | The player's starting, manually confirmed profile and associated settings context. |
+| Candidate Profile Snapshot | [RECORDED] | Profile values for the specific candidate / block. |
+| Fixed-Variable Verification | [DERIVED, PLANNED] | Check that all values except the intended test parameter remained identical. |
+| Candidate Order / Familiarization State | [PLANNED] | Condition ordering and whether the candidate received its standard warm-up. |
+| Diagnostic Pattern ID | [DERIVED, PLANNED] | The observed combination of task-specific symptoms used to generate possible causes. |
+| Candidate Cause List | [DERIVED, PLANNED] | Plausible parameter explanations and the evidence supporting / contradicting each. |
+| Parameter Interaction Flag | [DERIVED, PLANNED] | Indicates where Domain, Range, Motivity, Gamma, Smooth, Gain, output scale or input mode may confound interpretation. |
+| Pareto Status | [DERIVED, PLANNED] | Whether a candidate is dominated across the declared performance objectives. |
+| Practical Effect Size | [DERIVED, PLANNED] | Magnitude of improvement / regression relative to baseline and predefined meaningful thresholds. |
+| Holdout Validation Result | [DERIVED, PLANNED] | Performance on target seeds / layouts not used for candidate selection. |
+| Comfort / Confidence / Fatigue Rating | [RECORDED, PLANNED] | User-reported secondary experience measures; never merged silently into objective aim performance. |
+| Recommendation Confidence / Reason | [DERIVED, PLANNED] | Confidence level, sample count, uncertainty, evidence and unresolved alternatives accompanying the suggested setting. |
+
+
 ---
 
 # 8. Native session report and data quality
