@@ -154,6 +154,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     int trackingSampleIndex;
 
     RawAccelSyncTaskMetrics? metrics;
+    RawAccelSyncAcquisitionPolicy? acquisitionPolicy;
     string candidateId = "";
     string? savedRecordPath;
     string abortReason = "";
@@ -862,8 +863,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
         bool clicked = !string.Equals(reason, "timeout", StringComparison.Ordinal);
         CaptureStaticAimSample(clicked, clicked ? hit : null);
-        var analysis = RawAccelSyncTrialAnalyzer.AnalyzeDiscrete(
-            currentTrialSamples, phase == Phase.Flick ? 0.08 : null);
+        double? stableDwellSeconds = phase == Phase.Flick
+            ? RawAccelSyncAcquisitionPolicyValidation.ExistingFlickStableDwellMs / 1000.0
+            : acquisitionPolicy?.MicroStableDwellMs / 1000.0;
+        var analysis = RawAccelSyncTrialAnalyzer.AnalyzeDiscrete(currentTrialSamples, stableDwellSeconds);
         string taskName = phase == Phase.Flick ? "Flick" : "Micro";
         trialCaptures.Add(new RawAccelSyncTrialCapture(
             taskName, targetId, hit, reason, currentTargetWorldDistance, angularRadius,
@@ -1016,7 +1019,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         }
         phase = Phase.Complete;
         target.Visible = false;
-        trackingAnalysis = RawAccelSyncTrialAnalyzer.AnalyzeTracking(trackingAimSamples);
+        trackingAnalysis = RawAccelSyncTrialAnalyzer.AnalyzeTracking(
+            trackingAimSamples,
+            acquisitionPolicy?.TrackingStableDwellMs / 1000.0,
+            acquisitionPolicy?.TrackingReacquisitionDwellMs / 1000.0);
         stratumSummaries = RawAccelSyncTrialAnalyzer.SummarizeStrata(trialCaptures);
         fittsThroughput = RawAccelSyncTrialAnalyzer.AnalyzeFittsSequences(trialCaptures);
         metrics = BuildMetrics();
@@ -1026,7 +1032,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (manuallyConfirmed && !profileChanged)
         {
             var record = new RawAccelSyncSettingsRunRecord(
-                interactionPlan != null ? 6 : 5,
+                acquisitionPolicy != null ? 7 : interactionPlan != null ? 6 : 5,
                 runId,
                 createdUtc,
                 candidateId,
@@ -1077,7 +1083,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 interactionPlan?.StudyId ?? "",
                 interactionPlan == null ? -1 : orderSchedule == null ? -1 : orderSchedule.CandidateId == candidateId
                     ? RawAccelSyncFactorialInteraction.ConditionAt(interactionPlan, orderSlotIndex) : -1,
-                interactionPlan == null ? -1 : orderSlotIndex);
+                interactionPlan == null ? -1 : orderSlotIndex,
+                acquisitionPolicy);
             savedRecordPath = RawAccelSyncSettingsHistory.Save(record);
 
             if (savedRecordPath != null && interactionPlan != null && orderSchedule != null)
@@ -1149,6 +1156,12 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             .Where(x => x.HasValue && double.IsFinite(x.Value))
             .Select(x => x!.Value).ToArray();
         double? medianStableAcquisition = stableTimes.Length > 0 ? Median(stableTimes) : null;
+        var microStable = trialCaptures.Where(x => x.Task == "Micro")
+            .Select(x => x.Analysis).ToArray();
+        double[] microStableTimes = microStable.Select(x => x.StableAcquisitionTimeMs)
+            .Where(x => x.HasValue && double.IsFinite(x.Value)).Select(x => x!.Value).ToArray();
+        var trackingGeometry = trackingAnalysis?.Geometry;
+        int stableTrackingReacquisitions = trackingAnalysis?.StableReacquisitionCount ?? 0;
         flickStableAcquisitionTimes.Clear();
         flickStableAcquisitionTimes.AddRange(stableTimes);
         var flickResults = trialCaptures.Where(x => x.Task == "Flick").Select(x => x.Analysis).ToArray();
@@ -1221,7 +1234,17 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             TrackingReacquisitionMs: trackingAnalysis?.MedianReacquisitionAfterReversalMs,
             FittsMeanThroughputBitsPerSecond: fittsThroughput.Count > 0
                 ? Median(fittsThroughput.Select(x => x.ThroughputBitsPerSecond).ToArray()) : null,
-            FittsSequenceCount: fittsThroughput.Count);
+            FittsSequenceCount: fittsThroughput.Count,
+            MedianMicroStableAcquisitionMs: microStableTimes.Length > 0 ? Median(microStableTimes) : null,
+            MicroStableAcquisitionCount: microStableTimes.Length,
+            MicroFirstEntryToStableMs: Median(microStable.Select(x => x.FirstEntryToStableMs ?? double.NaN).ToArray()),
+            TrackingFirstEntryMs: trackingGeometry?.FirstEntryTimeMs,
+            TrackingStableAcquisitionMs: trackingGeometry?.StableAcquisitionTimeMs,
+            TrackingFirstEntryToStableMs: trackingGeometry?.FirstEntryToStableMs,
+            TrackingStableReacquisitionMs: trackingAnalysis?.MedianStableReacquisitionAfterReversalMs,
+            TrackingStableReacquisitionCount: stableTrackingReacquisitions,
+            TrackingTargetExitCount: trackingGeometry?.TargetExitCount ?? 0,
+            TrackingTargetReentryCount: trackingGeometry?.TargetReentryCount ?? 0);
     }
 
     static double Median(IReadOnlyList<double> values)
@@ -1358,6 +1381,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     {
         var history = RawAccelSyncSettingsHistory.Load();
 
+        acquisitionPolicy = null;
         if (requestedInteractionStudyId.Length > 0)
         {
             var study = RawAccelSyncFactorialInteraction.Load(requestedInteractionStudyId);
@@ -1388,6 +1412,13 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             {
                 phase = Phase.Blocked;
                 message = L.N("The original confirmed baseline record is missing or no longer matches this factorial plan.");
+                return false;
+            }
+            acquisitionPolicy = RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(study.SourceExperimentGroupId);
+            if (acquisitionPolicy == null || study.AcquisitionPolicy != acquisitionPolicy)
+            {
+                phase = Phase.Blocked;
+                message = L.N("This factorial study has no valid immutable 15.5 acquisition policy. Register the policy on its source baseline group and create a new factorial study.");
                 return false;
             }
             if (!RawAccelSyncFactorialInteraction.ValidateAgainstSource(study, source, out string sourceValidationError))
@@ -1437,6 +1468,13 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             }
 
             experimentGroupId = schedule.ExperimentGroupId;
+            acquisitionPolicy = RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(experimentGroupId);
+            if (acquisitionPolicy == null)
+            {
+                phase = Phase.Blocked;
+                message = L.N("This ordered comparison has no valid immutable 15.5 acquisition policy. Existing schedules cannot be assigned thresholds retrospectively; start a new baseline group.");
+                return false;
+            }
             var groupRecords = history.Where(x => string.Equals(x.ExperimentGroupId, experimentGroupId, StringComparison.Ordinal)).ToArray();
             var baseline = groupRecords.Where(x => x.IsBaseline && !x.IsHoldout
                     && string.Equals(x.CandidateId, schedule.BaselineCandidateId, StringComparison.Ordinal)
@@ -1637,6 +1675,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             }
         }
 
+        acquisitionPolicy ??= RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(experimentGroupId);
         trialSeed = SeedFor(experimentGroupId + (holdoutRun ? "|holdout" : "|screening"));
         trialRandom = new Random(trialSeed);
         flickConditions = BuildTrialConditions(FlickTargetCount, flick: true);
@@ -1821,7 +1860,8 @@ public sealed record RawAccelSyncSettingsRunRecord(
     RawAccelOriginalInputSummary? OriginalInput = null,
     string InteractionStudyId = "",
     int InteractionConditionIndex = -1,
-    int InteractionSlotIndex = -1);
+    int InteractionSlotIndex = -1,
+    RawAccelSyncAcquisitionPolicy? AcquisitionPolicy = null);
 
 public sealed record RawAccelSyncNonInferiorityMargins(
     int SchemaVersion,
