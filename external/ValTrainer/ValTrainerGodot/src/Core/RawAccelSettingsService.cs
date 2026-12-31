@@ -67,6 +67,56 @@ public static class RawAccelSettingsService
         double? AngleSnappingDegrees,
         double? InputSpeedCap);
 
+    public sealed record ExtraInfoResolution(
+        bool Resolved,
+        bool Enabled,
+        string Source,
+        string Status,
+        string Message,
+        string? DeviceId,
+        string? DeviceName,
+        string? ProfileName,
+        double? DeviceDpi,
+        double? PollingRateHz,
+        bool PollTimeLock,
+        double MinimumTimeMs,
+        double MaximumTimeMs)
+    {
+        public static ExtraInfoResolution Unresolved(string status, string message) =>
+            new(false, false, "unresolved", status, message, null, null, null,
+                null, null, false, 0.0625, 100.0);
+    }
+
+    /// <summary>
+    /// Windows returns a full interface path; Raw Accel stores a BusQueryDeviceID hardware-ID prefix.
+    /// </summary>
+    public static string? NormalizeRawInputDevicePath(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        string normalized = value.Trim().Replace('/', '\\').TrimEnd('\0').ToLowerInvariant();
+        if (normalized.StartsWith(@"\\?\\", StringComparison.Ordinal))
+            normalized = normalized[4..];
+        return normalized;
+    }
+
+    public static string? NormalizeRawAccelDeviceId(string? value)
+    {
+        string? normalized = NormalizeRawInputDevicePath(value);
+        return string.IsNullOrWhiteSpace(normalized)
+            ? null
+            : normalized.Replace('#', '\\').TrimEnd('\\');
+    }
+
+    public static bool RawInputPathMatchesRawAccelDeviceId(string? rawInputPath, string? rawAccelDeviceId)
+    {
+        string? path = NormalizeRawInputDevicePath(rawInputPath);
+        string? deviceId = NormalizeRawAccelDeviceId(rawAccelDeviceId);
+        if (path == null || deviceId == null) return false;
+        string components = path.Replace('#', '\\');
+        return string.Equals(components, deviceId, StringComparison.OrdinalIgnoreCase)
+            || components.StartsWith(deviceId + "\\", StringComparison.OrdinalIgnoreCase);
+    }
+
     public sealed record Device(
         string? Name,
         string? Id,
@@ -76,7 +126,8 @@ public static class RawAccelSettingsService
         double? PollingRateHz,
         bool? PollTimeLock = false,
         double? MinimumTimeMs = 0.0625,
-        double? MaximumTimeMs = 100.0);
+        double? MaximumTimeMs = 100.0,
+        bool? SetExtraInfo = false);
 
     public sealed record State(
         Discovery Discovery,
@@ -91,10 +142,69 @@ public static class RawAccelSettingsService
         string? Error,
         bool? DefaultPollTimeLock = false,
         double? DefaultMinimumTimeMs = 0.0625,
-        double? DefaultMaximumTimeMs = 100.0)
+        double? DefaultMaximumTimeMs = 100.0,
+        bool? DefaultSetExtraInfo = null)
     {
         public bool IsReadOnlySnapshot => true;
         public bool ActiveProfileVerified => false;
+        public bool HasAnySetExtraInfoEnabled =>
+            ParseStatus == "valid" &&
+            (DefaultSetExtraInfo == true || Devices.Any(x => x.SetExtraInfo == true && x.Disabled != true));
+
+        /// <summary>
+        /// Resolve setExtraInfo for one Windows Raw Input interface path. Raw Accel stores a
+        /// BusQueryDeviceID hardware-ID prefix, not the full interface path. This is a read-only
+        /// settings snapshot, never live kernel-driver verification.
+        /// </summary>
+        public ExtraInfoResolution ResolveExtraInfo(string? rawInputDevicePath)
+        {
+            if (ParseStatus != "valid")
+                return ExtraInfoResolution.Unresolved("settings_snapshot_unavailable",
+                    "A valid Raw Accel settings.json snapshot is not available.");
+
+            string? normalizedPath = NormalizeRawInputDevicePath(rawInputDevicePath);
+            if (normalizedPath == null)
+                return ExtraInfoResolution.Unresolved("device_path_unavailable",
+                    "Windows did not provide a device interface path; Original Input cannot be trusted.");
+
+            var matches = Devices
+                .Where(device => RawInputPathMatchesRawAccelDeviceId(normalizedPath, device.Id))
+                .ToList();
+            if (matches.Count > 1)
+                return ExtraInfoResolution.Unresolved("ambiguous_device_match",
+                    "More than one Raw Accel device entry matches this interface path; Original Input is not trusted.");
+
+            if (matches.Count == 1)
+            {
+                Device device = matches[0];
+                bool enabled = device.SetExtraInfo == true && device.Disabled != true;
+                string? profile = device.ProfileName;
+                if (string.IsNullOrWhiteSpace(profile)) profile = Profiles.FirstOrDefault()?.Name;
+                return new ExtraInfoResolution(
+                    true, enabled, "per_device",
+                    enabled ? "set_extra_info_enabled" : "set_extra_info_disabled",
+                    enabled
+                        ? "setExtraInfo is enabled for the uniquely matched Raw Accel device."
+                        : "setExtraInfo is disabled or the matched Raw Accel device is disabled.",
+                    device.Id, device.Name, profile, device.Dpi, device.PollingRateHz,
+                    device.PollTimeLock == true,
+                    device.MinimumTimeMs ?? DefaultMinimumTimeMs ?? 0.0625,
+                    device.MaximumTimeMs ?? DefaultMaximumTimeMs ?? 100.0);
+            }
+
+            bool defaultEnabled = DefaultSetExtraInfo == true && DefaultDeviceDisabled != true;
+            return new ExtraInfoResolution(
+                true, defaultEnabled,
+                Devices.Count == 0 ? "default_device_config" : "default_device_config_fallback",
+                defaultEnabled ? "set_extra_info_enabled_default" : "set_extra_info_disabled_default",
+                defaultEnabled
+                    ? "No per-device override matches this interface path; the enabled defaultDeviceConfig applies."
+                    : "No per-device override matches this interface path and defaultDeviceConfig does not enable setExtraInfo.",
+                null, null, Profiles.FirstOrDefault()?.Name, DefaultDpi, DefaultPollingRateHz,
+                DefaultPollTimeLock == true,
+                DefaultMinimumTimeMs ?? 0.0625,
+                DefaultMaximumTimeMs ?? 100.0);
+        }
 
         /// <summary>
         /// Resolve the profile that the settings file assigns to an enabled device. A single unambiguous
@@ -234,7 +344,8 @@ public static class RawAccelSettingsService
                 null,
                 NullableBool(Get(defaultConfig, "Use constant time interval based on polling rate")),
                 Number(Get(defaultConfig, "minimumTime"), 0.0625),
-                Number(Get(defaultConfig, "maximumTime"), 100.0));
+                Number(Get(defaultConfig, "maximumTime"), 100.0),
+                NullableBool(Get(defaultConfig, "setExtraInfo")));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException
                                    or InvalidDataException or ArgumentException or NotSupportedException)
@@ -505,7 +616,8 @@ public static class RawAccelSettingsService
             Number(Get(config, "Polling rate Hz (keep at 0 for automatic adjustment)")),
             NullableBool(Get(config, "Use constant time interval based on polling rate")) ?? false,
             Number(Get(config, "minimumTime"), 0.0625),
-            Number(Get(config, "maximumTime"), 100.0));
+            Number(Get(config, "maximumTime"), 100.0),
+            NullableBool(Get(config, "setExtraInfo")));
     }
 
     static State Empty(Discovery discovery, string status) =>
