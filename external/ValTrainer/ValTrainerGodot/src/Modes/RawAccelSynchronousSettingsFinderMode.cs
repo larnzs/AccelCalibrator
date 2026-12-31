@@ -174,6 +174,15 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         : null;
     public override bool Done => phase is Phase.Complete or Phase.Blocked or Phase.Aborted;
 
+    /// <summary>Best-effort task label at WM_INPUT receipt; it is not a packet-batch or target-trial timestamp.</summary>
+    public string CurrentInputTaskLabel => phase switch
+    {
+        Phase.Flick => "Flick",
+        Phase.Micro => "Micro",
+        Phase.Tracking => "Tracking",
+        _ => "Setup",
+    };
+
     public override IEnumerable<string> HudLines()
     {
         if (preflight != null)
