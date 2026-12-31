@@ -394,12 +394,77 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 AddRow(rows, "Transition width ratio", curve.TransitionWidthRatio?.ToString("0.###", Inv) ?? "—", UiTheme.Text);
                 AddRow(rows, "Steepest transition speed", curve.SteepestTransitionSpeed?.ToString("0.###", Inv) ?? "—", UiTheme.Text);
                 AddRow(rows, "Maximum response elasticity", curve.MaximumResponseElasticity?.ToString("0.###", Inv) ?? "—", UiTheme.Text);
+                if (string.Equals(latest.TargetDesignId, RawAccelSyncCrossFactorDesign.DesignId, StringComparison.Ordinal))
+                    card.AddChild(BuildCrossFactorAnalysisPanel(candidateRecords, powerPlan?.FamilywiseAlpha, k));
                 body.AddChild(card);
             }
 
             if (baseline != null && baseline.Metrics.ValidBlocks > 0 && baseline.DriverProfileManuallyConfirmed)
                 body.AddChild(BuildFactorialInteractionPanel(baseline, allRecords, k));
         }
+    }
+
+    Control BuildCrossFactorAnalysisPanel(
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> candidateRecords,
+        double? familywiseAlpha,
+        float k)
+    {
+        var panel = new VPanel
+        {
+            Title = "15.7 · CROSS-FACTOR TARGET INTERACTIONS",
+            Caption = "OA72 · 72 FLICK + 72 MICRO ROWS · SIX PAIRWISE FACTOR FAMILIES",
+            K = k,
+        };
+        var body = VBox(6 * k);
+        panel.AddChild(body);
+
+        var summaries = RawAccelSyncCrossFactorDesign.Analyze(candidateRecords, familywiseAlpha);
+        int independentSessions = candidateRecords
+            .Where(x => !x.IsHoldout && x.Metrics.ValidBlocks > 0
+                && !string.IsNullOrWhiteSpace(x.OrderScheduleId)
+                && string.Equals(x.OrderStage, RawAccelSyncProfileOrder.StageScreening, StringComparison.Ordinal)
+                && string.IsNullOrWhiteSpace(x.InteractionStudyId)
+                && string.Equals(x.TargetDesignId, RawAccelSyncCrossFactorDesign.DesignId, StringComparison.Ordinal))
+            .Select(x => x.RunId).Distinct(StringComparer.Ordinal).Count();
+        AddRow(body, "Design validation",
+            $"{RawAccelSyncCrossFactorDesign.DesignId} · {RawAccelSyncCrossFactorDesign.RowsPerTask} unique rows per discrete task",
+            UiTheme.Teal);
+        AddRow(body, "Independent screening sessions",
+            independentSessions.ToString(Inv), UiTheme.Text);
+        AddRow(body, "Pairwise family",
+            $"6 factor pairs · {(familywiseAlpha is { } alpha ? $"registered α={alpha:0.####}" : "no registered alpha")}",
+            familywiseAlpha.HasValue ? UiTheme.Text : UiTheme.Warn);
+
+        if (summaries.Count == 0)
+        {
+            body.AddChild(Paragraph(L.T("No complete, valid OA72 screening sessions are available yet. Each independent run must pass all 72 Flick and 72 Micro row checks before it contributes."),
+                UiTheme.Body, 12, UiTheme.Dim));
+        }
+        else
+        {
+            foreach (var metricGroup in summaries.GroupBy(x => (x.Task, x.MetricKey)))
+            {
+                var first = metricGroup.First();
+                body.AddChild(Paragraph(L.T($"{first.Task} · {first.MetricLabel} ({first.Unit})"),
+                    UiTheme.Body, 13, UiTheme.Teal));
+                foreach (var item in metricGroup)
+                {
+                    string rms = item.MeanInteractionRms?.ToString("0.0000", Inv) ?? "—";
+                    string max = item.MeanMaximumAbsoluteInteraction?.ToString("0.0000", Inv) ?? "—";
+                    string ci = item.InteractionRmsInterval is { } interval
+                        ? $"adjusted CI [{interval.LowerBound:0.0000}, {interval.UpperBound:0.0000}] · n={interval.IndependentSessions}"
+                        : "CI unavailable · need ≥3 independent sessions, non-zero variance and registered α";
+                    AddRow(body, $"{item.FactorA} × {item.FactorB} · n={item.ValidSessions}",
+                        $"interaction RMS {rms} · mean max |effect| {max} · {ci}",
+                        item.InteractionRmsInterval != null ? UiTheme.Text : UiTheme.Dim);
+                }
+            }
+        }
+
+        body.AddChild(Paragraph(L.T(
+            "Each row estimates the RMS of the two-factor interaction residuals after subtracting both marginal main effects, calculated separately within each independent session. The interval is across independent scheduled-screening session-level RMS summaries, with Bonferroni adjustment over the six pairwise factor families for each task/metric. It is not a confidence interval for each model coefficient. These are exploratory diagnostics: no interaction MDE/power plan is registered here, so an interval is not a pass/fail or proof of a practically meaningful effect. Preview runs, holdout runs, trials and frames are not counted as independent n. Three- and four-factor interactions are not estimated; Tracking remains a separate continuous task."),
+            UiTheme.Body, 11, UiTheme.Dim));
+        return panel;
     }
 
     Control BuildFactorialInteractionPanel(

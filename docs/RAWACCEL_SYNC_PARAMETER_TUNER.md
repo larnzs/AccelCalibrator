@@ -2,7 +2,7 @@
 
 ## Scope
 
-Phase 1 implements the isolated Motivity comparison core. It is the first parameter-specific layer beyond the existing Raw Accel Base Sens Finder; it does not yet replace or alter that mode's Base Sens search flow.
+Phase 1 implements the isolated Motivity comparison core. It is the first parameter-specific layer beyond the existing Raw Accel Base Sens Finder; it does not yet replace or alter that mode's Base Sens search flow. This file documents the standalone `RawAccelSyncTuningCore` prototype and its deterministic checks; it is not the active Synchronous Settings Finder workflow. The live experiment lifecycle, persisted schedules, 15.6 interaction studies and 15.7 target design are documented in `docs/sensfinder-rawaccel-syncronous.md`.
 
 Only one parameter is changed per stage. For this phase that parameter is Motivity, on one selected axis:
 

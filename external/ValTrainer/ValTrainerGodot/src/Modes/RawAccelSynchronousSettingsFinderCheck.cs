@@ -1,4 +1,5 @@
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using ValTrainer.Core;
@@ -1468,6 +1469,139 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && Math.Abs(syntheticInteractionContrast.Estimate - 2.0) < 1e-9
             && syntheticInteractionContrast.LowerBound > 0
             && syntheticInteractionContrast.SimultaneousComparisons == 18);
+
+        double oaReferenceRadius = Math.Atan2(0.14, 18.0) * 180.0 / Math.PI;
+        var oaFlickPlan = RawAccelSyncCrossFactorDesign.Build(flick: true, oaReferenceRadius);
+        var oaMicroPlan = RawAccelSyncCrossFactorDesign.Build(flick: false, oaReferenceRadius);
+        Check("15.7 OA72 design has 72 rows per discrete task and covers all 4 factors",
+            oaFlickPlan.Count == RawAccelSyncCrossFactorDesign.RowsPerTask
+            && oaMicroPlan.Count == RawAccelSyncCrossFactorDesign.RowsPerTask
+            && oaFlickPlan.Select(x => x.DirectionLevel).Distinct().Count() == 8
+            && oaFlickPlan.Select(x => x.DistanceLevel).Distinct().Count() == 3
+            && oaFlickPlan.Select(x => x.SizeLevel).Distinct().Count() == 3
+            && oaFlickPlan.Select(x => x.AmplitudeLevel).Distinct().Count() == 3);
+        Check("15.7 all six pairwise factor cross-products are exactly balanced",
+            RawAccelSyncCrossFactorDesign.ValidateOrthogonality(out string oaDesignReason));
+
+        var oaSequenceA = RawAccelSyncCrossFactorDesign.BuildBalancedSequence(
+            flick: true, oaReferenceRadius, new Random(1729));
+        var oaSequenceB = RawAccelSyncCrossFactorDesign.BuildBalancedSequence(
+            flick: true, oaReferenceRadius, new Random(1729));
+        bool oaPairedSequence = oaSequenceA.Count == 72
+            && oaSequenceA.Select(x => x.RowIndex).Distinct().Count() == 72;
+        for (int i = 0; i < oaSequenceA.Count && oaPairedSequence; i += 2)
+        {
+            oaPairedSequence =
+                RawAccelSyncCrossFactorDesign.AreOppositeDirections(
+                    oaSequenceA[i].DirectionLevel, oaSequenceA[i + 1].DirectionLevel)
+                && oaSequenceA[i].AmplitudeLevel == oaSequenceA[i + 1].AmplitudeLevel;
+        }
+        Check("15.7 run order pairs opposite directions at the same amplitude without dropping OA rows",
+            oaPairedSequence);
+        Check("15.7 OA72 sequence is deterministic for a fixed run seed",
+            oaSequenceA.Select(x => x.RowIndex).SequenceEqual(oaSequenceB.Select(x => x.RowIndex)));
+
+        var oaSyntheticCaptures = new List<RawAccelSyncTrialCapture>();
+        for (int session = 0; session < 3; session++)
+        {
+            foreach (var (task, rows) in new[] { ("Flick", oaFlickPlan), ("Micro", oaMicroPlan) })
+            foreach (var row in rows)
+            {
+                double interaction = row.DistanceLevel == row.SizeLevel ? (session + 1) * 0.15 : 0.0;
+                double endpointError = 0.5 + session * 0.1 + interaction
+                    + row.AmplitudeLevel * 0.02 + row.DirectionLevel * 0.001;
+                var analysis = new RawAccelSyncTrialAnalysis
+                {
+                    ValidSampleCount = 3,
+                    SampleCount = 3,
+                    ClickNormalizedError = endpointError,
+                    EndpointNormalizedError = endpointError,
+                    AlongAxisOvershootDepthRadii = row.DistanceLevel == 2 ? 0.2 : 0,
+                    UndershootDepthRadii = row.SizeLevel == 0 ? 0.1 : 0,
+                };
+                oaSyntheticCaptures.Add(new RawAccelSyncTrialCapture(
+                    task, row.RowIndex + (task == "Micro" ? 1000 : 0), true, "hit",
+                    (row.DistanceMinimum + row.DistanceMaximum) / 2.0,
+                    row.TargetAngularRadiusDeg,
+                    (row.AmplitudeMinimumDeg + row.AmplitudeMaximumDeg) / 2.0,
+                    row.DistanceStratum, row.SizeStratum, row.AmplitudeStratum,
+                    row.DirectionStratum, analysis, Array.Empty<RawAccelSyncAimSample>())
+                {
+                    TargetDesignId = RawAccelSyncCrossFactorDesign.DesignId,
+                    TargetDesignRowIndex = row.RowIndex,
+                    PlannedDistanceLevel = row.DistanceLevel,
+                    PlannedSizeLevel = row.SizeLevel,
+                    PlannedAmplitudeLevel = row.AmplitudeLevel,
+                    PlannedDirectionLevel = row.DirectionLevel,
+                    PlannedDistanceStratum = row.DistanceStratum,
+                    PlannedSizeStratum = row.SizeStratum,
+                    PlannedAmplitudeStratum = row.AmplitudeStratum,
+                    PlannedDirectionStratum = row.DirectionStratum,
+                    PlannedAmplitudeMinimumDeg = row.AmplitudeMinimumDeg,
+                    PlannedAmplitudeMaximumDeg = row.AmplitudeMaximumDeg,
+                });
+            }
+        }
+        var firstSessionCaptures = oaSyntheticCaptures
+            .Where(x => x.TargetId < 1000).Take(72)
+            .Concat(oaSyntheticCaptures.Where(x => x.TargetId >= 1000).Take(72))
+            .ToArray();
+        var oaValidCaptureCheck = RawAccelSyncCrossFactorDesign.ValidateRun(
+            firstSessionCaptures, RawAccelSyncCrossFactorDesign.DesignId);
+        Check("15.7 each session passes exact row identity, planned factors and observed-geometry validation",
+            oaValidCaptureCheck.IsValid
+            && oaValidCaptureCheck.FlickRows == 72
+            && oaValidCaptureCheck.MicroRows == 72);
+        var oaDuplicateRows = firstSessionCaptures.ToArray();
+        oaDuplicateRows[1] = oaDuplicateRows[0];
+        var oaDuplicateCheck = RawAccelSyncCrossFactorDesign.ValidateRun(
+            oaDuplicateRows, RawAccelSyncCrossFactorDesign.DesignId);
+        Check("15.7 missing/duplicate OA row IDs invalidate the session",
+            !oaDuplicateCheck.IsValid);
+
+        var oaProfile = RawAccelSyncProfile.FromSettingsProfile(CreateProfile(1000, 0));
+        var oaRecords = new List<RawAccelSyncSettingsRunRecord>();
+        for (int session = 0; session < 3; session++)
+        {
+            var captures = oaSyntheticCaptures
+                .Skip(session * 144).Take(144).ToArray();
+            var run = CreateRunRecord(
+                "oa-candidate", oaProfile,
+                new RawAccelSyncTaskMetrics("oa-candidate", ValidBlocks: 1),
+                normalized.Dpi,
+                DateTimeOffset.UtcNow.AddMinutes(session),
+                "oa72-interaction-check",
+                isHoldout: false,
+                isBaseline: false) with
+            {
+                TargetDesignId = RawAccelSyncCrossFactorDesign.DesignId,
+                TargetDesignVersion = RawAccelSyncCrossFactorDesign.Version,
+                TargetDesignRowsPerTask = RawAccelSyncCrossFactorDesign.RowsPerTask,
+                OrderScheduleId = "oa-screening-schedule",
+                OrderStage = RawAccelSyncProfileOrder.StageScreening,
+                OrderSlotIndex = session,
+                TrialCaptures = captures,
+            };
+            oaRecords.Add(run);
+        }
+        // A valid exploratory preview must not be pooled into scheduled screening inference.
+        oaRecords.Add(oaRecords[0] with
+        {
+            RunId = "oa-preview-not-screening",
+            CreatedUtc = DateTimeOffset.UtcNow.AddHours(1),
+            OrderScheduleId = "",
+            OrderStage = "",
+            OrderSlotIndex = -1,
+        });
+        var oaInteractionSummaries = RawAccelSyncCrossFactorDesign.Analyze(oaRecords, 0.05);
+        Check("15.7 session-level interaction report computes 30 task/metric/pair summaries without treating previews or trials as independent n",
+            oaInteractionSummaries.Count == 30
+            && oaInteractionSummaries.All(x => x.ValidSessions == 3 && x.PairCells > 0)
+            && oaInteractionSummaries.Any(x => x.InteractionRmsInterval != null)
+            && oaInteractionSummaries.Any(x =>
+                x.Task == "Micro" && x.MetricKey == "EndpointError"
+                && x.FactorA == "Distance" && x.FactorB == "Angular size"
+                && x.MeanInteractionRms is > 0.01));
 
         Console.WriteLine(failures == 0
             ? "[rawaccel-sync-check] RESULT: PASS"

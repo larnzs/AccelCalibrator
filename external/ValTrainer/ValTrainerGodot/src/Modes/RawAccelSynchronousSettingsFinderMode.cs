@@ -22,12 +22,21 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         string DistanceStratum, float DistanceMinimum, float DistanceMaximum,
         string SizeStratum, double TargetAngularRadiusDeg,
         string AmplitudeStratum, float AmplitudeMinimum, float AmplitudeMaximum,
-        string DirectionStratum);
+        string DirectionStratum,
+        int DesignRowIndex = -1,
+        int DistanceLevel = -1,
+        int SizeLevel = -1,
+        int AmplitudeLevel = -1,
+        int DirectionLevel = -1);
 
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
-    const int FlickTargetCount = 18;
-    const int MicroTargetCount = 24;
+    const int LegacyFlickTargetCount = 18;
+    const int LegacyMicroTargetCount = 24;
     const float TrackingDuration = 20f;
+    int flickTargetCount = LegacyFlickTargetCount;
+    int microTargetCount = LegacyMicroTargetCount;
+    string targetDesignId = "";
+    string targetDesignValidationStatus = "";
 
     Phase phase;
     bool previousConfirm;
@@ -205,8 +214,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             if (profile != null)
                 yield return L.F($"SYNCHRONOUS  Speed {profile.X.SyncSpeed:0.###} · Motivity {profile.X.Motivity:0.###} · Gamma {profile.X.Gamma:0.###} · Smooth {profile.X.Smooth:0.###}");
         }
-        if (phase == Phase.Flick) yield return L.F($"FLICK  {Math.Min(attempts, FlickTargetCount)} / {FlickTargetCount}");
-        if (phase == Phase.Micro) yield return L.F($"MICRO  {Math.Min(attempts, MicroTargetCount)} / {MicroTargetCount}");
+        if (phase == Phase.Flick) yield return L.F($"FLICK  {Math.Min(attempts, flickTargetCount)} / {flickTargetCount}");
+        if (phase == Phase.Micro) yield return L.F($"MICRO  {Math.Min(attempts, microTargetCount)} / {microTargetCount}");
+        if (targetDesignId == RawAccelSyncCrossFactorDesign.DesignId)
+            yield return L.N("TARGET DESIGN · OA72 PAIRWISE BALANCED");
         if (phase == Phase.Tracking) yield return L.N("TRACKING · FOLLOW THE MOVING TARGET");
         if (phase == Phase.HumanFeedback)
             yield return L.F($"PLAYER FEEDBACK · {humanFeedbackTask.ToUpperInvariant()} · {Math.Min(humanFeedbackRatingIndex, HumanFeedbackLabels.Length)}/{HumanFeedbackLabels.Length}");
@@ -738,12 +749,12 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
     void SpawnTrial()
     {
-        if (phase == Phase.Flick && attempts >= FlickTargetCount)
+        if (phase == Phase.Flick && attempts >= flickTargetCount)
         {
             BeginHumanFeedback("Flick");
             return;
         }
-        if (phase == Phase.Micro && attempts >= MicroTargetCount)
+        if (phase == Phase.Micro && attempts >= microTargetCount)
         {
             BeginHumanFeedback("Micro");
             return;
@@ -787,7 +798,12 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         currentTargetAmplitude = initialError.Length();
         currentDistanceStratum = condition.DistanceStratum;
         currentSizeStratum = condition.SizeStratum;
-        currentAmplitudeStratum = ClassifyAmplitudeStratum(currentTargetAmplitude, phase == Phase.Flick);
+        currentAmplitudeStratum = targetDesignId == RawAccelSyncCrossFactorDesign.DesignId
+            ? currentTargetAmplitude >= condition.AmplitudeMinimum - 0.25
+                && currentTargetAmplitude <= condition.AmplitudeMaximum + 0.25
+                    ? condition.AmplitudeStratum
+                    : currentTargetAmplitude < condition.AmplitudeMinimum ? "below-range" : "above-range"
+            : ClassifyAmplitudeStratum(currentTargetAmplitude, phase == Phase.Flick);
         currentDirectionStratum = ClassifyDirectionStratum(-initialError);
         currentTrialSamples = new List<RawAccelSyncAimSample>(256);
         CaptureStaticAimSample();
@@ -868,10 +884,25 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             : acquisitionPolicy?.MicroStableDwellMs / 1000.0;
         var analysis = RawAccelSyncTrialAnalyzer.AnalyzeDiscrete(currentTrialSamples, stableDwellSeconds);
         string taskName = phase == Phase.Flick ? "Flick" : "Micro";
+        var completedCondition = activeTrialCondition;
         trialCaptures.Add(new RawAccelSyncTrialCapture(
             taskName, targetId, hit, reason, currentTargetWorldDistance, angularRadius,
             currentTargetAmplitude, currentDistanceStratum, currentSizeStratum,
-            currentAmplitudeStratum, currentDirectionStratum, analysis, currentTrialSamples.ToArray()));
+            currentAmplitudeStratum, currentDirectionStratum, analysis, currentTrialSamples.ToArray())
+        {
+            TargetDesignId = targetDesignId,
+            TargetDesignRowIndex = completedCondition?.DesignRowIndex ?? -1,
+            PlannedDistanceLevel = completedCondition?.DistanceLevel ?? -1,
+            PlannedSizeLevel = completedCondition?.SizeLevel ?? -1,
+            PlannedAmplitudeLevel = completedCondition?.AmplitudeLevel ?? -1,
+            PlannedDirectionLevel = completedCondition?.DirectionLevel ?? -1,
+            PlannedDistanceStratum = completedCondition?.DistanceStratum ?? "",
+            PlannedSizeStratum = completedCondition?.SizeStratum ?? "",
+            PlannedAmplitudeStratum = completedCondition?.AmplitudeStratum ?? "",
+            PlannedDirectionStratum = completedCondition?.DirectionStratum ?? "",
+            PlannedAmplitudeMinimumDeg = completedCondition?.AmplitudeMinimum,
+            PlannedAmplitudeMaximumDeg = completedCondition?.AmplitudeMaximum,
+        });
         Vector2 endpointError = AimPlusMath.CrossMinus(G.View, target.Position);
         double normalizedEndpoint = analysis.ClickNormalizedError ?? analysis.EndpointNormalizedError ?? double.NaN;
         double efficiency = analysis.PathEfficiency ?? 0;
@@ -1032,7 +1063,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (manuallyConfirmed && !profileChanged)
         {
             var record = new RawAccelSyncSettingsRunRecord(
-                acquisitionPolicy != null ? 7 : interactionPlan != null ? 6 : 5,
+                targetDesignId == RawAccelSyncCrossFactorDesign.DesignId
+                    ? 8 : acquisitionPolicy != null ? 7 : interactionPlan != null ? 6 : 5,
                 runId,
                 createdUtc,
                 candidateId,
@@ -1084,7 +1116,11 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 interactionPlan == null ? -1 : orderSchedule == null ? -1 : orderSchedule.CandidateId == candidateId
                     ? RawAccelSyncFactorialInteraction.ConditionAt(interactionPlan, orderSlotIndex) : -1,
                 interactionPlan == null ? -1 : orderSlotIndex,
-                acquisitionPolicy);
+                acquisitionPolicy,
+                targetDesignId,
+                targetDesignId == RawAccelSyncCrossFactorDesign.DesignId ? RawAccelSyncCrossFactorDesign.Version : 0,
+                targetDesignId == RawAccelSyncCrossFactorDesign.DesignId ? RawAccelSyncCrossFactorDesign.RowsPerTask : 0,
+                targetDesignValidationStatus);
             savedRecordPath = RawAccelSyncSettingsHistory.Save(record);
 
             if (savedRecordPath != null && interactionPlan != null && orderSchedule != null)
@@ -1150,6 +1186,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
     RawAccelSyncTaskMetrics BuildMetrics()
     {
+        if (targetDesignId == RawAccelSyncCrossFactorDesign.DesignId)
+            targetDesignValidationStatus = RawAccelSyncCrossFactorDesign.ValidateRun(trialCaptures, targetDesignId).Status;
+        else
+            targetDesignValidationStatus = "Legacy marginal target protocol";
         double? medianFlick = flickTimes.Count > 0 ? Median(flickTimes) : null;
         double[] stableTimes = trialCaptures.Where(x => x.Task == "Flick")
             .Select(x => x.Analysis.StableAcquisitionTimeMs)
@@ -1199,10 +1239,12 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             TrackingJitterRms: jitterRms,
             TrackingLagMs: trackingAnalysis?.MedianCrosshairResponseLagMs,
             TrackingReversalError: reversal,
-            ValidBlocks: flickTrials == FlickTargetCount
-                && microTrials == MicroTargetCount
-                && trialCaptures.Count == FlickTargetCount + MicroTargetCount
+            ValidBlocks: flickTrials == flickTargetCount
+                && microTrials == microTargetCount
+                && trialCaptures.Count == flickTargetCount + microTargetCount
                 && trialCaptures.All(x => x.Analysis.ValidSampleCount >= 3 && x.Analysis.TimestampGapCount <= 3)
+                && (targetDesignId != RawAccelSyncCrossFactorDesign.DesignId
+                    || RawAccelSyncCrossFactorDesign.ValidateRun(trialCaptures, targetDesignId).IsValid)
                 && trackingAimSamples.Count >= 120
                 && trackingAnalysis is { Geometry.TimestampGapCount: <= 3 }
                 && droppedSamples <= 3
@@ -1284,6 +1326,12 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             acquisitionPolicy == null
                 ? L.N("Flick 80 ms · Micro / Tracking criteria not registered")
                 : $"Flick {acquisitionPolicy.FlickStableDwellMs:0.###} ms · Micro {acquisitionPolicy.MicroStableDwellMs:0.###} ms · Tracking {acquisitionPolicy.TrackingStableDwellMs:0.###} ms · Tracking re-acquisition {acquisitionPolicy.TrackingReacquisitionDwellMs:0.###} ms");
+        if (targetDesignId.Length > 0)
+        {
+            yield return (L.N("Target design"), $"{targetDesignId} · {flickTargetCount} Flick + {microTargetCount} Micro rows");
+            yield return (L.N("Target design validation"), targetDesignValidationStatus.Length > 0
+                ? targetDesignValidationStatus : L.N("Validation pending"));
+        }
         if (metrics != null)
         {
             yield return (L.N("Flick hit rate"), $"{metrics.FlickHitRate?.ToString("P1", Inv) ?? "—"} · {metrics.FlickTrials} trials");
@@ -1398,6 +1446,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         var history = RawAccelSyncSettingsHistory.Load();
 
         acquisitionPolicy = null;
+        targetDesignId = "";
+        targetDesignValidationStatus = "";
         if (requestedInteractionStudyId.Length > 0)
         {
             var study = RawAccelSyncFactorialInteraction.Load(requestedInteractionStudyId);
@@ -1430,6 +1480,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 message = L.N("The original confirmed baseline record is missing or no longer matches this factorial plan.");
                 return false;
             }
+            targetDesignId = source.TargetDesignId ?? "";
             var persistedAcquisitionPolicy = RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(study.SourceExperimentGroupId);
             if (study.SchemaVersion >= 2)
             {
@@ -1489,7 +1540,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             orderCondition = cell.Code;
             orderRestElapsedSeconds = 0;
             orderRestAcknowledged = false;
-            return true;
+            acquisitionPolicy ??= RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(experimentGroupId);
+            return PrepareTrialConditionsForCurrentGroup();
         }
 
         if (requestedOrderScheduleId.Length > 0)
@@ -1561,6 +1613,13 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 message = L.F($"The saved order schedule no longer matches the saved baseline/candidate context. {contextReason}");
                 return false;
             }
+            if (!string.Equals(baseline.TargetDesignId ?? "", candidate.TargetDesignId ?? "", StringComparison.Ordinal))
+            {
+                phase = Phase.Blocked;
+                message = L.N("The baseline and candidate use different target-design protocols. Start a new baseline group; target designs cannot be mixed within one comparison.");
+                return false;
+            }
+            targetDesignId = baseline.TargetDesignId ?? "";
 
             if (!RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
                     baseline.Profile, candidate.Profile, out string changedParameter))
@@ -1628,6 +1687,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 return false;
             }
             experimentGroupId = baselineRepeat.ExperimentGroupId;
+            targetDesignId = baselineRepeat.TargetDesignId ?? "";
             var baselineGroupRecords = history.Where(x =>
                 string.Equals(x.ExperimentGroupId, experimentGroupId, StringComparison.Ordinal)).ToArray();
             if (RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(experimentGroupId).Count > 0
@@ -1642,6 +1702,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         else if (baselineRun)
         {
             experimentGroupId = Guid.NewGuid().ToString("N");
+            targetDesignId = RawAccelSyncCrossFactorDesign.DesignId;
             orderSchedule = null;
             orderSlotIndex = -1;
             orderCondition = "";
@@ -1658,6 +1719,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 return false;
             }
             experimentGroupId = baseline.ExperimentGroupId;
+            targetDesignId = baseline.TargetDesignId ?? "";
             var groupRecords = history.Where(x => string.Equals(x.ExperimentGroupId, experimentGroupId, StringComparison.Ordinal)).ToArray();
             var schedules = RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(experimentGroupId);
             var registeredPowerPlan = RawAccelSyncSettingsHistory.LoadPowerPlan(experimentGroupId);
@@ -1738,10 +1800,38 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         }
 
         acquisitionPolicy ??= RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(experimentGroupId);
-        trialSeed = SeedFor(experimentGroupId + (holdoutRun ? "|holdout" : "|screening"));
+        return PrepareTrialConditionsForCurrentGroup();
+    }
+
+    bool PrepareTrialConditionsForCurrentGroup()
+    {
+        bool useCrossFactorDesign = string.Equals(
+            targetDesignId, RawAccelSyncCrossFactorDesign.DesignId, StringComparison.Ordinal);
+        if (targetDesignId.Length > 0 && !useCrossFactorDesign)
+        {
+            phase = Phase.Blocked;
+            message = L.F($"Unknown target-design version '{targetDesignId}'. No trials were scored.");
+            return false;
+        }
+        if (useCrossFactorDesign && !RawAccelSyncCrossFactorDesign.ValidateOrthogonality(out string designError))
+        {
+            phase = Phase.Blocked;
+            message = L.F($"The registered OA72 target design failed validation: {designError}");
+            return false;
+        }
+
+        flickTargetCount = useCrossFactorDesign ? RawAccelSyncCrossFactorDesign.RowsPerTask : LegacyFlickTargetCount;
+        microTargetCount = useCrossFactorDesign ? RawAccelSyncCrossFactorDesign.RowsPerTask : LegacyMicroTargetCount;
+        string seedMaterial = experimentGroupId + (holdoutRun ? "|holdout" : "|screening");
+        if (useCrossFactorDesign) seedMaterial += "|" + targetDesignId;
+        trialSeed = SeedFor(seedMaterial);
         trialRandom = new Random(trialSeed);
-        flickConditions = BuildTrialConditions(FlickTargetCount, flick: true);
-        microConditions = BuildTrialConditions(MicroTargetCount, flick: false);
+        flickConditions = useCrossFactorDesign
+            ? BuildCrossFactorTrialConditions(flick: true)
+            : BuildTrialConditions(flickTargetCount, flick: true);
+        microConditions = useCrossFactorDesign
+            ? BuildCrossFactorTrialConditions(flick: false)
+            : BuildTrialConditions(microTargetCount, flick: false);
         return true;
     }
 
@@ -1775,6 +1865,18 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         string horizontal = x < 0 ? "Left" : "Right";
         string vertical = y > 0 ? "Up" : "Down";
         return $"Diagonal {vertical}-{horizontal}";
+    }
+
+    TrialCondition[] BuildCrossFactorTrialConditions(bool flick)
+    {
+        double referenceRadius = AimPlusMath.RadiusDeg(0.14f, 18f);
+        var plan = RawAccelSyncCrossFactorDesign.BuildBalancedSequence(flick, referenceRadius, trialRandom);
+        return plan.Select(x => new TrialCondition(
+            x.DistanceStratum, x.DistanceMinimum, x.DistanceMaximum,
+            x.SizeStratum, x.TargetAngularRadiusDeg,
+            x.AmplitudeStratum, x.AmplitudeMinimumDeg, x.AmplitudeMaximumDeg,
+            x.DirectionStratum,
+            x.RowIndex, x.DistanceLevel, x.SizeLevel, x.AmplitudeLevel, x.DirectionLevel)).ToArray();
     }
 
     TrialCondition[] BuildTrialConditions(int count, bool flick)
@@ -1923,7 +2025,11 @@ public sealed record RawAccelSyncSettingsRunRecord(
     string InteractionStudyId = "",
     int InteractionConditionIndex = -1,
     int InteractionSlotIndex = -1,
-    RawAccelSyncAcquisitionPolicy? AcquisitionPolicy = null);
+    RawAccelSyncAcquisitionPolicy? AcquisitionPolicy = null,
+    string TargetDesignId = "",
+    int TargetDesignVersion = 0,
+    int TargetDesignRowsPerTask = 0,
+    string TargetDesignValidationStatus = "");
 
 public sealed record RawAccelSyncNonInferiorityMargins(
     int SchemaVersion,

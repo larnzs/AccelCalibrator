@@ -153,6 +153,21 @@ public sealed record RawAccelSyncTrialCapture(
 {
     public string StratumKey => string.Join("|", Task, DistanceStratum, SizeStratum, AmplitudeStratum, DirectionStratum);
     public string FittsSequenceKey => string.Join("|", Task, SizeStratum);
+
+    // Versioned target-design identity is stored beside each discrete trial so histories can be
+    // revalidated and analyzed without reconstructing the generator used at capture time.
+    public string TargetDesignId { get; init; } = "";
+    public int TargetDesignRowIndex { get; init; } = -1;
+    public int PlannedDistanceLevel { get; init; } = -1;
+    public int PlannedSizeLevel { get; init; } = -1;
+    public int PlannedAmplitudeLevel { get; init; } = -1;
+    public int PlannedDirectionLevel { get; init; } = -1;
+    public string PlannedDistanceStratum { get; init; } = "";
+    public string PlannedSizeStratum { get; init; } = "";
+    public string PlannedAmplitudeStratum { get; init; } = "";
+    public string PlannedDirectionStratum { get; init; } = "";
+    public double? PlannedAmplitudeMinimumDeg { get; init; }
+    public double? PlannedAmplitudeMaximumDeg { get; init; }
 }
 
 public sealed record RawAccelSyncFittsThroughput(
