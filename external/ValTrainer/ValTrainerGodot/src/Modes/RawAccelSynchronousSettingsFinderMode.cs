@@ -1819,9 +1819,9 @@ public static class RawAccelSyncSettingsHistory
 
         var baseline = groupRecords.Where(x => x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)
             .OrderBy(x => x.CreatedUtc).FirstOrDefault();
-        if (baseline == null)
+        if (baseline == null || !baseline.DriverProfileManuallyConfirmed)
         {
-            reason = "A valid exploratory baseline is required before a power plan can be registered.";
+            reason = "A valid manually confirmed exploratory baseline is required before a power plan can be registered.";
             return false;
         }
 
@@ -1833,6 +1833,12 @@ public static class RawAccelSyncSettingsHistory
         if (candidates.Length == 0)
         {
             reason = "Run one valid exploratory preview for every candidate being compared before registering the plan.";
+            return false;
+        }
+
+        if (candidates.Any(x => !x.DriverProfileManuallyConfirmed))
+        {
+            reason = "Every candidate preview must be a complete, manually confirmed session before the power plan can be registered.";
             return false;
         }
 
