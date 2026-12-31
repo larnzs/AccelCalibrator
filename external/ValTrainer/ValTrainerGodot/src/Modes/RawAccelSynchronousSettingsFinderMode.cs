@@ -2012,6 +2012,12 @@ public static class RawAccelSyncSettingsHistory
             if (!Directory.Exists(DirectoryPath)) return Array.Empty<RawAccelSyncSettingsRunRecord>();
             var result = new List<RawAccelSyncSettingsRunRecord>();
             foreach (string path in Directory.GetFiles(DirectoryPath, "*.json")
+                         .Where(path =>
+                         {
+                             string name = Path.GetFileName(path);
+                             return !name.StartsWith("profile-order-", StringComparison.Ordinal)
+                                 && !name.StartsWith("holdout-noninferiority-", StringComparison.Ordinal);
+                         })
                          .OrderByDescending(File.GetLastWriteTimeUtc).Take(Math.Clamp(maximumRuns, 1, 5000)))
             {
                 try
