@@ -1397,6 +1397,7 @@ public sealed record RawAccelSyncCandidateUncertainty(
     RawAccelSyncConfidenceInterval? FlickHitRate95,
     RawAccelSyncConfidenceInterval? MicroHitRate95,
     RawAccelSyncConfidenceInterval? FlickOvershootRate95,
+    RawAccelSyncConfidenceInterval? FlickUnderreachRate95,
     RawAccelSyncConfidenceInterval? MicroEndpointError95,
     RawAccelSyncConfidenceInterval? TrackingError95,
     RawAccelSyncIndependentEffectSize? FlickHitRateEffectVsBaseline,
@@ -2617,6 +2618,8 @@ public static class RawAccelSyncSettingsHistory
         var screening = OrderScreeningRecords(groupRecords, latest.ExperimentGroupId)
             .Where(x => x.Metrics.ValidBlocks > 0).ToArray();
         var baseline = screening.Where(x => x.IsBaseline).ToArray();
+        double intervalFamilywiseAlpha = powerPlan?.FamilywiseAlpha ?? 0.05;
+        int intervalComparisons = powerPlan?.SimultaneousHypotheses ?? 1;
         return screening.GroupBy(x => x.CandidateId, StringComparer.Ordinal).Select(group =>
         {
             var runs = group.ToArray();
@@ -2637,11 +2640,12 @@ public static class RawAccelSyncSettingsHistory
             return new RawAccelSyncCandidateUncertainty(
                 group.Key,
                 runs.Length,
-                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.FlickHitRate)),
-                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.MicroHitRate)),
-                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.FlickOvershootRate)),
-                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.MedianMicroEndpointErrorRadii)),
-                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.TrackingNormalizedErrorRms)),
+                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.FlickHitRate), intervalFamilywiseAlpha, intervalComparisons),
+                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.MicroHitRate), intervalFamilywiseAlpha, intervalComparisons),
+                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.FlickOvershootRate), intervalFamilywiseAlpha, intervalComparisons),
+                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.FlickUnderreachRate), intervalFamilywiseAlpha, intervalComparisons),
+                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.MedianMicroEndpointErrorRadii), intervalFamilywiseAlpha, intervalComparisons),
+                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.TrackingNormalizedErrorRms), intervalFamilywiseAlpha, intervalComparisons),
                 group.Key == baseline.FirstOrDefault()?.CandidateId ? null
                     : RawAccelSyncStatistics.IndependentCohenD(pairedBaselineFlick, Flick(x => x.FlickHitRate)),
                 group.Key == baseline.FirstOrDefault()?.CandidateId ? null
