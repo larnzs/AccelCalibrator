@@ -606,15 +606,26 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && !RawAccelSyncProfileOrder.IsValidTiming(5, double.PositiveInfinity));
 
         string orderTestGroup = "profile-order-test-" + Guid.NewGuid().ToString("N");
+        DateTimeOffset orderPreviewTime = DateTimeOffset.UtcNow.AddMinutes(-2);
         var orderBaselinePreview = CreateRunRecord("order-baseline", baselineProfile, baselineMetrics,
-            recommendationPreflight.Dpi, DateTimeOffset.UtcNow, orderTestGroup, false, true);
+            recommendationPreflight.Dpi, orderPreviewTime, orderTestGroup, false, true);
         var orderCandidatePreview = CreateRunRecord("order-candidate", winningProfile, winningMetrics,
-            recommendationPreflight.Dpi, DateTimeOffset.UtcNow.AddSeconds(1), orderTestGroup, false, false);
+            recommendationPreflight.Dpi, orderPreviewTime.AddSeconds(1), orderTestGroup, false, false);
         var orderTestRecords = new List<RawAccelSyncSettingsRunRecord>
         {
             orderBaselinePreview,
             orderCandidatePreview,
         };
+        var orderAcquisitionPolicy = new RawAccelSyncAcquisitionPolicy(
+            1, orderTestGroup, DateTimeOffset.UtcNow,
+            RawAccelSyncAcquisitionPolicyValidation.ExistingFlickStableDwellMs,
+            120, 180, 220,
+            "Synthetic fixture values exercise the immutable per-task acquisition policy.");
+        bool orderAcquisitionPolicySaved = RawAccelSyncSettingsHistory.TrySaveAcquisitionPolicy(
+            orderTestRecords, orderAcquisitionPolicy, out _);
+        Check("15.5 registers explicit task acquisition criteria before a new order schedule",
+            orderAcquisitionPolicySaved
+            && RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(orderTestGroup) == orderAcquisitionPolicy);
         var powerEndpointInputs = RawAccelSyncPowerPlanning.EndpointDefinitions
             .Select(x => new RawAccelSyncPowerEndpointInput(x.MetricKey, 0.1, 0.25))
             .ToArray();
@@ -754,7 +765,8 @@ public static class RawAccelSynchronousSettingsFinderCheck
         Check("profile order schedule is persisted from a one-parameter baseline/candidate pair",
             orderCreated && orderSchedule != null
             && RawAccelSyncSettingsHistory.LoadProfileOrderScheduleById(orderSchedule!.ScheduleId) != null
-            && orderSchedule.SchemaVersion == 2
+            && orderSchedule.SchemaVersion == 3
+            && orderSchedule.AcquisitionPolicy == orderAcquisitionPolicy
             && orderSchedule.TargetSessionsPerCondition == powerPlan?.PlannedSessionsPerCondition
             && orderSchedule.PowerPlanId == powerPlan?.PlanId
             && RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule) == 8);
@@ -795,6 +807,8 @@ public static class RawAccelSynchronousSettingsFinderCheck
                     OrderMinimumRestSeconds = orderSchedule.MinimumRestSeconds,
                     OrderRestElapsedSeconds = slot == 0 ? 0 : orderSchedule.MinimumRestSeconds,
                     OrderRestAcknowledged = true,
+                    SchemaVersion = 7,
+                    AcquisitionPolicy = orderSchedule.AcquisitionPolicy,
                 };
 
                 if (slot == 0)
