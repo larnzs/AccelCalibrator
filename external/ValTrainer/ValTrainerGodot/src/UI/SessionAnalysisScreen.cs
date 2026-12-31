@@ -353,26 +353,5 @@ public partial class SessionAnalysisScreen : ScreenBase
 
     static string Fmt(double? value) =>
         value is { } v && double.IsFinite(v) ? v.ToString("0.###", Inv) : "—";
-
-    });
-    }
-
-    void AddNote(VBoxContainer parent, string note)
-    {
-        if (string.IsNullOrWhiteSpace(note)) return;
-        var label = Lbl(note, UiTheme.Body, 13, UiTheme.Dim);
-        label.AutowrapMode = TextServer.AutowrapMode.WordSmart;
-        label.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        parent.AddChild(label);
-    }
-
-    void AddModel(VBoxContainer parent, string axis, NativeResponseAxisSummary model)
-    {
-        AddRow(parent, axis + " axis",
-            $"{model.PreferredModel} · n={model.Samples} · gain={Fmt(model.MeanNormalizedGain)} · speed {Fmt(model.MinimumSpeedCountsPerSecond)}–{Fmt(model.MaximumSpeedCountsPerSecond)} counts/s");
-        AddNote(parent, model.Status);
-    }
-
-    static string Fmt(double? value) =>
-        value is { } v && double.IsFinite(v) ? v.ToString("0.###", Inv) : "—";
+}
 }
