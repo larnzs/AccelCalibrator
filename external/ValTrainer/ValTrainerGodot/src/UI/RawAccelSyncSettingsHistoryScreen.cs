@@ -244,15 +244,23 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
 
                 if (uncertaintyByCandidate.TryGetValue(candidate.CandidateId, out var uncertainty))
                 {
-                    AddRow(rows, "Flick hit rate · family-wise interval", FormatRateInterval(uncertainty.FlickHitRate95), UiTheme.Text);
-                    AddRow(rows, "Micro hit rate · family-wise interval", FormatRateInterval(uncertainty.MicroHitRate95), UiTheme.Text);
-                    AddRow(rows, "Flick overshoot · family-wise interval", FormatRateInterval(uncertainty.FlickOvershootRate95), UiTheme.Text);
-                    AddRow(rows, "Flick underreach · family-wise interval", FormatRateInterval(uncertainty.FlickUnderreachRate95), UiTheme.Text);
-                    AddRow(rows, "Micro endpoint error · family-wise interval", FormatInterval(uncertainty.MicroEndpointError95), UiTheme.Text);
-                    AddRow(rows, "Tracking error · family-wise interval", FormatInterval(uncertainty.TrackingError95), UiTheme.Text);
-                    AddRow(rows, "Flick hit effect vs baseline", FormatEffect(uncertainty.FlickHitRateEffectVsBaseline), UiTheme.Text);
-                    AddRow(rows, "Micro hit effect vs baseline", FormatEffect(uncertainty.MicroHitRateEffectVsBaseline), UiTheme.Text);
-                    AddRow(rows, "Tracking error effect vs baseline", FormatEffect(uncertainty.TrackingErrorEffectVsBaseline), UiTheme.Text);
+                    if (isBaseline && powerPlan != null)
+                    {
+                        AddRow(rows, "Shared baseline reference",
+                            "Used in every candidate contrast; not counted as an additional candidate hypothesis.", UiTheme.Dim);
+                    }
+                    else
+                    {
+                        AddRow(rows, "Flick hit rate · family-wise interval", FormatRateInterval(uncertainty.FlickHitRate95), UiTheme.Text);
+                        AddRow(rows, "Micro hit rate · family-wise interval", FormatRateInterval(uncertainty.MicroHitRate95), UiTheme.Text);
+                        AddRow(rows, "Flick overshoot · family-wise interval", FormatRateInterval(uncertainty.FlickOvershootRate95), UiTheme.Text);
+                        AddRow(rows, "Flick underreach · family-wise interval", FormatRateInterval(uncertainty.FlickUnderreachRate95), UiTheme.Text);
+                        AddRow(rows, "Micro endpoint error · family-wise interval", FormatInterval(uncertainty.MicroEndpointError95), UiTheme.Text);
+                        AddRow(rows, "Tracking error · family-wise interval", FormatInterval(uncertainty.TrackingError95), UiTheme.Text);
+                        AddRow(rows, "Flick hit effect vs baseline", FormatEffect(uncertainty.FlickHitRateEffectVsBaseline), UiTheme.Text);
+                        AddRow(rows, "Micro hit effect vs baseline", FormatEffect(uncertainty.MicroHitRateEffectVsBaseline), UiTheme.Text);
+                        AddRow(rows, "Tracking error effect vs baseline", FormatEffect(uncertainty.TrackingErrorEffectVsBaseline), UiTheme.Text);
+                    }
                 }
                 else
                 {
