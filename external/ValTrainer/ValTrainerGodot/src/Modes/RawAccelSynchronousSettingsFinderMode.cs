@@ -2642,9 +2642,12 @@ public static class RawAccelSyncSettingsHistory
         var baseline = screening.Where(x => x.IsBaseline).ToArray();
         double intervalFamilywiseAlpha = powerPlan?.FamilywiseAlpha ?? 0.05;
         int intervalComparisons = powerPlan?.SimultaneousHypotheses ?? 1;
+        string? sharedBaselineCandidateId = baseline.FirstOrDefault()?.CandidateId;
         return screening.GroupBy(x => x.CandidateId, StringComparer.Ordinal).Select(group =>
         {
             var runs = group.ToArray();
+            // The shared baseline is a control reference, not an additional candidate × endpoint hypothesis.
+            // Candidate mean intervals therefore use m = candidate count × six endpoints, as preregistered.
             var metrics = runs.Select(x => x.Metrics).ToArray();
             double[] Flick(Func<RawAccelSyncTaskMetrics, double?> selector) =>
                 metrics.Select(x => selector(x) ?? double.NaN).ToArray();
@@ -2659,20 +2662,22 @@ public static class RawAccelSyncSettingsHistory
             double[] pairedBaselineMicro = pairedBaseline.Select(x => x.Metrics.MicroHitRate ?? double.NaN).ToArray();
             double[] pairedBaselineTracking = pairedBaseline.Select(x => x.Metrics.TrackingNormalizedErrorRms ?? double.NaN).ToArray();
 
+            bool isSharedBaselineReference = powerPlan != null
+                && string.Equals(group.Key, sharedBaselineCandidateId, StringComparison.Ordinal);
             return new RawAccelSyncCandidateUncertainty(
                 group.Key,
                 runs.Length,
-                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.FlickHitRate), intervalFamilywiseAlpha, intervalComparisons),
-                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.MicroHitRate), intervalFamilywiseAlpha, intervalComparisons),
-                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.FlickOvershootRate), intervalFamilywiseAlpha, intervalComparisons),
-                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.FlickUnderreachRate), intervalFamilywiseAlpha, intervalComparisons),
-                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.MedianMicroEndpointErrorRadii), intervalFamilywiseAlpha, intervalComparisons),
-                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.TrackingNormalizedErrorRms), intervalFamilywiseAlpha, intervalComparisons),
-                group.Key == baseline.FirstOrDefault()?.CandidateId ? null
+                isSharedBaselineReference ? null : RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.FlickHitRate), intervalFamilywiseAlpha, intervalComparisons),
+                isSharedBaselineReference ? null : RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.MicroHitRate), intervalFamilywiseAlpha, intervalComparisons),
+                isSharedBaselineReference ? null : RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.FlickOvershootRate), intervalFamilywiseAlpha, intervalComparisons),
+                isSharedBaselineReference ? null : RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.FlickUnderreachRate), intervalFamilywiseAlpha, intervalComparisons),
+                isSharedBaselineReference ? null : RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.MedianMicroEndpointErrorRadii), intervalFamilywiseAlpha, intervalComparisons),
+                isSharedBaselineReference ? null : RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.TrackingNormalizedErrorRms), intervalFamilywiseAlpha, intervalComparisons),
+                string.Equals(group.Key, sharedBaselineCandidateId, StringComparison.Ordinal) ? null
                     : RawAccelSyncStatistics.IndependentCohenD(pairedBaselineFlick, Flick(x => x.FlickHitRate)),
-                group.Key == baseline.FirstOrDefault()?.CandidateId ? null
+                string.Equals(group.Key, sharedBaselineCandidateId, StringComparison.Ordinal) ? null
                     : RawAccelSyncStatistics.IndependentCohenD(pairedBaselineMicro, Flick(x => x.MicroHitRate)),
-                group.Key == baseline.FirstOrDefault()?.CandidateId ? null
+                string.Equals(group.Key, sharedBaselineCandidateId, StringComparison.Ordinal) ? null
                     : RawAccelSyncStatistics.IndependentCohenD(pairedBaselineTracking, Flick(x => x.TrackingNormalizedErrorRms)));
         }).ToArray();
     }
