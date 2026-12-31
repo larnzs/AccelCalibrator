@@ -340,6 +340,50 @@ public static class NativeSessionAnalysisCheck
                     && Math.Abs(normalizedSummary.Devices.Single().Speed.P50.GetValueOrDefault() - 12.5) < 0.001
                     && normalizedSummary.Devices.Single().CurveExposure.Available);
 
+                var unresolvedDpiSnapshot = settingsSnapshot with
+                {
+                    Devices = new[]
+                    {
+                        settingsSnapshot.Devices.Single() with
+                        {
+                            Dpi = null,
+                            PollTimeLock = true,
+                            PollingRateHz = 1000,
+                        }
+                    },
+                };
+                var unresolvedDpiSession = new SessionAnalysisTelemetry
+                {
+                    ModeKey = "rawaccel_sync_settings",
+                    ClockFrequencyHz = Stopwatch.Frequency,
+                    UsesStandardRunHistory = false,
+                };
+                unresolvedDpiSession.SetRawAccelSettingsSnapshot(unresolvedDpiSnapshot);
+                unresolvedDpiSession.SetOriginalInputConsent(true, originalInputStart,
+                    DateTimeOffset.UtcNow, "synthetic unresolved-DPI consent");
+                unresolvedDpiSession.AddRawInputSample(new RawInputMouseSample
+                {
+                    Index = 0,
+                    MonotonicTimestampTicks = originalInputStart,
+                    DevicePath = rawInputPath,
+                    OriginalInputConsentActive = true,
+                });
+                unresolvedDpiSession.AddRawInputSample(new RawInputMouseSample
+                {
+                    Index = 1,
+                    MonotonicTimestampTicks = originalInputSecond,
+                    DevicePath = rawInputPath,
+                    OriginalInputConsentActive = true,
+                    OriginalInputCandidateReceived = true,
+                    ExtraInformation = 0x00040003u,
+                });
+                var unresolvedDpiSummary = RawAccelOriginalInputAnalyzer.Analyze(unresolvedDpiSession);
+                Check("missing Device DPI withholds speed quantiles and curve exposure instead of assuming counts/ms",
+                    !unresolvedDpiSummary.Devices.Single().Speed.Available
+                    && unresolvedDpiSummary.Devices.Single().DpiNormalizationState == "unknown_or_invalid"
+                    && !unresolvedDpiSummary.Devices.Single().CurveExposure.Available
+                    && unresolvedDpiSummary.Devices.Single().Tasks.Single().Speed.Status.Contains("Device DPI is missing"));
+
                 var nonMonotonicSession = new SessionAnalysisTelemetry
                 {
                     ModeKey = "rawaccel_sync_settings",
