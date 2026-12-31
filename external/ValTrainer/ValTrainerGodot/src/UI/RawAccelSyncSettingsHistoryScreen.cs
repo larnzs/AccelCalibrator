@@ -207,6 +207,10 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     $"{candidate.MicroFirstEntryTimeMs?.ToString("0.0 ms", Inv) ?? "—"} / {candidate.MicroMovementToFirstEntryMs?.ToString("0.0 ms", Inv) ?? "—"}", UiTheme.Text);
                 AddRow(rows, "Micro entry → click / cross-track miss",
                     $"{candidate.MicroFirstEntryToClickMs?.ToString("0.0 ms", Inv) ?? "—"} / {candidate.MicroCrossTrackMissRadii?.ToString("0.000 R", Inv) ?? "—"}", UiTheme.Text);
+                AddRow(rows, "Micro stable acquisition / rate",
+                    $"{candidate.MedianMicroStableAcquisitionMs?.ToString("0.0 ms", Inv) ?? "—"} / {candidate.MicroStableAcquisitionRate?.ToString("P1", Inv) ?? "—"}", UiTheme.Text);
+                AddRow(rows, "Micro first entry → stable",
+                    candidate.MicroFirstEntryToStableMs?.ToString("0.0 ms", Inv) ?? "—", UiTheme.Text);
                 AddRow(rows, "Tracking mean / P95 normalized error",
                     $"{candidate.TrackingMeanNormalizedError?.ToString("0.000 R", Inv) ?? "—"} / {candidate.TrackingP95NormalizedError?.ToString("0.000 R", Inv) ?? "—"}", UiTheme.Text);
                 AddRow(rows, "Tracking error / jitter RMS",
@@ -217,7 +221,15 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     candidate.TrackingDominantJitterFrequencyHz?.ToString("0.00 Hz", Inv) ?? "Unavailable", UiTheme.Text);
                 AddRow(rows, "Tracking reversal lag / lead",
                     $"{candidate.TrackingReversalLagMs?.ToString("0.0 ms", Inv) ?? "—"} / {candidate.TrackingReversalLeadMs?.ToString("0.0 ms", Inv) ?? "—"}", UiTheme.Text);
-                AddRow(rows, "Tracking reacquisition / Fitts throughput",
+                AddRow(rows, "Tracking first entry / stable acquisition",
+                    $"{candidate.TrackingFirstEntryMs?.ToString("0.0 ms", Inv) ?? "—"} / {candidate.TrackingStableAcquisitionMs?.ToString("0.0 ms", Inv) ?? "—"}", UiTheme.Text);
+                AddRow(rows, "Tracking first entry → stable / stable rate",
+                    $"{candidate.TrackingFirstEntryToStableMs?.ToString("0.0 ms", Inv) ?? "—"} / {candidate.TrackingStableAcquisitionRate?.ToString("P1", Inv) ?? "—"}", UiTheme.Text);
+                AddRow(rows, "Tracking stable reacquisition / count",
+                    $"{candidate.TrackingStableReacquisitionMs?.ToString("0.0 ms", Inv) ?? "—"} / {candidate.TrackingStableReacquisitionCount.ToString(Inv)}", UiTheme.Text);
+                AddRow(rows, "Tracking exits / re-entries / reversals",
+                    $"{candidate.TrackingTargetExitCount.ToString(Inv)} / {candidate.TrackingTargetReentryCount.ToString(Inv)} / {candidate.TrackingTargetReversalCount.ToString(Inv)}", UiTheme.Text);
+                AddRow(rows, "Tracking first re-entry latency / Fitts throughput",
                     $"{candidate.TrackingReacquisitionMs?.ToString("0.0 ms", Inv) ?? "—"} / {candidate.FittsMeanThroughputBitsPerSecond?.ToString("0.00 bits/s", Inv) ?? "—"}", UiTheme.Text);
                 AddRow(rows, "Fitts valid sequence count",
                     candidate.FittsSequenceCount.ToString(Inv), UiTheme.Text);
