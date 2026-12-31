@@ -60,8 +60,10 @@ public partial class GameSession : Node3D, IGame
     float frameDx, frameDy;
     SessionAnalysisTelemetry? sessionAnalysis;
     RawAccelSessionTelemetry? rawAccelRunTelemetry;
+    RawAccelSettingsService.State? rawAccelSettingsSnapshot;
     GameSessionLink? sessionLink;
     WindowsRawInputCapture? rawInputCapture;
+    Label? originalInputConsentPrompt;
     string rawInputCaptureInitMessage = "Raw Input capture has not been initialized.";
     readonly List<long> analysisShotTimestampTicks = new();
     float currentSimulationDelta = 1f / 60f, currentRealFrameDelta = 1f / 60f;
@@ -246,6 +248,24 @@ public partial class GameSession : Node3D, IGame
         layer.AddChild(Blind);
         hud = new Hud(this);
         layer.AddChild(hud);
+        originalInputConsentPrompt = new Label
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            Visible = false,
+        };
+        originalInputConsentPrompt.SetAnchorsPreset(Control.LayoutPreset.TopWide);
+        originalInputConsentPrompt.OffsetLeft = 24;
+        originalInputConsentPrompt.OffsetTop = 72;
+        originalInputConsentPrompt.OffsetRight = -24;
+        originalInputConsentPrompt.OffsetBottom = 128;
+        originalInputConsentPrompt.AddThemeColorOverride("font_color", Colors.White);
+        originalInputConsentPrompt.AddThemeFontSizeOverride("font_size", 16);
+        originalInputConsentPrompt.AddThemeColorOverride("font_shadow_color", new Color(0, 0, 0, 0.85f));
+        originalInputConsentPrompt.AddThemeConstantOverride("shadow_offset_x", 1);
+        originalInputConsentPrompt.AddThemeConstantOverride("shadow_offset_y", 1);
+        layer.AddChild(originalInputConsentPrompt);
 
         if (Main.I.Dev && OnFinished == null && !Demo) DevRoutineArgs();
         InitializeRawInputCapture();
@@ -357,17 +377,17 @@ public partial class GameSession : Node3D, IGame
         analysisShotTimestampTicks.Clear();
         // Capture the same read-only settings snapshot shown in Settings → Raw Accel for every live run.
         // This is a profile-file snapshot only; it cannot verify which profile the kernel driver has active.
-        RawAccelSettingsService.State? rawAccelStateSnapshot = null;
+        rawAccelSettingsSnapshot = null;
         try
         {
-            rawAccelStateSnapshot = RawAccelSettingsService.Load(Main.I.Settings.RawAccelSettingsPath);
-            var resolved = rawAccelStateSnapshot.ResolveSelectedProfile(Main.I.Settings.RawAccelSelectedProfile);
+            rawAccelSettingsSnapshot = RawAccelSettingsService.Load(Main.I.Settings.RawAccelSettingsPath);
+            var resolved = rawAccelSettingsSnapshot.ResolveSelectedProfile(Main.I.Settings.RawAccelSelectedProfile);
             var selected = resolved.Profile;
             Telemetry.RawAccelProfile = selected;
             Telemetry.RawAccelDevice = resolved.Device;
             Telemetry.RawAccelProfileStatus = selected == null
-                ? $"{rawAccelStateSnapshot.ParseStatus}: {resolved.Source}. {rawAccelStateSnapshot.Discovery.Detail}"
-                : $"Read-only {rawAccelStateSnapshot.ParseStatus} settings.json snapshot; selected '{selected.Name}' ({resolved.Source}). " +
+                ? $"{rawAccelSettingsSnapshot.ParseStatus}: {resolved.Source}. {rawAccelSettingsSnapshot.Discovery.Detail}"
+                : $"Read-only {rawAccelSettingsSnapshot.ParseStatus} settings.json snapshot; selected '{selected.Name}' ({resolved.Source}). " +
                   "Active kernel-driver assignment is not programmatically verified.";
         }
         catch (Exception ex)
@@ -379,6 +399,7 @@ public partial class GameSession : Node3D, IGame
             FreePlay, Main.I.Settings.UseSensOverride, Mode.UsesStandardRunHistory, PlayerView.HipHFov, Telemetry.ZoomSensMult,
             Main.I.Settings.RawAccelSelectedProfile,
             Main.I.Settings.RawAccelBaseSens > 0 ? Main.I.Settings.RawAccelBaseSens : null);
+        sessionAnalysis?.SetRawAccelSettingsSnapshot(rawAccelSettingsSnapshot);
         if (sessionAnalysis != null && Main.I.SavesData)
         {
             try
@@ -419,8 +440,8 @@ public partial class GameSession : Node3D, IGame
                         Mode.Name, Mode.Category, Tier, Mode.ActiveWeapon.ToString(), Mode.Map?.Key ?? "range", FreePlay,
                         Main.I.Settings.MousepadWidthCm, Main.I.Settings.MousepadHeightCm,
                         MousePlaystyle.Name(Main.I.Settings.MousePlaystyle),
-                        rawAccelStateSnapshot?.DefaultDpi,
-                        rawAccelStateSnapshot is { DefaultDeviceDisabled: false } activeDefault
+                        rawAccelSettingsSnapshot?.DefaultDpi,
+                        rawAccelSettingsSnapshot is { DefaultDeviceDisabled: false } activeDefault
                             && activeDefault.Devices.All(x => x.Disabled == true));
                 }
                 catch (Exception ex)
@@ -430,6 +451,7 @@ public partial class GameSession : Node3D, IGame
             }
         }
         Mode.Begin(this);
+        UpdateOriginalInputConsentPrompt();
         if (Mode is RawAccelSensFinderMode rawAccelFinder && rawAccelFinder.HasTelemetryCapture)
             rawAccelRunTelemetry = null; // The specialized capture owns this Sens Finder run.
         sessionAnalysis?.SetStartingSensitivity(CurrentSens);
@@ -470,13 +492,49 @@ public partial class GameSession : Node3D, IGame
             long nativeHandle = DisplayServer.WindowGetNativeHandle(DisplayServer.HandleType.WindowHandle);
             var handle = new IntPtr(nativeHandle);
             rawInputCapture = new WindowsRawInputCapture(handle,
-                sample => sessionAnalysis?.AddRawInputSample(sample));
+                sample => sessionAnalysis?.AddRawInputSample(sample, CurrentRawInputTaskLabel()));
             rawInputCaptureInitMessage = rawInputCapture.StatusMessage;
         }
         catch (Exception ex)
         {
             rawInputCaptureInitMessage = $"Could not initialize passive Windows Raw Input capture: {ex.Message}";
             GD.PushWarning($"[raw-input] {rawInputCaptureInitMessage}");
+        }
+    }
+
+    string CurrentRawInputTaskLabel() =>
+        Mode is RawAccelSynchronousSettingsFinderMode synchronous
+            ? synchronous.CurrentInputTaskLabel
+            : Mode.Key;
+
+    void UpdateOriginalInputConsentPrompt()
+    {
+        if (originalInputConsentPrompt == null) return;
+        bool visible = !Demo
+            && Main.I.SavesData
+            && Mode is RawAccelSynchronousSettingsFinderMode
+            && State is St.Countdown or St.Running;
+        originalInputConsentPrompt.Visible = visible;
+        if (!visible) return;
+
+        bool canEnable = rawAccelSettingsSnapshot?.HasAnySetExtraInfoEnabled == true;
+        if (sessionAnalysis?.OriginalInputConsentGranted == true)
+        {
+            originalInputConsentPrompt.Text =
+                "RAW ACCEL ORIGINAL INPUT: ON  ·  F9 REVOKES AND SCRUBS THIS SESSION'S ORIGINAL COUNTS";
+            originalInputConsentPrompt.AddThemeColorOverride("font_color", Colors.LightGreen);
+        }
+        else if (canEnable)
+        {
+            originalInputConsentPrompt.Text =
+                "OPTIONAL DATA: PRESS F9 TO INCLUDE RAW ACCEL ORIGINAL INPUT COUNTS IN THIS RECORDING  ·  OFF BY DEFAULT";
+            originalInputConsentPrompt.AddThemeColorOverride("font_color", Colors.White);
+        }
+        else
+        {
+            originalInputConsentPrompt.Text =
+                "ORIGINAL INPUT UNAVAILABLE  ·  ENABLE setExtraInfo FOR THIS DEVICE IN RAW ACCEL SETTINGS";
+            originalInputConsentPrompt.AddThemeColorOverride("font_color", Colors.Orange);
         }
     }
 
@@ -501,7 +559,9 @@ public partial class GameSession : Node3D, IGame
             && (State is St.Countdown or St.Running)
             && Input.MouseMode == Input.MouseModeEnum.Captured;
 
-        rawInputCapture.SetCaptureEnabled(shouldCapture, data.StartedAtMonotonicTicks);
+        rawInputCapture.SetCaptureEnabled(
+            shouldCapture, data.StartedAtMonotonicTicks,
+            includeOriginalInput: data.OriginalInputConsentGranted);
         string status = !rawInputCapture.Available ? "unavailable"
             : final && data.RawInputCaptureStartedAtTicks == null ? "not_started"
             : final && data.RawInputEvents.Count == 0 ? "stopped_no_packets"
@@ -529,6 +589,23 @@ public partial class GameSession : Node3D, IGame
     {
         if (Demo) return; // the preview popup owns the keyboard and mouse
         if (State == St.Buying) return; // the buy menu (GunPicker) owns them: its Esc / bind closes it, never pauses
+        if (e is InputEventKey { Pressed: true, Echo: false, Keycode: Key.F9 }
+            && State is St.Countdown or St.Running
+            && Mode is RawAccelSynchronousSettingsFinderMode
+            && sessionAnalysis != null)
+        {
+            if (rawAccelSettingsSnapshot?.HasAnySetExtraInfoEnabled == true)
+            {
+                bool grant = !sessionAnalysis.OriginalInputConsentGranted;
+                sessionAnalysis.SetOriginalInputConsent(
+                    grant,
+                    System.Diagnostics.Stopwatch.GetTimestamp(),
+                    DateTimeOffset.UtcNow);
+                SetRawInputCaptureEnabled(State is St.Countdown or St.Running);
+            }
+            UpdateOriginalInputConsentPrompt();
+            return;
+        }
         Keybinds.Observe(e); // wheel notches count as "held" for one frame (wheel-bound jump / crouch / abilities)
         if (e is InputEventMouseMotion m)
         {
@@ -658,6 +735,7 @@ public partial class GameSession : Node3D, IGame
         SetWorldRunning(true);
         LockMouse();
         SetRawInputCaptureEnabled(true);
+        UpdateOriginalInputConsentPrompt();
     }
 
     // ---------------- frame ----------------
@@ -665,6 +743,7 @@ public partial class GameSession : Node3D, IGame
     public override void _Process(double delta)
     {
         SetRawInputCaptureEnabled(State is St.Countdown or St.Running);
+        UpdateOriginalInputConsentPrompt();
         long frameTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
         sessionLink?.Tick();
         currentRealFrameDelta = Math.Max(0.0001f,
