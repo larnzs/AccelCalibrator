@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using Godot;
 using ValTrainer.Core;
 using ValTrainer.Modes;
@@ -11,8 +12,12 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
     static string FormatInterval(RawAccelSyncConfidenceInterval? value) =>
-        value == null ? "Unavailable · fewer than 3 independent sessions"
-            : $"[{value.Lower95:0.###}, {value.Upper95:0.###}] · n={value.IndependentSessions}";
+        value == null ? "Unavailable · fewer than 3 independent sessions or zero variance"
+            : $"[{value.LowerBound:0.###}, {value.UpperBound:0.###}] · coverage {(value.ConfidenceLevel):P1} · m={value.SimultaneousComparisons} · n={value.IndependentSessions}";
+
+    static string FormatRateInterval(RawAccelSyncConfidenceInterval? value) =>
+        value == null ? "Unavailable · fewer than 3 independent sessions or zero variance"
+            : $"[{value.LowerBound:P1}, {value.UpperBound:P1}] · coverage {(value.ConfidenceLevel):P1} · m={value.SimultaneousComparisons} · n={value.IndependentSessions}";
 
     static string FormatEffect(RawAccelSyncIndependentEffectSize? value) =>
         value == null ? "Unavailable · fewer than 3 sessions in both conditions"
@@ -63,10 +68,21 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             var groupRecords = group.OrderBy(x => x.CreatedUtc).ToArray();
             var baseline = groupRecords.FirstOrDefault(x => x.IsBaseline);
             var marginPolicy = RawAccelSyncSettingsHistory.LoadNonInferiorityMargins(group.Key);
+            var powerPlan = RawAccelSyncSettingsHistory.LoadPowerPlan(group.Key);
+            bool usesCurrentProtocol = groupRecords.Any(x => x.SchemaVersion >= 4
+                || !string.IsNullOrWhiteSpace(x.OrderScheduleId));
             var recommendation = RawAccelSyncSettingsHistory.Recommendation(groupRecords, marginPolicy);
             var candidates = RawAccelSyncSettingsHistory.AggregateCandidates(groupRecords);
             var uncertaintyByCandidate = RawAccelSyncSettingsHistory.Uncertainty(groupRecords)
                 .ToDictionary(x => x.CandidateId, StringComparer.Ordinal);
+            var screeningSchedules = RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(group.Key)
+                .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
+            bool fixedNScreeningComplete = powerPlan != null
+                && screeningSchedules.Length == powerPlan.CandidateIds.Count
+                && screeningSchedules.All(x => RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete(x)
+                    && x.TargetSessionsPerCondition == powerPlan.PlannedSessionsPerCondition
+                    && string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal));
+            bool withholdScreeningOutcomes = (usesCurrentProtocol || powerPlan != null) && !fixedNScreeningComplete;
             string parameter = recommendation.Reasons.FirstOrDefault(x => x.StartsWith("Controlled parameter:", StringComparison.Ordinal))
                 ?? "Parameter not identified yet";
 
@@ -98,6 +114,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 summary.AddChild(Paragraph(L.T("· " + reason), UiTheme.Body, 13, UiTheme.Text));
             foreach (string tradeoff in recommendation.Tradeoffs)
                 summary.AddChild(Paragraph(L.T("TRADE-OFF · " + tradeoff), UiTheme.Body, 13, UiTheme.Dim));
+            stagePanel.AddChild(BuildPowerPlanPanel(group.Key, groupRecords, k));
             stagePanel.AddChild(BuildNonInferiorityMarginsPanel(group.Key, groupRecords, marginPolicy, k));
             body.AddChild(stagePanel);
 
@@ -149,6 +166,16 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     $"{latest.MatchedPollTimeLock?.ToString() ?? "unknown"} · {latest.MatchedMinimumTimeMs?.ToString("0.###", Inv) ?? "—"}–{latest.MatchedMaximumTimeMs?.ToString("0.###", Inv) ?? "—"} ms", UiTheme.Text);
                 AddRow(rows, "Trial sequence seed",
                     latest.TrialSeed.ToString(Inv), UiTheme.Text);
+                if (withholdScreeningOutcomes)
+                {
+                    rows.AddChild(Paragraph(
+                        L.T(powerPlan == null
+                            ? "Screening outcome summaries are withheld until a valid power/stopping plan is registered for this current-protocol group."
+                            : "No interim efficacy look: screening metrics, confidence intervals and effect sizes are withheld until every pre-registered candidate reaches the fixed-N target."),
+                        UiTheme.Body, 13, UiTheme.Warn));
+                }
+                else
+                {
                 AddRow(rows, "Flick hit / overshoot / underreach",
                     $"{candidate.FlickHitRate?.ToString("P1", Inv) ?? "—"} / {candidate.FlickOvershootRate?.ToString("P1", Inv) ?? "—"} / {candidate.FlickUnderreachRate?.ToString("P1", Inv) ?? "—"}", UiTheme.Text);
                 AddRow(rows, "Flick first entry / movement onset",
@@ -209,6 +236,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 AddRow(rows, "Tracking spectrum quality",
                     latest.TrackingAnalysis?.SpectrumStatus ?? "Unavailable",
                     latest.TrackingAnalysis?.SpectrumValid == true ? UiTheme.Good : UiTheme.Dim);
+                }
                 AddRow(rows, "Raw input interpretation",
                     "Game-observed target-relative trajectory · not physical HID speed", UiTheme.Dim);
                 AddRow(rows, "Independent runs / valid samples",
@@ -216,17 +244,33 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
 
                 if (uncertaintyByCandidate.TryGetValue(candidate.CandidateId, out var uncertainty))
                 {
-                    AddRow(rows, "Flick hit rate · 95% CI", FormatInterval(uncertainty.FlickHitRate95), UiTheme.Text);
-                    AddRow(rows, "Micro hit rate · 95% CI", FormatInterval(uncertainty.MicroHitRate95), UiTheme.Text);
-                    AddRow(rows, "Tracking error · 95% CI", FormatInterval(uncertainty.TrackingError95), UiTheme.Text);
-                    AddRow(rows, "Flick hit effect vs baseline", FormatEffect(uncertainty.FlickHitRateEffectVsBaseline), UiTheme.Text);
-                    AddRow(rows, "Micro hit effect vs baseline", FormatEffect(uncertainty.MicroHitRateEffectVsBaseline), UiTheme.Text);
-                    AddRow(rows, "Tracking error effect vs baseline", FormatEffect(uncertainty.TrackingErrorEffectVsBaseline), UiTheme.Text);
+                    if (isBaseline && powerPlan != null)
+                    {
+                        AddRow(rows, "Shared baseline reference",
+                            "Used in every candidate contrast; not counted as an additional candidate hypothesis.", UiTheme.Dim);
+                    }
+                        else
+                    {
+                        string intervalLabel = powerPlan != null ? "family-wise interval" : "nominal 95% CI · legacy";
+                        AddRow(rows, $"Flick hit rate · {intervalLabel}", FormatRateInterval(uncertainty.FlickHitRate95), UiTheme.Text);
+                        AddRow(rows, $"Micro hit rate · {intervalLabel}", FormatRateInterval(uncertainty.MicroHitRate95), UiTheme.Text);
+                        AddRow(rows, $"Flick overshoot · {intervalLabel}", FormatRateInterval(uncertainty.FlickOvershootRate95), UiTheme.Text);
+                        AddRow(rows, $"Flick underreach · {intervalLabel}", FormatRateInterval(uncertainty.FlickUnderreachRate95), UiTheme.Text);
+                        AddRow(rows, $"Micro endpoint error · {intervalLabel}", FormatInterval(uncertainty.MicroEndpointError95), UiTheme.Text);
+                        AddRow(rows, $"Tracking error · {intervalLabel}", FormatInterval(uncertainty.TrackingError95), UiTheme.Text);
+                        AddRow(rows, "Flick hit effect vs baseline", FormatEffect(uncertainty.FlickHitRateEffectVsBaseline), UiTheme.Text);
+                        AddRow(rows, "Micro hit effect vs baseline", FormatEffect(uncertainty.MicroHitRateEffectVsBaseline), UiTheme.Text);
+                        AddRow(rows, "Tracking error effect vs baseline", FormatEffect(uncertainty.TrackingErrorEffectVsBaseline), UiTheme.Text);
+                    }
                 }
                 else
                 {
-                    AddRow(rows, "Statistical uncertainty",
-                        "Unavailable · fewer than 3 independent sessions", UiTheme.Dim);
+                    string uncertaintyStatus = powerPlan != null
+                        ? "Withheld until every pre-registered fixed-N screening schedule is complete; no interim efficacy look."
+                        : usesCurrentProtocol
+                            ? "Withheld until a valid power/stopping plan is registered. Existing previews remain exploratory."
+                            : "Unavailable · fewer than 3 independent sessions";
+                    AddRow(rows, "Statistical uncertainty", uncertaintyStatus, UiTheme.Dim);
                 }
 
                 if (!isBaseline)
@@ -245,16 +289,251 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         }
     }
 
+    Control BuildPowerPlanPanel(
+        string groupId,
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
+        float k)
+    {
+        var panel = new VPanel
+        {
+            Title = "PRE-REGISTER POWER ANALYSIS & FIXED-N STOPPING",
+            Caption = "MDE · PILOT VARIABILITY · MULTIPLICITY · TARGET POWER · IMMUTABLE SESSION TARGET",
+            K = k,
+        };
+        var body = VBox(6 * k);
+        panel.AddChild(body);
+
+        var plan = RawAccelSyncSettingsHistory.LoadPowerPlan(groupId);
+        bool planFileExists = File.Exists(RawAccelSyncSettingsHistory.PowerPlanFilePath(groupId));
+        var schedules = RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(groupId);
+        bool collectionStarted = schedules.Count > 0
+            || groupRecords.Any(x => x.IsHoldout || !string.IsNullOrWhiteSpace(x.OrderScheduleId));
+        var baseline = groupRecords.Where(x => x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)
+            .OrderBy(x => x.CreatedUtc).FirstOrDefault();
+        var candidates = groupRecords.Where(x => !x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)
+            .GroupBy(x => x.CandidateId, StringComparer.Ordinal)
+            .Select(x => x.OrderBy(r => r.CreatedUtc).First())
+            .OrderBy(x => x.CandidateId, StringComparer.Ordinal).ToArray();
+        string CandidateProfileName(string candidateId)
+        {
+            string name = groupRecords.Where(x => string.Equals(x.CandidateId, candidateId, StringComparison.Ordinal))
+                .OrderBy(x => x.CreatedUtc).Select(x => x.ProfileName).FirstOrDefault() ?? "Unknown profile";
+            return $"{name} [{candidateId[..Math.Min(8, candidateId.Length)]}]";
+        }
+
+        if (plan != null)
+        {
+            AddRow(body, "Study plan", "REGISTERED · LOCKED", UiTheme.Good);
+            AddRow(body, "Baseline reference", baseline == null ? plan.BaselineCandidateId : CandidateProfileName(plan.BaselineCandidateId), UiTheme.Text);
+            AddRow(body, "Locked candidate family",
+                string.Join(", ", plan.CandidateIds.Select(CandidateProfileName)), UiTheme.Teal);
+            AddRow(body, "Candidate comparisons / simultaneous hypotheses",
+                $"{plan.CandidateIds.Count} / {plan.SimultaneousHypotheses}", UiTheme.Text);
+            AddRow(body, "Family-wise alpha / target power",
+                $"{plan.FamilywiseAlpha:P3} / {plan.TargetPower:P1}", UiTheme.Text);
+            AddRow(body, "Maximum endpoint requirement",
+                $"{plan.MaximumRequiredSessionsPerCondition} sessions per condition", UiTheme.Text);
+            AddRow(body, "Fixed-N target",
+                $"{plan.PlannedSessionsPerCondition} per condition · {plan.PlannedSessionsPerCondition * 2} total per comparison",
+                UiTheme.Teal);
+            AddRow(body, "Pilot data source", plan.PilotDataSource, UiTheme.Text);
+            AddRow(body, "MDE rationale", plan.MdeRationale, UiTheme.Text);
+            foreach (var endpoint in plan.Endpoints)
+            {
+                AddRow(body, endpoint.DisplayName,
+                    $"pilot SD {endpoint.PilotStandardDeviation:0.#####} {endpoint.Unit} · MDE {endpoint.SmallestMeaningfulDifference:0.#####} {endpoint.Unit} · required n={endpoint.RequiredSessionsPerCondition}/condition",
+                    UiTheme.Text);
+            }
+            AddRow(body, "Sample-size method", plan.SampleSizeMethod, UiTheme.Dim);
+            AddRow(body, "Stopping rule", plan.StoppingRule, UiTheme.Dim);
+            AddRow(body, "Registration time",
+                plan.RegisteredUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", Inv), UiTheme.Dim);
+            body.AddChild(Paragraph(L.T(
+                "The planned N is a per-condition target. Each scheduled comparison collects N baseline sessions and N candidate sessions, using complete 8-session ABBA/BAAB blocks. Invalid sessions do not count. No interim efficacy stopping or retrospective sample extension is permitted. An inconclusive result remains inconclusive. This N is planned for MDE detection with a normal approximation; it does not guarantee adequate power for every separate holdout non-inferiority margin, which is still judged by its adjusted confidence intervals."),
+                UiTheme.Body, 12, UiTheme.Warn));
+            return panel;
+        }
+
+        if (planFileExists)
+        {
+            body.AddChild(Paragraph(L.T(
+                "A power-plan file already exists but is invalid or unreadable. It cannot be overwritten. Preserve the group history and investigate the file before continuing; do not start confirmatory scheduling from this state."),
+                UiTheme.Body, 13, UiTheme.Warn));
+            return panel;
+        }
+
+        bool editable = !collectionStarted && baseline != null && candidates.Length > 0
+            && !groupRecords.Any(x => x.SchemaVersion >= 4 && x.IsHoldout);
+        if (!editable)
+        {
+            string explanation = collectionStarted
+                ? "A counterbalanced schedule or holdout session already exists. Power plans cannot be registered retrospectively; this group remains exploratory. Start a new baseline group to design a confirmatory study."
+                : baseline == null
+                    ? "Complete one valid exploratory baseline first."
+                    : "Complete one valid exploratory preview for every candidate that belongs in this comparison family.";
+            body.AddChild(Paragraph(L.T(explanation), UiTheme.Body, 13, UiTheme.Dim));
+            return panel;
+        }
+
+        AddRow(body, "Baseline reference", CandidateProfileName(baseline!.CandidateId), UiTheme.Text);
+        AddRow(body, "Candidate family preview",
+            string.Join(", ", candidates.Select(x => x.ProfileName)), UiTheme.Teal);
+        AddRow(body, "Candidate comparisons / simultaneous hypotheses",
+            $"{candidates.Length} / {candidates.Length * RawAccelSyncPowerPlanning.EndpointDefinitions.Count}", UiTheme.Text);
+        body.AddChild(Paragraph(L.T(
+            "Register this plan only after all candidate previews are present and before creating any profile-order schedule. Review the baseline and exact candidate family above: the candidate list and multiplicity are frozen at save time. Pilot SD and MDE are entered separately for each endpoint; no scientific defaults are supplied."),
+            UiTheme.Body, 13, UiTheme.Text));
+
+        var overview = new VBoxContainer();
+        body.AddChild(overview);
+        LineEdit AddSingleField(string label, string placeholder)
+        {
+            var row = new HBoxContainer
+            {
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                CustomMinimumSize = new Vector2(0, 42 * k),
+            };
+            row.AddChild(new Label
+            {
+                Text = label,
+                CustomMinimumSize = new Vector2(260 * k, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            });
+            var input = new LineEdit
+            {
+                PlaceholderText = placeholder,
+                CustomMinimumSize = new Vector2(240 * k, 36 * k),
+                SizeFlagsHorizontal = SizeFlags.ShrinkEnd,
+            };
+            row.AddChild(input);
+            overview.AddChild(row);
+            return input;
+        }
+
+        var alphaInput = AddSingleField("Family-wise alpha", "Required · from study design");
+        var powerInput = AddSingleField("Target statistical power", "Required · from study design");
+        var sourceInput = AddSingleField("Pilot SD source / reference", "Required · session IDs, pilot or study");
+        var rationaleInput = AddSingleField("Practical MDE rationale", "Required · why each change matters");
+
+        var endpointInputs = new Dictionary<string, (LineEdit Sd, LineEdit Mde)>(StringComparer.Ordinal);
+        var endpointPanel = new VPanel
+        {
+            Title = "SIX PRE-DECLARED PRIMARY ENDPOINTS",
+            Caption = $"{candidates.Length} candidate comparison(s) × 6 endpoints = {candidates.Length * RawAccelSyncPowerPlanning.EndpointDefinitions.Count} simultaneous hypotheses",
+            K = k,
+        };
+        var endpointRows = VBox(4 * k);
+        endpointPanel.AddChild(endpointRows);
+        foreach (var definition in RawAccelSyncPowerPlanning.EndpointDefinitions)
+        {
+            var row = new VBoxContainer();
+            endpointRows.AddChild(row);
+            row.AddChild(new Label
+            {
+                Text = $"{definition.DisplayName} · {(definition.HigherIsBetter ? "higher is better" : "lower is better")} · {definition.Unit}",
+                AutowrapMode = TextServer.AutowrapMode.WordSmart,
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            });
+            var inputs = new HBoxContainer
+            {
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            };
+            var sd = new LineEdit
+            {
+                PlaceholderText = $"Pilot SD · {definition.Unit}",
+                CustomMinimumSize = new Vector2(180 * k, 36 * k),
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            };
+            var mde = new LineEdit
+            {
+                PlaceholderText = $"MDE · {definition.Unit}",
+                CustomMinimumSize = new Vector2(180 * k, 36 * k),
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            };
+            inputs.AddChild(sd);
+            inputs.AddChild(mde);
+            row.AddChild(inputs);
+            endpointInputs[definition.MetricKey] = (sd, mde);
+        }
+        body.AddChild(endpointPanel);
+
+        var summary = new Label
+        {
+            Text = "The calculator uses a balanced two-sample normal approximation with Bonferroni correction over candidate × endpoint hypotheses. Final N is rounded up to complete 8-session blocks. This plans detection of the entered MDE; it is not a separate power guarantee for the holdout non-inferiority margins.",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        body.AddChild(summary);
+        var save = new Button
+        {
+            Text = "CALCULATE · SAVE & LOCK FIXED-N PLAN",
+            CustomMinimumSize = new Vector2(360 * k, 46 * k),
+        };
+        var status = new Label
+        {
+            Text = "All values and rationale are required. Saving freezes candidates, multiplicity, N and the stopping rule before screening starts.",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        save.Pressed += () =>
+        {
+            bool Parse(LineEdit input, out double value) =>
+                double.TryParse(input.Text, NumberStyles.Float, Inv, out value) && double.IsFinite(value);
+            if (!Parse(alphaInput, out double alpha) || alpha <= 0 || alpha >= 0.5)
+            {
+                status.Text = "Family-wise alpha must be a finite value greater than 0 and less than 0.5.";
+                return;
+            }
+            if (!Parse(powerInput, out double power) || power <= 0.5 || power >= 1)
+            {
+                status.Text = "Target power must be a finite value greater than 0.5 and less than 1.";
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(sourceInput.Text) || string.IsNullOrWhiteSpace(rationaleInput.Text))
+            {
+                status.Text = "Enter the pilot data source and practical MDE rationale.";
+                return;
+            }
+
+            var inputs = new List<RawAccelSyncPowerEndpointInput>();
+            foreach (var definition in RawAccelSyncPowerPlanning.EndpointDefinitions)
+            {
+                var fields = endpointInputs[definition.MetricKey];
+                if (!Parse(fields.Sd, out double sd) || sd <= 0
+                    || !Parse(fields.Mde, out double mde) || mde <= 0)
+                {
+                    status.Text = $"{definition.DisplayName}: enter a finite positive pilot SD and MDE in {definition.Unit}.";
+                    return;
+                }
+                inputs.Add(new RawAccelSyncPowerEndpointInput(definition.MetricKey, sd, mde));
+            }
+
+            if (RawAccelSyncSettingsHistory.TrySavePowerPlan(
+                    groupRecords, alpha, power, sourceInput.Text, rationaleInput.Text,
+                    inputs, out _, out string reason))
+                Main.I.ShowRawAccelSyncSettingsHistory();
+            else
+                status.Text = reason;
+        };
+        body.AddChild(save);
+        body.AddChild(status);
+        return panel;
+    }
+
     Control BuildProfileOrderSchedulePanel(
         string groupId,
         IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
         string candidateId,
         float k)
     {
+        var powerPlan = RawAccelSyncSettingsHistory.LoadPowerPlan(groupId);
         var panel = new VPanel
         {
             Title = "COUNTERBALANCED PROFILE ORDER",
-            Caption = "8 INDEPENDENT SESSIONS · 4 BASELINE A + 4 CANDIDATE B · PERSISTED SEQUENCE",
+            Caption = powerPlan == null
+                ? "IMMUTABLE ABBA/BAAB ORDER · POWER PLAN REQUIRED FOR NEW COMPARISONS"
+                : $"FIXED-N · {powerPlan.PlannedSessionsPerCondition} BASELINE + {powerPlan.PlannedSessionsPerCondition} CANDIDATE SESSIONS PER COMPARISON",
             K = k,
         };
         var body = VBox(8 * k);
@@ -278,12 +557,21 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             if (schedule != null)
             {
                 int completed = schedule.CompletedRunIds.Count;
-                string nextCondition = completed < RawAccelSyncProfileOrder.SessionCount
+                int totalSessions = RawAccelSyncProfileOrder.TotalSessionCount(schedule);
+                string nextCondition = completed < totalSessions
                     ? RawAccelSyncProfileOrder.ConditionAt(schedule.OrderPattern, completed)
                     : "COMPLETE";
                 AddRow(rows, "Persisted order", schedule.OrderPattern, UiTheme.Teal);
-                AddRow(rows, "Progress", $"{completed}/{RawAccelSyncProfileOrder.SessionCount} valid independent sessions", 
-                    completed == RawAccelSyncProfileOrder.SessionCount ? UiTheme.Good : UiTheme.Warn);
+                AddRow(rows, "Fixed-N progress", $"{completed}/{totalSessions} valid independent sessions",
+                    completed == totalSessions ? UiTheme.Good : UiTheme.Warn);
+                AddRow(rows, "Power plan",
+                    schedule.SchemaVersion >= 2
+                        ? schedule.PowerPlanId[..Math.Min(8, schedule.PowerPlanId.Length)] + " · fixed-N"
+                        : "Legacy schedule · not power planned",
+                    schedule.SchemaVersion >= 2 ? UiTheme.Teal : UiTheme.Warn);
+                AddRow(rows, "Planned N per condition",
+                    $"{schedule.TargetSessionsPerCondition} baseline + {schedule.TargetSessionsPerCondition} candidate",
+                    UiTheme.Text);
                 AddRow(rows, "Next profile", nextCondition == "A" ? "BASELINE A" : nextCondition == "B" ? "CANDIDATE B" : "COMPLETE",
                     nextCondition == "COMPLETE" ? UiTheme.Good : UiTheme.Text);
                 AddRow(rows, "Warm-up / minimum rest",
@@ -291,7 +579,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 AddRow(rows, "Last valid session",
                     schedule.LastCompletedUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", Inv) ?? "Not started", UiTheme.Dim);
 
-                if (completed < RawAccelSyncProfileOrder.SessionCount)
+                if (completed < totalSessions)
                 {
                     var start = new Button
                     {
@@ -314,10 +602,17 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     bool hasPreview = groupRecords.Any(x => !x.IsBaseline && !x.IsHoldout
                         && x.Metrics.ValidBlocks > 0
                         && string.Equals(x.CandidateId, candidateId, StringComparison.Ordinal));
-                    eligible = hasBaseline && hasPreview && !groupRecords.Any(x => x.IsHoldout);
+                    bool planIncludesCandidate = powerPlan != null
+                        && powerPlan.CandidateIds.Contains(candidateId, StringComparer.Ordinal);
+                    eligible = hasBaseline && hasPreview && !groupRecords.Any(x => x.IsHoldout)
+                        && planIncludesCandidate;
                     explanation = eligible
-                        ? "Exploratory baseline and candidate runs are available. Register the balanced schedule before collecting comparison sessions."
-                        : "A valid exploratory baseline and one valid run for this candidate are required first. These preview runs are not used in the scheduled comparison.";
+                        ? $"Power plan locked at N={powerPlan!.PlannedSessionsPerCondition} per condition. Create this candidate's screening order; exploratory previews are not included in the analysis."
+                        : !hasBaseline || !hasPreview
+                            ? "A valid exploratory baseline and one valid run for this candidate are required first. These previews are not included in the analysis."
+                            : powerPlan == null
+                                ? "Register and lock the power analysis and fixed-N stopping plan above before creating any candidate order."
+                                : "This candidate is not part of the immutable pre-registered comparison family. Start a new baseline group to add it.";
                 }
                 else
                 {
@@ -331,19 +626,25 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                             RawAccelSyncSettingsHistory.AggregateCandidates(screeningRecords), holdoutConfirmed: false)
                         : null;
                     bool isWinner = string.Equals(provisional?.CandidateId, candidateId, StringComparison.Ordinal);
-                    eligible = screeningSchedules.Length > 0
+                    eligible = powerPlan != null
+                        && screeningSchedules.Length == powerPlan.CandidateIds.Count
                         && screeningSchedules.All(RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete)
+                        && screeningSchedules.All(x => x.TargetSessionsPerCondition == powerPlan.PlannedSessionsPerCondition
+                            && string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal))
                         && margins != null
                         && isWinner;
                     explanation = eligible
-                        ? "This candidate is the current provisional screening winner. The six holdout margins are registered; create its separate matched holdout order."
-                        : margins == null
-                            ? "Register all six non-inferiority margins first."
-                            : screeningSchedules.Length == 0 || screeningSchedules.Any(x => !RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete(x))
-                                ? "Complete every screening order schedule before creating a holdout order."
-                                : isWinner
-                                    ? "Holdout order is not available yet."
-                                    : "Only the current provisional screening winner can receive a holdout schedule.";
+                        ? $"This candidate is the current provisional screening winner. The six holdout margins are registered; create its separate fixed-N holdout order (N={powerPlan!.PlannedSessionsPerCondition} per condition)."
+                        : powerPlan == null
+                            ? "Register the power analysis and fixed-N stopping plan before order collection."
+                            : margins == null
+                                ? "Register all six non-inferiority margins first."
+                                : screeningSchedules.Length != powerPlan.CandidateIds.Count
+                                    || screeningSchedules.Any(x => !RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete(x))
+                                    ? "Complete every pre-registered fixed-N screening order before creating a holdout order."
+                                    : isWinner
+                                        ? "Holdout order is not available yet."
+                                        : "Only the current provisional screening winner can receive a holdout schedule.";
                 }
 
                 rows.AddChild(Paragraph(L.T(explanation), UiTheme.Body, 13, eligible ? UiTheme.Text : UiTheme.Dim));

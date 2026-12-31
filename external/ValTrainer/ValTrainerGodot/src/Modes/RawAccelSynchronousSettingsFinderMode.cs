@@ -180,7 +180,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             yield return L.F($"TRIAL TYPE  {(orderSchedule != null ? $"{orderSchedule.Stage} · {(orderCondition == "A" ? "BASELINE A" : "CANDIDATE B")}" : repeatBaselineRun ? "BASELINE REPEAT" : baselineRun ? "BASELINE" : holdoutRun ? "HOLDOUT" : "CANDIDATE SCREENING")}");
         if (orderSchedule != null)
         {
-            yield return L.F($"ORDER  {orderSchedule.OrderPattern} · SESSION {Math.Min(orderSlotIndex + 1, RawAccelSyncProfileOrder.SessionCount)}/{RawAccelSyncProfileOrder.SessionCount}");
+            yield return L.F($"ORDER  {orderSchedule.OrderPattern} · SESSION {Math.Min(orderSlotIndex + 1, RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule))}/{RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule)}");
             if (phase == Phase.Warmup)
                 yield return L.F($"UNSCORED FAMILIARIZATION  {Math.Max(0, orderSchedule.WarmupSeconds - (Now - warmupStarted)):0} s");
             if (phase == Phase.ReadyToStart)
@@ -200,7 +200,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     public override string? Prompt => phase switch
     {
         Phase.AwaitConfirmation when orderSchedule != null =>
-            L.F($"Scheduled {orderSchedule.Stage} session {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.SessionCount}: condition {orderCondition} expects {(orderCondition == "A" ? "the exact baseline profile" : "the exact candidate profile")}. Load it in Raw Accel, verify it yourself, then press P. The driver is not programmatically verified."),
+            L.F($"Scheduled {orderSchedule.Stage} session {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule)}: condition {orderCondition} expects {(orderCondition == "A" ? "the exact baseline profile" : "the exact candidate profile")}. Load it in Raw Accel, verify it yourself, then press P. The driver is not programmatically verified."),
         Phase.AwaitConfirmation when requestedOrderScheduleId.Length > 0 =>
             L.N("The saved profile-order schedule could not be loaded. Return to Synchronous History."),
         Phase.AwaitConfirmation =>
@@ -822,7 +822,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             {
                 if (metrics.ValidBlocks <= 0)
                 {
-                    message = L.F($"Scheduled slot {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.SessionCount} was invalid. It remains due; repeat the same profile and slot after the required rest and familiarization.");
+                    message = L.F($"Scheduled slot {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule)} was invalid. It remains due; repeat the same profile and slot after the required rest and familiarization.");
                 }
                 else if (RawAccelSyncSettingsHistory.TryCompleteProfileOrderSession(
                              orderSchedule.ScheduleId, record, createdUtc,
@@ -830,9 +830,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 {
                     orderSchedule = updatedSchedule;
                     int completed = orderSchedule!.CompletedRunIds.Count;
-                    message = completed >= RawAccelSyncProfileOrder.SessionCount
-                        ? L.F($"{orderSchedule.Stage} counterbalanced schedule complete · {completed}/{RawAccelSyncProfileOrder.SessionCount} valid independent sessions.")
-                        : L.F($"Scheduled slot saved · {completed}/{RawAccelSyncProfileOrder.SessionCount}. Next condition: {RawAccelSyncProfileOrder.ConditionAt(orderSchedule.OrderPattern, completed)}.");
+                    message = completed >= RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule)
+                        ? L.F($"{orderSchedule.Stage} fixed-N schedule complete · {completed}/{RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule)} valid independent sessions.")
+                        : L.F($"Scheduled slot saved · {completed}/{RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule)}. Next condition: {RawAccelSyncProfileOrder.ConditionAt(orderSchedule.OrderPattern, completed)}.");
                 }
                 else
                 {
@@ -1012,7 +1012,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (orderSchedule != null)
         {
             yield return (L.N("Counterbalanced schedule"),
-                $"{orderSchedule.Stage} · {orderSchedule.OrderPattern} · session {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.SessionCount} · condition {orderCondition}");
+                $"{orderSchedule.Stage} · {orderSchedule.OrderPattern} · session {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule)} · condition {orderCondition}");
             yield return (L.N("Scheduled warm-up / minimum rest"),
                 $"{orderSchedule.WarmupSeconds:0.##} s / {orderSchedule.MinimumRestSeconds:0.##} s");
             if (orderRestAcknowledged)
@@ -1133,7 +1133,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             }
 
             orderSlotIndex = schedule.CompletedRunIds.Count;
-            if (orderSlotIndex >= RawAccelSyncProfileOrder.SessionCount)
+            if (orderSlotIndex >= RawAccelSyncProfileOrder.TotalSessionCount(schedule))
             {
                 phase = Phase.Blocked;
                 message = L.N("This profile-order schedule is complete. Create a new experiment group for another comparison.");
@@ -1147,7 +1147,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             {
                 string expectedLabel = orderCondition == "A" ? "BASELINE (A)" : "CANDIDATE (B)";
                 phase = Phase.Blocked;
-                message = L.F($"ORDER SLOT {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.SessionCount} EXPECTS {expectedLabel}. Current settings.json profile does not match. Change the profile externally, then launch this same next slot from Synchronous History. No trial was scored.");
+                message = L.F($"ORDER SLOT {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.TotalSessionCount(schedule)} EXPECTS {expectedLabel}. Current settings.json profile does not match. Change the profile externally, then launch this same next slot from Synchronous History. No trial was scored.");
                 return false;
             }
 
@@ -1204,6 +1204,14 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             experimentGroupId = baseline.ExperimentGroupId;
             var groupRecords = history.Where(x => string.Equals(x.ExperimentGroupId, experimentGroupId, StringComparison.Ordinal)).ToArray();
             var schedules = RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(experimentGroupId);
+            var registeredPowerPlan = RawAccelSyncSettingsHistory.LoadPowerPlan(experimentGroupId);
+
+            if (registeredPowerPlan != null && !holdoutRun)
+            {
+                phase = Phase.Blocked;
+                message = L.N("This group has an immutable fixed-N power plan. Start the exact next profile-order slot from Synchronous History; manual candidate sessions cannot bypass the registered sequence. Use B to start a separate experiment group for another study.");
+                return false;
+            }
 
             if (holdoutRun)
             {
@@ -1389,6 +1397,7 @@ public sealed record RawAccelSyncCandidateUncertainty(
     RawAccelSyncConfidenceInterval? FlickHitRate95,
     RawAccelSyncConfidenceInterval? MicroHitRate95,
     RawAccelSyncConfidenceInterval? FlickOvershootRate95,
+    RawAccelSyncConfidenceInterval? FlickUnderreachRate95,
     RawAccelSyncConfidenceInterval? MicroEndpointError95,
     RawAccelSyncConfidenceInterval? TrackingError95,
     RawAccelSyncIndependentEffectSize? FlickHitRateEffectVsBaseline,
@@ -1488,11 +1497,159 @@ public static class RawAccelSyncNonInferiority
     }
 }
 
+public sealed record RawAccelSyncPowerEndpointInput(
+    string MetricKey,
+    double PilotStandardDeviation,
+    double SmallestMeaningfulDifference);
+
+public sealed record RawAccelSyncPowerEndpointPlan(
+    string MetricKey,
+    string DisplayName,
+    string Unit,
+    bool HigherIsBetter,
+    double PilotStandardDeviation,
+    double SmallestMeaningfulDifference,
+    int RequiredSessionsPerCondition);
+
+public sealed record RawAccelSyncPowerPlan(
+    int SchemaVersion,
+    string PlanId,
+    string ExperimentGroupId,
+    string ExperimentContextId,
+    string BaselineCandidateId,
+    string BaselineProfileSignature,
+    IReadOnlyList<string> CandidateIds,
+    IReadOnlyList<string> CandidateProfileSignatures,
+    DateTimeOffset RegisteredUtc,
+    double FamilywiseAlpha,
+    double TargetPower,
+    int SimultaneousHypotheses,
+    IReadOnlyList<RawAccelSyncPowerEndpointPlan> Endpoints,
+    int MaximumRequiredSessionsPerCondition,
+    int PlannedSessionsPerCondition,
+    string PilotDataSource,
+    string MdeRationale,
+    string SampleSizeMethod,
+    string StoppingRule);
+
+public static class RawAccelSyncPowerPlanning
+{
+    public const string SampleSizeMethod =
+        "Balanced two-sample normal approximation with Bonferroni family-wise alpha across candidate × endpoint hypotheses.";
+    public const string FixedNStoppingRule =
+        "Fixed N: no interim efficacy looks and no early stopping. Stop only after the planned number of valid independent sessions per condition; invalid attempts do not count. If the completed data remain inconclusive, report inconclusive rather than extending the sample retrospectively.";
+
+    public static IReadOnlyList<(string MetricKey, string DisplayName, string Unit, bool HigherIsBetter)> EndpointDefinitions =>
+        new[]
+        {
+            ("FlickHitRate", "Flick hit rate", "pp", true),
+            ("MicroHitRate", "Micro hit rate", "pp", true),
+            ("FlickOvershootRate", "Flick overshoot rate", "pp", false),
+            ("FlickUnderreachRate", "Flick underreach rate", "pp", false),
+            ("MicroEndpointError", "Micro endpoint error", "R", false),
+            ("TrackingNormalizedErrorRms", "Tracking normalized-error RMS", "R", false),
+        };
+
+    public static int? RoundToBalancedSessionsPerCondition(int requiredSessions)
+    {
+        if (requiredSessions < 3 || requiredSessions > int.MaxValue - (RawAccelSyncProfileOrder.SessionsPerConditionPerBlock - 1))
+            return null;
+        int block = RawAccelSyncProfileOrder.SessionsPerConditionPerBlock;
+        return ((requiredSessions + block - 1) / block) * block;
+    }
+
+    public static bool Validate(RawAccelSyncPowerPlan? plan, string expectedGroupId, out string reason)
+    {
+        reason = "";
+        var definitions = EndpointDefinitions;
+        if (plan == null
+            || plan.SchemaVersion != 1
+            || string.IsNullOrWhiteSpace(expectedGroupId)
+            || !string.Equals(plan.ExperimentGroupId, expectedGroupId, StringComparison.Ordinal)
+            || string.IsNullOrWhiteSpace(plan.PlanId)
+            || string.IsNullOrWhiteSpace(plan.ExperimentContextId)
+            || string.IsNullOrWhiteSpace(plan.BaselineCandidateId)
+            || string.IsNullOrWhiteSpace(plan.BaselineProfileSignature)
+            || plan.CandidateIds == null || plan.CandidateIds.Count == 0
+            || plan.CandidateIds.Any(string.IsNullOrWhiteSpace)
+            || plan.CandidateIds.Distinct(StringComparer.Ordinal).Count() != plan.CandidateIds.Count
+            || plan.CandidateProfileSignatures == null
+            || plan.CandidateProfileSignatures.Count != plan.CandidateIds.Count
+            || plan.CandidateProfileSignatures.Any(string.IsNullOrWhiteSpace)
+            || plan.CandidateProfileSignatures.Distinct(StringComparer.Ordinal).Count() != plan.CandidateProfileSignatures.Count
+            || plan.CandidateProfileSignatures.Contains(plan.BaselineProfileSignature, StringComparer.Ordinal)
+            || plan.CandidateIds.Contains(plan.BaselineCandidateId, StringComparer.Ordinal)
+            || plan.RegisteredUtc == default
+            || !double.IsFinite(plan.FamilywiseAlpha) || plan.FamilywiseAlpha <= 0 || plan.FamilywiseAlpha >= 0.5
+            || !double.IsFinite(plan.TargetPower) || plan.TargetPower <= 0.5 || plan.TargetPower >= 1
+            || plan.CandidateIds.Count > int.MaxValue / definitions.Count
+            || plan.SimultaneousHypotheses != plan.CandidateIds.Count * definitions.Count
+            || plan.Endpoints == null || plan.Endpoints.Count != definitions.Count
+            || plan.Endpoints.Any(x => x == null)
+            || plan.Endpoints.Select(x => x.MetricKey).Distinct(StringComparer.Ordinal).Count() != definitions.Count
+            || string.IsNullOrWhiteSpace(plan.PilotDataSource)
+            || string.IsNullOrWhiteSpace(plan.MdeRationale)
+            || !string.Equals(plan.SampleSizeMethod, SampleSizeMethod, StringComparison.Ordinal)
+            || !string.Equals(plan.StoppingRule, FixedNStoppingRule, StringComparison.Ordinal))
+        {
+            reason = "The power plan failed schema, group identity, multiplicity, fixed-N, or required-input validation.";
+            return false;
+        }
+
+        int maximumRequired = 0;
+        foreach (var definition in definitions)
+        {
+            var endpoint = plan.Endpoints.FirstOrDefault(x =>
+                string.Equals(x.MetricKey, definition.MetricKey, StringComparison.Ordinal));
+            if (endpoint == null
+                || !string.Equals(endpoint.DisplayName, definition.DisplayName, StringComparison.Ordinal)
+                || !string.Equals(endpoint.Unit, definition.Unit, StringComparison.Ordinal)
+                || endpoint.HigherIsBetter != definition.HigherIsBetter
+                || !double.IsFinite(endpoint.PilotStandardDeviation) || endpoint.PilotStandardDeviation <= 0
+                || !double.IsFinite(endpoint.SmallestMeaningfulDifference) || endpoint.SmallestMeaningfulDifference <= 0)
+            {
+                reason = $"Power endpoint '{definition.MetricKey}' is missing, uses the wrong unit/direction, or has an invalid pilot SD / MDE.";
+                return false;
+            }
+
+            int? expected = RawAccelSyncStatistics.RequiredSessionsPerCondition(
+                endpoint.PilotStandardDeviation,
+                endpoint.SmallestMeaningfulDifference,
+                plan.FamilywiseAlpha,
+                plan.TargetPower,
+                plan.SimultaneousHypotheses);
+            if (expected == null || endpoint.RequiredSessionsPerCondition != expected.Value)
+            {
+                reason = $"Power endpoint '{definition.MetricKey}' has an invalid or inconsistent sample-size result.";
+                return false;
+            }
+            maximumRequired = Math.Max(maximumRequired, expected.Value);
+        }
+
+        int? planned = RoundToBalancedSessionsPerCondition(maximumRequired);
+        if (planned == null
+            || plan.MaximumRequiredSessionsPerCondition != maximumRequired
+            || plan.PlannedSessionsPerCondition != planned.Value)
+        {
+            reason = "The fixed-N sample target does not match the maximum endpoint requirement rounded to complete balanced blocks.";
+            return false;
+        }
+        return true;
+    }
+}
+
 public static class RawAccelSyncProfileOrder
 {
     public const string StageScreening = "Screening";
     public const string StageHoldout = "Holdout";
-    public const int SessionCount = 8;
+    public const int SessionCount = 8; // One complete balanced A/B order block.
+    public const int SessionsPerConditionPerBlock = 4;
+
+    public static int TotalSessionCount(RawAccelSyncProfileOrderSchedule? schedule) =>
+        schedule == null ? SessionCount
+            : schedule.SchemaVersion >= 2
+                ? checked(schedule.TargetSessionsPerCondition * 2)
+                : SessionCount;
 
     // Four A (baseline) and four B (candidate) sessions; both conditions have equal summed period positions.
     public static string PatternForOrdinal(int ordinal) =>
@@ -1502,9 +1659,9 @@ public static class RawAccelSyncProfileOrder
 
     public static string ConditionAt(string pattern, int zeroBasedIndex)
     {
-        if (!IsValidPattern(pattern) || zeroBasedIndex < 0 || zeroBasedIndex >= SessionCount)
+        if (!IsValidPattern(pattern) || zeroBasedIndex < 0)
             throw new ArgumentOutOfRangeException(nameof(zeroBasedIndex));
-        return Sequence(pattern)[zeroBasedIndex].ToString();
+        return Sequence(pattern)[zeroBasedIndex % SessionCount].ToString();
     }
 
     public static bool IsValidPattern(string pattern)
@@ -1541,7 +1698,9 @@ public sealed record RawAccelSyncProfileOrderSchedule(
     double MinimumRestSeconds,
     DateTimeOffset CreatedUtc,
     IReadOnlyList<string> CompletedRunIds,
-    DateTimeOffset? LastCompletedUtc = null);
+    DateTimeOffset? LastCompletedUtc = null,
+    int TargetSessionsPerCondition = 4,
+    string PowerPlanId = "");
 
 public static class RawAccelSyncSettingsHistory
 {
@@ -1595,12 +1754,277 @@ public static class RawAccelSyncSettingsHistory
             : LoadProfileOrderSchedules().FirstOrDefault(x =>
                 string.Equals(x.ScheduleId, scheduleId, StringComparison.Ordinal));
 
+    public static string PowerPlanFilePath(string experimentGroupId)
+    {
+        byte[] identity = Encoding.UTF8.GetBytes(experimentGroupId ?? "");
+        string key = Convert.ToHexString(SHA256.HashData(identity));
+        return Path.Combine(DirectoryPath, "power-plan-" + key + ".json");
+    }
+
+    public static RawAccelSyncPowerPlan? LoadPowerPlan(string experimentGroupId)
+    {
+        if (string.IsNullOrWhiteSpace(experimentGroupId)) return null;
+        string path = PowerPlanFilePath(experimentGroupId);
+        try
+        {
+            if (!File.Exists(path)) return null;
+            using var stream = File.OpenRead(path);
+            var plan = JsonSerializer.Deserialize<RawAccelSyncPowerPlan>(stream, JsonOptions);
+            return RawAccelSyncPowerPlanning.Validate(plan, experimentGroupId, out _) ? plan : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    public static bool TrySavePowerPlan(
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
+        double familywiseAlpha,
+        double targetPower,
+        string pilotDataSource,
+        string mdeRationale,
+        IReadOnlyList<RawAccelSyncPowerEndpointInput> endpointInputs,
+        out RawAccelSyncPowerPlan? savedPlan,
+        out string reason)
+    {
+        savedPlan = null;
+        reason = "";
+        if (groupRecords == null || groupRecords.Count == 0
+            || groupRecords.Any(x => !string.Equals(x.ExperimentGroupId, groupRecords[0].ExperimentGroupId, StringComparison.Ordinal))
+            || string.IsNullOrWhiteSpace(groupRecords[0].ExperimentGroupId))
+        {
+            reason = "A single non-empty experiment group is required.";
+            return false;
+        }
+
+        string groupId = groupRecords[0].ExperimentGroupId;
+        if (LoadPowerPlan(groupId) != null || File.Exists(PowerPlanFilePath(groupId)))
+        {
+            reason = "A power/stopping plan is already registered for this group and is immutable.";
+            return false;
+        }
+        if (LoadProfileOrderSchedules(groupId).Count > 0
+            || groupRecords.Any(x => x.IsHoldout || !string.IsNullOrWhiteSpace(x.OrderScheduleId)))
+        {
+            reason = "A power plan cannot be registered after a counterbalanced order or holdout session has started. Start a fresh baseline group; previous sessions remain exploratory.";
+            return false;
+        }
+        if (!double.IsFinite(familywiseAlpha) || familywiseAlpha <= 0 || familywiseAlpha >= 0.5
+            || !double.IsFinite(targetPower) || targetPower <= 0.5 || targetPower >= 1)
+        {
+            reason = "Family-wise alpha must be between 0 and 0.5, and target power must be between 0.5 and 1. No default is assumed.";
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(pilotDataSource) || string.IsNullOrWhiteSpace(mdeRationale))
+        {
+            reason = "Record the source of the pilot standard deviations and the practical rationale for the six MDE values.";
+            return false;
+        }
+
+        var baselineRecords = groupRecords.Where(x => x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)
+            .OrderBy(x => x.CreatedUtc).ToArray();
+        var baseline = baselineRecords.FirstOrDefault();
+        if (baseline == null || !baseline.DriverProfileManuallyConfirmed)
+        {
+            reason = "A valid manually confirmed exploratory baseline is required before a power plan can be registered.";
+            return false;
+        }
+        if (baselineRecords.Any(x => !x.DriverProfileManuallyConfirmed
+                || !string.Equals(x.CandidateId, baseline.CandidateId, StringComparison.Ordinal)
+                || !string.Equals(x.ProfileSignature, baseline.ProfileSignature, StringComparison.Ordinal)))
+        {
+            reason = "The exploratory baseline records do not all refer to one manually confirmed, unchanged profile snapshot. Start a fresh baseline group.";
+            return false;
+        }
+        foreach (var baselineRecord in baselineRecords.Skip(1))
+        {
+            if (!SameExperimentContext(baseline, baselineRecord, out string baselineContextReason))
+            {
+                reason = "A repeated exploratory baseline changed the fixed experiment context: " + baselineContextReason;
+                return false;
+            }
+        }
+
+        var candidateRecordGroups = groupRecords.Where(x => !x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)
+            .GroupBy(x => x.CandidateId, StringComparer.Ordinal).ToArray();
+        foreach (var candidateGroup in candidateRecordGroups)
+        {
+            var firstCandidate = candidateGroup.First();
+            foreach (var preview in candidateGroup)
+            {
+                if (!preview.DriverProfileManuallyConfirmed
+                    || !string.Equals(preview.ProfileSignature, firstCandidate.ProfileSignature, StringComparison.Ordinal))
+                {
+                    reason = $"Candidate {candidateGroup.Key} has preview runs with different profile signatures or missing manual confirmation. Start a fresh preview for that profile.";
+                    return false;
+                }
+                if (!SameExperimentContext(baseline, preview, out string previewContextReason))
+                {
+                    reason = $"Candidate {candidateGroup.Key} has a preview with a changed fixed experiment context: {previewContextReason}";
+                    return false;
+                }
+            }
+        }
+        var candidates = candidateRecordGroups
+            .Select(x => x.OrderBy(r => r.CreatedUtc).First())
+            .OrderBy(x => x.CandidateId, StringComparer.Ordinal)
+            .ToArray();
+        if (candidates.Length == 0)
+        {
+            reason = "Run one valid exploratory preview for every candidate being compared before registering the plan.";
+            return false;
+        }
+
+        if (candidates.Any(x => !x.DriverProfileManuallyConfirmed))
+        {
+            reason = "Every candidate preview must be a complete, manually confirmed session before the power plan can be registered.";
+            return false;
+        }
+
+        string changedParameter = "";
+        foreach (var candidate in candidates)
+        {
+            if (!SameExperimentContext(baseline, candidate, out string contextReason))
+            {
+                reason = contextReason;
+                return false;
+            }
+            if (!RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
+                    baseline.Profile, candidate.Profile, out string changed))
+            {
+                reason = $"Candidate {candidate.CandidateId} is not a one-parameter comparison: {changed}.";
+                return false;
+            }
+            if (changedParameter.Length == 0) changedParameter = changed;
+            else if (!string.Equals(changedParameter, changed, StringComparison.Ordinal))
+            {
+                reason = "All candidates in this experiment group must change the same controlled parameter.";
+                return false;
+            }
+        }
+
+        var definitions = RawAccelSyncPowerPlanning.EndpointDefinitions;
+        if (endpointInputs == null || endpointInputs.Count != definitions.Count
+            || endpointInputs.Any(x => x == null)
+            || endpointInputs.Select(x => x.MetricKey).Distinct(StringComparer.Ordinal).Count() != definitions.Count
+            || definitions.Any(x => !endpointInputs.Any(input => string.Equals(input.MetricKey, x.MetricKey, StringComparison.Ordinal))))
+        {
+            reason = "Enter exactly one pilot standard deviation and one smallest meaningful difference for each of the six predefined task guardrails.";
+            return false;
+        }
+
+        int simultaneousHypotheses;
+        try { simultaneousHypotheses = checked(candidates.Length * definitions.Count); }
+        catch (OverflowException)
+        {
+            reason = "The candidate × endpoint comparison count is too large to plan.";
+            return false;
+        }
+
+        var endpoints = new List<RawAccelSyncPowerEndpointPlan>(definitions.Count);
+        int maximumRequired = 0;
+        foreach (var definition in definitions)
+        {
+            var input = endpointInputs.First(x => string.Equals(x.MetricKey, definition.MetricKey, StringComparison.Ordinal));
+            if (!double.IsFinite(input.PilotStandardDeviation) || input.PilotStandardDeviation <= 0
+                || !double.IsFinite(input.SmallestMeaningfulDifference) || input.SmallestMeaningfulDifference <= 0)
+            {
+                reason = $"{definition.DisplayName}: pilot SD and MDE must both be finite, positive values in {definition.Unit}.";
+                return false;
+            }
+
+            int? required = RawAccelSyncStatistics.RequiredSessionsPerCondition(
+                input.PilotStandardDeviation,
+                input.SmallestMeaningfulDifference,
+                familywiseAlpha,
+                targetPower,
+                simultaneousHypotheses);
+            if (required == null)
+            {
+                reason = $"{definition.DisplayName}: the normal-approximation planner could not produce a finite sample size. Check the entered SD, MDE, alpha, and power.";
+                return false;
+            }
+            maximumRequired = Math.Max(maximumRequired, required.Value);
+            endpoints.Add(new RawAccelSyncPowerEndpointPlan(
+                definition.MetricKey,
+                definition.DisplayName,
+                definition.Unit,
+                definition.HigherIsBetter,
+                input.PilotStandardDeviation,
+                input.SmallestMeaningfulDifference,
+                required.Value));
+        }
+
+        int? plannedSessions = RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(maximumRequired);
+        if (plannedSessions == null)
+        {
+            reason = "The calculated per-condition sample size cannot be represented as a balanced 8-session order schedule.";
+            return false;
+        }
+
+        var plan = new RawAccelSyncPowerPlan(
+            1,
+            Guid.NewGuid().ToString("N"),
+            groupId,
+            baseline.ExperimentContextId,
+            baseline.CandidateId,
+            baseline.ProfileSignature,
+            candidates.Select(x => x.CandidateId).ToArray(),
+            candidates.Select(x => x.ProfileSignature).ToArray(),
+            DateTimeOffset.UtcNow,
+            familywiseAlpha,
+            targetPower,
+            simultaneousHypotheses,
+            endpoints,
+            maximumRequired,
+            plannedSessions.Value,
+            pilotDataSource.Trim(),
+            mdeRationale.Trim(),
+            RawAccelSyncPowerPlanning.SampleSizeMethod,
+            RawAccelSyncPowerPlanning.FixedNStoppingRule);
+
+        if (!RawAccelSyncPowerPlanning.Validate(plan, groupId, out reason)) return false;
+        string path = PowerPlanFilePath(groupId);
+        string? temporary = null;
+        try
+        {
+            Directory.CreateDirectory(DirectoryPath);
+            if (File.Exists(path))
+            {
+                reason = "A power plan already exists for this group.";
+                return false;
+            }
+            temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, System.IO.FileAccess.Write, FileShare.None))
+                JsonSerializer.Serialize(stream, plan, JsonOptions);
+            File.Move(temporary, path, overwrite: false);
+            savedPlan = plan;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            try { if (temporary != null && File.Exists(temporary)) File.Delete(temporary); } catch { }
+            reason = "Could not save the immutable power/stopping plan: " + ex.Message;
+            return false;
+        }
+    }
+
     public static bool ValidateProfileOrderSchedule(
         RawAccelSyncProfileOrderSchedule? schedule, out string reason)
     {
         reason = "";
+        bool scheduleSchemaValid = schedule != null
+            && (schedule.SchemaVersion == 1
+                ? schedule.TargetSessionsPerCondition == RawAccelSyncProfileOrder.SessionsPerConditionPerBlock
+                    && string.IsNullOrWhiteSpace(schedule.PowerPlanId)
+                : schedule.SchemaVersion == 2
+                    && schedule.TargetSessionsPerCondition >= RawAccelSyncProfileOrder.SessionsPerConditionPerBlock
+                    && schedule.TargetSessionsPerCondition <= int.MaxValue / 2
+                    && schedule.TargetSessionsPerCondition % RawAccelSyncProfileOrder.SessionsPerConditionPerBlock == 0
+                    && !string.IsNullOrWhiteSpace(schedule.PowerPlanId));
         if (schedule == null
-            || schedule.SchemaVersion != 1
+            || !scheduleSchemaValid
             || string.IsNullOrWhiteSpace(schedule.ScheduleId)
             || string.IsNullOrWhiteSpace(schedule.ExperimentGroupId)
             || string.IsNullOrWhiteSpace(schedule.ExperimentContextId)
@@ -1614,7 +2038,7 @@ public static class RawAccelSyncSettingsHistory
             || !RawAccelSyncProfileOrder.IsValidTiming(schedule.WarmupSeconds, schedule.MinimumRestSeconds)
             || schedule.CreatedUtc == default
             || schedule.CompletedRunIds == null
-            || schedule.CompletedRunIds.Count > RawAccelSyncProfileOrder.SessionCount
+            || schedule.CompletedRunIds.Count > RawAccelSyncProfileOrder.TotalSessionCount(schedule)
             || schedule.CompletedRunIds.Any(string.IsNullOrWhiteSpace)
             || schedule.CompletedRunIds.Distinct(StringComparer.Ordinal).Count() != schedule.CompletedRunIds.Count
             || (schedule.CompletedRunIds.Count == 0) != (schedule.LastCompletedUtc == null)
@@ -1623,12 +2047,35 @@ public static class RawAccelSyncSettingsHistory
             reason = "The persisted profile-order schedule failed schema, identity, pattern, timing, or progress validation.";
             return false;
         }
+
+        if (schedule!.SchemaVersion == 2)
+        {
+            var plan = LoadPowerPlan(schedule.ExperimentGroupId);
+            int candidateIndex = plan == null
+                ? -1
+                : Array.FindIndex(plan.CandidateIds.ToArray(), id =>
+                    string.Equals(id, schedule.CandidateId, StringComparison.Ordinal));
+            bool planMatches = plan != null
+                && string.Equals(plan.PlanId, schedule.PowerPlanId, StringComparison.Ordinal)
+                && candidateIndex >= 0
+                && string.Equals(plan.ExperimentContextId, schedule.ExperimentContextId, StringComparison.Ordinal)
+                && string.Equals(plan.BaselineCandidateId, schedule.BaselineCandidateId, StringComparison.Ordinal)
+                && string.Equals(plan.BaselineProfileSignature, schedule.BaselineProfileSignature, StringComparison.Ordinal)
+                && string.Equals(plan.CandidateProfileSignatures[candidateIndex], schedule.CandidateProfileSignature, StringComparison.Ordinal)
+                && schedule.TargetSessionsPerCondition == plan.PlannedSessionsPerCondition
+                && schedule.CreatedUtc >= plan.RegisteredUtc;
+            if (!planMatches)
+            {
+                reason = "The schedule does not match its immutable, pre-registered power plan.";
+                return false;
+            }
+        }
         return true;
     }
 
     public static bool IsProfileOrderScheduleComplete(RawAccelSyncProfileOrderSchedule? schedule) =>
         ValidateProfileOrderSchedule(schedule, out _)
-        && schedule!.CompletedRunIds.Count == RawAccelSyncProfileOrder.SessionCount;
+        && schedule!.CompletedRunIds.Count == RawAccelSyncProfileOrder.TotalSessionCount(schedule);
 
     public static bool TryCreateProfileOrderSchedule(
         IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
@@ -1660,6 +2107,18 @@ public static class RawAccelSyncSettingsHistory
         }
 
         string groupId = groupRecords[0].ExperimentGroupId;
+        var powerPlan = LoadPowerPlan(groupId);
+        if (powerPlan == null || !RawAccelSyncPowerPlanning.Validate(powerPlan, groupId, out _))
+        {
+            reason = "Register the six-endpoint power analysis and fixed-N stopping plan before creating a counterbalanced order. The plan cannot be added after scheduled data collection.";
+            return false;
+        }
+        if (!powerPlan.CandidateIds.Contains(candidateId, StringComparer.Ordinal))
+        {
+            reason = "This candidate was not included in the immutable pre-registered comparison family. Start a new baseline group to add another candidate.";
+            return false;
+        }
+
         var baseline = groupRecords.Where(x => x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)
             .OrderBy(x => x.CreatedUtc).FirstOrDefault();
         var candidate = groupRecords.Where(x => !x.IsBaseline && !x.IsHoldout
@@ -1669,6 +2128,17 @@ public static class RawAccelSyncSettingsHistory
         if (baseline == null || candidate == null)
         {
             reason = "Complete a valid exploratory baseline and one valid exploratory run for this candidate before creating its schedule.";
+            return false;
+        }
+        int candidateIndex = Array.FindIndex(powerPlan.CandidateIds.ToArray(),
+            id => string.Equals(id, candidateId, StringComparison.Ordinal));
+        if (candidateIndex < 0
+            || !string.Equals(powerPlan.BaselineCandidateId, baseline.CandidateId, StringComparison.Ordinal)
+            || !string.Equals(powerPlan.BaselineProfileSignature, baseline.ProfileSignature, StringComparison.Ordinal)
+            || !string.Equals(powerPlan.CandidateProfileSignatures[candidateIndex], candidate.ProfileSignature, StringComparison.Ordinal)
+            || !string.Equals(powerPlan.ExperimentContextId, baseline.ExperimentContextId, StringComparison.Ordinal))
+        {
+            reason = "The selected baseline/candidate profile signatures no longer match the pre-registered power plan.";
             return false;
         }
         if (!SameExperimentContext(baseline, candidate, out string contextReason))
@@ -1717,8 +2187,10 @@ public static class RawAccelSyncSettingsHistory
             }
             var screeningSchedules = LoadProfileOrderSchedules(groupId)
                 .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
-            if (screeningSchedules.Length == 0
-                || screeningSchedules.Any(x => !IsProfileOrderScheduleComplete(x)))
+            if (screeningSchedules.Length != powerPlan.CandidateIds.Count
+                || screeningSchedules.Any(x => !IsProfileOrderScheduleComplete(x)
+                    || x.TargetSessionsPerCondition != powerPlan.PlannedSessionsPerCondition
+                    || !string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal)))
             {
                 reason = "All screening schedules in this group must be complete before creating the holdout schedule.";
                 return false;
@@ -1747,7 +2219,7 @@ public static class RawAccelSyncSettingsHistory
 
         int scheduleOrdinal = LoadProfileOrderSchedules().Count;
         var schedule = new RawAccelSyncProfileOrderSchedule(
-            1,
+            2,
             Guid.NewGuid().ToString("N"),
             groupId,
             baseline.ExperimentContextId,
@@ -1760,7 +2232,10 @@ public static class RawAccelSyncSettingsHistory
             warmupSeconds,
             minimumRestSeconds,
             DateTimeOffset.UtcNow,
-            Array.Empty<string>());
+            Array.Empty<string>(),
+            null,
+            powerPlan.PlannedSessionsPerCondition,
+            powerPlan.PlanId);
         if (!ValidateProfileOrderSchedule(schedule, out reason)) return false;
 
         string path = ProfileOrderSchedulePath(groupId, candidateId, stage);
@@ -1801,9 +2276,9 @@ public static class RawAccelSyncSettingsHistory
         if (!ValidateProfileOrderSchedule(schedule, out reason) || schedule == null) return false;
 
         int slot = schedule.CompletedRunIds.Count;
-        if (slot >= RawAccelSyncProfileOrder.SessionCount)
+        if (slot >= RawAccelSyncProfileOrder.TotalSessionCount(schedule))
         {
-            reason = "All eight profile-order slots are already committed.";
+            reason = $"All {RawAccelSyncProfileOrder.TotalSessionCount(schedule)} fixed-N profile-order slots are already committed.";
             return false;
         }
         string condition = RawAccelSyncProfileOrder.ConditionAt(schedule.OrderPattern, slot);
@@ -2038,7 +2513,8 @@ public static class RawAccelSyncSettingsHistory
                          {
                              string name = Path.GetFileName(path);
                              return !name.StartsWith("profile-order-", StringComparison.Ordinal)
-                                 && !name.StartsWith("holdout-noninferiority-", StringComparison.Ordinal);
+                                 && !name.StartsWith("holdout-noninferiority-", StringComparison.Ordinal)
+                                  && !name.StartsWith("power-plan-", StringComparison.Ordinal);
                          })
                          .OrderByDescending(File.GetLastWriteTimeUtc).Take(Math.Clamp(maximumRuns, 1, 5000)))
             {
@@ -2144,12 +2620,34 @@ public static class RawAccelSyncSettingsHistory
             .OrderByDescending(x => x.CreatedUtc).FirstOrDefault();
         if (latest == null) return Array.Empty<RawAccelSyncCandidateUncertainty>();
         var groupRecords = records.Where(x => x.ExperimentGroupId == latest.ExperimentGroupId).ToArray();
+        var powerPlan = LoadPowerPlan(latest.ExperimentGroupId);
+        bool usesCurrentProtocol = groupRecords.Any(x => x.SchemaVersion >= 4
+            || !string.IsNullOrWhiteSpace(x.OrderScheduleId));
+        if (usesCurrentProtocol && powerPlan == null)
+            return Array.Empty<RawAccelSyncCandidateUncertainty>();
+
+        if (powerPlan != null)
+        {
+            var schedules = LoadProfileOrderSchedules(latest.ExperimentGroupId)
+                .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
+            if (schedules.Length != powerPlan.CandidateIds.Count
+                || schedules.Any(x => !IsProfileOrderScheduleComplete(x)
+                    || x.TargetSessionsPerCondition != powerPlan.PlannedSessionsPerCondition
+                    || !string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal)))
+                return Array.Empty<RawAccelSyncCandidateUncertainty>();
+        }
+
         var screening = OrderScreeningRecords(groupRecords, latest.ExperimentGroupId)
             .Where(x => x.Metrics.ValidBlocks > 0).ToArray();
         var baseline = screening.Where(x => x.IsBaseline).ToArray();
+        double intervalFamilywiseAlpha = powerPlan?.FamilywiseAlpha ?? 0.05;
+        int intervalComparisons = powerPlan?.SimultaneousHypotheses ?? 1;
+        string? sharedBaselineCandidateId = baseline.FirstOrDefault()?.CandidateId;
         return screening.GroupBy(x => x.CandidateId, StringComparer.Ordinal).Select(group =>
         {
             var runs = group.ToArray();
+            // The shared baseline is a control reference, not an additional candidate × endpoint hypothesis.
+            // Candidate mean intervals therefore use m = candidate count × six endpoints, as preregistered.
             var metrics = runs.Select(x => x.Metrics).ToArray();
             double[] Flick(Func<RawAccelSyncTaskMetrics, double?> selector) =>
                 metrics.Select(x => selector(x) ?? double.NaN).ToArray();
@@ -2164,19 +2662,22 @@ public static class RawAccelSyncSettingsHistory
             double[] pairedBaselineMicro = pairedBaseline.Select(x => x.Metrics.MicroHitRate ?? double.NaN).ToArray();
             double[] pairedBaselineTracking = pairedBaseline.Select(x => x.Metrics.TrackingNormalizedErrorRms ?? double.NaN).ToArray();
 
+            bool isSharedBaselineReference = powerPlan != null
+                && string.Equals(group.Key, sharedBaselineCandidateId, StringComparison.Ordinal);
             return new RawAccelSyncCandidateUncertainty(
                 group.Key,
                 runs.Length,
-                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.FlickHitRate)),
-                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.MicroHitRate)),
-                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.FlickOvershootRate)),
-                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.MedianMicroEndpointErrorRadii)),
-                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.TrackingNormalizedErrorRms)),
-                group.Key == baseline.FirstOrDefault()?.CandidateId ? null
+                isSharedBaselineReference ? null : RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.FlickHitRate), intervalFamilywiseAlpha, intervalComparisons),
+                isSharedBaselineReference ? null : RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.MicroHitRate), intervalFamilywiseAlpha, intervalComparisons),
+                isSharedBaselineReference ? null : RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.FlickOvershootRate), intervalFamilywiseAlpha, intervalComparisons),
+                isSharedBaselineReference ? null : RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.FlickUnderreachRate), intervalFamilywiseAlpha, intervalComparisons),
+                isSharedBaselineReference ? null : RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.MedianMicroEndpointErrorRadii), intervalFamilywiseAlpha, intervalComparisons),
+                isSharedBaselineReference ? null : RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.TrackingNormalizedErrorRms), intervalFamilywiseAlpha, intervalComparisons),
+                string.Equals(group.Key, sharedBaselineCandidateId, StringComparison.Ordinal) ? null
                     : RawAccelSyncStatistics.IndependentCohenD(pairedBaselineFlick, Flick(x => x.FlickHitRate)),
-                group.Key == baseline.FirstOrDefault()?.CandidateId ? null
+                string.Equals(group.Key, sharedBaselineCandidateId, StringComparison.Ordinal) ? null
                     : RawAccelSyncStatistics.IndependentCohenD(pairedBaselineMicro, Flick(x => x.MicroHitRate)),
-                group.Key == baseline.FirstOrDefault()?.CandidateId ? null
+                string.Equals(group.Key, sharedBaselineCandidateId, StringComparison.Ordinal) ? null
                     : RawAccelSyncStatistics.IndependentCohenD(pairedBaselineTracking, Flick(x => x.TrackingNormalizedErrorRms)));
         }).ToArray();
     }
@@ -2219,12 +2720,60 @@ public static class RawAccelSyncSettingsHistory
 
         var screeningSchedules = LoadProfileOrderSchedules(latestRecord.ExperimentGroupId)
             .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
+        var powerPlan = LoadPowerPlan(latestRecord.ExperimentGroupId);
+        var candidatePreviewRecords = screening.Where(x => !x.IsBaseline && x.Metrics.ValidBlocks > 0)
+            .GroupBy(x => x.CandidateId, StringComparer.Ordinal)
+            .Select(x => x.OrderBy(r => r.CreatedUtc).First()).ToArray();
+        bool hasCurrentOrderData = screeningSchedules.Any(x => x.SchemaVersion >= 2)
+            || groupRecords.Any(x => !string.IsNullOrWhiteSpace(x.OrderScheduleId));
+        bool usesCurrentSessionSchema = groupRecords.Any(x => x.SchemaVersion >= 4);
+        bool requiresPowerPlan = usesCurrentSessionSchema || hasCurrentOrderData;
+        if (powerPlan == null && requiresPowerPlan
+            && (candidatePreviewRecords.Length > 0 || hasCurrentOrderData))
+            return new("Power analysis required", null, previousPareto,
+                new[]
+                {
+                    "This experiment group has current-protocol candidate previews or scheduled data but no pre-registered power/stopping plan. Candidate order cannot be made confirmatory retrospectively. Register the plan before scheduling, or start a new baseline group; existing sessions remain exploratory."
+                }, Array.Empty<string>(), "Low");
+
+        if (powerPlan != null)
+        {
+            if (!RawAccelSyncPowerPlanning.Validate(powerPlan, latestRecord.ExperimentGroupId, out string powerPlanError))
+                return new("Power plan invalid", null, previousPareto,
+                    new[] { powerPlanError }, Array.Empty<string>(), "None");
+
+            var previewIds = candidatePreviewRecords.Select(x => x.CandidateId).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            var plannedIds = powerPlan.CandidateIds.OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            bool profilePlanMatches = string.Equals(powerPlan.ExperimentContextId, baseline.ExperimentContextId, StringComparison.Ordinal)
+                && string.Equals(powerPlan.BaselineCandidateId, baseline.CandidateId, StringComparison.Ordinal)
+                && string.Equals(powerPlan.BaselineProfileSignature, baseline.ProfileSignature, StringComparison.Ordinal)
+                && previewIds.SequenceEqual(plannedIds, StringComparer.Ordinal);
+            foreach (var candidateId in plannedIds)
+            {
+                int index = Array.FindIndex(powerPlan.CandidateIds.ToArray(),
+                    id => string.Equals(id, candidateId, StringComparison.Ordinal));
+                var preview = candidatePreviewRecords.FirstOrDefault(x => string.Equals(x.CandidateId, candidateId, StringComparison.Ordinal));
+                if (index < 0 || preview == null
+                    || !string.Equals(powerPlan.CandidateProfileSignatures[index], preview.ProfileSignature, StringComparison.Ordinal))
+                    profilePlanMatches = false;
+            }
+            if (!profilePlanMatches)
+                return new("Power plan profile family mismatch", null, previousPareto,
+                    new[] { "The marked baseline or candidate preview profiles no longer match the immutable pre-registered power plan. Do not pool these sessions; start a new baseline group for a different comparison family." },
+                    Array.Empty<string>(), "None");
+
+            if (screeningSchedules.Length != powerPlan.CandidateIds.Count)
+                return new("Power plan schedules required", null, previousPareto,
+                    new[] { $"The plan contains {powerPlan.CandidateIds.Count} candidate comparisons, but {screeningSchedules.Length} screening order(s) exist. Create one fixed-N order per pre-registered candidate." },
+                    Array.Empty<string>(), "Low");
+        }
+
         if (screeningSchedules.Length > 0)
         {
             var incomplete = screeningSchedules.Where(x => !IsProfileOrderScheduleComplete(x)).ToArray();
             if (incomplete.Length > 0)
                 return new("Profile order schedule incomplete", null, previousPareto,
-                    incomplete.Select(x => $"{x.CandidateId}: {x.CompletedRunIds.Count}/{RawAccelSyncProfileOrder.SessionCount} sessions · {x.OrderPattern}")
+                    incomplete.Select(x => $"{x.CandidateId}: {x.CompletedRunIds.Count}/{RawAccelSyncProfileOrder.TotalSessionCount(x)} sessions · {x.OrderPattern}")
                         .Prepend("Candidate comparisons are withheld until every created counterbalanced screening schedule is complete.")
                         .ToArray(), Array.Empty<string>(), "Low");
 
@@ -2244,9 +2793,10 @@ public static class RawAccelSyncSettingsHistory
             .Where(x => !x.IsHoldout && x.Metrics.ValidBlocks > 0).ToArray();
         var baselineSessions = validScreening.Where(x => x.IsBaseline
             && string.Equals(x.CandidateId, baseline.CandidateId, StringComparison.Ordinal)).ToArray();
-        if (baselineSessions.Length < 3)
+        int requiredScreeningSessions = powerPlan?.PlannedSessionsPerCondition ?? 3;
+        if (baselineSessions.Length < requiredScreeningSessions)
             return new("More baseline sessions required", null, previousPareto,
-                new[] { $"Only {baselineSessions.Length} valid baseline sessions are available. Run the same baseline profile with R until there are at least 3 independent sessions; frames and trials inside one session do not increase this count." },
+                new[] { $"Only {baselineSessions.Length} valid baseline sessions are available; the pre-registered plan requires at least {requiredScreeningSessions} per condition for every candidate comparison. Frames and trials inside one session do not increase this count." },
                 Array.Empty<string>(), "Low");
 
         foreach (var run in validScreening)
@@ -2264,12 +2814,12 @@ public static class RawAccelSyncSettingsHistory
                 new[] { "Run at least one valid candidate after the baseline, changing exactly one Synchronous parameter." },
                 Array.Empty<string>(), "None");
 
-        var underSampled = candidateGroups.Where(g => g.Count() < 3)
-            .Select(g => $"{g.Key}: {g.Count()}/3 sessions").ToArray();
+        var underSampled = candidateGroups.Where(g => g.Count() < requiredScreeningSessions)
+            .Select(g => $"{g.Key}: {g.Count()}/{requiredScreeningSessions} sessions").ToArray();
         if (underSampled.Length > 0)
-            return new("More independent screening sessions required", null,
+            return new("Fixed-N screening sessions required", null,
                 candidateGroups.Select(x => x.Key).ToArray(),
-                new[] { "Confidence intervals and effect sizes are not available yet: " + string.Join("; ", underSampled) + ". Repeat each profile as an independent session. The minimum of three is an uncertainty-reporting floor, not a power analysis or a guarantee of adequate precision." },
+                new[] { "The pre-registered fixed-N target has not been met: " + string.Join("; ", underSampled) + ". Invalid attempts do not count. No interim efficacy recommendation is made." },
                 Array.Empty<string>(), "Low");
 
         string? testedParameter = null;
@@ -2349,7 +2899,7 @@ public static class RawAccelSyncSettingsHistory
                     Array.Empty<string>(), "Low");
             if (!IsProfileOrderScheduleComplete(holdoutSchedule))
                 return new("Holdout order schedule incomplete", null, new[] { winner },
-                    new[] { $"Matched holdout order is {holdoutSchedule.CompletedRunIds.Count}/{RawAccelSyncProfileOrder.SessionCount} sessions ({holdoutSchedule.OrderPattern}). Complete all slots before review." },
+                    new[] { $"Matched holdout order is {holdoutSchedule.CompletedRunIds.Count}/{RawAccelSyncProfileOrder.TotalSessionCount(holdoutSchedule)} sessions ({holdoutSchedule.OrderPattern}). Complete all slots before review." },
                     Array.Empty<string>(), "Low");
 
             var committedIds = holdoutSchedule.CompletedRunIds.ToHashSet(StringComparer.Ordinal);
@@ -2382,14 +2932,15 @@ public static class RawAccelSyncSettingsHistory
                 new[] { "Baseline and winner holdout sessions do not share a single target-layout seed. Re-run matched holdouts using the same saved holdout layout." },
                 Array.Empty<string>(), "Low");
 
-        if (holdoutBase.Length < 3 || holdoutCandidate.Length < 3)
+        int requiredHoldoutSessions = powerPlan?.PlannedSessionsPerCondition ?? 3;
+        if (holdoutBase.Length < requiredHoldoutSessions || holdoutCandidate.Length < requiredHoldoutSessions)
             return provisional with
             {
                 Status = "More matched holdout sessions required",
                 Confidence = "Low",
                 Reasons = provisional.Reasons.Concat(new[]
                 {
-                    $"Holdout needs at least 3 independent sessions for both baseline and winner. Current counts: baseline {holdoutBase.Length}/3, winner {holdoutCandidate.Length}/3. Press H on the unchanged baseline profile and on the winning candidate; both use the same holdout seed."
+                    $"The registered fixed-N holdout target requires {requiredHoldoutSessions} independent sessions for both baseline and winner. Current counts: baseline {holdoutBase.Length}/{requiredHoldoutSessions}, winner {holdoutCandidate.Length}/{requiredHoldoutSessions}. Invalid attempts do not count."
                 }).ToArray()
             };
 
@@ -2425,12 +2976,12 @@ public static class RawAccelSyncSettingsHistory
                 false, registeredMargins.TrackingNormalizedErrorIncreaseRadii),
         };
 
-        var missing = comparisons.Where(x => x.Baseline.Count(double.IsFinite) < 3
-                || x.Candidate.Count(double.IsFinite) < 3)
+        var missing = comparisons.Where(x => x.Baseline.Count(double.IsFinite) < requiredHoldoutSessions
+                || x.Candidate.Count(double.IsFinite) < requiredHoldoutSessions)
             .Select(x => x.Name).ToArray();
         if (missing.Length > 0)
             return new("Holdout incomplete", null, new[] { winner },
-                new[] { "At least three finite session-level values are required on both holdout profiles for: " + string.Join(", ", missing) },
+                new[] { $"The fixed-N target requires {requiredHoldoutSessions} finite independent session-level values on both holdout profiles for: " + string.Join(", ", missing) },
                 Array.Empty<string>(), "Low");
 
         var resolvedRegressions = new List<string>();
@@ -2438,9 +2989,11 @@ public static class RawAccelSyncSettingsHistory
         var nonInferiorGuardrails = new List<string>();
         foreach (var item in comparisons)
         {
-            // Bonferroni-adjusted intervals keep the six predeclared guardrails at 95% family-wise coverage.
+            // Bonferroni-adjusted intervals use the pre-registered family-wise alpha across all six guardrails.
             var ci = RawAccelSyncStatistics.IndependentMeanDifferenceConfidenceInterval(
-                item.Baseline, item.Candidate, familywiseAlpha: 0.05, simultaneousComparisons: comparisons.Length);
+                item.Baseline, item.Candidate,
+                familywiseAlpha: powerPlan?.FamilywiseAlpha ?? 0.05,
+                simultaneousComparisons: comparisons.Length);
             if (ci == null)
             {
                 unresolved.Add(item.Name + ": simultaneous session-level CI unavailable (insufficient sessions or zero observed variance)");
@@ -2455,7 +3008,7 @@ public static class RawAccelSyncSettingsHistory
             {
                 double boundary = item.HigherIsBetter ? -item.Margin : item.Margin;
                 resolvedRegressions.Add(
-                    $"{item.Name}: adjusted 95% family-wise CI [{ci.Lower95:0.###}, {ci.Upper95:0.###}] lies wholly beyond the harmful NI boundary {boundary:0.###} ({effectText}).");
+                    $"{item.Name}: adjusted family-wise interval [{ci.LowerBound:0.###}, {ci.UpperBound:0.###}] lies wholly beyond the harmful NI boundary {boundary:0.###} ({effectText}).");
             }
             else if (decision == RawAccelSyncNonInferiorityDecision.NonInferior)
             {
@@ -2472,7 +3025,7 @@ public static class RawAccelSyncSettingsHistory
             {
                 double boundary = item.HigherIsBetter ? -item.Margin : item.Margin;
                 unresolved.Add(
-                    $"{item.Name}: adjusted 95% CI [{ci.Lower95:0.###}, {ci.Upper95:0.###}] overlaps the harmful NI boundary {boundary:0.###}; non-inferiority is not established.");
+                    $"{item.Name}: adjusted family-wise interval [{ci.LowerBound:0.###}, {ci.UpperBound:0.###}] overlaps the harmful NI boundary {boundary:0.###}; non-inferiority is not established.");
             }
         }
 
@@ -2493,9 +3046,12 @@ public static class RawAccelSyncSettingsHistory
 
         var uncertainty = Uncertainty(validScreening)
             .FirstOrDefault(x => x.CandidateId == winner);
+        string intervalFamilyLabel = powerPlan != null
+            ? "Bonferroni family-wise screening intervals"
+            : "Nominal legacy 95% screening intervals";
         string uncertaintyText = uncertainty == null
             ? "Screening uncertainty summaries are unavailable."
-            : $"Independent screening sessions: {uncertainty.IndependentSessions}; Flick hit-rate 95% CI: {Format(uncertainty.FlickHitRate95)}; Micro hit-rate 95% CI: {Format(uncertainty.MicroHitRate95)}; Tracking-error 95% CI: {Format(uncertainty.TrackingError95)}.";
+            : $"Independent screening sessions: {uncertainty.IndependentSessions}; {intervalFamilyLabel}: Flick hit rate {Format(uncertainty.FlickHitRate95)}, Micro hit rate {Format(uncertainty.MicroHitRate95)}, Flick overshoot {Format(uncertainty.FlickOvershootRate95)}, Flick underreach {Format(uncertainty.FlickUnderreachRate95)}, Micro endpoint error {Format(uncertainty.MicroEndpointError95)}, Tracking error {Format(uncertainty.TrackingError95)}.";
         string holdoutText = unresolved.Count == 0
             ? "All six adjusted intervals established non-inferiority against the margins registered before the first holdout. Non-inferiority is not equivalence and is not proof of population-level improvement."
             : "Some guardrail comparisons remain unresolved: " + string.Join("; ", unresolved);
@@ -2512,14 +3068,16 @@ public static class RawAccelSyncSettingsHistory
                 "Pre-registered non-inferiority margins:"
             }).Concat(nonInferiorGuardrails).Concat(new[]
             {
-                "The simultaneous intervals use independent sessions as observations and Bonferroni family-wise control across the six predeclared outcomes. The persisted ABBA/BAAB order balances a linear position trend but cannot remove all carryover, adaptation, fatigue or day effects; a pre-registered power/stopping plan remains necessary for stronger confirmatory claims."
+                powerPlan != null
+                    ? "The registered fixed-N plan sets the pilot-SD/MDE assumptions, family-wise alpha and no-interim-look rule. Screening intervals and matched holdout contrasts are based on independent session-level observations; the two-sample normal approximation is a planning aid, not proof of achieved power or a repeated-measures model. ABBA/BAAB balances a linear position trend but cannot remove all carryover, adaptation, fatigue or day effects."
+                    : "This legacy group has no pre-registered power/stopping plan. Its holdout intervals use nominal family-wise 95% control across six outcomes; treat the result as exploratory. ABBA/BAAB balances a linear position trend but cannot remove all carryover, adaptation, fatigue or day effects."
             }).ToArray()
         };
     }
 
     static string Format(RawAccelSyncConfidenceInterval? ci) =>
-        ci is null ? "unavailable (<3 independent sessions)" :
-        $"[{ci.Lower95:0.###}, {ci.Upper95:0.###}] (n={ci.IndependentSessions})";
+        ci is null ? "unavailable (<3 independent sessions or zero variance)" :
+        $"[{ci.LowerBound:0.###}, {ci.UpperBound:0.###}] (family-wise {(ci.ConfidenceLevel):P1}, m={ci.SimultaneousComparisons}, n={ci.IndependentSessions})";
 
     public static bool SameExperimentContext(
         RawAccelSyncSettingsRunRecord baseline,

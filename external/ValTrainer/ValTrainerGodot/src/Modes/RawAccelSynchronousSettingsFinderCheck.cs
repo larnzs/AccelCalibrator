@@ -547,22 +547,153 @@ public static class RawAccelSynchronousSettingsFinderCheck
             orderBaselinePreview,
             orderCandidatePreview,
         };
+        var powerEndpointInputs = RawAccelSyncPowerPlanning.EndpointDefinitions
+            .Select(x => new RawAccelSyncPowerEndpointInput(x.MetricKey, 0.1, 0.25))
+            .ToArray();
+        Check("power plan requires positive pilot SD and MDE in all six declared metric units",
+            RawAccelSyncPowerPlanning.EndpointDefinitions.Count == 6
+            && RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(3) == 4
+            && RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(4) == 4
+            && RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(5) == 8
+            && RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(9) == 12
+            && RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(0) == null);
+        Check("power plan requires all six endpoints and rejects missing, zero or non-finite pilot inputs",
+            !RawAccelSyncSettingsHistory.TrySavePowerPlan(
+                orderTestRecords, 0.05, 0.8, "synthetic test fixture", "synthetic test-only MDE rationale",
+                powerEndpointInputs.Take(5).ToArray(), out _, out _)
+            && !RawAccelSyncSettingsHistory.TrySavePowerPlan(
+                orderTestRecords, 0.05, 0.8, "synthetic test fixture", "synthetic test-only MDE rationale",
+                powerEndpointInputs.Select(x => x with { PilotStandardDeviation = 0 }).ToArray(), out _, out _)
+            && !RawAccelSyncSettingsHistory.TrySavePowerPlan(
+                orderTestRecords, 0.05, 0.8, "synthetic test fixture", "synthetic test-only MDE rationale",
+                powerEndpointInputs.Select(x => x with { SmallestMeaningfulDifference = double.NaN }).ToArray(), out _, out _));
+
+        string orderStartedGroup = "power-plan-started-" + Guid.NewGuid().ToString("N");
+        var orderStartedBaseline = orderBaselinePreview with { ExperimentGroupId = orderStartedGroup };
+        var orderStartedCandidate = orderCandidatePreview with
+        {
+            ExperimentGroupId = orderStartedGroup,
+            OrderScheduleId = "already-started-order",
+        };
+        Check("power plan cannot be registered after a scheduled session has started",
+            !RawAccelSyncSettingsHistory.TrySavePowerPlan(
+                new[] { orderStartedBaseline, orderStartedCandidate },
+                0.05, 0.8, "synthetic test fixture", "synthetic test-only rationale",
+                powerEndpointInputs, out _, out _));
+        string contextDriftGroup = "power-plan-context-drift-" + Guid.NewGuid().ToString("N");
+        var contextBaseline = orderBaselinePreview with { ExperimentGroupId = contextDriftGroup };
+        var contextCandidate = orderCandidatePreview with { ExperimentGroupId = contextDriftGroup };
+        var driftedCandidatePreview = contextCandidate with
+        {
+            RunId = Guid.NewGuid().ToString("N"),
+            CreatedUtc = contextCandidate.CreatedUtc.AddMinutes(1),
+            ExperimentContextId = "different-device-time-context",
+        };
+        Check("power plan rejects repeated candidate previews with changed device/game context",
+            !RawAccelSyncSettingsHistory.TrySavePowerPlan(
+                new[] { contextBaseline, contextCandidate, driftedCandidatePreview },
+                0.05, 0.8, "synthetic test fixture", "synthetic test rationale",
+                powerEndpointInputs, out _, out _));
+
+        string baselineDriftGroup = "power-plan-baseline-drift-" + Guid.NewGuid().ToString("N");
+        var contextBaselineFirst = orderBaselinePreview with { ExperimentGroupId = baselineDriftGroup };
+        var driftedBaselinePreview = contextBaselineFirst with
+        {
+            RunId = Guid.NewGuid().ToString("N"),
+            CreatedUtc = contextBaselineFirst.CreatedUtc.AddMinutes(1),
+            ExperimentContextId = "different-device-time-context",
+        };
+        var baselineDriftCandidate = orderCandidatePreview with { ExperimentGroupId = baselineDriftGroup };
+        Check("power plan rejects repeated baseline previews with changed device/game context",
+            !RawAccelSyncSettingsHistory.TrySavePowerPlan(
+                new[] { contextBaselineFirst, driftedBaselinePreview, baselineDriftCandidate },
+                0.05, 0.8, "synthetic test fixture", "synthetic test rationale",
+                powerEndpointInputs, out _, out _));
+
+        int? singleComparisonN = RawAccelSyncStatistics.RequiredSessionsPerCondition(
+            0.1, 0.25, 0.05, 0.8, simultaneousComparisons: 6);
+        int? expandedFamilyN = RawAccelSyncStatistics.RequiredSessionsPerCondition(
+            0.1, 0.25, 0.05, 0.8, simultaneousComparisons: 12);
+        Check("Bonferroni multiplicity accounts for the candidate × endpoint family",
+            singleComparisonN.HasValue && expandedFamilyN.HasValue && expandedFamilyN.Value >= singleComparisonN.Value
+            && RawAccelSyncPowerPlanning.FixedNStoppingRule.Contains("no interim efficacy looks", StringComparison.Ordinal)
+            && RawAccelSyncPowerPlanning.FixedNStoppingRule.Contains("invalid attempts do not count", StringComparison.Ordinal));
+
+        bool powerPlanCreated = RawAccelSyncSettingsHistory.TrySavePowerPlan(
+            orderTestRecords,
+            familywiseAlpha: 0.05,
+            targetPower: 0.8,
+            pilotDataSource: "synthetic deterministic regression fixture (not a production default)",
+            mdeRationale: "synthetic values used only to exercise plan persistence and fixed-N enforcement",
+            endpointInputs: powerEndpointInputs,
+            out var powerPlan,
+            out string powerPlanReason);
+        Check("power plan is persisted, validated and locks candidate multiplicity before schedules",
+            powerPlanCreated && powerPlan != null
+            && RawAccelSyncSettingsHistory.LoadPowerPlan(orderTestGroup)?.PlanId == powerPlan!.PlanId
+            && powerPlan.CandidateIds.SequenceEqual(new[] { "order-candidate" }, StringComparer.Ordinal)
+            && powerPlan.SimultaneousHypotheses == 6
+            && powerPlan.Endpoints.Count == 6
+            && powerPlan.PlannedSessionsPerCondition == 4
+            && powerPlan.MaximumRequiredSessionsPerCondition <= powerPlan.PlannedSessionsPerCondition
+            && RawAccelSyncPowerPlanning.Validate(powerPlan, orderTestGroup, out _));
+        Check("fixed-N planning states the no-interim-look stopping rule",
+            powerPlan != null
+            && powerPlan.StoppingRule == RawAccelSyncPowerPlanning.FixedNStoppingRule
+            && powerPlan.PilotDataSource.Contains("synthetic deterministic regression fixture", StringComparison.Ordinal)
+            && powerPlan.MdeRationale.Contains("synthetic values", StringComparison.Ordinal));
+        if (powerPlan != null)
+        {
+            var changedPlan = powerPlan with { PlannedSessionsPerCondition = powerPlan.PlannedSessionsPerCondition + 4 };
+            Check("power plan rejects a modified fixed-N target after registration",
+                !RawAccelSyncPowerPlanning.Validate(changedPlan, orderTestGroup, out _));
+            Check("power plan locks its candidate list against post-registration additions",
+                !RawAccelSyncSettingsHistory.TrySavePowerPlan(
+                    orderTestRecords.Concat(new[] { orderCandidatePreview with { CandidateId = "unplanned-candidate" } }).ToArray(),
+                    0.05, 0.8, "synthetic test fixture", "attempted candidate-family change",
+                    powerEndpointInputs, out _, out _));
+        }
+
+        var roundTripSchedule = new RawAccelSyncProfileOrderSchedule(
+            2, "round-trip-schedule", orderTestGroup, "context", "baseline-id", "baseline-signature",
+            "candidate-id", "candidate-signature", RawAccelSyncProfileOrder.StageScreening,
+            "ABBA-BAAB", 5, 30, DateTimeOffset.UtcNow, Array.Empty<string>(),
+            null, 12, "test-power-plan");
+        Check("fixed-N order repeats balanced ABBA/BAAB blocks without changing per-block balance",
+            RawAccelSyncProfileOrder.TotalSessionCount(roundTripSchedule) == 24
+            && RawAccelSyncProfileOrder.ConditionAt(roundTripSchedule.OrderPattern, 0) == "A"
+            && RawAccelSyncProfileOrder.ConditionAt(roundTripSchedule.OrderPattern, 8) == "A"
+            && RawAccelSyncProfileOrder.ConditionAt(roundTripSchedule.OrderPattern, 15) == "B");
+
         bool orderCreated = RawAccelSyncSettingsHistory.TryCreateProfileOrderSchedule(
             orderTestRecords, "order-candidate", RawAccelSyncProfileOrder.StageScreening,
             warmupSeconds: 5, minimumRestSeconds: 30,
             out var orderSchedule, out string orderCreateReason);
         Check("profile order schedule is persisted from a one-parameter baseline/candidate pair",
             orderCreated && orderSchedule != null
-            && RawAccelSyncSettingsHistory.LoadProfileOrderScheduleById(orderSchedule!.ScheduleId) != null);
+            && RawAccelSyncSettingsHistory.LoadProfileOrderScheduleById(orderSchedule!.ScheduleId) != null
+            && orderSchedule.SchemaVersion == 2
+            && orderSchedule.TargetSessionsPerCondition == powerPlan?.PlannedSessionsPerCondition
+            && orderSchedule.PowerPlanId == powerPlan?.PlanId
+            && RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule) == 8);
         if (orderCreated && orderSchedule != null)
         {
             Check("exploratory previews are excluded from scheduled screening observations",
                 RawAccelSyncSettingsHistory.OrderScreeningRecords(orderTestRecords, orderTestGroup).Count == 0);
+            Check("no-interim-look rule withholds inferential intervals until every fixed-N order is complete",
+                RawAccelSyncSettingsHistory.Uncertainty(orderTestRecords).Count == 0
+                && RawAccelSyncSettingsHistory.Recommendation(orderTestRecords).Status == "Profile order schedule incomplete");
 
             bool firstSlotMismatchRejected = false;
+            var conditionSessionCounts = new Dictionary<string, int>(StringComparer.Ordinal)
+            {
+                ["A"] = 0,
+                ["B"] = 0,
+            };
             for (int slot = 0; slot < RawAccelSyncProfileOrder.SessionCount; slot++)
             {
                 string condition = RawAccelSyncProfileOrder.ConditionAt(orderSchedule.OrderPattern, slot);
+                int conditionSessionIndex = ++conditionSessionCounts[condition];
                 bool isBaseline = condition == "A";
                 var template = isBaseline ? orderBaselinePreview : orderCandidatePreview;
                 DateTimeOffset sessionTime = orderSchedule.CreatedUtc.AddSeconds((slot + 1) * 120);
@@ -572,6 +703,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
                     CreatedUtc = sessionTime,
                     IsBaseline = isBaseline,
                     IsHoldout = false,
+                    Metrics = SessionMetrics(template.Metrics, template.CandidateId, conditionSessionIndex),
                     OrderScheduleId = orderSchedule.ScheduleId,
                     OrderPairCandidateId = orderSchedule.CandidateId,
                     OrderStage = RawAccelSyncProfileOrder.StageScreening,
@@ -622,20 +754,54 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 }
                 orderSchedule = updatedOrderSchedule;
                 orderTestRecords.Add(scheduledRun);
+                if (slot == 0)
+                    Check("partial fixed-N collection does not expose interim confidence intervals",
+                        RawAccelSyncSettingsHistory.Uncertainty(orderTestRecords).Count == 0);
             }
 
             Check("profile order rejects a mismatched condition without advancing the slot",
                 firstSlotMismatchRejected);
-            Check("profile order commits all eight independent sessions and locks completed progress",
+            Check("profile order commits the pre-registered fixed-N sessions and locks completed progress",
                 RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete(orderSchedule)
-                && orderSchedule.CompletedRunIds.Count == RawAccelSyncProfileOrder.SessionCount);
-            Check("screening uses only the eight committed sessions, not exploratory previews",
+                && orderSchedule.CompletedRunIds.Count == RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule));
+            Check("screening uses only the fixed-N committed sessions, not exploratory previews",
                 RawAccelSyncSettingsHistory.OrderScreeningRecords(orderTestRecords, orderTestGroup).Count
-                == RawAccelSyncProfileOrder.SessionCount);
+                == RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule));
+            var completedUncertainty = RawAccelSyncSettingsHistory.Uncertainty(orderTestRecords);
+            Check("inferential intervals become available only after the fixed-N order completes",
+                completedUncertainty.Count == 2
+                && completedUncertainty.All(x => x.IndependentSessions >= orderSchedule.TargetSessionsPerCondition));
+            var candidatePowerIntervals = completedUncertainty.FirstOrDefault(x => x.CandidateId == "order-candidate");
+            var baselinePowerReference = completedUncertainty.FirstOrDefault(x => x.CandidateId == "order-baseline");
+            Check("registered family-wise alpha and candidate × endpoint multiplicity reach all six candidate screening intervals",
+                powerPlan != null && candidatePowerIntervals != null
+                && candidatePowerIntervals.FlickHitRate95 is { } flickCi
+                && flickCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
+                && Math.Abs(flickCi.FamilywiseAlpha - powerPlan.FamilywiseAlpha) < 1e-12
+                && candidatePowerIntervals.MicroHitRate95 is { } microCi
+                && microCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
+                && candidatePowerIntervals.FlickOvershootRate95 is { } overCi
+                && overCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
+                && candidatePowerIntervals.FlickUnderreachRate95 is { } underCi
+                && underCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
+                && candidatePowerIntervals.MicroEndpointError95 is { } endpointCi
+                && endpointCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
+                && candidatePowerIntervals.TrackingError95 is { } trackingCi
+                && trackingCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses);
+            Check("shared baseline reference is not counted as a separate candidate × endpoint family",
+                baselinePowerReference != null
+                && baselinePowerReference.FlickHitRate95 == null
+                && baselinePowerReference.MicroHitRate95 == null
+                && baselinePowerReference.FlickOvershootRate95 == null
+                && baselinePowerReference.FlickUnderreachRate95 == null
+                && baselinePowerReference.MicroEndpointError95 == null
+                && baselinePowerReference.TrackingError95 == null);
             string scheduleIdentity = string.Join("|", orderTestGroup, "order-candidate", RawAccelSyncProfileOrder.StageScreening);
             string scheduleKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scheduleIdentity)));
             string schedulePath = Path.Combine(RawAccelSyncSettingsHistory.DirectoryPath, "profile-order-" + scheduleKey + ".json");
             if (File.Exists(schedulePath)) File.Delete(schedulePath);
+            string powerPlanPath = RawAccelSyncSettingsHistory.PowerPlanFilePath(orderTestGroup);
+            if (File.Exists(powerPlanPath)) File.Delete(powerPlanPath);
         }
 
         var holdoutBaselineMetrics = baselineMetrics with
@@ -773,7 +939,19 @@ public static class RawAccelSynchronousSettingsFinderCheck
         Check("new baseline separates later parameter experiments",
             nextStage.Status == "Baseline required" && nextStage.ParetoCandidateIds.Contains("winner"));
 
-        var insufficientBaseline = baselineRecords.Take(2).Concat(winnerRecords)
+        var intervalPilot = new[] { 0.4, 0.55, 0.65, 0.8, 0.9, 1.05 };
+        var nominalInterval = RawAccelSyncStatistics.MeanConfidenceInterval(intervalPilot);
+        var familywiseInterval = RawAccelSyncStatistics.MeanConfidenceInterval(
+            intervalPilot, familywiseAlpha: 0.05, simultaneousComparisons: 6);
+        Check("Bonferroni screening intervals widen to protect the registered candidate × endpoint family",
+            nominalInterval != null && familywiseInterval != null
+            && familywiseInterval.LowerBound < nominalInterval.LowerBound
+            && familywiseInterval.UpperBound > nominalInterval.UpperBound
+            && Math.Abs(familywiseInterval.ConfidenceLevel - 0.95) < 1e-12
+            && familywiseInterval.SimultaneousComparisons == 6
+            && RawAccelSyncStatistics.MeanConfidenceInterval(intervalPilot, 0, 6) == null);
+
+                var insufficientBaseline = baselineRecords.Take(2).Concat(winnerRecords)
             .Concat(baselineHoldoutRecords).Concat(winnerHoldoutRecords).ToArray();
         Check("recommendation withholds uncertainty-based selection when fewer than three baseline sessions exist",
             RawAccelSyncSettingsHistory.Recommendation(insufficientBaseline).Status == "More baseline sessions required");
