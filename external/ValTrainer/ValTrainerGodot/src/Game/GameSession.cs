@@ -70,6 +70,8 @@ public partial class GameSession : Node3D, IGame
     long lastAnalysisFrameTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
     bool analysisFirePressedThisFrame;
     /// <summary>Input delta received by GameSession since the last telemetry frame; system drivers may already have transformed it.</summary>
+    public ValTrainer.Analysis.RawAccelOriginalInputSummary? RawAccelOriginalInputSummary =>
+        sessionAnalysis == null ? null : RawAccelOriginalInputAnalyzer.Analyze(sessionAnalysis);
     public Vector2 AppliedMouseDelta => new(frameDx, frameDy);
     int lastStopCount;
     static readonly string? TelemetryOut = ArgAfter("--telemetry-out");
@@ -1269,6 +1271,7 @@ public partial class GameSession : Node3D, IGame
             }
             else if (rawAccelRunTelemetry is { } rawAccelRun)
             {
+                rawAccelRun.OriginalInput = RawAccelOriginalInputAnalyzer.Analyze(data);
                 rawAccelRun.RunStatus = status;
                 rawAccelRun.ExitReason = exitReason;
                 rawAccelRun.IsPractice = isPractice;
