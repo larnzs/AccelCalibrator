@@ -3021,7 +3021,7 @@ public static class RawAccelSyncSettingsHistory
             .FirstOrDefault(x => x.CandidateId == winner);
         string uncertaintyText = uncertainty == null
             ? "Screening uncertainty summaries are unavailable."
-            : $"Independent screening sessions: {uncertainty.IndependentSessions}; Flick hit-rate 95% CI: {Format(uncertainty.FlickHitRate95)}; Micro hit-rate 95% CI: {Format(uncertainty.MicroHitRate95)}; Tracking-error 95% CI: {Format(uncertainty.TrackingError95)}.";
+            : $"Independent screening sessions: {uncertainty.IndependentSessions}; Bonferroni family-wise screening intervals: Flick hit rate {Format(uncertainty.FlickHitRate95)}, Micro hit rate {Format(uncertainty.MicroHitRate95)}, Flick overshoot {Format(uncertainty.FlickOvershootRate95)}, Flick underreach {Format(uncertainty.FlickUnderreachRate95)}, Micro endpoint error {Format(uncertainty.MicroEndpointError95)}, Tracking error {Format(uncertainty.TrackingError95)}.";
         string holdoutText = unresolved.Count == 0
             ? "All six adjusted intervals established non-inferiority against the margins registered before the first holdout. Non-inferiority is not equivalence and is not proof of population-level improvement."
             : "Some guardrail comparisons remain unresolved: " + string.Join("; ", unresolved);
@@ -3044,8 +3044,8 @@ public static class RawAccelSyncSettingsHistory
     }
 
     static string Format(RawAccelSyncConfidenceInterval? ci) =>
-        ci is null ? "unavailable (<3 independent sessions)" :
-        $"[{ci.Lower95:0.###}, {ci.Upper95:0.###}] (n={ci.IndependentSessions})";
+        ci is null ? "unavailable (<3 independent sessions or zero variance)" :
+        $"[{ci.LowerBound:0.###}, {ci.UpperBound:0.###}] (family-wise {(ci.ConfidenceLevel):P1}, m={ci.SimultaneousComparisons}, n={ci.IndependentSessions})";
 
     public static bool SameExperimentContext(
         RawAccelSyncSettingsRunRecord baseline,
