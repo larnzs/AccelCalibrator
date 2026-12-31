@@ -988,7 +988,8 @@ public static class RawAccelSyncTrialAnalyzer
 
 /// <summary>
 /// Uncertainty summaries use independent session/block observations, never per-frame samples as independent units.
-/// A 95% Student-t interval is withheld until at least three independent observations exist.
+/// A two-sided Student-t interval is withheld until at least three independent observations exist.
+/// FamilywiseAlpha and SimultaneousComparisons identify the Bonferroni-adjusted coverage when a family is registered.
 /// </summary>
 public sealed record RawAccelSyncConfidenceInterval(
     int IndependentSessions,
