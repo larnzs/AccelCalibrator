@@ -768,14 +768,20 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 completedUncertainty.Count == 2
                 && completedUncertainty.All(x => x.IndependentSessions >= orderSchedule.TargetSessionsPerCondition));
             Check("registered family-wise alpha and candidate × endpoint multiplicity reach every screening interval",
-                completedUncertainty.All(x =>
-                    x.FlickHitRate95?.SimultaneousComparisons == powerPlan!.SimultaneousHypotheses
-                    && Math.Abs(x.FlickHitRate95.FamilywiseAlpha - powerPlan.FamilywiseAlpha) < 1e-12
-                    && x.MicroHitRate95?.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
-                    && x.FlickOvershootRate95?.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
-                    && x.FlickUnderreachRate95?.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
-                    && x.MicroEndpointError95?.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
-                    && x.TrackingError95?.SimultaneousComparisons == powerPlan.SimultaneousHypotheses));
+                powerPlan != null && completedUncertainty.All(x =>
+                    x.FlickHitRate95 is { } flickCi
+                    && flickCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
+                    && Math.Abs(flickCi.FamilywiseAlpha - powerPlan.FamilywiseAlpha) < 1e-12
+                    && x.MicroHitRate95 is { } microCi
+                    && microCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
+                    && x.FlickOvershootRate95 is { } overCi
+                    && overCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
+                    && x.FlickUnderreachRate95 is { } underCi
+                    && underCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
+                    && x.MicroEndpointError95 is { } endpointCi
+                    && endpointCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
+                    && x.TrackingError95 is { } trackingCi
+                    && trackingCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses));
             string scheduleIdentity = string.Join("|", orderTestGroup, "order-candidate", RawAccelSyncProfileOrder.StageScreening);
             string scheduleKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scheduleIdentity)));
             string schedulePath = Path.Combine(RawAccelSyncSettingsHistory.DirectoryPath, "profile-order-" + scheduleKey + ".json");
