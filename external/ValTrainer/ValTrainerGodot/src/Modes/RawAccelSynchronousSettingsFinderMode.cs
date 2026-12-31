@@ -575,6 +575,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             humanFeedbackRatings[3], humanFeedbackRatings[4], humanFeedbackInterrupted ? 1 : 0,
             (float)restDurationSeconds);
 
+        taskInterruptionKeyDown = Input.IsKeyPressed(Godot.Key.I);
         string completedTask = humanFeedbackTask;
         humanFeedbackTask = "";
         if (completedTask == "Flick")
