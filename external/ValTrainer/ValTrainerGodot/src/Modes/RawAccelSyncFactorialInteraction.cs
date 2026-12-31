@@ -139,6 +139,15 @@ public static class RawAccelSyncFactorialInteraction
             return false;
         }
 
+        string sourceSignature = RawAccelSynchronousSettingsFinderMode.BuildProfileSignature(source, source.Profile);
+        if (!string.Equals(source.ProfileSignature, sourceSignature, StringComparison.Ordinal)
+            || !string.Equals(source.CandidateId, RawAccelSynchronousSettingsFinderMode.BuildCandidateId(sourceSignature), StringComparison.Ordinal)
+            || !string.Equals(source.Metrics.CandidateId, source.CandidateId, StringComparison.Ordinal))
+        {
+            reason = "The source baseline's profile signature, candidate identity and metrics identity must agree.";
+            return false;
+        }
+
         RawAccelSyncProfile baseline = source.Profile;
         if (baseline.Combined && axis != RawAccelSyncTuningAxis.X)
         {
@@ -579,7 +588,9 @@ public static class RawAccelSyncFactorialInteraction
         if (slot >= plan.SessionOrder.Count) { reason = "The fixed-N factorial schedule is complete."; return false; }
         int cellIndex = plan.SessionOrder[slot];
         var cell = plan.Cells[cellIndex];
-        bool valid = run != null && run.Metrics.ValidBlocks > 0 && run.DriverProfileManuallyConfirmed
+        bool valid = run != null && run.SchemaVersion >= 6 && run.Metrics.ValidBlocks > 0
+            && run.DriverProfileManuallyConfirmed && run.Metrics.CandidateId == cell.CandidateId
+            && !run.IsHoldout && run.IsBaseline == (cellIndex == 0)
             && run.CreatedUtc == completedUtc && run.InteractionStudyId == studyId
             && run.InteractionSlotIndex == slot && run.InteractionConditionIndex == cellIndex
             && run.CandidateId == cell.CandidateId && run.ProfileSignature == cell.ProfileSignature
@@ -627,19 +638,36 @@ public static class RawAccelSyncFactorialInteraction
         var byId = allRuns.Where(x => x.InteractionStudyId == plan.StudyId)
             .GroupBy(x => x.RunId, StringComparer.Ordinal).ToDictionary(x => x.Key, x => x.First(), StringComparer.Ordinal);
         var records = new RawAccelSyncSettingsRunRecord[plan.SessionOrder.Count];
+        DateTimeOffset previousSessionUtc = plan.RegisteredUtc;
         for (int slot = 0; slot < records.Length; slot++)
         {
+            int condition = plan.SessionOrder[slot];
+            var cell = plan.Cells[condition];
             if (!byId.TryGetValue(plan.CompletedRunIds[slot], out var run)
-                || run.InteractionSlotIndex != slot || run.InteractionConditionIndex != plan.SessionOrder[slot]
+                || run.InteractionSlotIndex != slot || run.InteractionConditionIndex != condition
                 || run.Metrics.ValidBlocks <= 0 || !run.DriverProfileManuallyConfirmed
-                || run.CandidateId != plan.Cells[plan.SessionOrder[slot]].CandidateId
-                || run.ProfileSignature != plan.Cells[plan.SessionOrder[slot]].ProfileSignature
+                || run.Metrics.CandidateId != cell.CandidateId
+                || run.CandidateId != cell.CandidateId
+                || run.ProfileSignature != cell.ProfileSignature
                 || run.ExperimentGroupId != plan.StudyId
                 || run.ExperimentContextId != plan.ExperimentContextId
                 || run.OrderScheduleId != plan.StudyId
+                || run.OrderPairCandidateId != cell.CandidateId
+                || run.OrderStage != "FactorialInteraction"
                 || run.OrderSlotIndex != slot
-                || run.OrderCondition != plan.Cells[plan.SessionOrder[slot]].Code) return null;
+                || run.OrderCondition != cell.Code
+                || run.OrderWarmupSeconds != plan.WarmupSeconds
+                || run.OrderMinimumRestSeconds != plan.MinimumRestSeconds
+                || !run.OrderRestAcknowledged
+                || (slot > 0 && (run.OrderRestElapsedSeconds is not { } rest
+                    || !double.IsFinite(rest) || rest < plan.MinimumRestSeconds))
+                || run.IsHoldout
+                || run.IsBaseline != (condition == 0)
+                || run.CreatedUtc <= previousSessionUtc
+                || (slot > 0 && (run.CreatedUtc - previousSessionUtc).TotalSeconds < plan.MinimumRestSeconds))
+                return null;
             records[slot] = run;
+            previousSessionUtc = run.CreatedUtc;
         }
         var byCell = Enumerable.Range(0, 4).Select(i => records.Where(x => x.InteractionConditionIndex == i).ToArray()).ToArray();
         if (byCell.Any(x => x.Length != plan.TargetSessionsPerCell)) return null;
