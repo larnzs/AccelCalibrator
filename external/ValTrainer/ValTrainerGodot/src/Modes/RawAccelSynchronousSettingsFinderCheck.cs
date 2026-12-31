@@ -490,6 +490,21 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && taskTracking.MedianStableReacquisitionAfterReversalMs.Value
                 > taskTracking.MedianReacquisitionAfterReversalMs.Value
             && taskTracking.StableReacquisitionCount > 0);
+        var longReacquisition = new List<RawAccelSyncAimSample>();
+        for (int i = 0; i <= 300; i++)
+        {
+            double time = i / 80.0;
+            double error = time < 0.35 ? 0.30 : 0.02;
+            longReacquisition.Add(new RawAccelSyncAimSample(
+                26, "Tracking", time, error, 0, 0.14, 18, 1,
+                "medium", "single", "sinusoidal", "horizontal", i < 20 ? 1 : -1, 0, 0, 0));
+        }
+        var delayedStableTracking = RawAccelSyncTrialAnalyzer.AnalyzeTracking(
+            longReacquisition, stableDwellSeconds: 0.10, reacquisitionDwellSeconds: 2.10);
+        Check("Tracking stable re-acquisition may finish after the first-entry event window when fully observed",
+            delayedStableTracking.MedianReacquisitionAfterReversalMs is > 0
+            && delayedStableTracking.MedianStableReacquisitionAfterReversalMs is > 2_000
+            && delayedStableTracking.StableReacquisitionCount > 0);
         var reacquisitionWithBriefEntry = new List<RawAccelSyncAimSample>();
         for (int i = 0; i <= 160; i++)
         {
