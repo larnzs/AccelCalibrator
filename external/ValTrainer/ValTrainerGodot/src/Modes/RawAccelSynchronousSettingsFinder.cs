@@ -166,12 +166,67 @@ public sealed record RawAccelSyncTaskMetrics(
     double? TrackingReversalLeadMs = null,
     double? TrackingReacquisitionMs = null,
     double? FittsMeanThroughputBitsPerSecond = null,
-    int FittsSequenceCount = 0)
+    int FittsSequenceCount = 0,
+    double? MedianMicroStableAcquisitionMs = null,
+    int MicroStableAcquisitionCount = 0,
+    double? MicroFirstEntryToStableMs = null,
+    double? TrackingFirstEntryMs = null,
+    double? TrackingStableAcquisitionMs = null,
+    double? TrackingFirstEntryToStableMs = null,
+    double? TrackingStableReacquisitionMs = null,
+    int TrackingStableReacquisitionCount = 0,
+    int TrackingTargetExitCount = 0,
+    int TrackingTargetReentryCount = 0)
 {
     public double? FlickStableAcquisitionRate => FlickTrials > 0
         ? (double)FlickStableAcquisitionCount / FlickTrials : null;
+    public double? MicroStableAcquisitionRate => MicroTrials > 0
+        ? (double)MicroStableAcquisitionCount / MicroTrials : null;
     public double? FlickHitRate => FlickTrials > 0 ? (double)FlickHits / FlickTrials : null;
     public double? MicroHitRate => MicroTrials > 0 ? (double)MicroHits / MicroTrials : null;
+}
+
+/// <summary>
+/// Immutable task-specific stable-acquisition criteria. Flick retains the existing 80 ms criterion;
+/// Micro and Tracking dwell durations are explicitly registered by the player before any scheduled comparison.
+/// </summary>
+public sealed record RawAccelSyncAcquisitionPolicy(
+    int SchemaVersion,
+    string ExperimentGroupId,
+    DateTimeOffset RegisteredUtc,
+    double FlickStableDwellMs,
+    double MicroStableDwellMs,
+    double TrackingStableDwellMs,
+    double TrackingReacquisitionDwellMs,
+    string Rationale);
+
+public static class RawAccelSyncAcquisitionPolicyValidation
+{
+    public const double ExistingFlickStableDwellMs = 80.0;
+    public const double MaximumTaskDwellMs = 20_000.0;
+
+    public static bool Validate(
+        RawAccelSyncAcquisitionPolicy? policy, string expectedExperimentGroupId, out string reason)
+    {
+        reason = "";
+        bool ValidDwell(double value) => double.IsFinite(value) && value > 0 && value <= MaximumTaskDwellMs;
+        if (policy == null || policy.SchemaVersion != 1
+            || string.IsNullOrWhiteSpace(expectedExperimentGroupId)
+            || !string.Equals(policy.ExperimentGroupId, expectedExperimentGroupId, StringComparison.Ordinal)
+            || policy.RegisteredUtc == default
+            || !double.IsFinite(policy.FlickStableDwellMs)
+            || Math.Abs(policy.FlickStableDwellMs - ExistingFlickStableDwellMs) > 1e-9
+            || !ValidDwell(policy.MicroStableDwellMs)
+            || !ValidDwell(policy.TrackingStableDwellMs)
+            || !ValidDwell(policy.TrackingReacquisitionDwellMs)
+            || string.IsNullOrWhiteSpace(policy.Rationale)
+            || policy.Rationale.Trim().Length > 1000)
+        {
+            reason = "Acquisition policy must match this experiment group, retain Flick at 80 ms, provide finite positive Micro/Tracking dwell values no greater than the 20 s task window, and include a rationale.";
+            return false;
+        }
+        return true;
+    }
 }
 
 public sealed record RawAccelSyncRecommendation(
@@ -1029,8 +1084,8 @@ public static class RawAccelSynchronousSettingsFinder
               + " This is a static model descriptor, not a measured hand-speed distribution.";
         string gameplay =
             $"Flick: hit={metrics.FlickHitRate?.ToString("P1", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, overshoot={metrics.FlickOvershootRate?.ToString("P1", System.Globalization.CultureInfo.InvariantCulture) ?? "—"} ({metrics.MedianFlickOvershootRadii?.ToString("0.000 R", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}), underreach={metrics.FlickUnderreachRate?.ToString("P1", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, first-entry={metrics.FlickFirstEntryTimeMs?.ToString("0.0 ms", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, stable dwell={metrics.MedianFlickStableAcquisitionMs?.ToString("0.0 ms", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}. "
-            + $"Micro: hit={metrics.MicroHitRate?.ToString("P1", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, endpoint={metrics.MedianMicroEndpointErrorRadii?.ToString("0.000 R", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, corrections={metrics.MicroCorrectionCount?.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}. "
-            + $"Tracking: normalized RMS={metrics.TrackingNormalizedErrorRms?.ToString("0.000 R", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, target-relative jitter={metrics.TrackingJitterRms?.ToString("0.000 R", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, reversal lag={metrics.TrackingReversalLagMs?.ToString("0.0 ms", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}.";
+            + $"Micro: hit={metrics.MicroHitRate?.ToString("P1", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, endpoint={metrics.MedianMicroEndpointErrorRadii?.ToString("0.000 R", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, corrections={metrics.MicroCorrectionCount?.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, stable acquisition={metrics.MedianMicroStableAcquisitionMs?.ToString("0.0 ms", System.Globalization.CultureInfo.InvariantCulture) ?? "—"} ({metrics.MicroStableAcquisitionRate?.ToString("P1", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}). "
+            + $"Tracking: normalized RMS={metrics.TrackingNormalizedErrorRms?.ToString("0.000 R", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, target-relative jitter={metrics.TrackingJitterRms?.ToString("0.000 R", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, stable acquisition={metrics.TrackingStableAcquisitionMs?.ToString("0.0 ms", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, stable reacquisition={metrics.TrackingStableReacquisitionMs?.ToString("0.0 ms", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, reversal lag={metrics.TrackingReversalLagMs?.ToString("0.0 ms", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}.";
         string context = preflight == null
             ? "Experimental context preflight was unavailable."
             : $"DPI normalization={preflight.Dpi.Normalization}; resolved device={preflight.Dpi.DeviceIdentity}; resolution={preflight.Dpi.Status}; output DPI standard={preflight.OutputDpiIsStandard}; temporal smoothing={profile?.HasStatefulSmoothing.ToString() ?? "unknown"}; preflight={(preflight.CanRun ? "passed" : "blocked")}. "
@@ -1123,7 +1178,11 @@ public static class RawAccelSynchronousSettingsFinder
             (a.MedianMicroEndpointErrorRadii, b.MedianMicroEndpointErrorRadii, false),
             (a.MicroCorrectionCount, b.MicroCorrectionCount, false),
             (a.MicroPathEfficiency, b.MicroPathEfficiency, true),
+            (a.MedianMicroStableAcquisitionMs, b.MedianMicroStableAcquisitionMs, false),
+            (a.MicroStableAcquisitionRate, b.MicroStableAcquisitionRate, true),
             (a.TrackingNormalizedErrorRms, b.TrackingNormalizedErrorRms, false),
+            (a.TrackingStableAcquisitionMs, b.TrackingStableAcquisitionMs, false),
+            (a.TrackingStableReacquisitionMs, b.TrackingStableReacquisitionMs, false),
             (a.TrackingJitterRms, b.TrackingJitterRms, false),
             (a.TrackingLagMs, b.TrackingLagMs, false),
             (a.TrackingReversalError, b.TrackingReversalError, false),
