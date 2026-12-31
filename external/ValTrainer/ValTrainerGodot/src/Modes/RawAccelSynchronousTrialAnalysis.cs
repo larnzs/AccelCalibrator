@@ -128,6 +128,7 @@ public sealed record RawAccelSyncTrackingAnalysis
     public double? MedianCrosshairResponseLeadMs { get; init; }
     public double? MedianReacquisitionAfterReversalMs { get; init; }
     public double? MedianStableReacquisitionAfterReversalMs { get; init; }
+    public int StableReacquisitionCount { get; init; }
     public double JitterTrendWindowSeconds { get; init; }
 }
 
@@ -259,6 +260,7 @@ public static class RawAccelSyncTrialAnalyzer
             MedianCrosshairResponseLeadMs = Median(reversal.LagMs.Where(x => x < 0).Select(Math.Abs).ToArray()),
             MedianReacquisitionAfterReversalMs = Median(reversal.ReacquisitionEntryMs),
             MedianStableReacquisitionAfterReversalMs = Median(reversal.StableReacquisitionMs),
+            StableReacquisitionCount = reversal.StableReacquisitionMs.Count,
             JitterTrendWindowSeconds = trendWindowSeconds,
         };
     }
