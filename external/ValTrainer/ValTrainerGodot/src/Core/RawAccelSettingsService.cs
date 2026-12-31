@@ -94,7 +94,7 @@ public static class RawAccelSettingsService
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
         string normalized = value.Trim().Replace('/', '\\').TrimEnd('\0').ToLowerInvariant();
-        if (normalized.StartsWith(@"\\?\\", StringComparison.Ordinal))
+        if (normalized.StartsWith(@"\\?\", StringComparison.Ordinal))
             normalized = normalized[4..];
         return normalized;
     }
