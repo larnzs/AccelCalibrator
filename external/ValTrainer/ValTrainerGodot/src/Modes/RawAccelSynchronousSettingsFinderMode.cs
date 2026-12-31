@@ -1,0 +1,1559 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Godot;
+using ValTrainer.Core;
+using ValTrainer.Game;
+
+namespace ValTrainer.Modes;
+
+/// <summary>
+/// Dedicated, read-only Synchronous Settings Finder experiment. The user edits Raw Accel externally, manually confirms
+/// the active profile, and runs a matched Flick / Micro / Tracking protocol. This mode never writes settings.json,
+/// never changes G.TrialSens, and never transforms mouse input.
+/// </summary>
+public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
+{
+    enum Phase { AwaitConfirmation, Flick, Micro, Tracking, Complete, Blocked, Aborted }
+
+    sealed record TrialCondition(
+        string DistanceStratum, float DistanceMinimum, float DistanceMaximum,
+        string SizeStratum, double TargetAngularRadiusDeg,
+        string AmplitudeStratum, float AmplitudeMinimum, float AmplitudeMaximum,
+        string DirectionStratum);
+
+    static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+    const int FlickTargetCount = 18;
+    const int MicroTargetCount = 24;
+    const float TrackingDuration = 20f;
+
+    Phase phase;
+    bool previousConfirm;
+    bool previousHoldout;
+    bool previousBaseline;
+    bool previousRepeatBaseline;
+    bool holdoutRun;
+    bool baselineRun;
+    bool repeatBaselineRun;
+    string experimentGroupId = "";
+    string experimentContextId = "";
+    int trialSeed;
+    Random trialRandom = new(1);
+    int droppedSamples;
+    bool manuallyConfirmed;
+    bool profileChanged;
+    float phaseStarted;
+    float lastProfileCheck;
+    string message = "";
+    string profileSignature = "";
+    int sensorDpi;
+    float mousepadWidthCm;
+    float mousepadHeightCm;
+    string playstyle = "Hybrid";
+    int gamePollingHz;
+    double? rawAccelDefaultPollingHz;
+    double? rawAccelMatchedPollingHz;
+    bool? defaultConstantTimeInterval;
+    bool? defaultPollTimeLock;
+    double? defaultMinimumTimeMs;
+    double? defaultMaximumTimeMs;
+    bool? matchedPollTimeLock;
+    double? matchedMinimumTimeMs;
+    double? matchedMaximumTimeMs;
+    RawAccelSettingsService.State? settingsState;
+    RawAccelSettingsService.Device? matchedDevice;
+    RawAccelSettingsService.Profile? rawProfile;
+    RawAccelSyncProfile? profile;
+    RawAccelSynchronousPreflight? preflight;
+    Target target = null!;
+    int targetId;
+    float spawnTime;
+    float timeout;
+    float angularRadius;
+    Vector2 initialError;
+    Vector2 flickDirection;
+    Vector2 previousError;
+    Vector2 previousMovement;
+    bool hasPreviousError;
+    bool overshot;
+    double maximumPastEdge;
+    double pathLength;
+    double directDistance;
+    int corrections;
+    int attempts;
+    int successfulShots;
+
+    int flickTrials;
+    int flickHits;
+    int flickOvershootCount;
+    int flickUnderreachCount;
+    int microTrials;
+    int microHits;
+    readonly List<double> flickTimes = new();
+    readonly List<double> flickStableAcquisitionTimes = new();
+    readonly List<double> flickOvershootDepth = new();
+    readonly List<double> flickUnderreachDepth = new();
+    readonly List<double> microEndpointError = new();
+    readonly List<double> microCorrections = new();
+    readonly List<double> microPathEfficiency = new();
+    readonly List<double> trackingErrorSquared = new();
+    readonly List<double> trackingJitterSquared = new();
+    readonly List<double> trackingReversalErrors = new();
+
+    TrialCondition[] flickConditions = Array.Empty<TrialCondition>();
+    TrialCondition[] microConditions = Array.Empty<TrialCondition>();
+    TrialCondition? activeTrialCondition;
+    List<RawAccelSyncAimSample> currentTrialSamples = new();
+    readonly List<RawAccelSyncTrialCapture> trialCaptures = new();
+    readonly List<RawAccelSyncAimSample> trackingAimSamples = new();
+    RawAccelSyncTrackingAnalysis? trackingAnalysis;
+    IReadOnlyList<RawAccelSyncFittsThroughput> fittsThroughput = Array.Empty<RawAccelSyncFittsThroughput>();
+    IReadOnlyList<RawAccelSyncStratumSummary> stratumSummaries = Array.Empty<RawAccelSyncStratumSummary>();
+    int droppedCaptureSamples;
+    float currentTargetWorldDistance;
+    float currentTargetAmplitude;
+    string currentDistanceStratum = "unknown";
+    string currentSizeStratum = "unknown";
+    string currentAmplitudeStratum = "unknown";
+    string currentDirectionStratum = "unknown";
+
+    float trackingCentreYaw;
+    float trackingStartPitch;
+    float trackingStartTime;
+    float previousTargetVelocity;
+    float trackingTargetDistance = 18f;
+    float trackingTargetRadius = 0.14f;
+    float trackingPreviousError;
+    bool trackingHasPrevious;
+    int trackingSampleIndex;
+
+    RawAccelSyncTaskMetrics? metrics;
+    string candidateId = "";
+    string? savedRecordPath;
+    string abortReason = "";
+
+    public override string Key => "rawaccel_sync_settings_finder";
+    public override string Name => L.N("Synchronous Settings Finder");
+    public override string Description => L.N("A separate, read-only Raw Accel Synchronous calibration protocol. Keep the external profile fixed for each run and compare candidate snapshots between runs.");
+    public override string Category => L.N("Raw Accel");
+    public override float Duration => 120f;
+    public override bool ShowScore => false;
+    public override bool UsesStandardRunHistory => false;
+    public override Game.Skins.KillDrill KillDrill => Game.Skins.KillDrill.Measuring;
+    public override bool SkinFxAllowed => false;
+    public override AimFocus? Focus => target != null && GodotObject.IsInstanceValid(target)
+        ? new AimFocus(targetId, target.GlobalPosition, target.Radius)
+        : null;
+    public override bool Done => phase is Phase.Complete or Phase.Blocked or Phase.Aborted;
+
+    public override IEnumerable<string> HudLines()
+    {
+        if (preflight != null)
+        {
+            yield return L.F($"MOUSE SENSOR DPI  {sensorDpi}");
+            yield return L.F($"GAME SENS  {RawAccelSynchronousSettingsFinder.FixedGameSensitivity:0.0000000000}");
+            if (preflight.Dpi.Bracket is { } bracket)
+                yield return L.F($"SYNC SPEED RANGE  {bracket.Minimum:0.###} – {bracket.Maximum:0.###}");
+            yield return L.F($"OUTPUT DPI  {preflight.OutputDpi:0.###} / 1000");
+            if (profile != null)
+                yield return L.F($"PROFILE  {rawProfile?.Name} · {(profile.X.Gain ? "GAIN ON" : "GAIN OFF")}");
+            if (profile != null)
+                yield return L.F($"SYNCHRONOUS  Speed {profile.X.SyncSpeed:0.###} · Motivity {profile.X.Motivity:0.###} · Gamma {profile.X.Gamma:0.###} · Smooth {profile.X.Smooth:0.###}");
+        }
+        if (phase == Phase.Flick) yield return L.F($"FLICK  {Math.Min(attempts, FlickTargetCount)} / {FlickTargetCount}");
+        if (phase == Phase.Micro) yield return L.F($"MICRO  {Math.Min(attempts, MicroTargetCount)} / {MicroTargetCount}");
+        if (phase == Phase.Tracking) yield return L.N("TRACKING · FOLLOW THE MOVING TARGET");
+        if (phase == Phase.AwaitConfirmation)
+            yield return L.F($"TRIAL TYPE  {(repeatBaselineRun ? "BASELINE REPEAT" : baselineRun ? "BASELINE" : holdoutRun ? "HOLDOUT" : "CANDIDATE SCREENING")}");
+        if (phase == Phase.Aborted) yield return L.N("RUN ABORTED · PROFILE CHANGED");
+        if (phase == Phase.Complete) yield return L.N("TEST COMPLETE");
+        if (message.Length > 0) yield return message;
+    }
+
+    public override string? Prompt => phase switch
+    {
+        Phase.AwaitConfirmation => L.N("Check the active profile externally. Press B for a new baseline group, R to repeat the unchanged baseline in the same group, H for a matched holdout (baseline and winner), or neither for a one-parameter candidate; then press P."),
+        Phase.Flick => L.N("Flick to the head and click once. Prioritize controlled stops, not speed alone."),
+        Phase.Micro => L.N("Make small corrections, settle on the head, then click."),
+        Phase.Tracking => L.N("Follow the moving target smoothly. Avoid chasing every small movement."),
+        Phase.Blocked => L.N("Preflight failed. Return to the Settings Finder hub and resolve the listed requirements."),
+        Phase.Aborted => L.N("The Raw Accel settings changed during the run. This result is discarded."),
+        Phase.Complete => L.N("The candidate run is saved. Change one Raw Accel parameter externally before the next comparison."),
+        _ => null,
+    };
+
+    protected override void Setup()
+    {
+        sensorDpi = Main.I.Settings.Dpi;
+        mousepadWidthCm = Main.I.Settings.MousepadWidthCm;
+        mousepadHeightCm = Main.I.Settings.MousepadHeightCm;
+        playstyle = MousePlaystyle.Name(Main.I.Settings.MousePlaystyle);
+        settingsState = RawAccelProfileStore.LoadState(Main.I.Settings.RawAccelSettingsPath);
+        preflight = RawAccelSynchronousSettingsFinder.BuildPreflight(
+            sensorDpi, Main.I.Sens, settingsState, Main.I.Settings.RawAccelSelectedProfile,
+            Main.I.Settings.MouseSensorDpiConfirmed);
+
+        rawProfile = preflight.Profile;
+        matchedDevice = preflight.MatchedDevice;
+        gamePollingHz = Main.I.Settings.PollingHz;
+        rawAccelDefaultPollingHz = settingsState?.DefaultPollingRateHz;
+        rawAccelMatchedPollingHz = matchedDevice?.PollingRateHz;
+        defaultConstantTimeInterval = settingsState?.DefaultConstantTimeInterval;
+        defaultPollTimeLock = settingsState?.DefaultPollTimeLock;
+        defaultMinimumTimeMs = settingsState?.DefaultMinimumTimeMs;
+        defaultMaximumTimeMs = settingsState?.DefaultMaximumTimeMs;
+        matchedPollTimeLock = matchedDevice?.PollTimeLock;
+        matchedMinimumTimeMs = matchedDevice?.MinimumTimeMs;
+        matchedMaximumTimeMs = matchedDevice?.MaximumTimeMs;
+        if (!preflight.CanRun || rawProfile == null)
+        {
+            phase = Phase.Blocked;
+            message = string.Join(" · ", preflight.BlockingReasons);
+            Event("rawaccel_sync_preflight_blocked", preflight.BlockingReasons.Count, sensorDpi);
+            return;
+        }
+
+        profile = RawAccelSyncProfile.FromSettingsProfile(rawProfile);
+        profileSignature = Signature(profile, sensorDpi, preflight.Dpi, gamePollingHz,
+            rawAccelDefaultPollingHz, rawAccelMatchedPollingHz, defaultConstantTimeInterval,
+            defaultPollTimeLock, defaultMinimumTimeMs, defaultMaximumTimeMs,
+            matchedPollTimeLock, matchedMinimumTimeMs, matchedMaximumTimeMs,
+            mousepadWidthCm, mousepadHeightCm, playstyle);
+        candidateId = CandidateId(profileSignature);
+        experimentContextId = ContextId(profile, sensorDpi, preflight.Dpi, gamePollingHz,
+            rawAccelDefaultPollingHz, rawAccelMatchedPollingHz, defaultConstantTimeInterval,
+            defaultPollTimeLock, defaultMinimumTimeMs, defaultMaximumTimeMs,
+            matchedPollTimeLock, matchedMinimumTimeMs, matchedMaximumTimeMs,
+            mousepadWidthCm, mousepadHeightCm, playstyle);
+        target = G.SpawnTarget(0.14f);
+        target.Visible = false;
+        phase = Phase.AwaitConfirmation;
+        message = L.N("Read-only profile loaded. No driver settings have been changed.");
+        Event("rawaccel_sync_preflight_ready", sensorDpi, (float)(preflight.Dpi.SyncSpeedMinimum ?? 0));
+    }
+
+    public override void Update(float dt)
+    {
+        if (phase is Phase.Blocked or Phase.Aborted or Phase.Complete) return;
+        if ((phase is Phase.Flick or Phase.Micro or Phase.Tracking) && dt > 0.05f)
+            droppedSamples++;
+
+        if (phase != Phase.AwaitConfirmation && Now - lastProfileCheck >= 1f)
+        {
+            lastProfileCheck = Now;
+            CheckProfileUnchanged();
+            if (profileChanged) return;
+        }
+
+        bool confirm = Input.IsKeyPressed(Godot.Key.P);
+        bool holdout = Input.IsKeyPressed(Godot.Key.H);
+        bool baseline = Input.IsKeyPressed(Godot.Key.B);
+        bool repeatBaseline = Input.IsKeyPressed(Godot.Key.R);
+        if (phase == Phase.AwaitConfirmation)
+        {
+            if (baseline && !previousBaseline)
+            {
+                baselineRun = !baselineRun;
+                repeatBaselineRun = false;
+                if (baselineRun) holdoutRun = false;
+                message = baselineRun ? L.N("New baseline group selected. Press P to begin.")
+                    : L.N("Baseline selection cleared. Press R to repeat an existing baseline, H for holdout, or P for candidate screening.");
+                Event("rawaccel_sync_baseline_toggled", baselineRun ? 1 : 0);
+            }
+            if (repeatBaseline && !previousRepeatBaseline)
+            {
+                repeatBaselineRun = !repeatBaselineRun;
+                if (repeatBaselineRun) { baselineRun = false; holdoutRun = false; }
+                message = repeatBaselineRun
+                    ? L.N("Repeat the exact saved baseline in the existing group. Press P to begin.")
+                    : L.N("Baseline repeat cleared. Press B to create a new group.");
+                Event("rawaccel_sync_baseline_repeat_toggled", repeatBaselineRun ? 1 : 0);
+            }
+            if (holdout && !previousHoldout)
+            {
+                holdoutRun = !holdoutRun;
+                if (holdoutRun) { baselineRun = false; repeatBaselineRun = false; }
+                message = holdoutRun ? L.N("Matched holdout selected. Run both unchanged baseline and winning candidate with H using the same group and holdout seed. Press P.")
+                    : L.N("Holdout selection cleared. Press P for candidate screening.");
+                Event("rawaccel_sync_holdout_toggled", holdoutRun ? 1 : 0);
+            }
+            previousBaseline = baseline;
+            previousHoldout = holdout;
+            previousRepeatBaseline = repeatBaseline;
+            if (confirm && !previousConfirm)
+            {
+                if (!PrepareExperimentGroup()) return;
+                manuallyConfirmed = true;
+                phase = Phase.Flick;
+                phaseStarted = Now;
+                attempts = 0;
+                SpawnTrial();
+                Event("rawaccel_sync_profile_manually_confirmed", sensorDpi, (float)(preflight!.OutputDpi ?? 0));
+            }
+            previousConfirm = confirm;
+            return;
+        }
+        previousConfirm = confirm;
+        previousHoldout = holdout;
+        previousBaseline = baseline;
+        previousRepeatBaseline = repeatBaseline;
+
+        if (phase is Phase.Flick or Phase.Micro)
+        {
+            SampleStaticTarget();
+            if (Now - spawnTime >= timeout)
+                FinishTrial(hit: false, reason: "timeout");
+            return;
+        }
+
+        if (phase == Phase.Tracking)
+        {
+            UpdateTracking(dt);
+            if (Now - trackingStartTime >= TrackingDuration)
+                CompleteRun();
+        }
+    }
+
+    void CheckProfileUnchanged()
+    {
+        var latest = RawAccelProfileStore.LoadState(Main.I.Settings.RawAccelSettingsPath);
+        var resolved = latest.ResolveSelectedProfile(Main.I.Settings.RawAccelSelectedProfile);
+        if (resolved.Profile == null)
+        {
+            AbortRun("Raw Accel profile assignment became ambiguous or disappeared.");
+            return;
+        }
+
+        var latestProfile = RawAccelSyncProfile.FromSettingsProfile(resolved.Profile);
+        var latestPreflight = RawAccelSynchronousSettingsFinder.BuildPreflight(
+            Main.I.Settings.Dpi, Main.I.Sens, latest, Main.I.Settings.RawAccelSelectedProfile,
+            Main.I.Settings.MouseSensorDpiConfirmed);
+        if (!latestPreflight.CanRun)
+        {
+            AbortRun("Raw Accel profile no longer passes preflight.");
+            return;
+        }
+
+        string latestSignature = Signature(latestProfile, Main.I.Settings.Dpi, latestPreflight.Dpi,
+            Main.I.Settings.PollingHz, latest.DefaultPollingRateHz,
+            resolved.Device?.PollingRateHz, latest.DefaultConstantTimeInterval,
+            latest.DefaultPollTimeLock, latest.DefaultMinimumTimeMs, latest.DefaultMaximumTimeMs,
+            resolved.Device?.PollTimeLock, resolved.Device?.MinimumTimeMs, resolved.Device?.MaximumTimeMs,
+            Main.I.Settings.MousepadWidthCm, Main.I.Settings.MousepadHeightCm,
+            MousePlaystyle.Name(Main.I.Settings.MousePlaystyle));
+        if (!string.Equals(profileSignature, latestSignature, StringComparison.Ordinal))
+            AbortRun("Raw Accel settings.json changed during the candidate run. The active driver state cannot be verified programmatically.");
+    }
+
+    void AbortRun(string reason)
+    {
+        profileChanged = true;
+        abortReason = reason;
+        message = reason;
+        phase = Phase.Aborted;
+        target.Visible = false;
+        Event("rawaccel_sync_run_aborted_profile_changed");
+    }
+
+    void SpawnTrial()
+    {
+        if (phase == Phase.Flick && attempts >= FlickTargetCount)
+        {
+            phase = Phase.Micro;
+            attempts = 0;
+            phaseStarted = Now;
+            Event("rawaccel_sync_stage_start", 1);
+        }
+        if (phase == Phase.Micro && attempts >= MicroTargetCount)
+        {
+            StartTracking();
+            return;
+        }
+
+        bool flick = phase == Phase.Flick;
+        int conditionIndex = Math.Clamp(attempts, 0, (flick ? flickConditions.Length : microConditions.Length) - 1);
+        activeTrialCondition = flick ? flickConditions[conditionIndex] : microConditions[conditionIndex];
+        var condition = activeTrialCondition!;
+        float distance = TrialRange(condition.DistanceMinimum, condition.DistanceMaximum);
+        float amplitude = TrialRange(condition.AmplitudeMinimum, condition.AmplitudeMaximum);
+        // Hold angular target radius constant within the declared size stratum while world distance varies.
+        float targetWorldRadius = Mathf.Tan(Mathf.DegToRad((float)condition.TargetAngularRadiusDeg)) * distance;
+        target.SetRadius(targetWorldRadius);
+        float yawOffset = 0, pitchOffset = 0;
+        switch (condition.DirectionStratum)
+        {
+            case "Horizontal Left": yawOffset = -amplitude; break;
+            case "Horizontal Right": yawOffset = amplitude; break;
+            case "Vertical Up": pitchOffset = Math.Min(amplitude, 15f); break;
+            case "Vertical Down": pitchOffset = -Math.Min(amplitude, 15f); break;
+            case "Diagonal Up-Left": yawOffset = -amplitude * 0.70710678f; pitchOffset = amplitude * 0.70710678f; break;
+            case "Diagonal Up-Right": yawOffset = amplitude * 0.70710678f; pitchOffset = amplitude * 0.70710678f; break;
+            case "Diagonal Down-Left": yawOffset = -amplitude * 0.70710678f; pitchOffset = -amplitude * 0.70710678f; break;
+            case "Diagonal Down-Right": yawOffset = amplitude * 0.70710678f; pitchOffset = -amplitude * 0.70710678f; break;
+        }
+        timeout = flick ? 2.5f : 2.0f;
+
+        float yaw = G.View.ViewYaw + yawOffset;
+        float pitch = Mathf.Clamp(G.View.ViewPitch + pitchOffset,
+            MinPitch(G.View.Eye.Y, distance, target.Radius), 16f);
+        target.Position = G.View.Eye + PlayerView.Dir(yaw, pitch) * distance;
+        target.SpawnTime = Now;
+        target.Visible = true;
+        targetId++;
+        spawnTime = Now;
+        angularRadius = AimPlusMath.RadiusDeg(target.Radius, distance);
+        initialError = AimPlusMath.CrossMinus(G.View, target.Position);
+        flickDirection = initialError.Length() > 1e-4f ? -initialError.Normalized() : Vector2.Zero;
+        currentTargetWorldDistance = distance;
+        currentTargetAmplitude = initialError.Length();
+        currentDistanceStratum = condition.DistanceStratum;
+        currentSizeStratum = condition.SizeStratum;
+        currentAmplitudeStratum = ClassifyAmplitudeStratum(currentTargetAmplitude, phase == Phase.Flick);
+        currentDirectionStratum = ClassifyDirectionStratum(-initialError);
+        currentTrialSamples = new List<RawAccelSyncAimSample>(256);
+        CaptureStaticAimSample();
+        previousError = initialError;
+        previousMovement = Vector2.Zero;
+        hasPreviousError = true;
+        overshot = false;
+        maximumPastEdge = double.NegativeInfinity;
+        pathLength = 0;
+        directDistance = initialError.Length();
+        corrections = 0;
+        Event("rawaccel_sync_target_spawn", targetId, angularRadius);
+        Event(phase == Phase.Flick ? "rawaccel_sync_flick_start" : "rawaccel_sync_micro_start",
+            targetId, initialError.Length() / Math.Max(angularRadius, 1e-6f));
+    }
+
+    void SampleStaticTarget()
+    {
+        if (target == null || !GodotObject.IsInstanceValid(target)) return;
+        Vector2 error = AimPlusMath.CrossMinus(G.View, target.Position);
+        Vector2 movement = error - previousError;
+        if (hasPreviousError)
+        {
+            pathLength += movement.Length();
+            if (movement.LengthSquared() > 1e-5f && previousMovement.LengthSquared() > 1e-5f
+                && movement.Dot(previousMovement) < -1e-5f)
+                corrections++;
+            if (flickDirection != Vector2.Zero)
+            {
+                double pastEdge = error.Dot(flickDirection) - angularRadius;
+                maximumPastEdge = Math.Max(maximumPastEdge, pastEdge);
+                if (pastEdge > 0.1) overshot = true;
+            }
+        }
+        previousMovement = movement;
+        previousError = error;
+        hasPreviousError = true;
+        CaptureStaticAimSample();
+    }
+
+    void CaptureStaticAimSample(bool clicked = false, bool? colliderHit = null)
+    {
+        if (currentTrialSamples.Count >= 4096)
+        {
+            droppedCaptureSamples++;
+            return;
+        }
+        Vector2 error = AimPlusMath.CrossMinus(G.View, target.Position);
+        currentTrialSamples.Add(new RawAccelSyncAimSample(
+            targetId, phase == Phase.Flick ? "Flick" : "Micro",
+            Math.Max(0, Now - spawnTime), error.X, error.Y, angularRadius,
+            currentTargetWorldDistance, currentTargetAmplitude,
+            currentDistanceStratum, currentSizeStratum, currentAmplitudeStratum,
+            currentDirectionStratum, 0, 0, G.View.ViewYaw, G.View.ViewPitch,
+            clicked, colliderHit));
+    }
+
+    public override float OnBullet(Vector3 origin, Vector3 direction, bool accurate)
+    {
+        if (phase is not (Phase.Flick or Phase.Micro) || target == null)
+            return float.PositiveInfinity;
+
+        Shots++;
+        float hitDistance = target.Ray(origin, direction);
+        bool hit = !float.IsPositiveInfinity(hitDistance) && hitDistance < G.BulletWallDist;
+        FinishTrial(hit, hit ? "hit" : "shot_miss");
+        return hit ? hitDistance : float.PositiveInfinity;
+    }
+
+    void FinishTrial(bool hit, string reason)
+    {
+        if (phase is not (Phase.Flick or Phase.Micro)) return;
+
+        bool clicked = !string.Equals(reason, "timeout", StringComparison.Ordinal);
+        CaptureStaticAimSample(clicked, clicked ? hit : null);
+        var analysis = RawAccelSyncTrialAnalyzer.AnalyzeDiscrete(
+            currentTrialSamples, phase == Phase.Flick ? 0.08 : null);
+        string taskName = phase == Phase.Flick ? "Flick" : "Micro";
+        trialCaptures.Add(new RawAccelSyncTrialCapture(
+            taskName, targetId, hit, reason, currentTargetWorldDistance, angularRadius,
+            currentTargetAmplitude, currentDistanceStratum, currentSizeStratum,
+            currentAmplitudeStratum, currentDirectionStratum, analysis, currentTrialSamples.ToArray()));
+        Vector2 endpointError = AimPlusMath.CrossMinus(G.View, target.Position);
+        double normalizedEndpoint = analysis.ClickNormalizedError ?? analysis.EndpointNormalizedError ?? double.NaN;
+        double efficiency = analysis.PathEfficiency ?? 0;
+        double overshootDepth = analysis.AlongAxisOvershootDepthRadii ?? 0;
+        double underreachDepth = analysis.UndershootDepthRadii ?? 0;
+
+        if (phase == Phase.Flick)
+        {
+            attempts++;
+            flickTrials++;
+            if (overshootDepth > 0)
+            {
+                flickOvershootCount++;
+                flickOvershootDepth.Add(overshootDepth);
+            }
+            if (!hit && underreachDepth > 0)
+            {
+                flickUnderreachCount++;
+                flickUnderreachDepth.Add(underreachDepth);
+            }
+            if (hit)
+            {
+                flickHits++;
+                Hits++;
+                Kills++;
+                successfulShots++;
+                flickTimes.Add((Now - spawnTime) * 1000.0);
+                MarkHit();
+                target.Hit();
+                G.Sound("head", 0.6f);
+            }
+            Event("rawaccel_sync_flick_result", targetId, hit ? 1 : 0);
+            Event("rawaccel_sync_flick_overshoot", targetId, (float)overshootDepth);
+        }
+        else
+        {
+            attempts++;
+            microTrials++;
+            if (hit)
+            {
+                microHits++;
+                Hits++;
+                Kills++;
+                successfulShots++;
+                MarkHit();
+                target.Hit();
+                G.Sound("head", 0.6f);
+            }
+            microEndpointError.Add(double.IsFinite(normalizedEndpoint) ? normalizedEndpoint : 0);
+            microCorrections.Add(analysis.CorrectionCount);
+            microPathEfficiency.Add(efficiency);
+            Event("rawaccel_sync_micro_result", targetId, hit ? 1 : 0);
+            Event("rawaccel_sync_micro_endpoint_error_radii", targetId, (float)normalizedEndpoint);
+            Event("rawaccel_sync_micro_corrections", targetId, (float)corrections);
+            Event("rawaccel_sync_micro_path_efficiency", targetId, (float)efficiency);
+        }
+
+        Event("rawaccel_sync_trial_end", targetId, hit ? 1 : 0);
+        target.Visible = false;
+        SpawnTrial();
+    }
+
+    void StartTracking()
+    {
+        phase = Phase.Tracking;
+        trackingStartTime = Now;
+        trackingCentreYaw = G.View.ViewYaw;
+        trackingStartPitch = G.View.ViewPitch;
+        phaseStarted = Now;
+        target.SetRadius(trackingTargetRadius);
+        target.Visible = true;
+        target.SpawnTime = Now;
+        targetId++;
+        previousTargetVelocity = 0;
+        trackingHasPrevious = false;
+        trackingSampleIndex = 0;
+        trackingAimSamples.Clear();
+        trackingAnalysis = null;
+        previousTrackingError = Vector2.Zero;
+        previousTrackingPreviousError = Vector2.Zero;
+        Event("rawaccel_sync_stage_start", 2);
+        Event("rawaccel_sync_tracking_start", targetId, trackingTargetDistance);
+    }
+
+    void UpdateTracking(float dt)
+    {
+        float elapsed = Now - trackingStartTime;
+        const float frequency = 0.55f;
+        float phaseAngle = elapsed * Mathf.Tau * frequency;
+        float yawOffset = 12f * Mathf.Sin(phaseAngle);
+        float yawVelocity = 12f * Mathf.Tau * frequency * Mathf.Cos(phaseAngle);
+        float pitchVelocity = 2.2f * Mathf.Tau * frequency * 0.63f * Mathf.Cos(phaseAngle * 0.63f);
+        float yaw = trackingCentreYaw + yawOffset;
+        float pitch = trackingStartPitch + 2.2f * Mathf.Sin(phaseAngle * 0.63f);
+        target.Position = G.View.Eye + PlayerView.Dir(yaw, pitch) * trackingTargetDistance;
+
+        Vector2 error = AimPlusMath.CrossMinus(G.View, target.Position);
+        double normalized = error.Length() / Math.Max(AimPlusMath.RadiusDeg(target.Radius, trackingTargetDistance), 1e-6f);
+        trackingErrorSquared.Add(normalized * normalized);
+        if (trackingAimSamples.Count < 50_000)
+        {
+            float pitchOffset = 2.2f * Mathf.Sin(phaseAngle * 0.63f);
+            trackingAimSamples.Add(new RawAccelSyncAimSample(
+                targetId, "Tracking", elapsed, error.X, error.Y,
+                AimPlusMath.RadiusDeg(target.Radius, trackingTargetDistance),
+                trackingTargetDistance, Math.Sqrt(yawOffset * yawOffset + pitchOffset * pitchOffset),
+                "medium · fixed 18 m", "single size", "sinusoidal amplitude", "sinusoidal yaw/pitch",
+                yawVelocity, pitchVelocity, G.View.ViewYaw, G.View.ViewPitch));
+        }
+        else droppedCaptureSamples++;
+        if (trackingHasPrevious)
+        {
+            // Second difference removes much of the low-frequency pursuit trend. This remains a
+            // game-observed target-relative jitter proxy, not pre-driver physical hand jitter.
+            if (trackingSampleIndex >= 2)
+            {
+                Vector2 highFrequencyResidual = error - previousTrackingError * 2f + previousTrackingPreviousError;
+                double radius = Math.Max(AimPlusMath.RadiusDeg(target.Radius, trackingTargetDistance), 1e-6f);
+                double jitter = highFrequencyResidual.Length() / radius;
+                trackingJitterSquared.Add(jitter * jitter);
+            }
+            if (Math.Sign(yawVelocity) != Math.Sign(previousTargetVelocity)
+                && Math.Abs(previousTargetVelocity) > 0.1f)
+                trackingReversalErrors.Add(normalized);
+        }
+        previousTrackingPreviousError = previousTrackingError;
+        previousTrackingError = error;
+        previousTargetVelocity = yawVelocity;
+        trackingHasPrevious = true;
+        trackingSampleIndex++;
+    }
+
+    Vector2 previousTrackingError;
+    Vector2 previousTrackingPreviousError;
+
+    void CompleteRun()
+    {
+        phase = Phase.Complete;
+        target.Visible = false;
+        trackingAnalysis = RawAccelSyncTrialAnalyzer.AnalyzeTracking(trackingAimSamples);
+        stratumSummaries = RawAccelSyncTrialAnalyzer.SummarizeStrata(trialCaptures);
+        fittsThroughput = RawAccelSyncTrialAnalyzer.AnalyzeFittsSequences(trialCaptures);
+        metrics = BuildMetrics();
+        if (manuallyConfirmed && !profileChanged)
+            savedRecordPath = RawAccelSyncSettingsHistory.Save(new RawAccelSyncSettingsRunRecord(
+                3,
+                Guid.NewGuid().ToString("N"),
+                DateTimeOffset.UtcNow,
+                candidateId,
+                profileSignature,
+                rawProfile!.Name,
+                sensorDpi,
+                Main.I.Sens,
+                mousepadWidthCm,
+                mousepadHeightCm,
+                playstyle,
+                gamePollingHz,
+                rawAccelDefaultPollingHz,
+                rawAccelMatchedPollingHz,
+                defaultConstantTimeInterval,
+                preflight!.Dpi,
+                profile!,
+                metrics,
+                manuallyConfirmed,
+                holdoutRun,
+                trackingAimSamples.Count,
+                trackingAnalysis?.Geometry.ValidSampleCount ?? 0,
+                experimentGroupId,
+                baselineRun,
+                experimentContextId,
+                trialSeed,
+                defaultPollTimeLock,
+                defaultMinimumTimeMs,
+                defaultMaximumTimeMs,
+                matchedPollTimeLock,
+                matchedMinimumTimeMs,
+                matchedMaximumTimeMs,
+                trialCaptures.ToArray(),
+                trackingAnalysis,
+                fittsThroughput,
+                stratumSummaries,
+                droppedCaptureSamples));
+        string runRole = repeatBaselineRun ? "Baseline repeat" : baselineRun ? "Baseline" : holdoutRun ? "Holdout" : "Candidate";
+        message = savedRecordPath != null
+            ? L.F($"{runRole} run saved to the dedicated Synchronous Settings Finder history.")
+            : L.F($"{runRole} run complete. History could not be saved in this session.");
+        Event("rawaccel_sync_run_complete", metrics.FlickTrials, metrics.MicroTrials);
+    }
+
+    RawAccelSyncTaskMetrics BuildMetrics()
+    {
+        double? medianFlick = flickTimes.Count > 0 ? Median(flickTimes) : null;
+        double[] stableTimes = trialCaptures.Where(x => x.Task == "Flick")
+            .Select(x => x.Analysis.StableAcquisitionTimeMs)
+            .Where(x => x.HasValue && double.IsFinite(x.Value))
+            .Select(x => x!.Value).ToArray();
+        double? medianStableAcquisition = stableTimes.Length > 0 ? Median(stableTimes) : null;
+        flickStableAcquisitionTimes.Clear();
+        flickStableAcquisitionTimes.AddRange(stableTimes);
+        var flickResults = trialCaptures.Where(x => x.Task == "Flick").Select(x => x.Analysis).ToArray();
+        var microResults = trialCaptures.Where(x => x.Task == "Micro").Select(x => x.Analysis).ToArray();
+        double? overshootRate = flickResults.Length > 0
+            ? (double)flickResults.Count(x => (x.AlongAxisOvershootDepthRadii ?? 0) > 0) / flickResults.Length : null;
+        double? overshootDepth = Median(flickResults.Select(x => x.AlongAxisOvershootDepthRadii ?? double.NaN).ToArray());
+        double? underreachRate = flickResults.Length > 0
+            ? (double)flickResults.Count(x => (x.UndershootDepthRadii ?? 0) > 0) / flickResults.Length : null;
+        double? underreachDepth = Median(flickResults.Select(x => x.UndershootDepthRadii ?? double.NaN).ToArray());
+        double? endpoint = Median(microResults.Select(x => x.ClickNormalizedError ?? x.EndpointNormalizedError ?? double.NaN).ToArray());
+        double? correction = Median(microResults.Select(x => (double)x.CorrectionCount).ToArray());
+        double? efficiency = Median(microResults.Select(x => x.PathEfficiency ?? double.NaN).ToArray());
+        double? trackRms = trackingAnalysis?.Geometry.NormalizedErrorRms;
+        double? jitterRms = trackingAnalysis?.JitterResidualRmsRadii;
+        double? reversal = trackingAnalysis?.MedianReversalErrorAfterRadii;
+
+        return new RawAccelSyncTaskMetrics(
+            candidateId,
+            FlickTrials: flickTrials,
+            FlickHits: flickHits,
+            MedianFlickSpawnToClickMs: medianFlick,
+            FlickOvershootRate: overshootRate,
+            MedianFlickOvershootRadii: overshootDepth,
+            FlickUnderreachRate: underreachRate,
+            MedianFlickUnderreachRadii: underreachDepth,
+            MicroTrials: microTrials,
+            MicroHits: microHits,
+            MedianMicroEndpointErrorRadii: endpoint,
+            MicroCorrectionCount: correction,
+            MicroPathEfficiency: efficiency,
+            TrackingNormalizedErrorRms: trackRms,
+            TrackingJitterRms: jitterRms,
+            TrackingLagMs: trackingAnalysis?.MedianCrosshairResponseLagMs,
+            TrackingReversalError: reversal,
+            ValidBlocks: flickTrials == FlickTargetCount
+                && microTrials == MicroTargetCount
+                && trialCaptures.Count == FlickTargetCount + MicroTargetCount
+                && trialCaptures.All(x => x.Analysis.ValidSampleCount >= 3 && x.Analysis.TimestampGapCount <= 3)
+                && trackingAimSamples.Count >= 120
+                && trackingAnalysis is { Geometry.TimestampGapCount: <= 3 }
+                && droppedSamples <= 3
+                && droppedCaptureSamples == 0 ? 1 : 0,
+            DroppedSamples: droppedSamples + droppedCaptureSamples,
+            MedianFlickStableAcquisitionMs: medianStableAcquisition,
+            FlickStableAcquisitionCount: flickStableAcquisitionTimes.Count,
+            FlickFirstEntryTimeMs: Median(flickResults.Select(x => x.FirstEntryTimeMs ?? double.NaN).ToArray()),
+            FlickMovementOnsetLatencyMs: Median(flickResults.Select(x => x.MovementOnsetLatencyMs ?? double.NaN).ToArray()),
+            FlickMovementToFirstEntryMs: Median(flickResults.Select(x => x.MovementTimeToFirstEntryMs ?? double.NaN).ToArray()),
+            FlickFirstEntryToClickMs: Median(flickResults.Select(x => x.FirstEntryToClickMs ?? double.NaN).ToArray()),
+            FlickOnTargetDwellBeforeClickMs: Median(flickResults.Select(x => x.OnTargetDwellBeforeClickMs ?? double.NaN).ToArray()),
+            FlickMeanNormalizedError: Median(flickResults.Select(x => x.NormalizedErrorMean ?? double.NaN).ToArray()),
+            FlickP95NormalizedError: Median(flickResults.Select(x => x.NormalizedErrorP95 ?? double.NaN).ToArray()),
+            FlickMeanCrossTrackErrorDeg: Median(flickResults.Select(x => x.MovementErrorDeg ?? double.NaN).ToArray()),
+            MicroFirstEntryTimeMs: Median(microResults.Select(x => x.FirstEntryTimeMs ?? double.NaN).ToArray()),
+            MicroMovementOnsetLatencyMs: Median(microResults.Select(x => x.MovementOnsetLatencyMs ?? double.NaN).ToArray()),
+            MicroMovementToFirstEntryMs: Median(microResults.Select(x => x.MovementTimeToFirstEntryMs ?? double.NaN).ToArray()),
+            MicroFirstEntryToClickMs: Median(microResults.Select(x => x.FirstEntryToClickMs ?? double.NaN).ToArray()),
+            MicroOnTargetDwellBeforeClickMs: Median(microResults.Select(x => x.OnTargetDwellBeforeClickMs ?? double.NaN).ToArray()),
+            MicroMeanNormalizedError: Median(microResults.Select(x => x.NormalizedErrorMean ?? double.NaN).ToArray()),
+            MicroP95NormalizedError: Median(microResults.Select(x => x.NormalizedErrorP95 ?? double.NaN).ToArray()),
+            MicroCrossTrackMissRadii: Median(microResults.Select(x => x.CrossTrackMissRadii ?? double.NaN).ToArray()),
+            TrackingMeanNormalizedError: trackingAnalysis?.Geometry.NormalizedErrorMean,
+            TrackingP95NormalizedError: trackingAnalysis?.Geometry.NormalizedErrorP95,
+            TrackingJitterRmsDegrees: trackingAnalysis?.JitterResidualRmsDeg,
+            TrackingJitterP95Radii: trackingAnalysis?.JitterResidualP95Radii,
+            TrackingDominantJitterFrequencyHz: trackingAnalysis?.DominantJitterFrequencyHz,
+            TrackingReversalLagMs: trackingAnalysis?.MedianCrosshairResponseLagMs,
+            TrackingReversalLeadMs: trackingAnalysis?.MedianCrosshairResponseLeadMs,
+            TrackingReacquisitionMs: trackingAnalysis?.MedianReacquisitionAfterReversalMs,
+            FittsMeanThroughputBitsPerSecond: fittsThroughput.Count > 0
+                ? Median(fittsThroughput.Select(x => x.ThroughputBitsPerSecond).ToArray()) : null,
+            FittsSequenceCount: fittsThroughput.Count);
+    }
+
+    static double Median(IReadOnlyList<double> values)
+    {
+        if (values.Count == 0) return double.NaN;
+        var sorted = values.OrderBy(x => x).ToArray();
+        int m = sorted.Length / 2;
+        return sorted.Length % 2 == 0 ? (sorted[m - 1] + sorted[m]) / 2 : sorted[m];
+    }
+
+    void SaveAbortedStatus() { }
+
+    public override IEnumerable<(string Label, string Value)> ResultLines()
+    {
+        yield return (L.N("Experiment"), L.N("Raw Accel Synchronous Settings Finder"));
+        yield return (L.N("Game sensitivity"), RawAccelSynchronousSettingsFinder.FixedGameSensitivity.ToString("0.0000000000", Inv));
+        yield return (L.N("Mouse Sensor DPI"), sensorDpi.ToString(Inv));
+        yield return (L.N("Output DPI"), preflight?.OutputDpi?.ToString("0.###", Inv) ?? "—");
+        yield return (L.N("Output DPI factor"), preflight?.OutputDpi is { } outputDpi
+            ? (outputDpi / RawAccelSynchronousSettingsFinder.StandardOutputDpi).ToString("0.###", Inv)
+            : "—");
+        yield return (L.N("DPI normalization"), preflight?.Dpi.Normalization.ToString() ?? "unknown");
+        yield return (L.N("Profile"), rawProfile?.Name ?? "—");
+        yield return (L.N("Manual driver confirmation"), manuallyConfirmed ? L.N("Confirmed by player; not programmatically verified") : L.N("Not confirmed"));
+        yield return (L.N("Trial type"), repeatBaselineRun ? L.N("Baseline repeat · same experiment group")
+            : baselineRun ? L.N("Baseline")
+            : holdoutRun ? L.N("Matched holdout · baseline or candidate") : L.N("Candidate screening"));
+        if (preflight?.Dpi.Bracket is { } bracket)
+            yield return (L.N("Sync Speed search bracket"), $"{bracket.Minimum:0.###} – {bracket.Maximum:0.###} · {bracket.Unit}");
+        if (metrics != null)
+        {
+            yield return (L.N("Flick hit rate"), $"{metrics.FlickHitRate?.ToString("P1", Inv) ?? "—"} · {metrics.FlickTrials} trials");
+            yield return (L.N("Flick spawn-to-click median"), metrics.MedianFlickSpawnToClickMs?.ToString("0.0 ms", Inv) ?? "—");
+            yield return (L.N("Flick stable acquisition median · 80 ms dwell"), metrics.MedianFlickStableAcquisitionMs?.ToString("0.0 ms", Inv) ?? "—");
+            yield return (L.N("Flick stable acquisition rate"), metrics.FlickStableAcquisitionRate?.ToString("P1", Inv) ?? "—");
+            yield return (L.N("Flick first entry / onset → entry"), $"{metrics.FlickFirstEntryTimeMs?.ToString("0.0 ms", Inv) ?? "—"} / {metrics.FlickMovementToFirstEntryMs?.ToString("0.0 ms", Inv) ?? "—"}");
+            yield return (L.N("Flick entry → click / on-target dwell"), $"{metrics.FlickFirstEntryToClickMs?.ToString("0.0 ms", Inv) ?? "—"} / {metrics.FlickOnTargetDwellBeforeClickMs?.ToString("0.0 ms", Inv) ?? "—"}");
+            yield return (L.N("Flick normalized error mean / P95"), $"{metrics.FlickMeanNormalizedError?.ToString("0.000 R", Inv) ?? "—"} / {metrics.FlickP95NormalizedError?.ToString("0.000 R", Inv) ?? "—"}");
+            yield return (L.N("Session quality gate"), metrics.ValidBlocks > 0 ? L.N("PASS · 1 independent session") : L.N("FAIL · excluded from recommendation"));
+            yield return (L.N("Dropped frame gaps / capture drops"), $"{droppedSamples} / {droppedCaptureSamples}");
+            yield return (L.N("Flick overshoot rate"), metrics.FlickOvershootRate?.ToString("P1", Inv) ?? "—");
+            yield return (L.N("Flick underreach rate"), metrics.FlickUnderreachRate?.ToString("P1", Inv) ?? "—");
+            yield return (L.N("Median underreach depth"), metrics.MedianFlickUnderreachRadii?.ToString("0.000 R", Inv) ?? "—");
+            yield return (L.N("Micro hit rate"), $"{metrics.MicroHitRate?.ToString("P1", Inv) ?? "—"} · {metrics.MicroTrials} trials");
+            yield return (L.N("Micro normalized endpoint error"), metrics.MedianMicroEndpointErrorRadii?.ToString("0.000 R", Inv) ?? "—");
+            yield return (L.N("Micro first entry / onset → entry"), $"{metrics.MicroFirstEntryTimeMs?.ToString("0.0 ms", Inv) ?? "—"} / {metrics.MicroMovementToFirstEntryMs?.ToString("0.0 ms", Inv) ?? "—"}");
+            yield return (L.N("Micro entry → click / on-target dwell"), $"{metrics.MicroFirstEntryToClickMs?.ToString("0.0 ms", Inv) ?? "—"} / {metrics.MicroOnTargetDwellBeforeClickMs?.ToString("0.0 ms", Inv) ?? "—"}");
+            yield return (L.N("Micro corrections / path efficiency"), $"{metrics.MicroCorrectionCount?.ToString("0.00", Inv) ?? "—"} / {metrics.MicroPathEfficiency?.ToString("P1", Inv) ?? "—"}");
+            yield return (L.N("Tracking normalized error mean / P95"), $"{metrics.TrackingMeanNormalizedError?.ToString("0.000 R", Inv) ?? "—"} / {metrics.TrackingP95NormalizedError?.ToString("0.000 R", Inv) ?? "—"}");
+            yield return (L.N("Tracking jitter RMS · game-observed target-relative"), $"{metrics.TrackingJitterRms?.ToString("0.000 R", Inv) ?? "—"} / {metrics.TrackingJitterRmsDegrees?.ToString("0.000°", Inv) ?? "—"}");
+            yield return (L.N("Tracking jitter P95 / dominant frequency"), $"{metrics.TrackingJitterP95Radii?.ToString("0.000 R", Inv) ?? "—"} / {metrics.TrackingDominantJitterFrequencyHz?.ToString("0.00 Hz", Inv) ?? "—"}");
+            yield return (L.N("Tracking reversal lag / lead"), $"{metrics.TrackingReversalLagMs?.ToString("0.0 ms", Inv) ?? "—"} / {metrics.TrackingReversalLeadMs?.ToString("0.0 ms", Inv) ?? "—"}");
+            yield return (L.N("Tracking reacquisition after reversal"), metrics.TrackingReacquisitionMs?.ToString("0.0 ms", Inv) ?? "—");
+            yield return (L.N("Fitts sequence throughput"), metrics.FittsMeanThroughputBitsPerSecond?.ToString("0.00 bits/s", Inv) ?? "—");
+            yield return (L.N("Fitts valid sequences"), metrics.FittsSequenceCount.ToString(Inv));
+            RawAccelSyncCurveSummary? activeCurveSummary = profile is { } activeProfile
+                ? RawAccelSynchronousSettingsFinder.SummarizeCurve(
+                    RawAccelSyncAxis.Create(activeProfile.X.Gain, activeProfile.X.Motivity,
+                        activeProfile.X.Gamma, activeProfile.X.SyncSpeed, activeProfile.X.Smooth),
+                    activeProfile.X.SyncSpeed, activeProfile.RangeX)
+                : null;
+            foreach (var diagnosis in RawAccelSynchronousSettingsFinder.Diagnose(
+                         metrics, profile, preflight, activeCurveSummary))
+            {
+                yield return (L.N("Diagnostic pattern"), diagnosis.Pattern);
+                yield return (L.N("Confidence"), diagnosis.Confidence);
+                yield return (L.N("Theoretical curve evidence"), diagnosis.TheoreticalEvidence);
+                yield return (L.N("Measured gameplay evidence"), diagnosis.GameplayEvidence);
+                yield return (L.N("Experiment context / limits"), diagnosis.ContextEvidence);
+                yield return (L.N("Next discriminating test"), diagnosis.DiscriminatingNextTest);
+            }
+        }
+        if (experimentGroupId.Length > 0) yield return (L.N("Experiment group"), experimentGroupId);
+        if (baselineRun) yield return (L.N("Group role"), repeatBaselineRun ? L.N("Baseline repeat") : L.N("Baseline"));
+        if (savedRecordPath != null) yield return (L.N("Saved candidate"), savedRecordPath);
+        if (abortReason.Length > 0) yield return (L.N("Discard reason"), abortReason);
+    }
+
+    static string Signature(RawAccelSyncProfile p, int dpi, RawAccelSyncDpiResolution resolved,
+        int gamePolling, double? rawDefaultPolling, double? rawMatchedPolling, bool? constantTimeInterval,
+        bool? defaultPollTimeLock, double? defaultMinimumTimeMs, double? defaultMaximumTimeMs,
+        bool? matchedPollTimeLock, double? matchedMinimumTimeMs, double? matchedMaximumTimeMs,
+        float padWidth, float padHeight, string style) =>
+        string.Join("|",
+            p.Name, dpi, resolved.Normalization, resolved.RawAccelDeviceDpi,
+            resolved.Source, resolved.DeviceIdentity, gamePolling, rawDefaultPolling, rawMatchedPolling,
+            constantTimeInterval, defaultPollTimeLock, defaultMinimumTimeMs, defaultMaximumTimeMs,
+            matchedPollTimeLock, matchedMinimumTimeMs, matchedMaximumTimeMs, padWidth, padHeight, style,
+            p.Combined, p.LpNorm, p.DomainX, p.DomainY, p.RangeX, p.RangeY, p.OutputDpi,
+            p.YxOutputDpiRatio, p.LrOutputDpiRatio, p.UdOutputDpiRatio,
+            p.RotationDegrees, p.SnapDegrees, p.InputSpeedCap,
+            p.InputSmoothHalfLife, p.ScaleSmoothHalfLife, p.OutputSmoothHalfLife,
+            AxisSignature(p.X), AxisSignature(p.Y));
+
+    static string AxisSignature(RawAccelSyncAxis axis) =>
+        string.Join(";", axis.Mode, axis.Gain, axis.Motivity, axis.Gamma, axis.SyncSpeed, axis.Smooth);
+
+    static string ContextId(RawAccelSyncProfile p, int dpi, RawAccelSyncDpiResolution resolved,
+        int gamePolling, double? rawDefaultPolling, double? rawMatchedPolling, bool? constantTimeInterval,
+        bool? defaultPollTimeLock, double? defaultMinimumTimeMs, double? defaultMaximumTimeMs,
+        bool? matchedPollTimeLock, double? matchedMinimumTimeMs, double? matchedMaximumTimeMs,
+        float padWidth, float padHeight, string style)
+    {
+        string context = string.Join("|",
+            p.Name, dpi, resolved.Normalization, resolved.RawAccelDeviceDpi, resolved.Source,
+            resolved.DeviceIdentity, gamePolling, rawDefaultPolling, rawMatchedPolling, constantTimeInterval,
+            defaultPollTimeLock, defaultMinimumTimeMs, defaultMaximumTimeMs,
+            matchedPollTimeLock, matchedMinimumTimeMs, matchedMaximumTimeMs,
+            // Domain and Range are allowed one-at-a-time experiment variables; their candidate values
+            // must not change the identity of the hardware / session context.
+            padWidth, padHeight, style, p.Combined, p.LpNorm,
+            p.OutputDpi, p.YxOutputDpiRatio, p.LrOutputDpiRatio,
+            p.UdOutputDpiRatio, p.RotationDegrees, p.SnapDegrees, p.InputSpeedCap,
+            p.InputSmoothHalfLife, p.ScaleSmoothHalfLife, p.OutputSmoothHalfLife);
+        return CandidateId(context);
+    }
+
+    bool PrepareExperimentGroup()
+    {
+        var history = RawAccelSyncSettingsHistory.Load();
+        if (repeatBaselineRun)
+        {
+            var baselineRepeat = history.Where(x => x.IsBaseline && !x.IsHoldout
+                    && x.Metrics.ValidBlocks > 0
+                    && string.Equals(x.ExperimentContextId, experimentContextId, StringComparison.Ordinal)
+                    && string.Equals(x.CandidateId, candidateId, StringComparison.Ordinal))
+                .OrderByDescending(x => x.CreatedUtc).FirstOrDefault();
+            if (baselineRepeat == null)
+            {
+                phase = Phase.Blocked;
+                message = L.N("No valid baseline with this exact profile/context exists to repeat. Press B to create a new baseline group.");
+                return false;
+            }
+            experimentGroupId = baselineRepeat.ExperimentGroupId;
+            baselineRun = true;
+        }
+        else if (baselineRun)
+        {
+            experimentGroupId = Guid.NewGuid().ToString("N");
+        }
+        else
+        {
+            var baseline = history.Where(x => x.IsBaseline && !x.IsHoldout
+                    && string.Equals(x.ExperimentContextId, experimentContextId, StringComparison.Ordinal))
+                .OrderByDescending(x => x.CreatedUtc).FirstOrDefault();
+            if (baseline == null)
+            {
+                phase = Phase.Blocked;
+                message = L.N("No matching baseline exists. Press B and run a baseline before screening or holdout.");
+                return false;
+            }
+            experimentGroupId = baseline.ExperimentGroupId;
+            if (holdoutRun)
+            {
+                bool screened = history.Any(x => !x.IsHoldout
+                    && x.Metrics.ValidBlocks > 0
+                    && string.Equals(x.ExperimentGroupId, experimentGroupId, StringComparison.Ordinal)
+                    && string.Equals(x.CandidateId, candidateId, StringComparison.Ordinal));
+                if (!screened)
+                {
+                    phase = Phase.Blocked;
+                    message = L.N("This profile has no valid screening run in the selected baseline group. Run it as a candidate before a holdout.");
+                    return false;
+                }
+            }
+            else
+            {
+                if (!RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
+                        baseline.Profile, profile!, out string changed))
+                {
+                    phase = Phase.Blocked;
+                    message = L.F($"Candidate must differ from the baseline by exactly one parameter. Current diff: {changed}.");
+                    return false;
+                }
+
+                var priorCandidates = history.Where(x => !x.IsBaseline && !x.IsHoldout
+                        && string.Equals(x.ExperimentGroupId, experimentGroupId, StringComparison.Ordinal)
+                        && x.Metrics.ValidBlocks > 0)
+                    .ToArray();
+                foreach (var prior in priorCandidates)
+                {
+                    if (!RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
+                            baseline.Profile, prior.Profile, out string priorChange)
+                        || !string.Equals(priorChange, changed, StringComparison.Ordinal))
+                    {
+                        phase = Phase.Blocked;
+                        message = L.N("This baseline group already contains a different parameter experiment. Press B to start a separate group.");
+                        return false;
+                    }
+                }
+            }
+        }
+
+        trialSeed = SeedFor(experimentGroupId + (holdoutRun ? "|holdout" : "|screening"));
+        trialRandom = new Random(trialSeed);
+        flickConditions = BuildTrialConditions(FlickTargetCount, flick: true);
+        microConditions = BuildTrialConditions(MicroTargetCount, flick: false);
+        return true;
+    }
+
+    static int SeedFor(string value)
+    {
+        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(value));
+        return BitConverter.ToInt32(digest, 0) & int.MaxValue;
+    }
+
+    float TrialRange(float minimum, float maximum) =>
+        minimum + (float)trialRandom.NextDouble() * (maximum - minimum);
+
+    static string ClassifyAmplitudeStratum(double actualAmplitude, bool flick)
+    {
+        double minimum = flick ? 8.0 : 1.2;
+        double maximum = flick ? 34.0 : 5.5;
+        if (!double.IsFinite(actualAmplitude) || actualAmplitude < minimum) return "below-range";
+        if (actualAmplitude > maximum) return "above-range";
+        double third = (maximum - minimum) / 3.0;
+        return actualAmplitude < minimum + third ? "short"
+            : actualAmplitude < minimum + 2 * third ? "medium" : "long";
+    }
+
+    static string ClassifyDirectionStratum(Vector2 approach)
+    {
+        double x = approach.X, y = approach.Y;
+        double ax = Math.Abs(x), ay = Math.Abs(y);
+        if (ax < 1e-6 && ay < 1e-6) return "stationary";
+        if (ax >= 2 * ay) return x < 0 ? "Horizontal Left" : "Horizontal Right";
+        if (ay >= 2 * ax) return y > 0 ? "Vertical Up" : "Vertical Down";
+        string horizontal = x < 0 ? "Left" : "Right";
+        string vertical = y > 0 ? "Up" : "Down";
+        return $"Diagonal {vertical}-{horizontal}";
+    }
+
+    TrialCondition[] BuildTrialConditions(int count, bool flick)
+    {
+        var distances = flick
+            ? new[]
+            {
+                new TrialCondition("near", 18f, 22.6667f, "", 0, "", 0, 0, ""),
+                new TrialCondition("medium", 22.6667f, 27.3333f, "", 0, "", 0, 0, ""),
+                new TrialCondition("far", 27.3333f, 32f, "", 0, "", 0, 0, ""),
+            }
+            : new[]
+            {
+                new TrialCondition("near", 10f, 12.6667f, "", 0, "", 0, 0, ""),
+                new TrialCondition("medium", 12.6667f, 15.3333f, "", 0, "", 0, 0, ""),
+                new TrialCondition("far", 15.3333f, 18f, "", 0, "", 0, 0, ""),
+            };
+        double referenceRadius = AimPlusMath.RadiusDeg(0.14f, 18f);
+        var sizes = new[]
+        {
+            new TrialCondition("", 0, 0, "small", referenceRadius * 0.75, "", 0, 0, ""),
+            new TrialCondition("", 0, 0, "medium", referenceRadius, "", 0, 0, ""),
+            new TrialCondition("", 0, 0, "large", referenceRadius * 1.25, "", 0, 0, ""),
+        };
+        float amplitudeMin = flick ? 8f : 1.2f;
+        float amplitudeMax = flick ? 34f : 5.5f;
+        float oneThird = (amplitudeMax - amplitudeMin) / 3f;
+        var amplitudes = new[]
+        {
+            new TrialCondition("", 0, 0, "", 0, "short", amplitudeMin, amplitudeMin + oneThird, ""),
+            new TrialCondition("", 0, 0, "", 0, "medium", amplitudeMin + oneThird, amplitudeMin + 2 * oneThird, ""),
+            new TrialCondition("", 0, 0, "", 0, "long", amplitudeMin + 2 * oneThird, amplitudeMax, ""),
+        };
+        var directions = new[] { "Horizontal Left", "Horizontal Right", "Vertical Up", "Vertical Down",
+            "Diagonal Up-Left", "Diagonal Up-Right", "Diagonal Down-Left", "Diagonal Down-Right" };
+        var d = Balanced(distances, count);
+        var z = Balanced(sizes, count);
+        var a = Balanced(amplitudes, count);
+        var dir = Balanced(directions, count);
+        var conditions = new TrialCondition[count];
+        for (int i = 0; i < count; i++)
+            conditions[i] = new TrialCondition(
+                d[i].DistanceStratum, d[i].DistanceMinimum, d[i].DistanceMaximum,
+                z[i].SizeStratum, z[i].TargetAngularRadiusDeg,
+                a[i].AmplitudeStratum, a[i].AmplitudeMinimum, a[i].AmplitudeMaximum,
+                dir[i]);
+        Shuffle(conditions);
+        return conditions;
+    }
+
+    T[] Balanced<T>(IReadOnlyList<T> categories, int count)
+    {
+        var result = Enumerable.Range(0, count).Select(i => categories[i % categories.Count]).ToArray();
+        Shuffle(result);
+        return result;
+    }
+
+    void Shuffle<T>(T[] values)
+    {
+        for (int i = values.Length - 1; i > 0; i--)
+        {
+            int j = trialRandom.Next(i + 1);
+            (values[i], values[j]) = (values[j], values[i]);
+        }
+    }
+
+    static string CandidateId(string signature)
+    {
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(signature));
+        return Convert.ToHexString(hash)[..16];
+    }
+}
+
+public sealed record RawAccelSyncCandidateUncertainty(
+    string CandidateId,
+    int IndependentSessions,
+    RawAccelSyncConfidenceInterval? FlickHitRate95,
+    RawAccelSyncConfidenceInterval? MicroHitRate95,
+    RawAccelSyncConfidenceInterval? FlickOvershootRate95,
+    RawAccelSyncConfidenceInterval? MicroEndpointError95,
+    RawAccelSyncConfidenceInterval? TrackingError95,
+    RawAccelSyncIndependentEffectSize? FlickHitRateEffectVsBaseline,
+    RawAccelSyncIndependentEffectSize? MicroHitRateEffectVsBaseline,
+    RawAccelSyncIndependentEffectSize? TrackingErrorEffectVsBaseline);
+
+public sealed record RawAccelSyncSettingsRunRecord(
+    int SchemaVersion,
+    string RunId,
+    DateTimeOffset CreatedUtc,
+    string CandidateId,
+    string ProfileSignature,
+    string ProfileName,
+    int MouseSensorDpi,
+    double GameSensitivity,
+    float MousepadWidthCm,
+    float MousepadHeightCm,
+    string Playstyle,
+    int PollingHzConfigured,
+    double? RawAccelDefaultPollingRateHz,
+    double? RawAccelMatchedPollingRateHz,
+    bool? DefaultConstantTimeInterval,
+    RawAccelSyncDpiResolution DpiResolution,
+    RawAccelSyncProfile Profile,
+    RawAccelSyncTaskMetrics Metrics,
+    bool DriverProfileManuallyConfirmed,
+    bool IsHoldout,
+    int TrackingSamples,
+    int TrackingJitterSamples,
+    string ExperimentGroupId = "",
+    bool IsBaseline = false,
+    string ExperimentContextId = "",
+    int TrialSeed = 0,
+    bool? DefaultPollTimeLock = null,
+    double? DefaultMinimumTimeMs = null,
+    double? DefaultMaximumTimeMs = null,
+    bool? MatchedPollTimeLock = null,
+    double? MatchedMinimumTimeMs = null,
+    double? MatchedMaximumTimeMs = null,
+    IReadOnlyList<RawAccelSyncTrialCapture>? TrialCaptures = null,
+    RawAccelSyncTrackingAnalysis? TrackingAnalysis = null,
+    IReadOnlyList<RawAccelSyncFittsThroughput>? FittsThroughput = null,
+    IReadOnlyList<RawAccelSyncStratumSummary>? StratumSummaries = null,
+    int DroppedCaptureSamples = 0);
+
+public static class RawAccelSyncSettingsHistory
+{
+    static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    public static string DirectoryPath => Paths.DataSubDir("rawaccel/sync-settings-finder");
+
+    public static string? Save(RawAccelSyncSettingsRunRecord record)
+    {
+        string? temporary = null;
+        try
+        {
+            Directory.CreateDirectory(DirectoryPath);
+            string path = Path.Combine(DirectoryPath,
+                $"{record.CreatedUtc.UtcDateTime:yyyyMMdd_HHmmss_fff}_{record.RunId}.json");
+            temporary = path + ".tmp";
+            using (var stream = new FileStream(temporary, FileMode.Create, System.IO.FileAccess.Write, FileShare.None))
+                JsonSerializer.Serialize(stream, record, JsonOptions);
+            File.Move(temporary, path, overwrite: false);
+            return path;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            try { if (temporary != null && File.Exists(temporary)) File.Delete(temporary); } catch { }
+            Log.Error($"[rawaccel-sync-finder] history save failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    public static IReadOnlyList<RawAccelSyncSettingsRunRecord> Load(int maximumRuns = 500)
+    {
+        try
+        {
+            if (!Directory.Exists(DirectoryPath)) return Array.Empty<RawAccelSyncSettingsRunRecord>();
+            var result = new List<RawAccelSyncSettingsRunRecord>();
+            foreach (string path in Directory.GetFiles(DirectoryPath, "*.json")
+                         .OrderByDescending(File.GetLastWriteTimeUtc).Take(Math.Clamp(maximumRuns, 1, 5000)))
+            {
+                try
+                {
+                    using var stream = File.OpenRead(path);
+                    var record = JsonSerializer.Deserialize<RawAccelSyncSettingsRunRecord>(stream);
+                    if (record is { SchemaVersion: 1 or 2 or 3, DriverProfileManuallyConfirmed: true })
+                        result.Add(record);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+            }
+            return result;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Error($"[rawaccel-sync-finder] history load failed: {ex.Message}");
+            return Array.Empty<RawAccelSyncSettingsRunRecord>();
+        }
+    }
+
+    public static IReadOnlyList<RawAccelSyncTaskMetrics> AggregateCandidates(
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> records,
+        bool includeHoldout = false)
+    {
+        var selectedRuns = (includeHoldout ? records : records.Where(x => !x.IsHoldout))
+            .Where(x => x.Metrics.ValidBlocks > 0);
+        return selectedRuns.GroupBy(x => x.CandidateId, StringComparer.Ordinal)
+            .Select(group =>
+            {
+                var runs = group.Select(x => x.Metrics).ToArray();
+                double? MedianOf(Func<RawAccelSyncTaskMetrics, double?> selector)
+                {
+                    var values = runs.Select(selector).Where(x => x.HasValue && double.IsFinite(x.Value))
+                        .Select(x => x!.Value).ToArray();
+                    if (values.Length == 0) return null;
+                    Array.Sort(values);
+                    int mid = values.Length / 2;
+                    return values.Length % 2 == 0 ? (values[mid - 1] + values[mid]) / 2 : values[mid];
+                }
+                int flickTrials = runs.Sum(x => x.FlickTrials);
+                int flickHits = runs.Sum(x => x.FlickHits);
+                int microTrials = runs.Sum(x => x.MicroTrials);
+                int microHits = runs.Sum(x => x.MicroHits);
+                return new RawAccelSyncTaskMetrics(
+                    group.Key,
+                    flickTrials,
+                    flickHits,
+                    MedianOf(x => x.MedianFlickSpawnToClickMs),
+                    MedianOf(x => x.FlickOvershootRate),
+                    MedianOf(x => x.MedianFlickOvershootRadii),
+                    MedianOf(x => x.FlickUnderreachRate),
+                    MedianOf(x => x.MedianFlickUnderreachRadii),
+                    microTrials,
+                    microHits,
+                    MedianOf(x => x.MedianMicroEndpointErrorRadii),
+                    MedianOf(x => x.MicroCorrectionCount),
+                    MedianOf(x => x.MicroPathEfficiency),
+                    MedianOf(x => x.TrackingNormalizedErrorRms),
+                    MedianOf(x => x.TrackingJitterRms),
+                    MedianOf(x => x.TrackingLagMs),
+                    MedianOf(x => x.TrackingReversalError),
+                    MedianOf(x => x.ComfortScore),
+                    runs.Sum(x => x.ValidBlocks),
+                    runs.Sum(x => x.DroppedSamples),
+                    MedianOf(x => x.MedianFlickStableAcquisitionMs),
+                    runs.Sum(x => x.FlickStableAcquisitionCount),
+                    MedianOf(x => x.FlickFirstEntryTimeMs),
+                    MedianOf(x => x.FlickMovementOnsetLatencyMs),
+                    MedianOf(x => x.FlickMovementToFirstEntryMs),
+                    MedianOf(x => x.FlickFirstEntryToClickMs),
+                    MedianOf(x => x.FlickOnTargetDwellBeforeClickMs),
+                    MedianOf(x => x.FlickMeanNormalizedError),
+                    MedianOf(x => x.FlickP95NormalizedError),
+                    MedianOf(x => x.FlickMeanCrossTrackErrorDeg),
+                    MedianOf(x => x.MicroFirstEntryTimeMs),
+                    MedianOf(x => x.MicroMovementOnsetLatencyMs),
+                    MedianOf(x => x.MicroMovementToFirstEntryMs),
+                    MedianOf(x => x.MicroFirstEntryToClickMs),
+                    MedianOf(x => x.MicroOnTargetDwellBeforeClickMs),
+                    MedianOf(x => x.MicroMeanNormalizedError),
+                    MedianOf(x => x.MicroP95NormalizedError),
+                    MedianOf(x => x.MicroCrossTrackMissRadii),
+                    MedianOf(x => x.TrackingMeanNormalizedError),
+                    MedianOf(x => x.TrackingP95NormalizedError),
+                    MedianOf(x => x.TrackingJitterRmsDegrees),
+                    MedianOf(x => x.TrackingJitterP95Radii),
+                    MedianOf(x => x.TrackingDominantJitterFrequencyHz),
+                    MedianOf(x => x.TrackingReversalLagMs),
+                    MedianOf(x => x.TrackingReversalLeadMs),
+                    MedianOf(x => x.TrackingReacquisitionMs),
+                    MedianOf(x => x.FittsMeanThroughputBitsPerSecond),
+                    runs.Sum(x => x.FittsSequenceCount));
+            })
+            .ToArray();
+    }
+
+    public static IReadOnlyList<RawAccelSyncCandidateUncertainty> Uncertainty(
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> records)
+    {
+        if (records == null || records.Count == 0) return Array.Empty<RawAccelSyncCandidateUncertainty>();
+        var latest = records.Where(x => !string.IsNullOrWhiteSpace(x.ExperimentGroupId))
+            .OrderByDescending(x => x.CreatedUtc).FirstOrDefault();
+        if (latest == null) return Array.Empty<RawAccelSyncCandidateUncertainty>();
+        var screening = records.Where(x => x.ExperimentGroupId == latest.ExperimentGroupId
+            && !x.IsHoldout && x.Metrics.ValidBlocks > 0).ToArray();
+        var baseline = screening.Where(x => x.IsBaseline).ToArray();
+        double[] baselineFlick = baseline.Select(x => x.Metrics.FlickHitRate ?? double.NaN).ToArray();
+        double[] baselineMicro = baseline.Select(x => x.Metrics.MicroHitRate ?? double.NaN).ToArray();
+        double[] baselineTracking = baseline.Select(x => x.Metrics.TrackingNormalizedErrorRms ?? double.NaN).ToArray();
+
+        return screening.GroupBy(x => x.CandidateId, StringComparer.Ordinal).Select(group =>
+        {
+            var runs = group.ToArray();
+            var metrics = runs.Select(x => x.Metrics).ToArray();
+            double[] Flick(Func<RawAccelSyncTaskMetrics, double?> selector) =>
+                metrics.Select(x => selector(x) ?? double.NaN).ToArray();
+            return new RawAccelSyncCandidateUncertainty(
+                group.Key,
+                runs.Length,
+                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.FlickHitRate)),
+                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.MicroHitRate)),
+                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.FlickOvershootRate)),
+                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.MedianMicroEndpointErrorRadii)),
+                RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.TrackingNormalizedErrorRms)),
+                group.Key == baseline.FirstOrDefault()?.CandidateId ? null
+                    : RawAccelSyncStatistics.IndependentCohenD(baselineFlick, Flick(x => x.FlickHitRate)),
+                group.Key == baseline.FirstOrDefault()?.CandidateId ? null
+                    : RawAccelSyncStatistics.IndependentCohenD(baselineMicro, Flick(x => x.MicroHitRate)),
+                group.Key == baseline.FirstOrDefault()?.CandidateId ? null
+                    : RawAccelSyncStatistics.IndependentCohenD(baselineTracking, Flick(x => x.TrackingNormalizedErrorRms)));
+        }).ToArray();
+    }
+
+    public static RawAccelSyncRecommendation Recommendation(IReadOnlyList<RawAccelSyncSettingsRunRecord> records)
+    {
+        if (records == null || records.Count == 0)
+            return new("Insufficient data", null, Array.Empty<string>(),
+                new[] { "No saved Synchronous experiment sessions are available." }, Array.Empty<string>(), "None");
+
+        var latestRecord = records.Where(x => !string.IsNullOrWhiteSpace(x.ExperimentGroupId))
+            .OrderByDescending(x => x.CreatedUtc).FirstOrDefault();
+        if (latestRecord == null)
+            return new("Baseline required", null, Array.Empty<string>(),
+                new[] { "Legacy history has no experiment-group markers. Start a new baseline group with B before comparing candidates." },
+                Array.Empty<string>(), "None");
+
+        var groupRecords = records.Where(x => string.Equals(
+                x.ExperimentGroupId, latestRecord.ExperimentGroupId, StringComparison.Ordinal))
+            .OrderBy(x => x.CreatedUtc).ToArray();
+        var screening = groupRecords.Where(x => !x.IsHoldout).ToArray();
+        var baseline = screening.Where(x => x.IsBaseline).OrderBy(x => x.CreatedUtc).FirstOrDefault();
+
+        if (baseline == null)
+            return new("Baseline required", null, Array.Empty<string>(),
+                new[] { "The latest experiment group has no explicitly marked baseline. Press B and complete a baseline run first." },
+                Array.Empty<string>(), "None");
+
+        string[] previousPareto = records
+            .Where(x => !string.IsNullOrWhiteSpace(x.ExperimentGroupId)
+                && !string.Equals(x.ExperimentGroupId, latestRecord.ExperimentGroupId, StringComparison.Ordinal)
+                && x.CreatedUtc < baseline.CreatedUtc)
+            .GroupBy(x => x.ExperimentGroupId, StringComparer.Ordinal)
+            .OrderByDescending(g => g.Max(x => x.CreatedUtc))
+            .Select(g => RawAccelSynchronousSettingsFinder.ParetoFrontier(
+                AggregateCandidates(g.ToArray())).Select(x => x.CandidateId).ToArray())
+            .FirstOrDefault() ?? Array.Empty<string>();
+
+        var validScreening = screening.Where(x => x.Metrics.ValidBlocks > 0).ToArray();
+        var baselineSessions = validScreening.Where(x => x.IsBaseline
+            && string.Equals(x.CandidateId, baseline.CandidateId, StringComparison.Ordinal)).ToArray();
+        if (baselineSessions.Length < 3)
+            return new("More baseline sessions required", null, previousPareto,
+                new[] { $"Only {baselineSessions.Length} valid baseline sessions are available. Run the same baseline profile with R until there are at least 3 independent sessions; frames and trials inside one session do not increase this count." },
+                Array.Empty<string>(), "Low");
+
+        foreach (var run in validScreening)
+        {
+            if (!SameExperimentContext(baseline, run, out string contextReason))
+                return new("Confounded experiment context", null,
+                    validScreening.Select(x => x.CandidateId).Distinct(StringComparer.Ordinal).ToArray(),
+                    new[] { contextReason, $"Run {run.RunId} differs from the marked baseline's fixed DPI / device / polling-time / mousepad / playstyle context. This session cannot be pooled into the same experiment group." },
+                    Array.Empty<string>(), "None");
+        }
+
+        var candidateGroups = validScreening.GroupBy(x => x.CandidateId, StringComparer.Ordinal).ToArray();
+        if (candidateGroups.Length < 2)
+            return new("Baseline required", null, previousPareto,
+                new[] { "Run at least one valid candidate after the baseline, changing exactly one Synchronous parameter." },
+                Array.Empty<string>(), "None");
+
+        var underSampled = candidateGroups.Where(g => g.Count() < 3)
+            .Select(g => $"{g.Key}: {g.Count()}/3 sessions").ToArray();
+        if (underSampled.Length > 0)
+            return new("More independent screening sessions required", null,
+                candidateGroups.Select(x => x.Key).ToArray(),
+                new[] { "Confidence intervals and effect sizes are not available yet: " + string.Join("; ", underSampled) + ". Repeat each profile as an independent session. The minimum of three is an uncertainty-reporting floor, not a power analysis or a guarantee of adequate precision." },
+                Array.Empty<string>(), "Low");
+
+        string? testedParameter = null;
+        foreach (var candidate in candidateGroups.Select(g => g.OrderBy(x => x.CreatedUtc).First())
+                     .Where(x => !string.Equals(x.CandidateId, baseline.CandidateId, StringComparison.Ordinal)))
+        {
+            if (!SameExperimentContext(baseline, candidate, out string contextReason))
+                return new("Confounded experiment context", null,
+                    candidateGroups.Select(x => x.Key).ToArray(),
+                    new[] { contextReason, "Mouse sensor DPI, normalization, device identity, polling/time configuration, game sensitivity, mousepad and playstyle must remain fixed." },
+                    Array.Empty<string>(), "None");
+
+            if (!RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
+                    baseline.Profile, candidate.Profile, out string changed))
+                return new("Confounded parameter changes", null,
+                    candidateGroups.Select(x => x.Key).ToArray(),
+                    new[] { $"Candidate {candidate.CandidateId} is not a one-parameter change from the marked baseline: {changed}." },
+                    Array.Empty<string>(), "None");
+
+            if (testedParameter == null) testedParameter = changed;
+            else if (!string.Equals(testedParameter, changed, StringComparison.Ordinal))
+                return new("Separate experiments required", null,
+                    candidateGroups.Select(x => x.Key).ToArray(),
+                    new[] { $"This baseline group mixes '{testedParameter}' with '{changed}'. Start a new baseline for a different parameter." },
+                    Array.Empty<string>(), "None");
+        }
+
+        var screeningMetrics = AggregateCandidates(validScreening);
+        var provisional = RawAccelSynchronousSettingsFinder.Recommend(screeningMetrics, holdoutConfirmed: false);
+        if (provisional.CandidateId == null)
+            return provisional with
+            {
+                Reasons = provisional.Reasons.Concat(new[] { $"Controlled parameter: {testedParameter ?? "not yet established"}." }).ToArray()
+            };
+
+        string winner = provisional.CandidateId;
+        if (string.Equals(winner, baseline.CandidateId, StringComparison.Ordinal))
+            return new("Retain baseline", null, new[] { winner },
+                new[] { "The baseline remains on the Pareto frontier as the preferred non-regressing profile. No parameter change is recommended." },
+                Array.Empty<string>(), "Uncertainty intervals available");
+
+        var holdoutBase = groupRecords.Where(x => x.IsHoldout
+            && x.Metrics.ValidBlocks > 0
+            && string.Equals(x.CandidateId, baseline.CandidateId, StringComparison.Ordinal)
+            && SameExperimentContext(baseline, x, out _)).ToArray();
+        var holdoutCandidate = groupRecords.Where(x => x.IsHoldout
+            && x.Metrics.ValidBlocks > 0
+            && string.Equals(x.CandidateId, winner, StringComparison.Ordinal)
+            && SameExperimentContext(baseline, x, out _)).ToArray();
+
+        var holdoutSeedSet = holdoutBase.Concat(holdoutCandidate)
+            .Select(x => x.TrialSeed).Distinct().ToArray();
+        if (holdoutSeedSet.Length > 1)
+            return new("Holdout layout mismatch", null, new[] { winner },
+                new[] { "Baseline and winner holdout sessions do not share a single target-layout seed. Re-run matched holdouts using the same saved holdout layout." },
+                Array.Empty<string>(), "Low");
+
+        if (holdoutBase.Length < 3 || holdoutCandidate.Length < 3)
+            return provisional with
+            {
+                Status = "More matched holdout sessions required",
+                Confidence = "Low",
+                Reasons = provisional.Reasons.Concat(new[]
+                {
+                    $"Holdout needs at least 3 independent sessions for both baseline and winner. Current counts: baseline {holdoutBase.Length}/3, winner {holdoutCandidate.Length}/3. Press H on the unchanged baseline profile and on the winning candidate; both use the same holdout seed."
+                }).ToArray()
+            };
+
+        var holdoutBaselineMetrics = AggregateCandidates(holdoutBase, includeHoldout: true)
+            .FirstOrDefault(x => string.Equals(x.CandidateId, baseline.CandidateId, StringComparison.Ordinal));
+        var holdoutWinnerMetrics = AggregateCandidates(holdoutCandidate, includeHoldout: true)
+            .FirstOrDefault(x => string.Equals(x.CandidateId, winner, StringComparison.Ordinal));
+        if (holdoutBaselineMetrics == null || holdoutWinnerMetrics == null)
+            return new("Holdout incomplete", null, new[] { winner },
+                new[] { "The matched holdout sessions could not be aggregated." },
+                Array.Empty<string>(), "Low");
+
+        var comparisons = new (string Name, double[] Baseline, double[] Candidate, bool HigherIsBetter)[]
+        {
+            ("Flick hit rate", holdoutBase.Select(x => x.Metrics.FlickHitRate ?? double.NaN).ToArray(),
+                holdoutCandidate.Select(x => x.Metrics.FlickHitRate ?? double.NaN).ToArray(), true),
+            ("Micro hit rate", holdoutBase.Select(x => x.Metrics.MicroHitRate ?? double.NaN).ToArray(),
+                holdoutCandidate.Select(x => x.Metrics.MicroHitRate ?? double.NaN).ToArray(), true),
+            ("Flick overshoot rate", holdoutBase.Select(x => x.Metrics.FlickOvershootRate ?? double.NaN).ToArray(),
+                holdoutCandidate.Select(x => x.Metrics.FlickOvershootRate ?? double.NaN).ToArray(), false),
+            ("Flick underreach rate", holdoutBase.Select(x => x.Metrics.FlickUnderreachRate ?? double.NaN).ToArray(),
+                holdoutCandidate.Select(x => x.Metrics.FlickUnderreachRate ?? double.NaN).ToArray(), false),
+            ("Micro endpoint error", holdoutBase.Select(x => x.Metrics.MedianMicroEndpointErrorRadii ?? double.NaN).ToArray(),
+                holdoutCandidate.Select(x => x.Metrics.MedianMicroEndpointErrorRadii ?? double.NaN).ToArray(), false),
+            ("Tracking normalized error", holdoutBase.Select(x => x.Metrics.TrackingNormalizedErrorRms ?? double.NaN).ToArray(),
+                holdoutCandidate.Select(x => x.Metrics.TrackingNormalizedErrorRms ?? double.NaN).ToArray(), false),
+        };
+
+        var missing = comparisons.Where(x => x.Baseline.Count(double.IsFinite) < 3
+                || x.Candidate.Count(double.IsFinite) < 3)
+            .Select(x => x.Name).ToArray();
+        if (missing.Length > 0)
+            return new("Holdout incomplete", null, new[] { winner },
+                new[] { "At least three finite session-level values are required on both holdout profiles for: " + string.Join(", ", missing) },
+                Array.Empty<string>(), "Low");
+
+        var resolvedRegressions = new List<string>();
+        var unresolved = new List<string>();
+        foreach (var item in comparisons)
+        {
+            // Bonferroni-adjusted intervals keep the six predeclared guardrails at 95% family-wise coverage.
+            var ci = RawAccelSyncStatistics.IndependentMeanDifferenceConfidenceInterval(
+                item.Baseline, item.Candidate, familywiseAlpha: 0.05, simultaneousComparisons: comparisons.Length);
+            var effect = RawAccelSyncStatistics.IndependentCohenD(item.Baseline, item.Candidate);
+            if (ci == null || effect == null)
+            {
+                unresolved.Add(item.Name + ": simultaneous CI/effect size unavailable (often zero or insufficient session variance)");
+                continue;
+            }
+            bool regression = item.HigherIsBetter ? ci.Upper95 < 0 : ci.Lower95 > 0;
+            bool nonHarmfulEstablished = item.HigherIsBetter ? ci.Lower95 > 0 : ci.Upper95 < 0;
+            if (regression)
+                resolvedRegressions.Add($"{item.Name}: Bonferroni-adjusted candidate-minus-baseline 95% family-wise CI [{ci.Lower95:0.###}, {ci.Upper95:0.###}] indicates a resolved regression (Cohen's d={effect.CohenD:0.###}).");
+            else if (!nonHarmfulEstablished)
+                unresolved.Add(item.Name + $": adjusted 95% CI [{ci.Lower95:0.###}, {ci.Upper95:0.###}] does not establish non-inferiority.");
+        }
+
+        if (resolvedRegressions.Count > 0)
+            return new("Holdout regression detected", null, new[] { winner },
+                resolvedRegressions.Concat(new[] { "The candidate is not recommended. Revisit the cause or repeat a balanced, matched experiment; do not average away a task-family regression." }).ToArray(),
+                Array.Empty<string>(), "Low");
+
+        if (unresolved.Count > 0)
+            return new("Holdout inconclusive", null, new[] { winner },
+                new[]
+                {
+                    "No candidate is recommended: the matched holdout did not establish non-inferiority for every predeclared guardrail.",
+                    string.Join("; ", unresolved),
+                    "Collect more independent matched sessions or review the measurement design. A non-significant result is not evidence of equivalence."
+                },
+                Array.Empty<string>(), "Low");
+
+        var uncertainty = Uncertainty(validScreening)
+            .FirstOrDefault(x => x.CandidateId == winner);
+        string uncertaintyText = uncertainty == null
+            ? "Screening uncertainty summaries are unavailable."
+            : $"Independent screening sessions: {uncertainty.IndependentSessions}; Flick hit-rate 95% CI: {Format(uncertainty.FlickHitRate95)}; Micro hit-rate 95% CI: {Format(uncertainty.MicroHitRate95)}; Tracking-error 95% CI: {Format(uncertainty.TrackingError95)}.";
+        string holdoutText = unresolved.Count == 0
+            ? "The matched holdout did not show a regression whose 95% interval lay wholly in the harmful direction. This is not proof of equivalence or population-level improvement."
+            : "Some guardrail comparisons remain unresolved: " + string.Join("; ", unresolved);
+        var reviewed = RawAccelSynchronousSettingsFinder.Recommend(screeningMetrics, holdoutConfirmed: true);
+        return reviewed with
+        {
+            Status = "Holdout reviewed · uncertainty reported",
+            Confidence = "Exploratory · not a population-level guarantee",
+            Reasons = reviewed.Reasons.Concat(new[]
+            {
+                $"Controlled parameter: {testedParameter}.",
+                uncertaintyText,
+                holdoutText,
+                "The simultaneous intervals use independent sessions as observations and Bonferroni family-wise control across the six predeclared outcomes. Candidate-order counterbalancing and a pre-registered power/stopping plan remain necessary for stronger confirmatory claims."
+            }).ToArray()
+        };
+    }
+
+    static string Format(RawAccelSyncConfidenceInterval? ci) =>
+        ci is null ? "unavailable (<3 independent sessions)" :
+        $"[{ci.Lower95:0.###}, {ci.Upper95:0.###}] (n={ci.IndependentSessions})";
+
+    static bool SameExperimentContext(
+        RawAccelSyncSettingsRunRecord baseline,
+        RawAccelSyncSettingsRunRecord candidate,
+        out string reason)
+    {
+        bool same =
+            baseline.MouseSensorDpi == candidate.MouseSensorDpi
+            && Math.Abs(baseline.GameSensitivity - candidate.GameSensitivity) <= 1e-6
+            && Math.Abs(baseline.MousepadWidthCm - candidate.MousepadWidthCm) < 0.01f
+            && Math.Abs(baseline.MousepadHeightCm - candidate.MousepadHeightCm) < 0.01f
+            && string.Equals(baseline.Playstyle, candidate.Playstyle, StringComparison.Ordinal)
+            && baseline.PollingHzConfigured == candidate.PollingHzConfigured
+            && baseline.RawAccelDefaultPollingRateHz == candidate.RawAccelDefaultPollingRateHz
+            && baseline.RawAccelMatchedPollingRateHz == candidate.RawAccelMatchedPollingRateHz
+            && baseline.DefaultConstantTimeInterval == candidate.DefaultConstantTimeInterval
+            && baseline.ExperimentContextId == candidate.ExperimentContextId
+            && baseline.DefaultPollTimeLock == candidate.DefaultPollTimeLock
+            && baseline.DefaultMinimumTimeMs == candidate.DefaultMinimumTimeMs
+            && baseline.DefaultMaximumTimeMs == candidate.DefaultMaximumTimeMs
+            && baseline.MatchedPollTimeLock == candidate.MatchedPollTimeLock
+            && baseline.MatchedMinimumTimeMs == candidate.MatchedMinimumTimeMs
+            && baseline.MatchedMaximumTimeMs == candidate.MatchedMaximumTimeMs
+            && baseline.DpiResolution.Normalization == candidate.DpiResolution.Normalization
+            && baseline.DpiResolution.RawAccelDeviceDpi == candidate.DpiResolution.RawAccelDeviceDpi
+            && baseline.DpiResolution.DeviceIdentity == candidate.DpiResolution.DeviceIdentity
+            && baseline.ProfileName == candidate.ProfileName;
+        reason = same ? "" :
+            "The candidate's mouse DPI, game sensitivity, Raw Accel device normalization/identity, polling/time settings, mousepad context, playstyle or profile identity differs from baseline.";
+        return same;
+    }
+
+    static void CheckHoldoutHigherIsBetter(
+        string name, double? screening, double? holdout, double allowedAbsoluteDrop, List<string> failures)
+    {
+        if (screening is { } s && holdout is { } h && double.IsFinite(s) && double.IsFinite(h)
+            && h < s - allowedAbsoluteDrop)
+            failures.Add($"{name} regressed from {s:P1} to {h:P1} in the holdout.");
+    }
+
+    static void CheckHoldoutLowerIsBetter(
+        string name, double? screening, double? holdout, double allowedRelativeRegression, List<string> failures)
+    {
+        if (screening is { } s && holdout is { } h && double.IsFinite(s) && double.IsFinite(h)
+            && h > s * (1 + allowedRelativeRegression) + 0.02)
+            failures.Add($"{name} regressed from {s:0.###} to {h:0.###} in the holdout.");
+    }
+}

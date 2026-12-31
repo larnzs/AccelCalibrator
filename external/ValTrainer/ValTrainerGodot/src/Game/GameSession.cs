@@ -357,25 +357,17 @@ public partial class GameSession : Node3D, IGame
         analysisShotTimestampTicks.Clear();
         // Capture the same read-only settings snapshot shown in Settings → Raw Accel for every live run.
         // This is a profile-file snapshot only; it cannot verify which profile the kernel driver has active.
+        RawAccelSettingsService.State? rawAccelStateSnapshot = null;
         try
         {
-            var rawState = RawAccelSettingsService.Load(Main.I.Settings.RawAccelSettingsPath);
-            var profiles = rawState.Profiles;
-            RawAccelSettingsService.Profile? selected = null;
-            if (profiles.Count > 0)
-            {
-                int selectedIndex = !string.IsNullOrWhiteSpace(Main.I.Settings.RawAccelSelectedProfile)
-                    ? profiles.ToList().FindIndex(p => string.Equals(p.Name, Main.I.Settings.RawAccelSelectedProfile, StringComparison.Ordinal))
-                    : -1;
-                selected = profiles[selectedIndex >= 0 ? selectedIndex : 0];
-            }
+            rawAccelStateSnapshot = RawAccelSettingsService.Load(Main.I.Settings.RawAccelSettingsPath);
+            var resolved = rawAccelStateSnapshot.ResolveSelectedProfile(Main.I.Settings.RawAccelSelectedProfile);
+            var selected = resolved.Profile;
             Telemetry.RawAccelProfile = selected;
-            Telemetry.RawAccelDevice = selected == null ? null
-                : rawState.Devices.FirstOrDefault(d => d.Disabled != true
-                    && string.Equals(d.ProfileName, selected.Name, StringComparison.Ordinal));
+            Telemetry.RawAccelDevice = resolved.Device;
             Telemetry.RawAccelProfileStatus = selected == null
-                ? $"{rawState.ParseStatus}: {rawState.Discovery.Detail}"
-                : $"Read-only {rawState.ParseStatus} settings.json snapshot; selected '{selected.Name}'. " +
+                ? $"{rawAccelStateSnapshot.ParseStatus}: {resolved.Source}. {rawAccelStateSnapshot.Discovery.Detail}"
+                : $"Read-only {rawAccelStateSnapshot.ParseStatus} settings.json snapshot; selected '{selected.Name}' ({resolved.Source}). " +
                   "Active kernel-driver assignment is not programmatically verified.";
         }
         catch (Exception ex)
@@ -426,7 +418,10 @@ public partial class GameSession : Node3D, IGame
                         Mode.Key, sessionAnalysis.SessionId, Telemetry.RawAccelDevice, Telemetry.RawAccelProfileStatus,
                         Mode.Name, Mode.Category, Tier, Mode.ActiveWeapon.ToString(), Mode.Map?.Key ?? "range", FreePlay,
                         Main.I.Settings.MousepadWidthCm, Main.I.Settings.MousepadHeightCm,
-                        MousePlaystyle.Name(Main.I.Settings.MousePlaystyle));
+                        MousePlaystyle.Name(Main.I.Settings.MousePlaystyle),
+                        rawAccelStateSnapshot?.DefaultDpi,
+                        rawAccelStateSnapshot is { DefaultDeviceDisabled: false } activeDefault
+                            && activeDefault.Devices.All(x => x.Disabled == true));
                 }
                 catch (Exception ex)
                 {

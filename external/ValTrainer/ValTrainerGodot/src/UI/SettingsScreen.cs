@@ -1157,12 +1157,17 @@ public partial class SettingsScreen : ScreenBase
         return row;
     }
 
-    /// <summary>"Mouse DPI": arrows step through the presets around a box you click and type any DPI into (Enter), the same
-    /// as in the pause menu (Discord suggestion: DPIs over 3200).</summary>
-    SettingRow DpiRow() => TypedRow(L.N("Mouse DPI"), () => L.N("Type yours or use the arrows · for eDPI, cm/360 and your sens history"), L.T("Click and type your mouse DPI, then Enter"), "--settings-type-dpi",
+    /// <summary>Confirm the player's declared hardware sensor DPI. The application does not probe mouse sensor firmware.</summary>
+    SettingRow DpiRow() => TypedRow(L.N("Mouse Sensor DPI"),
+            () => St.MouseSensorDpiConfirmed
+                ? L.N("Confirmed hardware sensor DPI · used for eDPI, cm/360 and Raw Accel input-speed scaling")
+                : L.N("Not confirmed · enter the actual sensor DPI and press Enter, even when the displayed value is already correct"),
+            L.T("Enter the actual sensor DPI configured on your mouse; typing the value and pressing Enter confirms it"),
+            "--settings-type-dpi",
             shown: () => St.Dpi.ToString(Inv), typing: () => St.Dpi.ToString(Inv),
-            typed: t => { if (MouseSetup.TryParseDpi(t, out int dpi)) St.Dpi = dpi; },
-            step: d => St.Dpi = MouseSetup.StepDpi(St.Dpi, d));
+            typed: t => { if (MouseSetup.TryParseDpi(t, out int dpi)) { St.Dpi = dpi; St.MouseSensorDpiConfirmed = true; } },
+            step: d => { St.Dpi = MouseSetup.StepDpi(St.Dpi, d); St.MouseSensorDpiConfirmed = true; },
+            alwaysNotifyOnApply: true);
 
     SettingRow MousepadDimensionRow(string label, bool width)
     {
@@ -1600,7 +1605,7 @@ public partial class SettingsScreen : ScreenBase
     /// <summary>A setting with arrows around a box you click and type a value into (Enter or clicking away applies it; anything
     /// invalid goes back to the current value). <paramref name="shown"/> is the text at rest, <paramref name="typing"/> the bare
     /// value while you edit it.</summary>
-    SettingRow TypedRow(string label, Func<string> note, string tooltip, string devFlag, Func<string> shown, Func<string> typing, Action<string> typed, Action<int> step)
+    SettingRow TypedRow(string label, Func<string> note, string tooltip, string devFlag, Func<string> shown, Func<string> typing, Action<string> typed, Action<int> step, bool alwaysNotifyOnApply = false)
     {
         float k = K;
         var row = new SettingRow { K = k, Label = label, Stacked = stacked, Note = note };
@@ -1625,7 +1630,7 @@ public partial class SettingsScreen : ScreenBase
             open = false;
             string before = typing();
             typed(edit.Text);
-            if (typing() != before) Changed();
+            if (typing() != before || alwaysNotifyOnApply) Changed();
             edit.Text = shown(); // invalid input: back to the current value
         }
         l.Pressed += () => { step(-1); Changed(); };

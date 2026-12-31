@@ -73,7 +73,10 @@ public static class RawAccelSettingsService
         string? ProfileName,
         bool? Disabled,
         double? Dpi,
-        double? PollingRateHz);
+        double? PollingRateHz,
+        bool? PollTimeLock = false,
+        double? MinimumTimeMs = 0.0625,
+        double? MaximumTimeMs = 100.0);
 
     public sealed record State(
         Discovery Discovery,
@@ -85,7 +88,10 @@ public static class RawAccelSettingsService
         double? DefaultPollingRateHz,
         IReadOnlyList<Profile> Profiles,
         IReadOnlyList<Device> Devices,
-        string? Error)
+        string? Error,
+        bool? DefaultPollTimeLock = false,
+        double? DefaultMinimumTimeMs = 0.0625,
+        double? DefaultMaximumTimeMs = 100.0)
     {
         public bool IsReadOnlySnapshot => true;
         public bool ActiveProfileVerified => false;
@@ -110,8 +116,13 @@ public static class RawAccelSettingsService
 
             if (distinct.Count == 1)
             {
-                var device = assigned.First(x => string.Equals(x.ProfileName, distinct[0], StringComparison.OrdinalIgnoreCase));
-                return (byName[distinct[0]], device, "single enabled device assignment");
+                var matchingDevices = assigned
+                    .Where(x => string.Equals(x.ProfileName, distinct[0], StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (matchingDevices.Count == 1)
+                    return (byName[distinct[0]], matchingDevices[0], "single enabled device assignment");
+                return (byName[distinct[0]], null,
+                    "ambiguous: multiple enabled devices share this profile; device DPI is unresolved");
             }
 
             if (distinct.Count > 1)
@@ -119,8 +130,14 @@ public static class RawAccelSettingsService
                 if (!string.IsNullOrWhiteSpace(preferredName)
                     && distinct.Contains(preferredName, StringComparer.OrdinalIgnoreCase))
                 {
-                    var device = assigned.First(x => string.Equals(x.ProfileName, preferredName, StringComparison.OrdinalIgnoreCase));
-                    return (byName[preferredName], device, "user preference among multiple enabled device assignments");
+                    var matchingDevices = assigned
+                        .Where(x => string.Equals(x.ProfileName, preferredName, StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    if (matchingDevices.Count == 1)
+                        return (byName[preferredName], matchingDevices[0],
+                            "user preference among multiple enabled device assignments");
+                    return (byName[preferredName], null,
+                        "ambiguous: multiple enabled devices share the preferred profile; device DPI is unresolved");
                 }
                 return (null, null, "ambiguous: enabled devices use different profiles");
             }
@@ -209,12 +226,15 @@ public static class RawAccelSettingsService
                 profiles.Count > 0 ? "valid" : "valid_json_no_profiles",
                 Text(Get(root, "version")),
                 NullableBool(Get(defaultConfig, "disable")),
-                NullableBool(Get(defaultConfig, "Use constant time interval based on polling rate")),
+                NullableBool(Get(defaultConfig, "Use constant time interval based on polling rate")) ?? false,
                 Number(Get(defaultConfig, "DPI (normalizes input speed unit: counts/ms -> in/s)")),
                 Number(Get(defaultConfig, "Polling rate Hz (keep at 0 for automatic adjustment)")),
                 profiles,
                 devices,
-                null);
+                null,
+                NullableBool(Get(defaultConfig, "Use constant time interval based on polling rate")),
+                Number(Get(defaultConfig, "minimumTime"), 0.0625),
+                Number(Get(defaultConfig, "maximumTime"), 100.0));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException
                                    or InvalidDataException or ArgumentException or NotSupportedException)
@@ -482,7 +502,10 @@ public static class RawAccelSettingsService
             Text(Get(device, "profile")),
             NullableBool(Get(config, "disable")),
             Number(Get(config, "DPI (normalizes input speed unit: counts/ms -> in/s)")),
-            Number(Get(config, "Polling rate Hz (keep at 0 for automatic adjustment)")));
+            Number(Get(config, "Polling rate Hz (keep at 0 for automatic adjustment)")),
+            NullableBool(Get(config, "Use constant time interval based on polling rate")) ?? false,
+            Number(Get(config, "minimumTime"), 0.0625),
+            Number(Get(config, "maximumTime"), 100.0));
     }
 
     static State Empty(Discovery discovery, string status) =>

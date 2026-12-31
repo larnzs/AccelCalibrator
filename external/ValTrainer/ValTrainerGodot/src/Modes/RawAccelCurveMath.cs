@@ -126,50 +126,19 @@ public static class RawAccelCurveMath
     /// Exact Synchronous GAIN curve. Raw Accel integrates its LEGACY activation into a fixed logarithmic LUT
     /// (range {-3, 9, 8}) and linearly interpolates the integral before dividing by input speed.
     /// </summary>
+    /// <summary>
+    /// Effective sensitivity S(v) for Gain ON. Reuse the same logarithmic LUT and low-speed limit
+    /// as RawAccelSyncAxis so all analysis paths evaluate the identical driver approximation.
+    /// </summary>
     public static double EvaluateSynchronousGain(double inputSpeed, double motivity, double gamma,
         double syncSpeed, double smooth)
     {
         ValidateFinite(inputSpeed, nameof(inputSpeed));
         if (inputSpeed < 0) throw new ArgumentOutOfRangeException(nameof(inputSpeed));
-        if (inputSpeed <= 0) return 0;
-
-        const int start = -3, stop = 9, pointsPerOctave = 8;
-        const double xStart = 0.125;
-        var table = BuildSynchronousGainTable(motivity, gamma, syncSpeed, smooth);
-        if (inputSpeed < xStart) return table[0] / xStart;
-
-        int exponent = Math.Min((int)Math.Floor(Math.Log2(inputSpeed)), stop - 1);
-        double indexFloat = pointsPerOctave *
-            ((exponent - start) + (inputSpeed / Math.Pow(2, exponent) - 1.0));
-        int index = Math.Clamp((int)Math.Floor(indexFloat), 0, table.Length - 2);
-        double fraction = indexFloat - index;
-        double integral = table[index] + (table[index + 1] - table[index]) * fraction;
-        return integral / inputSpeed;
+        return RawAccelSyncAxis.Create(true, motivity, gamma, syncSpeed, smooth)
+            .EvaluateIntegratedGainSensitivity(inputSpeed);
     }
 
-    static double[] BuildSynchronousGainTable(double motivity, double gamma, double syncSpeed, double smooth)
-    {
-        const int start = -3, stop = 9, pointsPerOctave = 8;
-        var table = new double[(stop - start) * pointsPerOctave + 1];
-        double sum = 0, previous = 0;
-        int n = 0;
-        for (int exponent = start; exponent < stop; exponent++)
-        {
-            double expScale = Math.Pow(2, exponent) / pointsPerOctave;
-            for (int i = 0; i < pointsPerOctave; i++)
-            {
-                double next = (i + pointsPerOctave) * expScale;
-                double interval = (next - previous) / 2.0;
-                // Keep the two evaluations / weights identical to Raw Accel's LUT builder.
-                sum += EvaluateSynchronous(previous + interval, motivity, gamma, syncSpeed, smooth) * interval;
-                sum += EvaluateSynchronous(previous + 2.0 * interval, motivity, gamma, syncSpeed, smooth) * interval;
-                previous = next;
-                table[n++] = sum;
-            }
-        }
-        table[n] = sum;
-        return table;
-    }
 
     /// <summary>Evaluates a selected profile axis, including its Range weight. No stateful smoothing is applied here.</summary>
     public static AxisResult EvaluateAxis(RawAccelSettingsService.Profile profile, bool vertical,
