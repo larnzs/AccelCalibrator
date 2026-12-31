@@ -1,4 +1,3 @@
-using System.Globalization;
 using ValTrainer.Core;
 using ValTrainer.Game;
 using ValTrainer.Modes;
@@ -48,7 +47,7 @@ public static class RawAccelOriginalInputAnalyzer
     {
         ArgumentNullException.ThrowIfNull(session);
         // Preserve callback arrival order so timestamp regressions remain detectable.
-        var all = session.RawInputEvents.OrderBy(x => x.Index).ToArray();
+        var all = session.RawInputEvents.ToArray();
 
         int candidatePackets = all.Count(x => x.OriginalInputCandidateReceived);
         int trustedPackets = all.Count(x => x.OriginalInputTrusted
@@ -196,7 +195,7 @@ public static class RawAccelOriginalInputAnalyzer
             }
 
             double? speedInchesPerSecond = device.DeviceDpi is double dpi
-                && dpi > 0 && double.IsFinite(dpi)
+                && dpi > 0 && dpi <= 100_000 && double.IsFinite(dpi)
                     ? speedCountsPerMs * 1000.0 / dpi
                     : null;
             var timed = new TimedSample(sample, dt, timingSource, wasClamped,
@@ -281,9 +280,15 @@ public static class RawAccelOriginalInputAnalyzer
         SessionAnalysisTelemetry session,
         DeviceAccumulator device)
     {
-        string unit = device.DeviceDpi is > 0
+        bool dpiKnown = device.DeviceDpi is double configuredDpi
+            && configuredDpi >= 0 && configuredDpi <= 100_000 && double.IsFinite(configuredDpi);
+        string dpiState = !dpiKnown ? "unknown_or_invalid"
+            : device.DeviceDpi == 0 ? "disabled_counts_per_ms"
+            : "enabled_normalized_inches_per_second";
+        string unit = device.DeviceDpi is > 0 and <= 100_000
             ? "Raw Accel normalized inches/second"
-            : "counts/millisecond";
+            : dpiKnown ? "counts/millisecond"
+            : "counts/millisecond · Raw Accel Device DPI normalization unknown";
         RawAccelOriginalInputSpeedDistribution speed = BuildDistribution(
             device.Samples.Select(x => device.DeviceDpi is > 0
                 ? x.SpeedInchesPerSecond ?? double.NaN
@@ -317,6 +322,7 @@ public static class RawAccelOriginalInputAnalyzer
             LongInterarrivalGaps = device.LongGaps,
             ClampedIntervals = device.ClampedIntervals,
             Speed = speed,
+            DpiNormalizationState = dpiState,
             Tasks = taskSummaries,
             CurveExposure = BuildCurveExposure(session, device, device.Samples)
         };
@@ -370,6 +376,9 @@ public static class RawAccelOriginalInputAnalyzer
 
         if (session.RawAccelSettingsSnapshot == null)
             return EmptyCurveExposure("Raw Accel settings snapshot is unavailable.");
+        if (device.DeviceDpi is not double configuredDpi
+            || !double.IsFinite(configuredDpi) || configuredDpi < 0 || configuredDpi > 100_000)
+            return EmptyCurveExposure("Raw Accel Device DPI is missing or invalid; the active curve speed unit cannot be resolved.");
 
         RawAccelSettingsService.Profile? profile = session.RawAccelSettingsSnapshot.Profiles
             .FirstOrDefault(x => string.Equals(x.Name, device.ProfileName, StringComparison.OrdinalIgnoreCase));
@@ -407,8 +416,8 @@ public static class RawAccelOriginalInputAnalyzer
             double rawX = Math.Abs(timed.Sample.OriginalDx ?? 0) / timed.DeltaMilliseconds;
             double rawY = Math.Abs(timed.Sample.OriginalDy ?? 0) / timed.DeltaMilliseconds;
             // Raw Accel's input domain is counts/ms when Device DPI is zero, and normalized inches/second
-            // when Device DPI is nonzero. Curve exposure must use the exact same unit as the driver.
-            if (device.DeviceDpi is double configuredDpi && configuredDpi > 0)
+            // when Device DPI is nonzero. The missing/invalid DPI case is rejected above.
+            if (configuredDpi > 0)
             {
                 rawX *= 1000.0 / configuredDpi;
                 rawY *= 1000.0 / configuredDpi;
@@ -604,6 +613,7 @@ public sealed class RawAccelOriginalInputDeviceSummary
     public string? ProfileName { get; init; }
     public string ConfigurationSource { get; init; } = "";
     public double? DeviceDpi { get; init; }
+    public string DpiNormalizationState { get; init; } = "unknown_or_invalid";
     public double? PollingRateHz { get; init; }
     public bool PollTimeLock { get; init; }
     public string[] TimingSources { get; init; } = Array.Empty<string>();
