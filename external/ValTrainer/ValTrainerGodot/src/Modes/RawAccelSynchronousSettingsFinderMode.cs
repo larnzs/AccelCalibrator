@@ -1002,6 +1002,16 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             }
         }
         if (experimentGroupId.Length > 0) yield return (L.N("Experiment group"), experimentGroupId);
+        if (orderSchedule != null)
+        {
+            yield return (L.N("Counterbalanced schedule"),
+                $"{orderSchedule.Stage} · {orderSchedule.OrderPattern} · session {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.SessionCount} · condition {orderCondition}");
+            yield return (L.N("Scheduled warm-up / minimum rest"),
+                $"{orderSchedule.WarmupSeconds:0.##} s / {orderSchedule.MinimumRestSeconds:0.##} s");
+            if (orderRestAcknowledged)
+                yield return (L.N("Rest acknowledgement"),
+                    $"{orderRestElapsedSeconds:0.##} s elapsed before unscored familiarization");
+        }
         if (baselineRun) yield return (L.N("Group role"), repeatBaselineRun ? L.N("Baseline repeat") : L.N("Baseline"));
         if (savedRecordPath != null) yield return (L.N("Saved candidate"), savedRecordPath);
         if (abortReason.Length > 0) yield return (L.N("Discard reason"), abortReason);
@@ -1690,6 +1700,17 @@ public static class RawAccelSyncSettingsHistory
                 reason = "All screening schedules in this group must be complete before creating the holdout schedule.";
                 return false;
             }
+            var scheduledCandidateIds = screeningSchedules.Select(x => x.CandidateId).ToHashSet(StringComparer.Ordinal);
+            var unscheduledCandidates = groupRecords.Where(x => !x.IsBaseline && !x.IsHoldout
+                    && x.Metrics.ValidBlocks > 0)
+                .Select(x => x.CandidateId).Distinct(StringComparer.Ordinal)
+                .Where(x => !scheduledCandidateIds.Contains(x)).ToArray();
+            if (unscheduledCandidates.Length > 0)
+            {
+                reason = "Create a screening order for every exploratory candidate before creating any holdout: "
+                    + string.Join(", ", unscheduledCandidates);
+                return false;
+            }
             var orderedScreening = OrderScreeningRecords(groupRecords, groupId)
                 .Where(x => x.Metrics.ValidBlocks > 0).ToArray();
             var provisional = RawAccelSynchronousSettingsFinder.Recommend(
@@ -1788,7 +1809,9 @@ public static class RawAccelSyncSettingsHistory
             && !schedule.CompletedRunIds.Contains(run.RunId, StringComparer.Ordinal)
             && run.OrderRestAcknowledged
             && (slot == 0 || (run.OrderRestElapsedSeconds is { } elapsed
-                && double.IsFinite(elapsed) && elapsed >= schedule.MinimumRestSeconds));
+                && double.IsFinite(elapsed) && elapsed >= schedule.MinimumRestSeconds
+                && schedule.LastCompletedUtc is { } previousCompleted
+                && (completedUtc - previousCompleted).TotalSeconds >= schedule.MinimumRestSeconds));
         if (!valid)
         {
             reason = "The run does not match the next scheduled profile/condition, manual confirmation, rest acknowledgement, or valid-session gate. The slot remains due.";
