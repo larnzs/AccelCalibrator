@@ -867,7 +867,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 firstTime.AddMinutes(i), "sync-speed-stage-1", holdout, baseline)).ToArray();
 
         var baselineRecords = MakeSessions("baseline", baselineProfile, baselineMetrics,
-            isHoldout: false, isBaseline: true, count: 3, DateTimeOffset.UtcNow.AddMinutes(-60));
+            holdout: false, baseline: true, count: 3, DateTimeOffset.UtcNow.AddMinutes(-60));
         var winnerRecords = MakeSessions("winner", winningProfile, winningMetrics,
             holdout: false, baseline: false, count: 3, DateTimeOffset.UtcNow.AddMinutes(-50));
         var baselineHoldoutRecords = MakeSessions("baseline", baselineProfile, holdoutBaselineMetrics,
@@ -945,7 +945,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
             failingHoldout.Status == "Holdout regression detected" && failingHoldout.CandidateId == null);
 
         var baselineOnlyNextStage = MakeSessions("winner", winningProfile, winningMetrics,
-            isHoldout: false, isBaseline: true, count: 3, DateTimeOffset.UtcNow.AddMinutes(100))
+            holdout: false, baseline: true, count: 3, DateTimeOffset.UtcNow.AddMinutes(100))
             .Select(x => x with { ExperimentGroupId = "motivity-stage-2", ExperimentContextId = "test-context-motivity-stage-2" })
             .ToArray();
         var nextStage = RawAccelSyncSettingsHistory.Recommendation(
