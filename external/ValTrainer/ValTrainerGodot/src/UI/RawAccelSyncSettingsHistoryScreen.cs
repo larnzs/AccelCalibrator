@@ -13,11 +13,11 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
 
     static string FormatInterval(RawAccelSyncConfidenceInterval? value) =>
         value == null ? "Unavailable · fewer than 3 independent sessions or zero variance"
-            : $"[{value.LowerBound:0.###}, {value.UpperBound:0.###}] · family-wise {(value.ConfidenceLevel):P1} · m={value.SimultaneousComparisons} · n={value.IndependentSessions}";
+            : $"[{value.LowerBound:0.###}, {value.UpperBound:0.###}] · coverage {(value.ConfidenceLevel):P1} · m={value.SimultaneousComparisons} · n={value.IndependentSessions}";
 
     static string FormatRateInterval(RawAccelSyncConfidenceInterval? value) =>
         value == null ? "Unavailable · fewer than 3 independent sessions or zero variance"
-            : $"[{value.LowerBound:P1}, {value.UpperBound:P1}] · family-wise {(value.ConfidenceLevel):P1} · m={value.SimultaneousComparisons} · n={value.IndependentSessions}";
+            : $"[{value.LowerBound:P1}, {value.UpperBound:P1}] · coverage {(value.ConfidenceLevel):P1} · m={value.SimultaneousComparisons} · n={value.IndependentSessions}";
 
     static string FormatEffect(RawAccelSyncIndependentEffectSize? value) =>
         value == null ? "Unavailable · fewer than 3 sessions in both conditions"
@@ -249,14 +249,15 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                         AddRow(rows, "Shared baseline reference",
                             "Used in every candidate contrast; not counted as an additional candidate hypothesis.", UiTheme.Dim);
                     }
-                    else
+                        else
                     {
-                        AddRow(rows, "Flick hit rate · family-wise interval", FormatRateInterval(uncertainty.FlickHitRate95), UiTheme.Text);
-                        AddRow(rows, "Micro hit rate · family-wise interval", FormatRateInterval(uncertainty.MicroHitRate95), UiTheme.Text);
-                        AddRow(rows, "Flick overshoot · family-wise interval", FormatRateInterval(uncertainty.FlickOvershootRate95), UiTheme.Text);
-                        AddRow(rows, "Flick underreach · family-wise interval", FormatRateInterval(uncertainty.FlickUnderreachRate95), UiTheme.Text);
-                        AddRow(rows, "Micro endpoint error · family-wise interval", FormatInterval(uncertainty.MicroEndpointError95), UiTheme.Text);
-                        AddRow(rows, "Tracking error · family-wise interval", FormatInterval(uncertainty.TrackingError95), UiTheme.Text);
+                        string intervalLabel = powerPlan != null ? "family-wise interval" : "nominal 95% CI · legacy";
+                        AddRow(rows, $"Flick hit rate · {intervalLabel}", FormatRateInterval(uncertainty.FlickHitRate95), UiTheme.Text);
+                        AddRow(rows, $"Micro hit rate · {intervalLabel}", FormatRateInterval(uncertainty.MicroHitRate95), UiTheme.Text);
+                        AddRow(rows, $"Flick overshoot · {intervalLabel}", FormatRateInterval(uncertainty.FlickOvershootRate95), UiTheme.Text);
+                        AddRow(rows, $"Flick underreach · {intervalLabel}", FormatRateInterval(uncertainty.FlickUnderreachRate95), UiTheme.Text);
+                        AddRow(rows, $"Micro endpoint error · {intervalLabel}", FormatInterval(uncertainty.MicroEndpointError95), UiTheme.Text);
+                        AddRow(rows, $"Tracking error · {intervalLabel}", FormatInterval(uncertainty.TrackingError95), UiTheme.Text);
                         AddRow(rows, "Flick hit effect vs baseline", FormatEffect(uncertainty.FlickHitRateEffectVsBaseline), UiTheme.Text);
                         AddRow(rows, "Micro hit effect vs baseline", FormatEffect(uncertainty.MicroHitRateEffectVsBaseline), UiTheme.Text);
                         AddRow(rows, "Tracking error effect vs baseline", FormatEffect(uncertainty.TrackingErrorEffectVsBaseline), UiTheme.Text);
