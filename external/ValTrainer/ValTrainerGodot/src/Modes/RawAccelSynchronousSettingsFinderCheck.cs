@@ -519,7 +519,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
         Check("profile order supports both valid 8-session ABBA/BAAB rotations",
             RawAccelSyncProfileOrder.IsValidPattern("ABBA-BAAB")
             && RawAccelSyncProfileOrder.IsValidPattern("BAAB-ABBA")
-            && orderPatternA == "ABBABAAB" && orderPatternB == "BAABBABA");
+            && orderPatternA == "ABBABAAB" && orderPatternB == "BAABABBA");
         Check("counterbalanced conditions have four sessions each and equal summed order positions",
             orderPatternA.Count(x => x == 'A') == 4 && orderPatternA.Count(x => x == 'B') == 4
             && PositionSum(orderPatternA, 'A') == PositionSum(orderPatternA, 'B')
