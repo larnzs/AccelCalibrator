@@ -1575,10 +1575,14 @@ public static class RawAccelSynchronousSettingsFinderCheck
             OrderSlotIndex = -1,
         });
         var oaInteractionSummaries = RawAccelSyncCrossFactorDesign.Analyze(oaRecords, 0.05);
-        Check("15.7 session-level interaction report computes 30 task/metric/pair summaries without treating trials as independent n",
+        Check("15.7 session-level interaction report computes 30 task/metric/pair summaries without treating previews or trials as independent n",
             oaInteractionSummaries.Count == 30
             && oaInteractionSummaries.All(x => x.ValidSessions == 3 && x.PairCells > 0)
-            && oaInteractionSummaries.Any(x => x.InteractionRmsInterval != null));
+            && oaInteractionSummaries.Any(x => x.InteractionRmsInterval != null)
+            && oaInteractionSummaries.Any(x =>
+                x.Task == "Micro" && x.MetricKey == "EndpointError"
+                && x.FactorA == "Distance" && x.FactorB == "Angular size"
+                && x.MeanInteractionRms is > 0.01));
 
         Console.WriteLine(failures == 0
             ? "[rawaccel-sync-check] RESULT: PASS"
