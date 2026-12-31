@@ -57,6 +57,8 @@ public sealed record RawAccelSyncFactorialInteractionPlan(
     int TargetSessionsPerCell,
     string PilotDataSource,
     string MdeRationale,
+    string SampleSizeMethod,
+    string StoppingRule,
     double WarmupSeconds,
     double MinimumRestSeconds,
     IReadOnlyList<int> SessionOrder,
@@ -282,8 +284,8 @@ public static class RawAccelSyncFactorialInteraction
             source.CandidateId, source.ProfileSignature, pair, axis, factorA, factorB,
             levelA0, alternativeA, levelB0, alternativeB, cells, DateTimeOffset.UtcNow,
             alpha, power, SimultaneousHypotheses, endpointPlans, maximum, target,
-            pilotSource.Trim(), mdeRationale.Trim(), warmupSeconds, restSeconds,
-            order, Array.Empty<string>());
+            pilotSource.Trim(), mdeRationale.Trim(), SampleSizeMethod, StoppingRule,
+            warmupSeconds, restSeconds, order, Array.Empty<string>());
         if (!Validate(plan, out reason)) { plan = null; return false; }
         return true;
     }
@@ -323,7 +325,7 @@ public static class RawAccelSyncFactorialInteraction
             || p.FactorA != (p.FactorPair == RawAccelSyncFactorPair.SyncSpeedMotivity ? RawAccelSyncFactor.SyncSpeed : RawAccelSyncFactor.Gamma)
             || p.FactorB != (p.FactorPair == RawAccelSyncFactorPair.SyncSpeedMotivity ? RawAccelSyncFactor.Motivity : RawAccelSyncFactor.Smooth)
             || p.Axis is not (RawAccelSyncTuningAxis.X or RawAccelSyncTuningAxis.Y)
-            || (p.Cells != null && p.Cells.Count > 0 && p.Cells[0].Profile?.Combined == true
+            || (p.Cells != null && p.Cells.Count > 0 && p.Cells[0]?.Profile?.Combined == true
                 && p.Axis != RawAccelSyncTuningAxis.X)
             || !Valid(p.FactorA, p.FactorALevel0) || !Valid(p.FactorA, p.FactorALevel1)
             || !Valid(p.FactorB, p.FactorBLevel0) || !Valid(p.FactorB, p.FactorBLevel1)
@@ -343,6 +345,8 @@ public static class RawAccelSyncFactorialInteraction
             || p.TargetSessionsPerCell < 4
             || !RawAccelSyncProfileOrder.IsValidTiming(p.WarmupSeconds, p.MinimumRestSeconds)
             || string.IsNullOrWhiteSpace(p.PilotDataSource) || string.IsNullOrWhiteSpace(p.MdeRationale)
+            || !string.Equals(p.SampleSizeMethod, SampleSizeMethod, StringComparison.Ordinal)
+            || !string.Equals(p.StoppingRule, StoppingRule, StringComparison.Ordinal)
             || p.SessionOrder == null || p.SessionOrder.Count != p.TargetSessionsPerCell * 4
             || p.SessionOrder.Any(x => x < 0 || x > 3)
             || p.CompletedRunIds == null || p.CompletedRunIds.Count > p.SessionOrder.Count
