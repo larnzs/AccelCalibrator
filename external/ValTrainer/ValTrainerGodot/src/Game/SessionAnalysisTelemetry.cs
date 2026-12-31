@@ -13,6 +13,12 @@ namespace ValTrainer.Game;
 /// Records live frames for drills, Practice and calibration modes; writes compressed JSON.
 /// Mouse deltas come from Godot ScreenRelative and may already include an external driver transformation.
 /// </summary>
+public sealed record RawAccelOriginalInputConsentEvent(
+    string Action,
+    long? MonotonicTimestampTicks,
+    DateTimeOffset AtUtc,
+    string Source);
+
 public sealed class SessionAnalysisTelemetry
 {
     const int KeepPerFolder = int.MaxValue; // Session reports and raw telemetry are permanent history; ReplayArchive has no age/count pruning.
@@ -58,6 +64,7 @@ public sealed class SessionAnalysisTelemetry
     public long? OriginalInputConsentAtTicks { get; private set; }
     public DateTimeOffset? OriginalInputConsentAtUtc { get; private set; }
     public long? OriginalInputConsentRevokedAtTicks { get; private set; }
+    public List<RawAccelOriginalInputConsentEvent> OriginalInputConsentEvents { get; } = new();
     [JsonIgnore] public RawAccelSettingsService.State? RawAccelSettingsSnapshot { get; private set; }
     public List<RawInputMouseSample> RawInputEvents { get; } = new(4096);
     public int DroppedRawInputEvents { get; private set; }
@@ -187,6 +194,8 @@ public sealed class SessionAnalysisTelemetry
                 OriginalInputConsentAtTicks = timestampTicks > 0 ? timestampTicks : null;
                 OriginalInputConsentAtUtc = timestampUtc;
                 OriginalInputConsentRevokedAtTicks = null;
+                OriginalInputConsentEvents.Add(new RawAccelOriginalInputConsentEvent(
+                    "granted", timestampTicks > 0 ? timestampTicks : null, timestampUtc, source));
             }
             return;
         }
@@ -196,6 +205,8 @@ public sealed class SessionAnalysisTelemetry
         OriginalInputConsentRevoked = true;
         OriginalInputConsentStatus = "revoked";
         OriginalInputConsentRevokedAtTicks = timestampTicks > 0 ? timestampTicks : null;
+        OriginalInputConsentEvents.Add(new RawAccelOriginalInputConsentEvent(
+            "revoked", timestampTicks > 0 ? timestampTicks : null, timestampUtc, source));
         foreach (RawInputMouseSample existing in RawInputEvents)
             existing.ClearOriginalInput();
     }
