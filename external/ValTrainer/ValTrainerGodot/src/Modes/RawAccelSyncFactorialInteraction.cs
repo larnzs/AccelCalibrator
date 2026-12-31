@@ -276,6 +276,21 @@ public static class RawAccelSyncFactorialInteraction
         return true;
     }
 
+    public static RawAccelSyncProfileOrderSchedule CreateSessionProxy(
+        RawAccelSyncFactorialInteractionPlan plan, int slot)
+    {
+        int condition = ConditionAt(plan, slot);
+        var cell = plan.Cells[condition];
+        return new RawAccelSyncProfileOrderSchedule(
+            2, plan.StudyId, plan.StudyId, plan.ExperimentContextId,
+            plan.Cells[0].CandidateId, plan.BaselineProfileSignature,
+            cell.CandidateId, cell.ProfileSignature,
+            "FactorialInteraction", "2x2-factorial",
+            plan.WarmupSeconds, plan.MinimumRestSeconds, plan.RegisteredUtc,
+            plan.CompletedRunIds, plan.LastCompletedUtc,
+            checked(plan.TargetSessionsPerCell * 2), plan.StudyId);
+    }
+
     public static int RoundN(int required) => required < 3 || required > int.MaxValue - 3
         ? 0 : ((required + 3) / 4) * 4;
 
