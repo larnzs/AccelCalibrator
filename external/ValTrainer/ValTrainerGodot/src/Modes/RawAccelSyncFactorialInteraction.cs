@@ -491,7 +491,9 @@ public static class RawAccelSyncFactorialInteraction
             int[] half = { 0, 1, 2, 3 };
             for (int i = 3; i > 0; i--) { int j = random.Next(i + 1); (half[i], half[j]) = (half[j], half[i]); }
             order.AddRange(half);
-            order.AddRange(half.Reverse());
+            int[] mirrored = (int[])half.Clone();
+            Array.Reverse(mirrored);
+            order.AddRange(mirrored);
         }
         return order.ToArray();
     }
