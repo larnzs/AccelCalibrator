@@ -2450,6 +2450,27 @@ public static class RawAccelSyncSettingsHistory
             reason = "Register the six-endpoint power analysis and fixed-N stopping plan before creating a counterbalanced order. The plan cannot be added after scheduled data collection.";
             return false;
         }
+        var existingScreeningSchedules = LoadProfileOrderSchedules(groupId)
+            .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
+        var taskPriorityPolicy = LoadTaskPriorityPolicy(groupId);
+        if ((TaskPriorityPolicyFileExists(groupId) && taskPriorityPolicy == null)
+            || (taskPriorityPolicy == null && existingScreeningSchedules.Length == 0))
+        {
+            reason = taskPriorityPolicy == null && existingScreeningSchedules.Length == 0
+                ? "Register a balanced, Flick-priority or Tracking-priority policy before creating the first screening order. Existing studies cannot add priorities retrospectively."
+                : "The persisted task-priority policy is invalid or was registered after an order schedule; investigate it or start a fresh baseline group.";
+            return false;
+        }
+        if (taskPriorityPolicy != null
+            && (!RawAccelSyncTaskPriority.Validate(taskPriorityPolicy, groupId, out reason)
+                || taskPriorityPolicy.RegisteredUtc < powerPlan.RegisteredUtc
+                || LoadProfileOrderSchedules(groupId).Any(x => taskPriorityPolicy.RegisteredUtc >= x.CreatedUtc)))
+        {
+            reason = string.IsNullOrWhiteSpace(reason)
+                ? "The task-priority policy must be registered after the power plan and before every profile-order schedule."
+                : reason;
+            return false;
+        }
         if (!powerPlan.CandidateIds.Contains(candidateId, StringComparer.Ordinal))
         {
             reason = "This candidate was not included in the immutable pre-registered comparison family. Start a new baseline group to add another candidate.";
@@ -2545,8 +2566,16 @@ public static class RawAccelSyncSettingsHistory
             }
             var orderedScreening = OrderScreeningRecords(groupRecords, groupId)
                 .Where(x => x.Metrics.ValidBlocks > 0).ToArray();
+            var selectionMetrics = AggregateCandidates(orderedScreening);
             var provisional = RawAccelSynchronousSettingsFinder.Recommend(
-                AggregateCandidates(orderedScreening), holdoutConfirmed: false);
+                selectionMetrics, holdoutConfirmed: false);
+            if (taskPriorityPolicy != null)
+            {
+                var baselineMetrics = selectionMetrics.FirstOrDefault(x =>
+                    string.Equals(x.CandidateId, powerPlan.BaselineCandidateId, StringComparison.Ordinal));
+                provisional = RawAccelSyncTaskPriority.Apply(
+                    provisional, selectionMetrics, baselineMetrics, powerPlan, taskPriorityPolicy);
+            }
             if (!string.Equals(provisional.CandidateId, candidateId, StringComparison.Ordinal))
             {
                 reason = "A holdout schedule can only be created for the current provisional screening winner.";
@@ -2852,7 +2881,8 @@ public static class RawAccelSyncSettingsHistory
                              string name = Path.GetFileName(path);
                              return !name.StartsWith("profile-order-", StringComparison.Ordinal)
                                  && !name.StartsWith("holdout-noninferiority-", StringComparison.Ordinal)
-                                  && !name.StartsWith("power-plan-", StringComparison.Ordinal);
+                                  && !name.StartsWith("power-plan-", StringComparison.Ordinal)
+                                  && !name.StartsWith("task-priority-", StringComparison.Ordinal);
                          })
                          .OrderByDescending(File.GetLastWriteTimeUtc).Take(Math.Clamp(maximumRuns, 1, 5000)))
             {
