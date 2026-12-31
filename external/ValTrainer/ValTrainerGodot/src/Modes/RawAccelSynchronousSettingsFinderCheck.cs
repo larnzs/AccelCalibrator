@@ -685,9 +685,15 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 && RawAccelSyncSettingsHistory.Recommendation(orderTestRecords).Status == "Profile order schedule incomplete");
 
             bool firstSlotMismatchRejected = false;
+            var conditionSessionCounts = new Dictionary<string, int>(StringComparer.Ordinal)
+            {
+                ["A"] = 0,
+                ["B"] = 0,
+            };
             for (int slot = 0; slot < RawAccelSyncProfileOrder.SessionCount; slot++)
             {
                 string condition = RawAccelSyncProfileOrder.ConditionAt(orderSchedule.OrderPattern, slot);
+                int conditionSessionIndex = ++conditionSessionCounts[condition];
                 bool isBaseline = condition == "A";
                 var template = isBaseline ? orderBaselinePreview : orderCandidatePreview;
                 DateTimeOffset sessionTime = orderSchedule.CreatedUtc.AddSeconds((slot + 1) * 120);
@@ -697,7 +703,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
                     CreatedUtc = sessionTime,
                     IsBaseline = isBaseline,
                     IsHoldout = false,
-                    Metrics = SessionMetrics(template.Metrics, template.CandidateId, slot + 1),
+                    Metrics = SessionMetrics(template.Metrics, template.CandidateId, conditionSessionIndex),
                     OrderScheduleId = orderSchedule.ScheduleId,
                     OrderPairCandidateId = orderSchedule.CandidateId,
                     OrderStage = RawAccelSyncProfileOrder.StageScreening,
