@@ -78,7 +78,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 && screeningSchedules.All(x => RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete(x)
                     && x.TargetSessionsPerCondition == powerPlan.PlannedSessionsPerCondition
                     && string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal));
-            bool withholdScreeningOutcomes = usesCurrentProtocol && !fixedNScreeningComplete;
+            bool withholdScreeningOutcomes = (usesCurrentProtocol || powerPlan != null) && !fixedNScreeningComplete;
             string parameter = recommendation.Reasons.FirstOrDefault(x => x.StartsWith("Controlled parameter:", StringComparison.Ordinal))
                 ?? "Parameter not identified yet";
 
