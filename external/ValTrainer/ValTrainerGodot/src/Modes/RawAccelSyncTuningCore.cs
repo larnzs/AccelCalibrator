@@ -144,6 +144,8 @@ public static class RawAccelSyncTuningCore
     public const double ClearT = 2.0;
     public const double StrongT = 3.0;
     public const double ProfileMatchTolerance = 1e-6;
+    // RawAccelSyncAxis.EvaluateLegacy treats Motivity <= 1.000000001 as neutral.
+    public const double MinimumEffectiveMotivityExclusive = 1.000000001;
 
     /// <summary>
     /// Creates a two-candidate Motivity comparison around the current log-space centre.
@@ -178,7 +180,7 @@ public static class RawAccelSyncTuningCore
 
         // Motivity has a strict lower boundary at 1. Keep the lower candidate valid even when the
         // current centre is close to that boundary. There is no invented upper limit; overflow is rejected.
-        double lower = Math.Max(Math.BitIncrement(1.0), current / multiplicativeHalfWidth);
+        double lower = Math.Max(Math.BitIncrement(MinimumEffectiveMotivityExclusive), current / multiplicativeHalfWidth);
         double upper = current * multiplicativeHalfWidth;
         if (!double.IsFinite(upper) || !(lower < upper))
             throw new ArgumentOutOfRangeException(nameof(multiplicativeHalfWidth),
@@ -468,8 +470,8 @@ public static class RawAccelSyncTuningCore
     {
         if (!axis.Enabled || !axis.Mode.Equals("synchronous", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException($"The selected {selectedAxis} axis is not an enabled Synchronous curve.");
-        if (!double.IsFinite(axis.Motivity) || axis.Motivity <= 1.0)
-            throw new InvalidOperationException($"The selected {selectedAxis} Motivity must be finite and greater than 1.");
+        if (!double.IsFinite(axis.Motivity) || axis.Motivity <= MinimumEffectiveMotivityExclusive)
+            throw new InvalidOperationException($"The selected {selectedAxis} Motivity must be finite and above the evaluator neutral threshold ({MinimumEffectiveMotivityExclusive:R}).");
         if (!double.IsFinite(axis.Gamma) || axis.Gamma <= 0
             || !double.IsFinite(axis.SyncSpeed) || axis.SyncSpeed <= 0
             || !double.IsFinite(axis.Smooth) || axis.Smooth < 0 || axis.Smooth > 1)
