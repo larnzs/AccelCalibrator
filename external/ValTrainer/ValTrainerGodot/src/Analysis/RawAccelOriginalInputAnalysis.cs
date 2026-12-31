@@ -25,15 +25,15 @@ public static class RawAccelOriginalInputAnalyzer
     sealed class DeviceAccumulator
     {
         public string Path { get; init; } = "";
-        public string? DeviceId { get; init; }
-        public string? DeviceName { get; init; }
-        public string? ProfileName { get; init; }
-        public string ConfigSource { get; init; } = "";
-        public double? DeviceDpi { get; init; }
-        public double? PollingRateHz { get; init; }
-        public bool PollTimeLock { get; init; }
-        public double MinimumTimeMs { get; init; }
-        public double MaximumTimeMs { get; init; }
+        public string? DeviceId { get; set; }
+        public string? DeviceName { get; set; }
+        public string? ProfileName { get; set; }
+        public string ConfigSource { get; set; } = "";
+        public double? DeviceDpi { get; set; }
+        public double? PollingRateHz { get; set; }
+        public bool PollTimeLock { get; set; }
+        public double MinimumTimeMs { get; set; }
+        public double MaximumTimeMs { get; set; }
         public List<TimedSample> Samples { get; } = new();
         public Dictionary<string, List<TimedSample>> ByTask { get; } =
             new(StringComparer.OrdinalIgnoreCase);
@@ -47,10 +47,8 @@ public static class RawAccelOriginalInputAnalyzer
     public static RawAccelOriginalInputSummary Analyze(SessionAnalysisTelemetry session)
     {
         ArgumentNullException.ThrowIfNull(session);
-        var all = session.RawInputEvents
-            .OrderBy(x => x.MonotonicTimestampTicks)
-            .ThenBy(x => x.Index)
-            .ToArray();
+        // Preserve callback arrival order so timestamp regressions remain detectable.
+        var all = session.RawInputEvents.OrderBy(x => x.Index).ToArray();
 
         int candidatePackets = all.Count(x => x.OriginalInputCandidateReceived);
         int trustedPackets = all.Count(x => x.OriginalInputTrusted
@@ -83,6 +81,19 @@ public static class RawAccelOriginalInputAnalyzer
                 devices.Add(key, device);
             }
 
+            // A device accumulator may have been created by an earlier post-driver-only packet.
+            // Refresh its Raw Accel configuration when a later consented packet carries a resolution.
+            if (!string.IsNullOrWhiteSpace(sample.OriginalInputConfigSource))
+                device.ConfigSource = sample.OriginalInputConfigSource;
+            if (sample.OriginalInputDeviceId != null) device.DeviceId = sample.OriginalInputDeviceId;
+            if (sample.OriginalInputDeviceName != null) device.DeviceName = sample.OriginalInputDeviceName;
+            if (sample.OriginalInputProfileName != null) device.ProfileName = sample.OriginalInputProfileName;
+            if (sample.OriginalInputDeviceDpi.HasValue) device.DeviceDpi = sample.OriginalInputDeviceDpi;
+            if (sample.OriginalInputPollingRateHz.HasValue) device.PollingRateHz = sample.OriginalInputPollingRateHz;
+            if (sample.OriginalInputPollTimeLock.HasValue) device.PollTimeLock = sample.OriginalInputPollTimeLock.Value;
+            if (sample.OriginalInputMinimumTimeMs.HasValue) device.MinimumTimeMs = sample.OriginalInputMinimumTimeMs.Value;
+            if (sample.OriginalInputMaximumTimeMs.HasValue) device.MaximumTimeMs = sample.OriginalInputMaximumTimeMs.Value;
+
             long ticks = sample.MonotonicTimestampTicks;
             long ns = sample.MonotonicTimestampNs;
             bool hasPrevious = previousTicks.TryGetValue(key, out long previousTick);
@@ -90,8 +101,8 @@ public static class RawAccelOriginalInputAnalyzer
             string timingSource = "unavailable";
 
             if (sample.OriginalInputPollTimeLock == true
-                && sample.OriginalInputPollingRateHz is > 0 and var fixedRate
-                && double.IsFinite(fixedRate))
+                && sample.OriginalInputPollingRateHz is double fixedRate
+                && fixedRate > 0 && double.IsFinite(fixedRate))
             {
                 intervalMs = 1000.0 / fixedRate;
                 timingSource = "configured_poll_interval";
@@ -146,7 +157,8 @@ public static class RawAccelOriginalInputAnalyzer
             {
                 double minimum = device.MinimumTimeMs;
                 double maximum = device.MaximumTimeMs;
-                if (device.PollingRateHz is > 0 and var pollingRate && double.IsFinite(pollingRate))
+                if (device.PollingRateHz is double pollingRate
+                    && pollingRate > 0 && double.IsFinite(pollingRate))
                     minimum = 1000.0 / pollingRate;
 
                 if (!double.IsFinite(minimum) || !double.IsFinite(maximum)
@@ -183,9 +195,10 @@ public static class RawAccelOriginalInputAnalyzer
                 continue;
             }
 
-            double? speedInchesPerSecond = device.DeviceDpi is > 0 and var dpi && double.IsFinite(dpi)
-                ? speedCountsPerMs * 1000.0 / dpi
-                : null;
+            double? speedInchesPerSecond = device.DeviceDpi is double dpi
+                && dpi > 0 && double.IsFinite(dpi)
+                    ? speedCountsPerMs * 1000.0 / dpi
+                    : null;
             var timed = new TimedSample(sample, dt, timingSource, wasClamped,
                 speedCountsPerMs, speedInchesPerSecond);
 
