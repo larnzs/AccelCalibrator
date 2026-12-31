@@ -430,43 +430,167 @@ public static class RawAccelSyncCrossFactorDesign
         _ => throw new ArgumentOutOfRangeException(nameof(factor)),
     };
 
+    const int PairwiseModelColumnCount = 68;
+
+    static readonly string[] FactorNames = { "Distance", "Angular size", "Amplitude", "Direction" };
+    static readonly int[] FactorLevelCounts = { 3, 3, 3, 8 };
+
     static (double Rms, double MaximumAbsolute)? ComputeInteraction(
         IReadOnlyList<RawAccelSyncTrialCapture> captures,
         MetricDefinition metric,
         PairDefinition pair)
     {
-        var rows = captures
+        var observations = captures
             .Where(x => string.Equals(x.Task, metric.Task, StringComparison.Ordinal))
             .Select(x => (Capture: x, Value: metric.Value(x)))
             .Where(x => x.Value.HasValue && double.IsFinite(x.Value.Value))
             .Select(x => (x.Capture, Value: x.Value!.Value))
             .ToArray();
-        var cells = rows.GroupBy(x => (
-                A: Level(x.Capture, pair.A),
-                B: Level(x.Capture, pair.B)))
-            .ToDictionary(x => x.Key, x => x.Select(y => y.Value).ToArray());
+        if (observations.Length != RowsPerTask) return null;
 
-        int expectedPerCell = RowsPerTask / (pair.ALevels * pair.BLevels);
-        if (cells.Count != pair.ALevels * pair.BLevels
-            || cells.Values.Any(x => x.Length != expectedPerCell))
-            return null;
+        // Fit all four main effects and all six two-factor interaction blocks together.
+        // The OA72 generator is checked for full rank (68 columns) before this solver is used.
+        var coefficients = FitPairwiseModel(observations);
+        if (coefficients == null) return null;
 
-        double grandMean = cells.Values.SelectMany(x => x).Average();
-        var rowMeans = Enumerable.Range(0, pair.ALevels).ToDictionary(
-            a => a, a => cells.Where(x => x.Key.A == a).SelectMany(x => x.Value).Average());
-        var columnMeans = Enumerable.Range(0, pair.BLevels).ToDictionary(
-            b => b, b => cells.Where(x => x.Key.B == b).SelectMany(x => x.Value).Average());
+        int pairIndex = Array.FindIndex(Pairs, x =>
+            string.Equals(x.A, pair.A, StringComparison.Ordinal)
+            && string.Equals(x.B, pair.B, StringComparison.Ordinal));
+        if (pairIndex < 0) return null;
+
+        int columnStart = 1 + FactorLevelCounts.Sum(x => x - 1);
+        for (int index = 0; index < pairIndex; index++)
+            columnStart += (Pairs[index].ALevels - 1) * (Pairs[index].BLevels - 1);
+
+        // Treatment-coded coefficients are converted to a zero-sum interaction table
+        // so RMS / maximum are comparable across pairs with different level counts.
+        var table = new double[pair.ALevels, pair.BLevels];
+        for (int a = 1; a < pair.ALevels; a++)
+        for (int b = 1; b < pair.BLevels; b++)
+            table[a, b] = coefficients[columnStart
+                + (a - 1) * (pair.BLevels - 1) + (b - 1)];
+
+        double grandMean = table.Cast<double>().Average();
+        var rowMeans = new double[pair.ALevels];
+        var columnMeans = new double[pair.BLevels];
+        for (int a = 0; a < pair.ALevels; a++)
+        for (int b = 0; b < pair.BLevels; b++)
+        {
+            rowMeans[a] += table[a, b] / pair.BLevels;
+            columnMeans[b] += table[a, b] / pair.ALevels;
+        }
 
         var residuals = new List<double>(pair.ALevels * pair.BLevels);
-        foreach (var cell in cells)
-        {
-            double cellMean = cell.Value.Average();
-            double residual = cellMean - rowMeans[cell.Key.A] - columnMeans[cell.Key.B] + grandMean;
-            residuals.Add(residual);
-        }
+        for (int a = 0; a < pair.ALevels; a++)
+        for (int b = 0; b < pair.BLevels; b++)
+            residuals.Add(table[a, b] - rowMeans[a] - columnMeans[b] + grandMean);
 
         return (
             Math.Sqrt(residuals.Average(x => x * x)),
             residuals.Max(x => Math.Abs(x)));
+    }
+
+    static double[]? FitPairwiseModel(
+        IReadOnlyList<(RawAccelSyncTrialCapture Capture, double Value)> observations)
+    {
+        int parameterCount = PairwiseModelColumnCount;
+        var normal = new double[parameterCount, parameterCount + 1];
+
+        foreach (var observation in observations)
+        {
+            double[] features = BuildPairwiseFeatures(observation.Capture);
+            if (features.Length != parameterCount) return null;
+            for (int row = 0; row < parameterCount; row++)
+            {
+                double weighted = features[row] * observation.Value;
+                normal[row, parameterCount] += weighted;
+                if (features[row] == 0) continue;
+                for (int column = 0; column < parameterCount; column++)
+                    normal[row, column] += features[row] * features[column];
+            }
+        }
+
+        double scale = 0;
+        for (int i = 0; i < parameterCount; i++)
+            scale = Math.Max(scale, Math.Abs(normal[i, i]));
+        double tolerance = Math.Max(1e-12, scale * 1e-12);
+
+        // Partial-pivoted Gaussian elimination on X'X β = X'y.
+        // X is the fixed, full-rank OA72 model; double precision is sufficient for this
+        // small, deterministic design and the result is labelled exploratory.
+        for (int pivotColumn = 0; pivotColumn < parameterCount; pivotColumn++)
+        {
+            int pivotRow = pivotColumn;
+            double maximum = Math.Abs(normal[pivotRow, pivotColumn]);
+            for (int row = pivotColumn + 1; row < parameterCount; row++)
+            {
+                double candidate = Math.Abs(normal[row, pivotColumn]);
+                if (candidate > maximum)
+                {
+                    maximum = candidate;
+                    pivotRow = row;
+                }
+            }
+            if (!double.IsFinite(maximum) || maximum <= tolerance) return null;
+
+            if (pivotRow != pivotColumn)
+            {
+                for (int column = pivotColumn; column <= parameterCount; column++)
+                    (normal[pivotColumn, column], normal[pivotRow, column]) =
+                        (normal[pivotRow, column], normal[pivotColumn, column]);
+            }
+
+            double pivot = normal[pivotColumn, pivotColumn];
+            for (int row = pivotColumn + 1; row < parameterCount; row++)
+            {
+                double factor = normal[row, pivotColumn] / pivot;
+                if (Math.Abs(factor) <= tolerance) continue;
+                normal[row, pivotColumn] = 0;
+                for (int column = pivotColumn + 1; column <= parameterCount; column++)
+                    normal[row, column] -= factor * normal[pivotColumn, column];
+            }
+        }
+
+        var solution = new double[parameterCount];
+        for (int row = parameterCount - 1; row >= 0; row--)
+        {
+            double value = normal[row, parameterCount];
+            for (int column = row + 1; column < parameterCount; column++)
+                value -= normal[row, column] * solution[column];
+            double diagonal = normal[row, row];
+            if (!double.IsFinite(diagonal) || Math.Abs(diagonal) <= tolerance) return null;
+            solution[row] = value / diagonal;
+            if (!double.IsFinite(solution[row])) return null;
+        }
+        return solution;
+    }
+
+    static double[] BuildPairwiseFeatures(RawAccelSyncTrialCapture capture)
+    {
+        int[] levels = {
+            capture.PlannedDistanceLevel,
+            capture.PlannedSizeLevel,
+            capture.PlannedAmplitudeLevel,
+            capture.PlannedDirectionLevel,
+        };
+        var features = new double[PairwiseModelColumnCount];
+        int column = 0;
+        features[column++] = 1.0;
+
+        for (int factor = 0; factor < FactorNames.Length; factor++)
+        {
+            if (levels[factor] < 0 || levels[factor] >= FactorLevelCounts[factor])
+                return Array.Empty<double>();
+            for (int level = 1; level < FactorLevelCounts[factor]; level++)
+                features[column++] = levels[factor] == level ? 1.0 : 0.0;
+        }
+
+        for (int a = 0; a < FactorNames.Length; a++)
+        for (int b = a + 1; b < FactorNames.Length; b++)
+        for (int levelA = 1; levelA < FactorLevelCounts[a]; levelA++)
+        for (int levelB = 1; levelB < FactorLevelCounts[b]; levelB++)
+            features[column++] = levels[a] == levelA && levels[b] == levelB ? 1.0 : 0.0;
+
+        return column == PairwiseModelColumnCount ? features : Array.Empty<double>();
     }
 }
