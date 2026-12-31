@@ -1558,10 +1558,22 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 TargetDesignId = RawAccelSyncCrossFactorDesign.DesignId,
                 TargetDesignVersion = RawAccelSyncCrossFactorDesign.Version,
                 TargetDesignRowsPerTask = RawAccelSyncCrossFactorDesign.RowsPerTask,
+                OrderScheduleId = "oa-screening-schedule",
+                OrderStage = RawAccelSyncProfileOrder.StageScreening,
+                OrderSlotIndex = session,
                 TrialCaptures = captures,
             };
             oaRecords.Add(run);
         }
+        // A valid exploratory preview must not be pooled into scheduled screening inference.
+        oaRecords.Add(oaRecords[0] with
+        {
+            RunId = "oa-preview-not-screening",
+            CreatedUtc = DateTimeOffset.UtcNow.AddHours(1),
+            OrderScheduleId = "",
+            OrderStage = "",
+            OrderSlotIndex = -1,
+        });
         var oaInteractionSummaries = RawAccelSyncCrossFactorDesign.Analyze(oaRecords, 0.05);
         Check("15.7 session-level interaction report computes 30 task/metric/pair summaries without treating trials as independent n",
             oaInteractionSummaries.Count == 30
