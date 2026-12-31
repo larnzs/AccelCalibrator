@@ -49,6 +49,7 @@ public static class NativeSessionAnalyzer
             .Count();
 
         var episodes = AnalyzeEpisodes(session.Frames, session.Shots);
+        RawAccelOriginalInputSummary originalInput = RawAccelOriginalInputAnalyzer.Analyze(session);
         return new NativeSessionAnalysisReport
         {
             SessionId = session.SessionId,
@@ -77,6 +78,7 @@ public static class NativeSessionAnalyzer
             RawAccelMaximumBaseSens = ReadRawAccelBaseRange(session.Events)?.B,
             RawAccelInitialMinimumBaseSens = ReadRawAccelInitialRange(session.Events)?.A,
             RawAccelInitialMaximumBaseSens = ReadRawAccelInitialRange(session.Events)?.B,
+            RawAccelOriginalInput = originalInput,
             DataQuality = new NativeDataQualitySummary
             {
                 FrameCount = session.Frames.Count,
@@ -92,6 +94,14 @@ public static class NativeSessionAnalyzer
                 HasCameraSamples = session.AppliedInputEvents.Count > 0,
                 HasTargetPerformanceSamples = session.Frames.Count > 0,
                 HasPostDriverRawInput = session.RawInputEvents.Count > 0,
+                OriginalInputConsentGranted = session.OriginalInputConsentGranted,
+                OriginalInputCandidatePackets = originalInput.CandidatePackets,
+                TrustedOriginalInputPackets = originalInput.TrustedPackets,
+                RejectedOriginalInputPackets = originalInput.RejectedPackets,
+                RawAccelOriginalInputAvailable = originalInput.TrustedPackets > 0,
+                OriginalInputTimingConfidence = originalInput.TimingConfidence,
+                // This remains false: setExtraInfo is Raw Accel's preserved original count channel,
+                // not a raw USB/HID report capture or independently verified sensor stream.
                 PreDriverPhysicalInputAvailable = false,
                 RawAccelDriverCurveReplayAvailable = false,
             },
@@ -748,15 +758,23 @@ public static class NativeSessionAnalyzer
     {
         var notes = new List<string>
         {
-            "Windows WM_INPUT values are observed after the filter/driver stack; they are not original physical hand deltas.",
-            "No pre-driver physical-input channel is collected. Exact Raw Accel replay and internal driver-curve identification are unavailable.",
-            "The settings.json file is a read-only snapshot and does not prove which profile is active in the kernel driver.",
+            "Windows WM_INPUT LastX/LastY values are observed after the filter/driver stack and may already be transformed.",
+            "The optional Raw Accel setExtraInfo channel preserves the signed original counts before that driver's transform only for a matched device/configuration and an explicitly consented recording; it is not a USB/HID report capture.",
+            "The settings.json file is a read-only snapshot and does not prove which profile was active in the kernel driver during the recording.",
+            "When Poll Time Lock is disabled, Original Input speed uses WM_INPUT inter-arrival timing estimates; kernel callback batching cannot be reconstructed.",
             "Stream correlation uses 10 ms QPC bins; event coalescing means bins are not one-to-one packet matches.",
             "X/Y models describe the game-input-to-camera path, not Raw Accel's internal acceleration curve.",
             "Overshoot and undershoot are conservative target-relative geometry proxies, not physical-hand classifications.",
         };
         if (session.RawInputEvents.Count == 0)
             notes.Add($"No post-driver WM_INPUT packets were saved (capture status: {session.RawInputCaptureStatus}).");
+        if (!session.OriginalInputConsentGranted && session.RawInputEvents.Count > 0)
+            notes.Add("Original Input consent was not active; ExtraInformation was not retained for this recording.");
+        else if (session.OriginalInputConsentGranted
+            && session.RawInputEvents.All(x => !x.OriginalInputTrusted))
+            notes.Add("Original Input consent was active, but no packet passed the device/configuration and payload validation gates.");
+        if (session.OriginalInputConsentRevoked)
+            notes.Add("Original Input consent was revoked during this recording; previously buffered original-count values were scrubbed.");
         if (devices > 1)
             notes.Add("Multiple physical mouse devices were seen; the logical game-input stream cannot be attributed to one device.");
         if (session.DroppedAppliedInputEvents > 0 || session.DroppedRawInputEvents > 0)
@@ -830,6 +848,7 @@ public sealed class NativeSessionAnalysisReport
     public float? RawAccelMaximumBaseSens { get; init; }
     public float? RawAccelInitialMinimumBaseSens { get; init; }
     public float? RawAccelInitialMaximumBaseSens { get; init; }
+    public RawAccelOriginalInputSummary RawAccelOriginalInput { get; init; } = new();
     public NativeDataQualitySummary DataQuality { get; init; } = new();
     public NativeStreamCorrelationSummary StreamCorrelation { get; init; } = new();
     public NativeCameraResponseSummary CameraResponse { get; init; } = new();
@@ -855,6 +874,12 @@ public sealed class NativeDataQualitySummary
     public bool HasCameraSamples { get; init; }
     public bool HasTargetPerformanceSamples { get; init; }
     public bool HasPostDriverRawInput { get; init; }
+    public bool OriginalInputConsentGranted { get; init; }
+    public int OriginalInputCandidatePackets { get; init; }
+    public int TrustedOriginalInputPackets { get; init; }
+    public int RejectedOriginalInputPackets { get; init; }
+    public bool RawAccelOriginalInputAvailable { get; init; }
+    public string OriginalInputTimingConfidence { get; init; } = "unavailable";
     public bool PreDriverPhysicalInputAvailable { get; init; }
     public bool RawAccelDriverCurveReplayAvailable { get; init; }
 }
