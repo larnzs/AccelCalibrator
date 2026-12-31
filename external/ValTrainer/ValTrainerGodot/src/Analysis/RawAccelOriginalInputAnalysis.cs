@@ -1,0 +1,633 @@
+using System.Globalization;
+using ValTrainer.Core;
+using ValTrainer.Game;
+using ValTrainer.Modes;
+
+namespace ValTrainer.Analysis;
+
+/// <summary>
+/// Analysis of Raw Accel's optional setExtraInfo channel. The original signed counts are written by
+/// Raw Accel before its transform, but arrive through Windows WM_INPUT after the filter stack.
+/// This is not a USB/HID report capture and cannot prove the active kernel profile.
+/// </summary>
+public static class RawAccelOriginalInputAnalyzer
+{
+    const double MaximumUsableGapSeconds = 0.250;
+
+    sealed record TimedSample(
+        RawInputMouseSample Sample,
+        double DeltaMilliseconds,
+        string TimingSource,
+        bool WasClamped,
+        double SpeedCountsPerMillisecond,
+        double? SpeedInchesPerSecond);
+
+    sealed class DeviceAccumulator
+    {
+        public string Path { get; init; } = "";
+        public string? DeviceId { get; init; }
+        public string? DeviceName { get; init; }
+        public string? ProfileName { get; init; }
+        public string ConfigSource { get; init; } = "";
+        public double? DeviceDpi { get; init; }
+        public double? PollingRateHz { get; init; }
+        public bool PollTimeLock { get; init; }
+        public double MinimumTimeMs { get; init; }
+        public double MaximumTimeMs { get; init; }
+        public List<TimedSample> Samples { get; } = new();
+        public Dictionary<string, List<TimedSample>> ByTask { get; } =
+            new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> TimingSources { get; } = new(StringComparer.Ordinal);
+        public int InvalidIntervals;
+        public int NonMonotonicTimestamps;
+        public int LongGaps;
+        public int ClampedIntervals;
+    }
+
+    public static RawAccelOriginalInputSummary Analyze(SessionAnalysisTelemetry session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var all = session.RawInputEvents
+            .OrderBy(x => x.MonotonicTimestampTicks)
+            .ThenBy(x => x.Index)
+            .ToArray();
+
+        int candidatePackets = all.Count(x => x.OriginalInputCandidateReceived);
+        int trustedPackets = all.Count(x => x.OriginalInputTrusted
+            && x.OriginalDx.HasValue && x.OriginalDy.HasValue);
+        int rejectedPackets = candidatePackets - trustedPackets;
+        var devices = new Dictionary<string, DeviceAccumulator>(StringComparer.OrdinalIgnoreCase);
+        var previousTicks = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        var previousNs = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        int nonMonotonic = 0, invalidIntervals = 0, longGaps = 0, clampedIntervals = 0;
+        var globalTimingSources = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (RawInputMouseSample sample in all)
+        {
+            string key = sample.DevicePath ?? $"unresolved-device-{sample.DeviceHandle:X}";
+            if (!devices.TryGetValue(key, out DeviceAccumulator? device))
+            {
+                device = new DeviceAccumulator
+                {
+                    Path = sample.DevicePath ?? "",
+                    DeviceId = sample.OriginalInputDeviceId,
+                    DeviceName = sample.OriginalInputDeviceName,
+                    ProfileName = sample.OriginalInputProfileName,
+                    ConfigSource = sample.OriginalInputConfigSource ?? "unresolved",
+                    DeviceDpi = sample.OriginalInputDeviceDpi,
+                    PollingRateHz = sample.OriginalInputPollingRateHz,
+                    PollTimeLock = sample.OriginalInputPollTimeLock == true,
+                    MinimumTimeMs = sample.OriginalInputMinimumTimeMs ?? 0.0625,
+                    MaximumTimeMs = sample.OriginalInputMaximumTimeMs ?? 100.0,
+                };
+                devices.Add(key, device);
+            }
+
+            long ticks = sample.MonotonicTimestampTicks;
+            long ns = sample.MonotonicTimestampNs;
+            bool hasPrevious = previousTicks.TryGetValue(key, out long previousTick);
+            double? intervalMs = null;
+            string timingSource = "unavailable";
+
+            if (sample.OriginalInputPollTimeLock == true
+                && sample.OriginalInputPollingRateHz is > 0 and var fixedRate
+                && double.IsFinite(fixedRate))
+            {
+                intervalMs = 1000.0 / fixedRate;
+                timingSource = "configured_poll_interval";
+            }
+            else if (hasPrevious)
+            {
+                double frequency = session.ClockFrequencyHz;
+                if (ticks > 0 && previousTick > 0 && frequency > 0)
+                {
+                    intervalMs = (ticks - previousTick) * 1000.0 / frequency;
+                    timingSource = "wm_input_interarrival_estimate";
+                }
+                else if (ns > 0 && previousNs.TryGetValue(key, out long previousTimestampNs))
+                {
+                    intervalMs = (ns - previousTimestampNs) / 1_000_000.0;
+                    timingSource = "wm_input_interarrival_estimate_ns";
+                }
+            }
+
+            if (ticks > 0)
+            {
+                if (hasPrevious && ticks <= previousTick)
+                {
+                    nonMonotonic++;
+                    device.NonMonotonicTimestamps++;
+                }
+                previousTicks[key] = ticks;
+            }
+            if (ns > 0) previousNs[key] = ns;
+
+            if (!sample.OriginalInputTrusted || sample.OriginalDx is not { } originalX
+                || sample.OriginalDy is not { } originalY)
+                continue;
+
+            if (intervalMs is not { } dt || !double.IsFinite(dt) || dt <= 0)
+            {
+                invalidIntervals++;
+                device.InvalidIntervals++;
+                continue;
+            }
+
+            if (dt > MaximumUsableGapSeconds * 1000.0
+                && timingSource.StartsWith("wm_input_interarrival", StringComparison.Ordinal))
+            {
+                longGaps++;
+                device.LongGaps++;
+                continue;
+            }
+
+            bool wasClamped = false;
+            if (timingSource.StartsWith("wm_input_interarrival", StringComparison.Ordinal))
+            {
+                double minimum = device.MinimumTimeMs;
+                double maximum = device.MaximumTimeMs;
+                if (device.PollingRateHz is > 0 and var pollingRate && double.IsFinite(pollingRate))
+                    minimum = 1000.0 / pollingRate;
+
+                if (!double.IsFinite(minimum) || !double.IsFinite(maximum)
+                    || minimum <= 0 || maximum < minimum)
+                {
+                    invalidIntervals++;
+                    device.InvalidIntervals++;
+                    continue;
+                }
+
+                double bounded = Math.Clamp(dt, minimum, maximum);
+                wasClamped = Math.Abs(bounded - dt) > 1e-9;
+                dt = bounded;
+            }
+            else if (!double.IsFinite(device.MinimumTimeMs) || !double.IsFinite(device.MaximumTimeMs)
+                || device.MinimumTimeMs <= 0 || device.MaximumTimeMs < device.MinimumTimeMs)
+            {
+                invalidIntervals++;
+                device.InvalidIntervals++;
+                continue;
+            }
+
+            if (wasClamped)
+            {
+                clampedIntervals++;
+                device.ClampedIntervals++;
+            }
+
+            double speedCountsPerMs = Math.Sqrt((double)originalX * originalX + (double)originalY * originalY) / dt;
+            if (!double.IsFinite(speedCountsPerMs) || speedCountsPerMs < 0)
+            {
+                invalidIntervals++;
+                device.InvalidIntervals++;
+                continue;
+            }
+
+            double? speedInchesPerSecond = device.DeviceDpi is > 0 and var dpi && double.IsFinite(dpi)
+                ? speedCountsPerMs * 1000.0 / dpi
+                : null;
+            var timed = new TimedSample(sample, dt, timingSource, wasClamped,
+                speedCountsPerMs, speedInchesPerSecond);
+
+            device.Samples.Add(timed);
+            string task = string.IsNullOrWhiteSpace(sample.Task) ? "session" : sample.Task.Trim();
+            if (!device.ByTask.TryGetValue(task, out List<TimedSample>? taskSamples))
+            {
+                taskSamples = new List<TimedSample>();
+                device.ByTask.Add(task, taskSamples);
+            }
+            taskSamples.Add(timed);
+            device.TimingSources.Add(timingSource);
+            globalTimingSources.Add(timingSource);
+        }
+
+        var deviceSummaries = devices.Values
+            .OrderBy(x => x.Path, StringComparer.OrdinalIgnoreCase)
+            .Select(x => BuildDeviceSummary(session, x))
+            .ToList();
+
+        bool oneUnit = deviceSummaries.Count == 1;
+        RawAccelOriginalInputSpeedDistribution overall = oneUnit
+            ? deviceSummaries[0].Speed
+            : EmptyDistribution("A combined distribution is withheld when devices use different DPI/time configurations.");
+        int timingCount = deviceSummaries.Sum(x => x.Speed.Samples);
+        string status = !session.OriginalInputConsentGranted
+            ? session.OriginalInputConsentRevoked ? "consent_revoked" : "not_consented"
+            : trustedPackets == 0 ? "no_trusted_original_samples"
+            : timingCount == 0 ? "trusted_counts_without_valid_timing"
+            : "available_with_timing_qualification";
+
+        double timingValidity = trustedPackets > 0
+            ? Math.Clamp((double)timingCount / trustedPackets, 0, 1)
+            : 0;
+        string timingConfidence = timingCount == 0 ? "unavailable"
+            : globalTimingSources.Contains("wm_input_interarrival_estimate")
+              || globalTimingSources.Contains("wm_input_interarrival_estimate_ns")
+                ? timingValidity >= 0.9 ? "estimated_interarrival" : "low_estimated_interarrival"
+                : "configured_poll_interval";
+
+        return new RawAccelOriginalInputSummary
+        {
+            Status = status,
+            ConsentGranted = session.OriginalInputConsentGranted,
+            ConsentRevoked = session.OriginalInputConsentRevoked,
+            ConsentStatus = session.OriginalInputConsentStatus,
+            ConsentSource = session.OriginalInputConsentSource,
+            ConsentAtUtc = session.OriginalInputConsentAtUtc,
+            CandidatePackets = candidatePackets,
+            TrustedPackets = trustedPackets,
+            RejectedPackets = Math.Max(0, rejectedPackets),
+            DroppedRawInputPackets = session.DroppedRawInputEvents,
+            CaptureCallbackErrors = session.RawInputCaptureCallbackErrors,
+            CaptureReadErrors = session.RawInputCaptureReadErrors,
+            NonMonotonicTimestamps = nonMonotonic,
+            InvalidIntervals = invalidIntervals,
+            LongInterarrivalGaps = longGaps,
+            ClampedIntervals = clampedIntervals,
+            DistinctDevices = devices.Count,
+            TimingConfidence = timingConfidence,
+            TimingSources = globalTimingSources.OrderBy(x => x, StringComparer.Ordinal).ToArray(),
+            Speed = overall,
+            Devices = deviceSummaries,
+            Limitations = new List<string>
+            {
+                "Original X/Y values are Raw Accel setExtraInfo counts preserved before that driver's transform; they are not USB/HID report captures.",
+                "WM_INPUT is observed after the Windows filter stack. The Original Input pair is recovered from Raw Accel's ExtraInformation field only when per-recording consent and the matching settings snapshot allow it.",
+                "The settings.json snapshot does not prove that the kernel driver had the same settings active for the entire recording.",
+                "When Poll Time Lock is disabled, elapsed time is estimated from WM_INPUT inter-arrival timestamps; kernel callback batching and exact per-packet driver time cannot be recovered.",
+                "Curve exposure is withheld when temporal smoothing or unsupported directional transforms prevent a faithful static curve mapping."
+            }
+        };
+    }
+
+    static RawAccelOriginalInputDeviceSummary BuildDeviceSummary(
+        SessionAnalysisTelemetry session,
+        DeviceAccumulator device)
+    {
+        string unit = device.DeviceDpi is > 0
+            ? "Raw Accel normalized inches/second"
+            : "counts/millisecond";
+        RawAccelOriginalInputSpeedDistribution speed = BuildDistribution(
+            device.Samples.Select(x => device.DeviceDpi is > 0
+                ? x.SpeedInchesPerSecond ?? double.NaN
+                : x.SpeedCountsPerMillisecond), unit,
+            device.Samples);
+
+        var taskSummaries = device.ByTask
+            .OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(x => new RawAccelOriginalInputTaskSummary
+            {
+                Task = x.Key,
+                Speed = BuildDistribution(x.Value.Select(sample => device.DeviceDpi is > 0
+                    ? sample.SpeedInchesPerSecond ?? double.NaN
+                    : sample.SpeedCountsPerMillisecond), unit, x.Value),
+                CurveExposure = BuildCurveExposure(session, device, x.Value)
+            }).ToList();
+
+        return new RawAccelOriginalInputDeviceSummary
+        {
+            DevicePath = device.Path,
+            DeviceId = device.DeviceId,
+            DeviceName = device.DeviceName,
+            ProfileName = device.ProfileName,
+            ConfigurationSource = device.ConfigSource,
+            DeviceDpi = device.DeviceDpi,
+            PollingRateHz = device.PollingRateHz,
+            PollTimeLock = device.PollTimeLock,
+            TimingSources = device.TimingSources.OrderBy(x => x, StringComparer.Ordinal).ToArray(),
+            InvalidIntervals = device.InvalidIntervals,
+            NonMonotonicTimestamps = device.NonMonotonicTimestamps,
+            LongInterarrivalGaps = device.LongGaps,
+            ClampedIntervals = device.ClampedIntervals,
+            Speed = speed,
+            Tasks = taskSummaries,
+            CurveExposure = BuildCurveExposure(session, device, device.Samples)
+        };
+    }
+
+    static RawAccelOriginalInputSpeedDistribution BuildDistribution(
+        IEnumerable<double> values,
+        string unit,
+        IReadOnlyList<TimedSample> samples)
+    {
+        double[] sorted = values.Where(x => double.IsFinite(x) && x >= 0).OrderBy(x => x).ToArray();
+        double[] intervals = samples.Select(x => x.DeltaMilliseconds)
+            .Where(x => double.IsFinite(x) && x > 0).OrderBy(x => x).ToArray();
+        double mean = sorted.Length > 0 ? sorted.Average() : 0;
+        double variance = sorted.Length > 1
+            ? sorted.Average(x => (x - mean) * (x - mean))
+            : 0;
+        double intervalMean = intervals.Length > 0 ? intervals.Average() : 0;
+        double intervalSd = intervals.Length > 1
+            ? Math.Sqrt(intervals.Average(x => (x - intervalMean) * (x - intervalMean)))
+            : 0;
+
+        return new RawAccelOriginalInputSpeedDistribution
+        {
+            Available = sorted.Length > 0,
+            Samples = sorted.Length,
+            Unit = unit,
+            Minimum = sorted.Length > 0 ? sorted[0] : null,
+            Maximum = sorted.Length > 0 ? sorted[^1] : null,
+            Mean = sorted.Length > 0 ? mean : null,
+            P10 = Percentile(sorted, 0.10),
+            P25 = Percentile(sorted, 0.25),
+            P50 = Percentile(sorted, 0.50),
+            P75 = Percentile(sorted, 0.75),
+            P90 = Percentile(sorted, 0.90),
+            P95 = Percentile(sorted, 0.95),
+            P99 = Percentile(sorted, 0.99),
+            MeanIntervalMilliseconds = intervals.Length > 0 ? intervalMean : null,
+            IntervalCoefficientOfVariation = intervalMean > 0 ? intervalSd / intervalMean : null,
+            Status = sorted.Length == 0 ? "No valid trusted samples and usable timing." : "Computed from trusted Original X/Y and qualified timing."
+        };
+    }
+
+    static RawAccelOriginalInputCurveExposure BuildCurveExposure(
+        SessionAnalysisTelemetry session,
+        DeviceAccumulator device,
+        IReadOnlyList<TimedSample> samples)
+    {
+        if (samples.Count == 0)
+            return EmptyCurveExposure("No valid timed Original Input samples.");
+
+        if (session.RawAccelSettingsSnapshot == null)
+            return EmptyCurveExposure("Raw Accel settings snapshot is unavailable.");
+
+        RawAccelSettingsService.Profile? profile = session.RawAccelSettingsSnapshot.Profiles
+            .FirstOrDefault(x => string.Equals(x.Name, device.ProfileName, StringComparison.OrdinalIgnoreCase));
+        if (profile == null)
+            return EmptyCurveExposure("No uniquely resolved profile snapshot is available for this device.");
+
+        if ((profile.InputHalfLifeMs ?? 0) > 0 || (profile.ScaleHalfLifeMs ?? 0) > 0
+            || (profile.OutputHalfLifeMs ?? 0) > 0)
+            return EmptyCurveExposure("Input/Scale/Output Half-life is active; static curve exposure does not reconstruct stateful driver history.");
+
+        if (Math.Abs(profile.RotationDegrees ?? 0) > 1e-9
+            || Math.Abs(profile.AngleSnappingDegrees ?? 0) > 1e-9
+            || Math.Abs((profile.YxOutputDpiRatio ?? 1) - 1) > 1e-9
+            || Math.Abs((profile.LrOutputDpiRatio ?? 1) - 1) > 1e-9
+            || Math.Abs((profile.UdOutputDpiRatio ?? 1) - 1) > 1e-9)
+            return EmptyCurveExposure("Rotation, angle snapping or directional output ratios are non-neutral; exposure is withheld rather than approximated.");
+
+        RawAccelSyncProfile syncProfile;
+        try { syncProfile = RawAccelSyncProfile.FromSettingsProfile(profile); }
+        catch (Exception ex) { return EmptyCurveExposure($"Profile could not be modelled: {ex.Message}"); }
+
+        bool combined = profile.CombinedInput ?? true;
+        if (combined && !syncProfile.X.Mode.Equals("synchronous", StringComparison.OrdinalIgnoreCase))
+            return EmptyCurveExposure("The active combined curve is not Synchronous.");
+        if (!combined && !syncProfile.X.Mode.Equals("synchronous", StringComparison.OrdinalIgnoreCase)
+            && !syncProfile.Y.Mode.Equals("synchronous", StringComparison.OrdinalIgnoreCase))
+            return EmptyCurveExposure("Neither By Component axis is Synchronous.");
+
+        int low = 0, transition = 0, high = 0, evaluated = 0;
+        int horizontalLow = 0, horizontalTransition = 0, horizontalHigh = 0;
+        int verticalLow = 0, verticalTransition = 0, verticalHigh = 0;
+
+        foreach (TimedSample timed in samples)
+        {
+            double rawX = Math.Abs(timed.Sample.OriginalDx ?? 0) / timed.DeltaMilliseconds;
+            double rawY = Math.Abs(timed.Sample.OriginalDy ?? 0) / timed.DeltaMilliseconds;
+            if (!double.IsFinite(rawX) || !double.IsFinite(rawY)) continue;
+
+            if (combined)
+            {
+                double speed = CombinedCurveSpeed(syncProfile, rawX, rawY, out double rangeWeight);
+                if (!double.IsFinite(speed) || speed < 0) continue;
+                try
+                {
+                    var result = RawAccelSynchronousSettingsFinder.EvaluateCurve(
+                        syncProfile.X, speed, rangeWeight);
+                    AddBand(result.TransitionProgress, ref low, ref transition, ref high);
+                    evaluated++;
+                }
+                catch (Exception) { }
+            }
+            else
+            {
+                if (syncProfile.X.Mode.Equals("synchronous", StringComparison.OrdinalIgnoreCase))
+                {
+                    double speed = AxisCurveSpeed(syncProfile, rawX, vertical: false);
+                    try
+                    {
+                        var result = RawAccelSynchronousSettingsFinder.EvaluateCurve(
+                            syncProfile.X, speed, syncProfile.RangeX);
+                        AddBand(result.TransitionProgress, ref horizontalLow,
+                            ref horizontalTransition, ref horizontalHigh);
+                        evaluated++;
+                    }
+                    catch (Exception) { }
+                }
+                if (syncProfile.Y.Mode.Equals("synchronous", StringComparison.OrdinalIgnoreCase))
+                {
+                    double speed = AxisCurveSpeed(syncProfile, rawY, vertical: true);
+                    try
+                    {
+                        var result = RawAccelSynchronousSettingsFinder.EvaluateCurve(
+                            syncProfile.Y, speed, syncProfile.RangeY);
+                        AddBand(result.TransitionProgress, ref verticalLow,
+                            ref verticalTransition, ref verticalHigh);
+                        evaluated++;
+                    }
+                    catch (Exception) { }
+                }
+            }
+        }
+
+        if (evaluated == 0)
+            return EmptyCurveExposure("No samples could be evaluated against the configured Synchronous axis.");
+
+        if (combined)
+            return ExposureFromCounts("Whole/Combined", evaluated, low, transition, high,
+                "Driver-faithful static curve input speed after cap/Domain/Lp and directional Range interpolation.");
+
+        int axisEvaluated = horizontalLow + horizontalTransition + horizontalHigh
+            + verticalLow + verticalTransition + verticalHigh;
+        return new RawAccelOriginalInputCurveExposure
+        {
+            Available = axisEvaluated > 0,
+            Mode = "By Component",
+            EvaluatedAxisSamples = axisEvaluated,
+            LowPlateauPercent = Percent(horizontalLow + verticalLow, axisEvaluated),
+            TransitionPercent = Percent(horizontalTransition + verticalTransition, axisEvaluated),
+            HighPlateauPercent = Percent(horizontalHigh + verticalHigh, axisEvaluated),
+            Horizontal = ExposureFromCounts("X", horizontalLow + horizontalTransition + horizontalHigh,
+                horizontalLow, horizontalTransition, horizontalHigh,
+                "X component speed; X Domain and X Range."),
+            Vertical = ExposureFromCounts("Y", verticalLow + verticalTransition + verticalHigh,
+                verticalLow, verticalTransition, verticalHigh,
+                "Y component speed; Y Domain and Y Range."),
+            ThresholdDefinition = "Low: effective sensitivity transition progress < 10%; Transition: 10–90%; High: > 90%.",
+            Status = "Computed independently for the Synchronous components that are configured."
+        };
+    }
+
+    static double CombinedCurveSpeed(
+        RawAccelSyncProfile profile,
+        double speedX,
+        double speedY,
+        out double rangeWeight)
+    {
+        double x = speedX, y = speedY;
+        double cap = profile.InputSpeedCap;
+        if (cap > 0)
+        {
+            double magnitude = Math.Sqrt(x * x + y * y);
+            if (magnitude > cap && magnitude > 1e-12)
+            {
+                double scale = cap / magnitude;
+                x *= scale;
+                y *= scale;
+            }
+        }
+        double angle = x <= 1e-12 ? Math.PI / 2 : Math.Atan(y / x);
+        double domainX = Math.Abs(x * profile.DomainX);
+        double domainY = Math.Abs(y * profile.DomainY);
+        double lp = profile.LpNorm >= 16
+            ? Math.Max(domainX, domainY)
+            : Math.Pow(Math.Pow(domainX, profile.LpNorm) + Math.Pow(domainY, profile.LpNorm),
+                1.0 / profile.LpNorm);
+        rangeWeight = profile.RangeX + (2.0 / Math.PI) * angle * (profile.RangeY - profile.RangeX);
+        return lp;
+    }
+
+    static double AxisCurveSpeed(RawAccelSyncProfile profile, double speed, bool vertical)
+    {
+        if (profile.InputSpeedCap > 0) speed = Math.Min(speed, profile.InputSpeedCap);
+        return speed * (vertical ? profile.DomainY : profile.DomainX);
+    }
+
+    static void AddBand(double progress, ref int low, ref int transition, ref int high)
+    {
+        if (progress < 0.10) low++;
+        else if (progress > 0.90) high++;
+        else transition++;
+    }
+
+    static RawAccelOriginalInputCurveExposure ExposureFromCounts(
+        string mode, int total, int low, int transition, int high, string status) => new()
+    {
+        Available = total > 0,
+        Mode = mode,
+        EvaluatedAxisSamples = total,
+        LowPlateauPercent = Percent(low, total),
+        TransitionPercent = Percent(transition, total),
+        HighPlateauPercent = Percent(high, total),
+        ThresholdDefinition = "Low: effective sensitivity transition progress < 10%; Transition: 10–90%; High: > 90%.",
+        Status = status
+    };
+
+    static double? Percent(int count, int total) => total > 0 ? count * 100.0 / total : null;
+
+    static double? Percentile(double[] sorted, double percentile)
+    {
+        if (sorted.Length == 0) return null;
+        double position = Math.Clamp(percentile, 0, 1) * (sorted.Length - 1);
+        int lower = (int)Math.Floor(position), upper = (int)Math.Ceiling(position);
+        if (lower == upper) return sorted[lower];
+        double fraction = position - lower;
+        return sorted[lower] * (1 - fraction) + sorted[upper] * fraction;
+    }
+
+    static RawAccelOriginalInputSpeedDistribution EmptyDistribution(string status) => new()
+    {
+        Status = status,
+        Unit = "not_combinable"
+    };
+
+    static RawAccelOriginalInputCurveExposure EmptyCurveExposure(string status) => new()
+    {
+        Status = status,
+        ThresholdDefinition = "Low: transition progress < 10%; Transition: 10–90%; High: > 90%."
+    };
+}
+
+public sealed class RawAccelOriginalInputSummary
+{
+    public int SchemaVersion { get; init; } = 1;
+    public string Source { get; init; } = "Raw Accel setExtraInfo ExtraInformation original counts";
+    public string Status { get; init; } = "unavailable";
+    public bool ConsentGranted { get; init; }
+    public bool ConsentRevoked { get; init; }
+    public string ConsentStatus { get; init; } = "not_consented";
+    public string ConsentSource { get; init; } = "";
+    public DateTimeOffset? ConsentAtUtc { get; init; }
+    public int CandidatePackets { get; init; }
+    public int TrustedPackets { get; init; }
+    public int RejectedPackets { get; init; }
+    public int DroppedRawInputPackets { get; init; }
+    public int CaptureCallbackErrors { get; init; }
+    public int CaptureReadErrors { get; init; }
+    public int NonMonotonicTimestamps { get; init; }
+    public int InvalidIntervals { get; init; }
+    public int LongInterarrivalGaps { get; init; }
+    public int ClampedIntervals { get; init; }
+    public int DistinctDevices { get; init; }
+    public string TimingConfidence { get; init; } = "unavailable";
+    public string[] TimingSources { get; init; } = Array.Empty<string>();
+    public RawAccelOriginalInputSpeedDistribution Speed { get; init; } = new();
+    public List<RawAccelOriginalInputDeviceSummary> Devices { get; init; } = new();
+    public List<string> Limitations { get; init; } = new();
+}
+
+public sealed class RawAccelOriginalInputDeviceSummary
+{
+    public string DevicePath { get; init; } = "";
+    public string? DeviceId { get; init; }
+    public string? DeviceName { get; init; }
+    public string? ProfileName { get; init; }
+    public string ConfigurationSource { get; init; } = "";
+    public double? DeviceDpi { get; init; }
+    public double? PollingRateHz { get; init; }
+    public bool PollTimeLock { get; init; }
+    public string[] TimingSources { get; init; } = Array.Empty<string>();
+    public int InvalidIntervals { get; init; }
+    public int NonMonotonicTimestamps { get; init; }
+    public int LongInterarrivalGaps { get; init; }
+    public int ClampedIntervals { get; init; }
+    public RawAccelOriginalInputSpeedDistribution Speed { get; init; } = new();
+    public List<RawAccelOriginalInputTaskSummary> Tasks { get; init; } = new();
+    public RawAccelOriginalInputCurveExposure CurveExposure { get; init; } = new();
+}
+
+public sealed class RawAccelOriginalInputTaskSummary
+{
+    public string Task { get; init; } = "";
+    public RawAccelOriginalInputSpeedDistribution Speed { get; init; } = new();
+    public RawAccelOriginalInputCurveExposure CurveExposure { get; init; } = new();
+}
+
+public sealed class RawAccelOriginalInputSpeedDistribution
+{
+    public bool Available { get; init; }
+    public int Samples { get; init; }
+    public string Unit { get; init; } = "";
+    public double? Minimum { get; init; }
+    public double? Maximum { get; init; }
+    public double? Mean { get; init; }
+    public double? P10 { get; init; }
+    public double? P25 { get; init; }
+    public double? P50 { get; init; }
+    public double? P75 { get; init; }
+    public double? P90 { get; init; }
+    public double? P95 { get; init; }
+    public double? P99 { get; init; }
+    public double? MeanIntervalMilliseconds { get; init; }
+    public double? IntervalCoefficientOfVariation { get; init; }
+    public string Status { get; init; } = "unavailable";
+}
+
+public sealed class RawAccelOriginalInputCurveExposure
+{
+    public bool Available { get; init; }
+    public string Mode { get; init; } = "";
+    public int EvaluatedAxisSamples { get; init; }
+    public double? LowPlateauPercent { get; init; }
+    public double? TransitionPercent { get; init; }
+    public double? HighPlateauPercent { get; init; }
+    public string ThresholdDefinition { get; init; } = "";
+    public string Status { get; init; } = "unavailable";
+    public RawAccelOriginalInputCurveExposure? Horizontal { get; init; }
+    public RawAccelOriginalInputCurveExposure? Vertical { get; init; }
+}
