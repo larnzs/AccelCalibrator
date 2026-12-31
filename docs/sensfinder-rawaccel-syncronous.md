@@ -1281,12 +1281,12 @@ For every discrete movement, derive the crosshair path from the initial view dir
 
 - **Path length:** sum of consecutive angular displacements.
 - **Direct displacement:** angular distance from the initial crosshair position to the target centre.
-- **Path efficiency:** direct displacement divided by actual path length, bounded to 0–1 when computed over the same interval.
+- **Path efficiency:** net angular displacement of the crosshair from the start to the measured endpoint divided by the cumulative path length over that same interval; it is bounded to 0–1.
 - **Cross-track deviation:** accumulated perpendicular distance from the ideal start-to-target axis.
 - **Curvature:** how much the path bends relative to the direct route.
 - **Direction reversals:** meaningful reversals of movement direction, excluding tiny sample noise.
 - **Correction count:** distinct post-onset movement corrections after the initial ballistic movement.
-- **Correction efficiency:** change in normalized target error before versus after each correction.
+- **Target-progress efficiency:** reduction in normalized target error divided by movement path length. Keep this separate from geometric path efficiency.
 - **Braking point:** when angular speed begins a sustained decline before target entry.
 - **Peak angular speed and time-to-peak.**
 - **Post-peak deceleration time and stopping distance.**
@@ -1621,13 +1621,14 @@ Known areas requiring explicit validation include the zero-speed limit in Gain e
 
 ## 14. Open questions / next research steps
 
-- Confirm whether the active profile uses **Whole / Combined** input or **By Component**. The Sync Speed chapter's graphs and example bracket assume Whole / Combined, Euclidean norm 2, Domain 1, and no input-speed smoothing.
+- Confirm whether the active profile uses **Whole / Combined** input or **By Component**. The current Sync Speed reference graphs assume Whole / Combined, Euclidean norm 2, Domain 1 and no input-speed smoothing.
 - Confirm which driver-side setting the product should expose as the user's intended “Raw Accel sensitivity” control. Output DPI is a global output scaling stage, but that interpretation must be agreed before it becomes the candidate variable.
-- Define the exact minimum number of blocks/sessions and stopping rule for Gain A/B.
-- Implement the target-relative geometry / stable-acquisition / jitter analysis specified in Section 9 and connect those derived metrics to the candidate report.
-- Decide how task-family trade-offs should affect the final recommendation.
-- The initial 400-DPI / no-normalization Sync Speed bracket is 1–5 from the user's empirical tests; validate the proportional mapping on each device before treating it as a starting bracket.
-- Add controlled near / medium / far target-distance strata and holdout target layouts so the selected profile is not overfit to one target geometry. Gamma is documented in Section 5 and Smooth in Section 6. Their recommendations must be revisited together after any major change to the anchor or gain envelope. Keep XY ratio and Rotation as separate later experiments.
+- Define the exact minimum number of blocks / sessions, minimum valid target samples and stopping rule for each parameter experiment.
+- Implement the target-relative geometry, stable-acquisition, path, correction and jitter analysis specified in Section 9 and connect those derived metrics to the dedicated Settings Finder candidate report.
+- Define the task-specific guardrails and how task-family trade-offs affect the final recommendation. The individual Flick, Micro and Tracking results must remain visible even if a composite score is also shown.
+- Add controlled near / medium / far target-distance strata, multiple angular target sizes and holdout target layouts so the selected profile is not overfit to one target geometry.
+- Confirm how the separate Raw Accel replay-validation original-count channel can be safely exposed to offline analysis, while keeping its device-matching / confirmation limits and not treating it as live driver verification.
+- Run small interaction checks for Sync Speed × Motivity and Gamma × Smooth after the individual sweeps. XY ratio and Rotation remain separate later experiments.
 
 ## 15. References
 
@@ -1639,3 +1640,5 @@ Known areas requiring explicit validation include the zero-speed limit in Gain e
 - Project formula notes: [RAWACCEL_FORMULAS.md](RAWACCEL_FORMULAS.md)
 - Project metrics inventory: [SENSITIVITY_ACCELERATION_METRICS_CATALOG.md](../SENSITIVITY_ACCELERATION_METRICS_CATALOG.md)
 - Existing Synchronous finder notes: [RAWACCEL_SYNCHRONOUS_SENS_FINDER.md](RAWACCEL_SYNCHRONOUS_SENS_FINDER.md)
+- Pursuit-tracking temporal versus spatial error analysis: [Böttcher et al., TRACK (2023/2024)](https://link.springer.com/article/10.3758/s13428-023-02065-w)
+- Fitts effective target width and throughput: [York University / GoFitts throughput method](https://www.yorku.ca/mack/FittsLawSoftware/doc/Throughput.html)
