@@ -41,9 +41,14 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         header.AddChild(Btn("BACK", VButton.Look.Primary, Main.I.ShowMenu, 110, 46, 16));
         col.AddChild(header);
 
-        var allRecords = RawAccelSyncSettingsHistory.Load();
-        var records = allRecords.Where(x => string.IsNullOrWhiteSpace(x.InteractionStudyId)).ToList();
         var factorialPlans = RawAccelSyncFactorialInteraction.LoadAll();
+        var factorialSourceRecords = RawAccelSyncSettingsHistory.LoadByRunIds(
+            factorialPlans.Select(x => x.SourceBaselineRunId));
+        var allRecords = RawAccelSyncSettingsHistory.Load()
+            .Concat(factorialSourceRecords)
+            .GroupBy(x => x.RunId, StringComparer.Ordinal)
+            .Select(x => x.First()).ToList();
+        var records = allRecords.Where(x => string.IsNullOrWhiteSpace(x.InteractionStudyId)).ToList();
         if (records.Count == 0 && factorialPlans.Count == 0)
         {
             col.AddChild(Paragraph(L.T("No Synchronous experiments have been saved. Start by activating the intended Raw Accel profile externally, then press B in the Finder to create the baseline for a calibration stage."),
@@ -437,7 +442,9 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             }
             else
             {
-                var analysis = RawAccelSyncFactorialInteraction.Analyze(plan, allRecords);
+                var factorialRunIds = new[] { plan.SourceBaselineRunId }.Concat(plan.CompletedRunIds);
+                var factorialRecords = RawAccelSyncSettingsHistory.LoadByRunIds(factorialRunIds);
+                var analysis = RawAccelSyncFactorialInteraction.Analyze(plan, factorialRecords);
                 if (analysis == null)
                 {
                     body.AddChild(Paragraph(L.T("The fixed-N schedule is complete, but its committed session records could not be reconstructed. Do not infer a winner from partial data."),
