@@ -1270,6 +1270,9 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 warmupSeconds: 1, restSeconds: 1, out var factorialPlan, out _)
             && factorialPlan != null
             && RawAccelSyncFactorialInteraction.Validate(factorialPlan, out _)
+            && factorialPlan.AcquisitionPolicy == factorialAcquisitionPolicy
+            && RawAccelSyncFactorialInteraction.Validate(
+                factorialPlan with { SchemaVersion = 1, AcquisitionPolicy = null }, out _)
             && factorialPlan.Cells.Select(x => x.Code).SequenceEqual(new[] { "00", "10", "01", "11" })
             && factorialPlan.Cells[0].CandidateId == factorialBaseline.CandidateId
             && factorialPlan.Cells[0].ProfileSignature == factorialBaseline.ProfileSignature
