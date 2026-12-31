@@ -328,6 +328,15 @@ public static class RawAccelSyncCrossFactorDesign
         _ => throw new ArgumentOutOfRangeException(nameof(factor)),
     };
 
+    static int Level(RawAccelSyncTrialCapture capture, string factor) => factor switch
+    {
+        "Distance" => capture.PlannedDistanceLevel,
+        "Angular size" => capture.PlannedSizeLevel,
+        "Amplitude" => capture.PlannedAmplitudeLevel,
+        "Direction" => capture.PlannedDirectionLevel,
+        _ => throw new ArgumentOutOfRangeException(nameof(factor)),
+    };
+
     static (double Rms, double MaximumAbsolute)? ComputeInteraction(
         IReadOnlyList<RawAccelSyncTrialCapture> captures,
         MetricDefinition metric,
