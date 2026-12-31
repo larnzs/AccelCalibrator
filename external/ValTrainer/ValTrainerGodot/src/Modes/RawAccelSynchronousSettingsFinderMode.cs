@@ -1819,16 +1819,31 @@ public static class RawAccelSyncSettingsHistory
             return false;
         }
 
-        var baseline = groupRecords.Where(x => x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)
-            .OrderBy(x => x.CreatedUtc).FirstOrDefault();
+        var baselineRecords = groupRecords.Where(x => x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)
+            .OrderBy(x => x.CreatedUtc).ToArray();
+        var baseline = baselineRecords.FirstOrDefault();
         if (baseline == null || !baseline.DriverProfileManuallyConfirmed)
         {
             reason = "A valid manually confirmed exploratory baseline is required before a power plan can be registered.";
             return false;
         }
+        if (baselineRecords.Any(x => !x.DriverProfileManuallyConfirmed
+                || !string.Equals(x.CandidateId, baseline.CandidateId, StringComparison.Ordinal)
+                || !string.Equals(x.ProfileSignature, baseline.ProfileSignature, StringComparison.Ordinal)))
+        {
+            reason = "The exploratory baseline records do not all refer to one manually confirmed, unchanged profile snapshot. Start a fresh baseline group.";
+            return false;
+        }
 
-        var candidates = groupRecords.Where(x => !x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)
-            .GroupBy(x => x.CandidateId, StringComparer.Ordinal)
+        var candidateRecordGroups = groupRecords.Where(x => !x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)
+            .GroupBy(x => x.CandidateId, StringComparer.Ordinal).ToArray();
+        if (candidateRecordGroups.Any(group => group.Any(x => !x.DriverProfileManuallyConfirmed
+                || !string.Equals(x.ProfileSignature, group.First().ProfileSignature, StringComparison.Ordinal))))
+        {
+            reason = "A candidate has exploratory preview runs with different profile signatures or missing manual confirmation. Start a fresh one-parameter preview for that profile.";
+            return false;
+        }
+        var candidates = candidateRecordGroups
             .Select(x => x.OrderBy(r => r.CreatedUtc).First())
             .OrderBy(x => x.CandidateId, StringComparer.Ordinal)
             .ToArray();
