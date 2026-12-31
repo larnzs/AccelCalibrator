@@ -85,6 +85,19 @@ public static class NativeSessionAnalysisCheck
                 && motivityYStage.Candidates[0].Profile.Y.Motivity == motivityYStage.Candidates[0].Motivity
                 && motivityYStage.Candidates[1].Profile.Y.Motivity == motivityYStage.Candidates[1].Motivity
                 && motivityYStage.Candidates.All(x => x.Profile.Y.Gain == tuningProfile.Y.Gain));
+            var nearNeutralMotivityProfile = new RawAccelSyncProfile
+            {
+                Name = "Near-neutral Motivity fixture",
+                Combined = false,
+                X = RawAccelSyncAxis.Create(false, 1.00000001, 1, 5, 0.25),
+                Y = RawAccelSyncAxis.Create(false, 1.5, 1, 5, 0.25),
+            };
+            var nearNeutralMotivityStage = RawAccelSyncTuningCore.CreateMotivityStage(
+                nearNeutralMotivityProfile, RawAccelSyncTuningAxis.X, multiplicativeHalfWidth: 1.15, seed: 7);
+            Check("Motivity search does not generate an almost-neutral lower candidate near the evaluator boundary",
+                nearNeutralMotivityStage.Candidates[0].Motivity == nearNeutralMotivityProfile.X.Motivity
+                && nearNeutralMotivityStage.Candidates[0].Motivity > RawAccelSyncTuningCore.MinimumEffectiveMotivityExclusive
+                && nearNeutralMotivityStage.Candidates[1].Motivity > nearNeutralMotivityStage.Candidates[0].Motivity);
             var wholeProfile = new RawAccelSyncProfile
             {
                 Name = "Whole fixture",
