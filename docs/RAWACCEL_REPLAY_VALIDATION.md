@@ -34,8 +34,8 @@ A matched device's profile mapping is read from the settings snapshot. If there 
 
 The Raw Accel driver calculates its time interval in the kernel callback, dividing the callback's QPC interval by the number of packets in that callback. Windows Raw Input is timestamped after the filter stack and does not expose those kernel callback batch boundaries. Therefore:
 
-- poll_time_lock with a configured polling rate is replayed using the exact fixed interval from the settings snapshot.
-- Otherwise, the replay estimates the driver's per-packet interval from consecutive Raw Input timestamps for the same device, then applies the configured minimum/maximum clamp and any polling-rate minimum.
+- poll_time_lock with a configured polling rate uses the fixed interval `1000 / polling_rate` (the driver sets both clamp bounds to that interval).
+- Otherwise, the replay estimates the driver's per-packet interval from consecutive Raw Input timestamps for the same device. The driver uses `1000 / polling_rate` as the effective minimum clamp when a rate is configured; when it is not, the saved `minimumTime` is used. The saved `maximumTime` remains the upper clamp.
 - The first sample for an auto-time device is skipped because its preceding interval is unavailable.
 - The report labels the time source and preserves skipped-sample counts. It must not be interpreted as a bit-exact proof of the kernel's internal callback schedule.
 
@@ -66,7 +66,7 @@ The same Original Input channel is now available in live Synchronous Finder sess
 - Raw Accel writes the signed original pair into `MOUSE_INPUT_DATA.ExtraInformation` before its own transform. ValTrainer decodes signed X from the low word and Y from the high word. It is still observed via WM_INPUT after the filter stack, not through an independent USB/HID report capture.
 - Poll Time Lock uses the persisted `minimumTime` as the fixed interval. Auto timing uses a per-device WM_INPUT inter-arrival estimate and the configured min/max clamp; callback batching remains unknowable.
 - The Native Session report and `.ratt.json` / Replay metadata include consent provenance, per-device configuration provenance, DPI normalization state, timestamp-integrity counters, speed quantiles and task-specific Synchronous curve exposure. The same summary is attached to each Synchronous History run.
-- Curve exposure is withheld if Device DPI is unresolved, stateful half-life smoothing is active, directional transforms are non-neutral, or the active axis is not Synchronous.
+- Curve exposure is weighted by each valid sample interval (Auto timing remains an inter-arrival estimate) and is withheld if Device DPI is unresolved, stateful half-life smoothing is active, directional transforms are non-neutral, or the active axis is not Synchronous.
 
 This live channel is named **Raw Accel Original Input**. Do not relabel it raw HID, physical sensor movement, or proof of live kernel-driver profile state. A physical Windows validation session remains required before relying on the channel in production recommendations.
 
