@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Godot;
+using ValTrainer.Analysis;
 using ValTrainer.Core;
 using ValTrainer.Game;
 
@@ -1042,7 +1043,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 orderSchedule?.MinimumRestSeconds ?? 0,
                 orderSchedule == null ? null : orderRestElapsedSeconds,
                 orderSchedule != null && orderRestAcknowledged,
-                humanFeedback.ToArray());
+                humanFeedback.ToArray(),
+                G.RawAccelOriginalInputSummary);
             savedRecordPath = RawAccelSyncSettingsHistory.Save(record);
 
             if (savedRecordPath != null && orderSchedule != null)
@@ -1678,7 +1680,8 @@ public sealed record RawAccelSyncSettingsRunRecord(
     double OrderMinimumRestSeconds = 0,
     double? OrderRestElapsedSeconds = null,
     bool OrderRestAcknowledged = false,
-    IReadOnlyList<RawAccelSyncTaskExperience>? HumanFeedback = null);
+    IReadOnlyList<RawAccelSyncTaskExperience>? HumanFeedback = null,
+    RawAccelOriginalInputSummary? OriginalInput = null);
 
 public sealed record RawAccelSyncNonInferiorityMargins(
     int SchemaVersion,
