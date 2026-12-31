@@ -2127,7 +2127,8 @@ public sealed record RawAccelSyncProfileOrderSchedule(
     IReadOnlyList<string> CompletedRunIds,
     DateTimeOffset? LastCompletedUtc = null,
     int TargetSessionsPerCondition = 4,
-    string PowerPlanId = "");
+    string PowerPlanId = "",
+    RawAccelSyncAcquisitionPolicy? AcquisitionPolicy = null);
 
 public static class RawAccelSyncSettingsHistory
 {
@@ -2659,11 +2660,16 @@ public static class RawAccelSyncSettingsHistory
             && (schedule.SchemaVersion == 1
                 ? schedule.TargetSessionsPerCondition == RawAccelSyncProfileOrder.SessionsPerConditionPerBlock
                     && string.IsNullOrWhiteSpace(schedule.PowerPlanId)
-                : schedule.SchemaVersion == 2
+                : schedule.SchemaVersion is 2 or 3
                     && schedule.TargetSessionsPerCondition >= RawAccelSyncProfileOrder.SessionsPerConditionPerBlock
                     && schedule.TargetSessionsPerCondition <= int.MaxValue / 2
                     && schedule.TargetSessionsPerCondition % RawAccelSyncProfileOrder.SessionsPerConditionPerBlock == 0
-                    && !string.IsNullOrWhiteSpace(schedule.PowerPlanId));
+                    && !string.IsNullOrWhiteSpace(schedule.PowerPlanId)
+                    && (schedule.SchemaVersion == 2
+                        ? schedule.AcquisitionPolicy == null
+                        : RawAccelSyncAcquisitionPolicyValidation.Validate(
+                            schedule.AcquisitionPolicy, schedule.ExperimentGroupId, out _)
+                            && schedule.AcquisitionPolicy!.RegisteredUtc < schedule.CreatedUtc));
         if (schedule == null
             || !scheduleSchemaValid
             || string.IsNullOrWhiteSpace(schedule.ScheduleId)
@@ -2689,7 +2695,7 @@ public static class RawAccelSyncSettingsHistory
             return false;
         }
 
-        if (schedule!.SchemaVersion == 2)
+        if (schedule!.SchemaVersion is 2 or 3)
         {
             var plan = LoadPowerPlan(schedule.ExperimentGroupId);
             int candidateIndex = plan == null
@@ -2897,7 +2903,7 @@ public static class RawAccelSyncSettingsHistory
 
         int scheduleOrdinal = LoadProfileOrderSchedules().Count;
         var schedule = new RawAccelSyncProfileOrderSchedule(
-            2,
+            3,
             Guid.NewGuid().ToString("N"),
             groupId,
             baseline.ExperimentContextId,
@@ -2913,7 +2919,8 @@ public static class RawAccelSyncSettingsHistory
             Array.Empty<string>(),
             null,
             powerPlan.PlannedSessionsPerCondition,
-            powerPlan.PlanId);
+            powerPlan.PlanId,
+            acquisitionPolicy);
         if (!ValidateProfileOrderSchedule(schedule, out reason)) return false;
 
         string path = ProfileOrderSchedulePath(groupId, candidateId, stage);
