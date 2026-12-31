@@ -547,7 +547,63 @@ public static class RawAccelSynchronousSettingsFinderCheck
             orderBaselinePreview,
             orderCandidatePreview,
         };
-        bool orderCreated = RawAccelSyncSettingsHistory.TryCreateProfileOrderSchedule(
+        var powerEndpointInputs = RawAccelSyncPowerPlanning.EndpointDefinitions
+            .Select(x => new RawAccelSyncPowerEndpointInput(x.MetricKey, 0.1, 0.25))
+            .ToArray();
+        Check("power plan requires positive pilot SD and MDE in all six declared metric units",
+            RawAccelSyncPowerPlanning.EndpointDefinitions.Count == 6
+            && RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(3) == 4
+            && RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(4) == 4
+            && RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(5) == 8
+            && RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(9) == 12
+            && RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(0) == null);
+        Check("power plan requires an explicitly supplied endpoint family and does not invent sample-size inputs",
+            !RawAccelSyncSettingsHistory.TrySavePowerPlan(
+                orderTestRecords, 0.05, 0.8, "synthetic test fixture", "synthetic test-only MDE rationale",
+                powerEndpointInputs.Take(5).ToArray(), out _, out _));
+
+        bool powerPlanCreated = RawAccelSyncSettingsHistory.TrySavePowerPlan(
+            orderTestRecords,
+            familywiseAlpha: 0.05,
+            targetPower: 0.8,
+            pilotDataSource: "synthetic deterministic regression fixture (not a production default)",
+            mdeRationale: "synthetic values used only to exercise plan persistence and fixed-N enforcement",
+            endpointInputs: powerEndpointInputs,
+            out var powerPlan,
+            out string powerPlanReason);
+        Check("power plan is persisted, validated and locks candidate multiplicity before schedules",
+            powerPlanCreated && powerPlan != null
+            && RawAccelSyncSettingsHistory.LoadPowerPlan(orderTestGroup)?.PlanId == powerPlan!.PlanId
+            && powerPlan.CandidateIds.SequenceEqual(new[] { "order-candidate" }, StringComparer.Ordinal)
+            && powerPlan.SimultaneousHypotheses == 6
+            && powerPlan.Endpoints.Count == 6
+            && powerPlan.PlannedSessionsPerCondition == 4
+            && powerPlan.MaximumRequiredSessionsPerCondition <= powerPlan.PlannedSessionsPerCondition
+            && RawAccelSyncPowerPlanning.Validate(powerPlan, orderTestGroup, out _));
+        if (powerPlan != null)
+        {
+            var changedPlan = powerPlan with { PlannedSessionsPerCondition = powerPlan.PlannedSessionsPerCondition + 4 };
+            Check("power plan rejects a modified fixed-N target after registration",
+                !RawAccelSyncPowerPlanning.Validate(changedPlan, orderTestGroup, out _));
+            Check("power plan locks its candidate list against post-registration additions",
+                !RawAccelSyncSettingsHistory.TrySavePowerPlan(
+                    orderTestRecords.Concat(new[] { orderCandidatePreview with { CandidateId = "unplanned-candidate" } }).ToArray(),
+                    0.05, 0.8, "synthetic test fixture", "attempted candidate-family change",
+                    powerEndpointInputs, out _, out _));
+        }
+
+        var roundTripSchedule = new RawAccelSyncProfileOrderSchedule(
+            2, "round-trip-schedule", orderTestGroup, "context", "baseline-id", "baseline-signature",
+            "candidate-id", "candidate-signature", RawAccelSyncProfileOrder.StageScreening,
+            "ABBA-BAAB", 5, 30, DateTimeOffset.UtcNow, Array.Empty<string>(),
+            null, 12, "test-power-plan");
+        Check("fixed-N order repeats balanced ABBA/BAAB blocks without changing per-block balance",
+            RawAccelSyncProfileOrder.TotalSessionCount(roundTripSchedule) == 24
+            && RawAccelSyncProfileOrder.ConditionAt(roundTripSchedule.OrderPattern, 0) == "A"
+            && RawAccelSyncProfileOrder.ConditionAt(roundTripSchedule.OrderPattern, 8) == "A"
+            && RawAccelSyncProfileOrder.ConditionAt(roundTripSchedule.OrderPattern, 15) == "B");
+
+                bool orderCreated = RawAccelSyncSettingsHistory.TryCreateProfileOrderSchedule(
             orderTestRecords, "order-candidate", RawAccelSyncProfileOrder.StageScreening,
             warmupSeconds: 5, minimumRestSeconds: 30,
             out var orderSchedule, out string orderCreateReason);
@@ -636,6 +692,8 @@ public static class RawAccelSynchronousSettingsFinderCheck
             string scheduleKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scheduleIdentity)));
             string schedulePath = Path.Combine(RawAccelSyncSettingsHistory.DirectoryPath, "profile-order-" + scheduleKey + ".json");
             if (File.Exists(schedulePath)) File.Delete(schedulePath);
+            string powerPlanPath = RawAccelSyncSettingsHistory.PowerPlanFilePath(orderTestGroup);
+            if (File.Exists(powerPlanPath)) File.Delete(powerPlanPath);
         }
 
         var holdoutBaselineMetrics = baselineMetrics with
