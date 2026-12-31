@@ -149,7 +149,8 @@ public static class RawAccelSettingsService
         public bool ActiveProfileVerified => false;
         public bool HasAnySetExtraInfoEnabled =>
             ParseStatus == "valid" &&
-            (DefaultSetExtraInfo == true || Devices.Any(x => x.SetExtraInfo == true && x.Disabled != true));
+            ((DefaultSetExtraInfo == true && DefaultDeviceDisabled != true)
+             || Devices.Any(x => x.SetExtraInfo == true && x.Disabled != true));
 
         /// <summary>
         /// Resolve setExtraInfo for one Windows Raw Input interface path. Raw Accel stores a
