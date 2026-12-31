@@ -389,7 +389,8 @@ public static class RawAccelSyncFactorialInteraction
                 reason = $"Factorial cell {Code(i)} does not contain its registered factor levels.";
                 return false;
             }
-            if (p.Cells[0].Profile.Combined != cell.Profile.Combined
+            if (p.Cells[0].Profile.Name != cell.Profile.Name
+                || p.Cells[0].Profile.Combined != cell.Profile.Combined
                 || p.Cells[0].Profile.LpNorm != cell.Profile.LpNorm
                 || p.Cells[0].Profile.DomainX != cell.Profile.DomainX
                 || p.Cells[0].Profile.DomainY != cell.Profile.DomainY
@@ -414,21 +415,16 @@ public static class RawAccelSyncFactorialInteraction
             RawAccelSyncAxis baselineY = p.Cells[0].Profile.Y;
             RawAccelSyncAxis candidateX = cell.Profile.X;
             RawAccelSyncAxis candidateY = cell.Profile.Y;
+            RawAccelSyncAxis RestoreRegisteredFactors(
+                RawAccelSyncAxis candidateAxis, RawAccelSyncAxis baselineAxis) =>
+                SetFactor(SetFactor(candidateAxis, p.FactorA, Get(baselineAxis, p.FactorA)),
+                    p.FactorB, Get(baselineAxis, p.FactorB));
+
             if (p.Axis == RawAccelSyncTuningAxis.X)
             {
-                candidateX = candidateX with
-                {
-                    SyncSpeed = baselineX.SyncSpeed, Motivity = baselineX.Motivity,
-                    Gamma = baselineX.Gamma, Smooth = baselineX.Smooth
-                };
+                candidateX = RestoreRegisteredFactors(candidateX, baselineX);
                 if (cell.Profile.Combined)
-                {
-                    candidateY = candidateY with
-                    {
-                        SyncSpeed = baselineY.SyncSpeed, Motivity = baselineY.Motivity,
-                        Gamma = baselineY.Gamma, Smooth = baselineY.Smooth
-                    };
-                }
+                    candidateY = RestoreRegisteredFactors(candidateY, baselineY);
                 if (candidateX != baselineX || candidateY != baselineY)
                 {
                     reason = $"Factorial cell {Code(i)} changed an axis field outside the two registered factors.";
@@ -437,11 +433,7 @@ public static class RawAccelSyncFactorialInteraction
             }
             else
             {
-                candidateY = candidateY with
-                {
-                    SyncSpeed = baselineY.SyncSpeed, Motivity = baselineY.Motivity,
-                    Gamma = baselineY.Gamma, Smooth = baselineY.Smooth
-                };
+                candidateY = RestoreRegisteredFactors(candidateY, baselineY);
                 if (candidateY != baselineY || candidateX != baselineX)
                 {
                     reason = $"Factorial cell {Code(i)} changed an axis field outside the two registered factors.";
@@ -494,6 +486,16 @@ public static class RawAccelSyncFactorialInteraction
         RawAccelSyncFactor.Smooth => x >= 0 && x <= 1,
         _ => false
     });
+    static RawAccelSyncAxis SetFactor(RawAccelSyncAxis axis, RawAccelSyncFactor factor, double value) =>
+        factor switch
+        {
+            RawAccelSyncFactor.SyncSpeed => axis with { SyncSpeed = value },
+            RawAccelSyncFactor.Motivity => axis with { Motivity = value },
+            RawAccelSyncFactor.Gamma => axis with { Gamma = value },
+            RawAccelSyncFactor.Smooth => axis with { Smooth = value },
+            _ => axis
+        };
+
     static double Get(RawAccelSyncAxis a, RawAccelSyncFactor f) => f switch
     {
         RawAccelSyncFactor.SyncSpeed => a.SyncSpeed,
