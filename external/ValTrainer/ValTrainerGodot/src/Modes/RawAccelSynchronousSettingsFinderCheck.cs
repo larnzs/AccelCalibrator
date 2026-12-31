@@ -990,6 +990,97 @@ public static class RawAccelSynchronousSettingsFinderCheck
         Check("matched holdout with overlapping intervals is inconclusive and cannot recommend a winner",
             inconclusiveHoldout.Status == "Holdout inconclusive" && inconclusiveHoldout.CandidateId == null);
 
+        var feedbackUtc = DateTimeOffset.UtcNow;
+        var validHumanFeedback = new[]
+        {
+            new RawAccelSyncTaskExperience("Flick", feedbackUtc, 6, 5, 6, 3, 2, false, 45),
+            new RawAccelSyncTaskExperience("Micro", feedbackUtc, 5, 6, 5, 4, 3, true, 0),
+            new RawAccelSyncTaskExperience("Tracking", feedbackUtc, 6, 6, 6, 2, 2, false, 90),
+        };
+        Check("human feedback requires exactly one valid 1–7 report for each Flick/Micro/Tracking block",
+            RawAccelSyncTaskExperienceValidation.Validate(validHumanFeedback, out _));
+        Check("human feedback rejects incomplete task sets and out-of-range subjective ratings",
+            !RawAccelSyncTaskExperienceValidation.Validate(validHumanFeedback.Take(2).ToArray(), out _)
+            && !RawAccelSyncTaskExperienceValidation.Validate(
+                validHumanFeedback.Select((x, i) => i == 0 ? x with { Fatigue = 8 } : x).ToArray(), out _));
+        Check("human feedback rejects negative or non-finite rest durations",
+            !RawAccelSyncTaskExperienceValidation.Validate(
+                validHumanFeedback.Select((x, i) => i == 0 ? x with { RestDurationSeconds = double.NaN } : x).ToArray(), out _));
+
+        var priorityUtc = DateTimeOffset.UtcNow;
+        var priorityPlan = new RawAccelSyncPowerPlan(
+            1, "priority-plan", "priority-group", "priority-context", "priority-base", "base-signature",
+            new[] { "flick-candidate", "tracking-candidate" },
+            new[] { "flick-signature", "tracking-signature" },
+            priorityUtc, 0.05, 0.8, 12,
+            new[]
+            {
+                new RawAccelSyncPowerEndpointPlan("FlickHitRate", "Flick hit rate", "pp", true, 1, 10, 4),
+                new RawAccelSyncPowerEndpointPlan("MicroHitRate", "Micro hit rate", "pp", true, 1, 10, 4),
+                new RawAccelSyncPowerEndpointPlan("FlickOvershootRate", "Flick overshoot rate", "pp", false, 1, 10, 4),
+                new RawAccelSyncPowerEndpointPlan("FlickUnderreachRate", "Flick underreach rate", "pp", false, 1, 10, 4),
+                new RawAccelSyncPowerEndpointPlan("MicroEndpointError", "Micro endpoint error", "R", false, 0.1, 0.2, 4),
+                new RawAccelSyncPowerEndpointPlan("TrackingNormalizedErrorRms", "Tracking normalized-error RMS", "R", false, 0.1, 0.2, 4),
+            },
+            4, 4, "deterministic test fixture", "test only",
+            RawAccelSyncPowerPlanning.SampleSizeMethod, RawAccelSyncPowerPlanning.FixedNStoppingRule);
+        var priorityBaseline = new RawAccelSyncTaskMetrics(
+            "priority-base", FlickTrials: 100, FlickHits: 70,
+            FlickOvershootRate: 0.20, FlickUnderreachRate: 0.15,
+            MicroTrials: 100, MicroHits: 70, MedianMicroEndpointErrorRadii: 0.50,
+            TrackingNormalizedErrorRms: 0.60, ValidBlocks: 4);
+        var flickCandidate = new RawAccelSyncTaskMetrics(
+            "flick-candidate", FlickTrials: 100, FlickHits: 80,
+            FlickOvershootRate: 0.10, FlickUnderreachRate: 0.10,
+            MicroTrials: 100, MicroHits: 70, MedianMicroEndpointErrorRadii: 0.50,
+            TrackingNormalizedErrorRms: 0.60, ValidBlocks: 4);
+        var trackingCandidate = new RawAccelSyncTaskMetrics(
+            "tracking-candidate", FlickTrials: 100, FlickHits: 70,
+            FlickOvershootRate: 0.20, FlickUnderreachRate: 0.15,
+            MicroTrials: 100, MicroHits: 70, MedianMicroEndpointErrorRadii: 0.50,
+            TrackingNormalizedErrorRms: 0.40, ValidBlocks: 4);
+        var priorityFrontier = RawAccelSynchronousSettingsFinder.ParetoFrontier(
+            new[] { priorityBaseline, flickCandidate, trackingCandidate });
+        Check("task-priority selection starts from the objective Pareto frontier, preserving Flick/Tracking trade-offs",
+            priorityFrontier.Select(x => x.CandidateId).OrderBy(x => x, StringComparer.Ordinal)
+                .SequenceEqual(new[] { "flick-candidate", "tracking-candidate" }, StringComparer.Ordinal));
+        var flickPriorityPolicy = new RawAccelSyncTaskPriorityPolicy(
+            1, "priority-group", priorityUtc.AddSeconds(1), RawAccelSyncTaskPriority.FlickPriority,
+            60, 20, 20, "Flick is the principal competitive task.");
+        var trackingPriorityPolicy = new RawAccelSyncTaskPriorityPolicy(
+            1, "priority-group", priorityUtc.AddSeconds(1), RawAccelSyncTaskPriority.TrackingPriority,
+            20, 20, 60, "Tracking endurance is the principal task.");
+        var balancedPriorityPolicy = new RawAccelSyncTaskPriorityPolicy(
+            1, "priority-group", priorityUtc.AddSeconds(1), RawAccelSyncTaskPriority.Balanced,
+            100.0 / 3.0, 100.0 / 3.0, 100.0 / 3.0, "Equal importance across all tasks.");
+        Check("task-priority policy accepts equal Balanced weights and valid weighted Flick/Tracking preferences",
+            RawAccelSyncTaskPriority.Validate(balancedPriorityPolicy, "priority-group", out _)
+            && RawAccelSyncTaskPriority.Validate(flickPriorityPolicy, "priority-group", out _)
+            && RawAccelSyncTaskPriority.Validate(trackingPriorityPolicy, "priority-group", out _));
+        Check("task-priority policy rejects non-positive weights, sums other than 100%, and a non-dominant requested priority",
+            !RawAccelSyncTaskPriority.Validate(flickPriorityPolicy with { MicroWeightPercent = 0 }, "priority-group", out _)
+            && !RawAccelSyncTaskPriority.Validate(flickPriorityPolicy with { FlickWeightPercent = 50 }, "priority-group", out _)
+            && !RawAccelSyncTaskPriority.Validate(
+                flickPriorityPolicy with { FlickWeightPercent = 30, MicroWeightPercent = 40, TrackingWeightPercent = 30 },
+                "priority-group", out _));
+        var noUniqueObjectiveWinner = new RawAccelSyncRecommendation(
+            "No unique winner", null, priorityFrontier.Select(x => x.CandidateId).ToArray(),
+            new[] { "Pareto trade-off fixture." }, Array.Empty<string>(), "Low");
+        var flickWeightedResult = RawAccelSyncTaskPriority.Apply(
+            noUniqueObjectiveWinner, priorityFrontier, priorityBaseline, priorityPlan, flickPriorityPolicy);
+        var trackingWeightedResult = RawAccelSyncTaskPriority.Apply(
+            noUniqueObjectiveWinner, priorityFrontier, priorityBaseline, priorityPlan, trackingPriorityPolicy);
+        Check("Flick-priority and Tracking-priority weights choose different candidates only within the Pareto frontier",
+            flickWeightedResult.CandidateId == "flick-candidate"
+            && trackingWeightedResult.CandidateId == "tracking-candidate"
+            && flickWeightedResult.ParetoCandidateIds.OrderBy(x => x, StringComparer.Ordinal)
+                .SequenceEqual(priorityFrontier.Select(x => x.CandidateId).OrderBy(x => x, StringComparer.Ordinal)));
+        var tiedTaskScores = RawAccelSyncTaskPriority.Apply(
+            noUniqueObjectiveWinner, new[] { priorityBaseline, flickCandidate, flickCandidate with { CandidateId = "same-performance" } },
+            priorityBaseline, priorityPlan, balancedPriorityPolicy);
+        Check("task-priority selection preserves no-unique-winner when MDE-normalized utilities tie",
+            tiedTaskScores.CandidateId == null && tiedTaskScores.Status == "No unique winner");
+
         Console.WriteLine(failures == 0
             ? "[rawaccel-sync-check] RESULT: PASS"
             : $"[rawaccel-sync-check] RESULT: FAIL ({failures})");
