@@ -1288,6 +1288,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         bool fileExists = RawAccelSyncSettingsHistory.AcquisitionPolicyFileExists(groupId);
         var schedules = RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(groupId);
         bool collectionStarted = schedules.Count > 0
+            || RawAccelSyncFactorialInteraction.HasStudyForSourceGroup(groupId)
             || groupRecords.Any(x => x.IsHoldout || !string.IsNullOrWhiteSpace(x.OrderScheduleId)
                 || !string.IsNullOrWhiteSpace(x.InteractionStudyId));
 
