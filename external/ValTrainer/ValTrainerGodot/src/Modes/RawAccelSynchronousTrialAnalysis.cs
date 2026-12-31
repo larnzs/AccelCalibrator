@@ -336,16 +336,27 @@ public static class RawAccelSyncTrialAnalyzer
         double longestDwell = segments.Count == 0 ? 0 : segments.Max(x => x.Duration);
         int entries = 0;
         int exits = 0;
+        int reentries = 0;
+        bool firstObservedAcquisition = inside[0];
         for (int i = 1; i < inside.Length; i++)
         {
-            if (medianDt > 0 && samples[i].TimeSeconds - samples[i - 1].TimeSeconds > medianDt * 3.0)
-                continue; // Unobserved intervals do not imply a target-boundary crossing.
-            if (!inside[i - 1] && inside[i]) entries++;
+            double dt = samples[i].TimeSeconds - samples[i - 1].TimeSeconds;
+            if (medianDt > 0 && dt > medianDt * 3.0)
+            {
+                // The first in-target sample after an unobserved interval is not a measured
+                // boundary crossing. It can establish the first observed acquisition state,
+                // but must not be counted as a re-entry.
+                if (!firstObservedAcquisition && inside[i]) firstObservedAcquisition = true;
+                continue;
+            }
+            if (!inside[i - 1] && inside[i])
+            {
+                entries++;
+                if (firstObservedAcquisition) reentries++;
+                else firstObservedAcquisition = true;
+            }
             else if (inside[i - 1] && !inside[i]) exits++;
         }
-        // If the trial begins already on-target, every later outside→inside transition is a re-entry.
-        // Otherwise the first such transition is the first entry and only subsequent transitions are re-entries.
-        int reentries = inside[0] ? entries : Math.Max(0, entries - 1);
         double? firstEntry = segments.Count > 0 ? segments[0].Start : null;
         double? stableAt = null;
         if (stableDwellSeconds is > 0 && double.IsFinite(stableDwellSeconds.Value))
@@ -882,7 +893,7 @@ public static class RawAccelSyncTrialAnalyzer
                         if (reacquisitionDwellSeconds is > 0 && double.IsFinite(reacquisitionDwellSeconds.Value))
                         {
                             var stableSegment = dwellSegments.FirstOrDefault(segment =>
-                                segment.Start >= reversalTime
+                                segment.Start >= entrySegment.Start
                                 && segment.Duration >= reacquisitionDwellSeconds.Value);
                             if (stableSegment != null)
                                 stableReacquisition.Add(
