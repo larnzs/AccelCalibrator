@@ -1959,8 +1959,16 @@ public static class RawAccelSyncSettingsHistory
         RawAccelSyncProfileOrderSchedule? schedule, out string reason)
     {
         reason = "";
+        bool scheduleSchemaValid = schedule != null
+            && (schedule.SchemaVersion == 1
+                ? schedule.TargetSessionsPerCondition == RawAccelSyncProfileOrder.SessionsPerConditionPerBlock
+                    && string.IsNullOrWhiteSpace(schedule.PowerPlanId)
+                : schedule.SchemaVersion == 2
+                    && schedule.TargetSessionsPerCondition >= RawAccelSyncProfileOrder.SessionsPerConditionPerBlock
+                    && schedule.TargetSessionsPerCondition % RawAccelSyncProfileOrder.SessionsPerConditionPerBlock == 0
+                    && !string.IsNullOrWhiteSpace(schedule.PowerPlanId));
         if (schedule == null
-            || schedule.SchemaVersion != 1
+            || !scheduleSchemaValid
             || string.IsNullOrWhiteSpace(schedule.ScheduleId)
             || string.IsNullOrWhiteSpace(schedule.ExperimentGroupId)
             || string.IsNullOrWhiteSpace(schedule.ExperimentContextId)
@@ -1974,7 +1982,7 @@ public static class RawAccelSyncSettingsHistory
             || !RawAccelSyncProfileOrder.IsValidTiming(schedule.WarmupSeconds, schedule.MinimumRestSeconds)
             || schedule.CreatedUtc == default
             || schedule.CompletedRunIds == null
-            || schedule.CompletedRunIds.Count > RawAccelSyncProfileOrder.SessionCount
+            || schedule.CompletedRunIds.Count > RawAccelSyncProfileOrder.TotalSessionCount(schedule)
             || schedule.CompletedRunIds.Any(string.IsNullOrWhiteSpace)
             || schedule.CompletedRunIds.Distinct(StringComparer.Ordinal).Count() != schedule.CompletedRunIds.Count
             || (schedule.CompletedRunIds.Count == 0) != (schedule.LastCompletedUtc == null)
@@ -1983,12 +1991,35 @@ public static class RawAccelSyncSettingsHistory
             reason = "The persisted profile-order schedule failed schema, identity, pattern, timing, or progress validation.";
             return false;
         }
+
+        if (schedule!.SchemaVersion == 2)
+        {
+            var plan = LoadPowerPlan(schedule.ExperimentGroupId);
+            int candidateIndex = plan == null
+                ? -1
+                : Array.FindIndex(plan.CandidateIds.ToArray(), id =>
+                    string.Equals(id, schedule.CandidateId, StringComparison.Ordinal));
+            bool planMatches = plan != null
+                && string.Equals(plan.PlanId, schedule.PowerPlanId, StringComparison.Ordinal)
+                && candidateIndex >= 0
+                && string.Equals(plan.ExperimentContextId, schedule.ExperimentContextId, StringComparison.Ordinal)
+                && string.Equals(plan.BaselineCandidateId, schedule.BaselineCandidateId, StringComparison.Ordinal)
+                && string.Equals(plan.BaselineProfileSignature, schedule.BaselineProfileSignature, StringComparison.Ordinal)
+                && string.Equals(plan.CandidateProfileSignatures[candidateIndex], schedule.CandidateProfileSignature, StringComparison.Ordinal)
+                && schedule.TargetSessionsPerCondition == plan.PlannedSessionsPerCondition
+                && schedule.CreatedUtc >= plan.RegisteredUtc;
+            if (!planMatches)
+            {
+                reason = "The schedule does not match its immutable, pre-registered power plan.";
+                return false;
+            }
+        }
         return true;
     }
 
     public static bool IsProfileOrderScheduleComplete(RawAccelSyncProfileOrderSchedule? schedule) =>
         ValidateProfileOrderSchedule(schedule, out _)
-        && schedule!.CompletedRunIds.Count == RawAccelSyncProfileOrder.SessionCount;
+        && schedule!.CompletedRunIds.Count == RawAccelSyncProfileOrder.TotalSessionCount(schedule);
 
     public static bool TryCreateProfileOrderSchedule(
         IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
