@@ -34,6 +34,139 @@ public static class NativeSessionAnalysisCheck
                 && !typeof(RawAccelCurveMath).GetNestedTypes(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
                     .Any(type => type.Name == "Processor"));
 
+            // The first Synchronous tuner stage changes one Motivity axis only and keeps the other curve controls fixed.
+            var tuningProfile = new RawAccelSyncProfile
+            {
+                Name = "Motivity tuner fixture",
+                Combined = false,
+                LpNorm = 2,
+                DomainX = 1.25,
+                DomainY = 0.75,
+                RangeX = 0.9,
+                RangeY = 1.1,
+                OutputDpi = 1000,
+                YxOutputDpiRatio = 1,
+                LrOutputDpiRatio = 1,
+                UdOutputDpiRatio = 1,
+                X = RawAccelSyncAxis.Create(false, 1.5, 1.1, 5, 0.25),
+                Y = RawAccelSyncAxis.Create(true, 2.0, 0.8, 7, 0.5),
+            };
+            var motivityXStage = RawAccelSyncTuningCore.CreateMotivityStage(
+                tuningProfile, RawAccelSyncTuningAxis.X, centre: 1.5, multiplicativeHalfWidth: 1.1, seed: 12345);
+            var motivityXLow = motivityXStage.Candidates[0].Profile;
+            var motivityXHigh = motivityXStage.Candidates[1].Profile;
+            Check("Motivity X candidates change only X while preserving Gain, Y curve and all profile-level controls",
+                motivityXStage.Candidates[0].Motivity < 1.5
+                && motivityXStage.Candidates[1].Motivity > 1.5
+                && Math.Abs(motivityXLow.X.Motivity - motivityXStage.Candidates[0].Motivity) < 1e-9
+                && Math.Abs(motivityXHigh.X.Motivity - motivityXStage.Candidates[1].Motivity) < 1e-9
+                && motivityXLow.X.Gain == tuningProfile.X.Gain
+                && motivityXHigh.X.Gain == tuningProfile.X.Gain
+                && motivityXLow.X.Gamma == tuningProfile.X.Gamma
+                && motivityXHigh.X.SyncSpeed == tuningProfile.X.SyncSpeed
+                && motivityXLow.Y.Motivity == tuningProfile.Y.Motivity
+                && motivityXHigh.Y.Gamma == tuningProfile.Y.Gamma
+                && motivityXLow.DomainX == tuningProfile.DomainX
+                && motivityXHigh.RangeY == tuningProfile.RangeY
+                && motivityXLow.InputSmoothHalfLife == tuningProfile.InputSmoothHalfLife);
+            var motivityXRepeat = RawAccelSyncTuningCore.CreateMotivityStage(
+                tuningProfile, RawAccelSyncTuningAxis.X, centre: 1.5, multiplicativeHalfWidth: 1.1, seed: 12345);
+            Check("Motivity block order is reproducible by seed and balanced as blind ABBA / BAAB",
+                motivityXStage.Order.SequenceEqual(motivityXRepeat.Order)
+                && motivityXStage.Candidates.Select(x => x.BlindLabel).SequenceEqual(motivityXRepeat.Candidates.Select(x => x.BlindLabel))
+                && motivityXStage.Order.Count(x => x == 0) == 2
+                && motivityXStage.Order.Count(x => x == 1) == 2
+                && (motivityXStage.VisibleOrder == "ABBA" || motivityXStage.VisibleOrder == "BAAB"));
+            var motivityYStage = RawAccelSyncTuningCore.CreateMotivityStage(
+                tuningProfile, RawAccelSyncTuningAxis.Y, centre: 2.0, multiplicativeHalfWidth: 1.1, seed: 54321);
+            Check("By Component Motivity Y candidates change only Y and preserve X",
+                motivityYStage.Candidates[0].Profile.X.Motivity == tuningProfile.X.Motivity
+                && motivityYStage.Candidates[1].Profile.X.Gamma == tuningProfile.X.Gamma
+                && motivityYStage.Candidates[0].Profile.Y.Motivity == motivityYStage.Candidates[0].Motivity
+                && motivityYStage.Candidates[1].Profile.Y.Motivity == motivityYStage.Candidates[1].Motivity
+                && motivityYStage.Candidates.All(x => x.Profile.Y.Gain == tuningProfile.Y.Gain));
+            var wholeProfile = new RawAccelSyncProfile
+            {
+                Name = "Whole fixture",
+                Combined = true,
+                X = RawAccelSyncAxis.Create(false, 1.5, 1, 5, 0.25),
+                Y = RawAccelSyncAxis.Create(false, 1.5, 1, 5, 0.25),
+            };
+            bool rejectedWholeY = false;
+            try
+            {
+                RawAccelSyncTuningCore.CreateMotivityStage(wholeProfile, RawAccelSyncTuningAxis.Y, seed: 9);
+            }
+            catch (InvalidOperationException) { rejectedWholeY = true; }
+            var wholeXStage = RawAccelSyncTuningCore.CreateMotivityStage(wholeProfile, RawAccelSyncTuningAxis.X, seed: 9);
+            Check("Whole mode permits only its shared X curve and rejects false independent Y tuning",
+                rejectedWholeY
+                && wholeXStage.Candidates.All(x =>
+                    Math.Abs(x.Profile.X.Motivity - x.Profile.Y.Motivity) < 1e-12));
+            var tuningObservations = new List<RawAccelSyncTuningBlockObservation>();
+            for (int i = 0; i < 4; i++)
+            {
+                var planned = motivityXStage.GetBlock(i);
+                var snapshot = RawAccelSyncTuningCore.CaptureBlockSnapshot(
+                    motivityXStage, i, planned.Candidate.Profile, profileManuallyConfirmed: true);
+                double score = planned.Condition == 0
+                    ? (i % 2 == 0 ? 1.1 : 1.0)
+                    : (i % 2 == 0 ? 0.2 : 0.1);
+                tuningObservations.Add(new RawAccelSyncTuningBlockObservation
+                {
+                    BlockIndex = i,
+                    CompositeScore = score,
+                    Snapshot = snapshot,
+                });
+            }
+            var motivityComparison = RawAccelSyncTuningCore.Compare(motivityXStage, tuningObservations);
+            var motivityStageResult = RawAccelSyncTuningCore.ToResult(
+                motivityXStage, tuningObservations, motivityComparison);
+            Check("Motivity tuning requires matching manually-confirmed per-block snapshots and compares block means",
+                tuningObservations.All(x => x.Snapshot.SettingsSnapshotMatchesCandidate
+                    && x.Snapshot.ProfileManuallyConfirmed
+                    && !x.Snapshot.ActiveDriverProfileVerified)
+                && motivityComparison.Winner == 0
+                && motivityComparison.TStatistic > 1
+                && motivityComparison.CentreAfter < motivityComparison.CentreBefore
+                && Math.Abs(motivityComparison.CentreAfter - 1.5 / Math.Sqrt(1.1)) < 1e-9
+                && motivityStageResult.Blocks.Count == 4
+                && motivityStageResult.Blocks.All(x => x.Snapshot.ActualProfileSnapshot.MotivityX
+                    == x.Snapshot.ExpectedValue));
+            bool rejectedUnconfirmedBlock = false;
+            try
+            {
+                var first = motivityXStage.GetBlock(0);
+                var unconfirmed = RawAccelSyncTuningCore.CaptureBlockSnapshot(
+                    motivityXStage, 0, first.Candidate.Profile, profileManuallyConfirmed: false);
+                var invalidObservations = tuningObservations.ToList();
+                invalidObservations[0] = new RawAccelSyncTuningBlockObservation
+                {
+                    BlockIndex = 0,
+                    CompositeScore = tuningObservations[0].CompositeScore,
+                    Snapshot = unconfirmed,
+                };
+                RawAccelSyncTuningCore.Compare(motivityXStage, invalidObservations);
+            }
+            catch (InvalidOperationException) { rejectedUnconfirmedBlock = true; }
+            bool rejectedWrongSettingsSnapshot = false;
+            try
+            {
+                var wrongSnapshot = RawAccelSyncTuningCore.CaptureBlockSnapshot(
+                    motivityXStage, 0, tuningProfile, profileManuallyConfirmed: true);
+                var invalidObservations = tuningObservations.ToList();
+                invalidObservations[0] = new RawAccelSyncTuningBlockObservation
+                {
+                    BlockIndex = 0,
+                    CompositeScore = tuningObservations[0].CompositeScore,
+                    Snapshot = wrongSnapshot,
+                };
+                RawAccelSyncTuningCore.Compare(motivityXStage, invalidObservations);
+            }
+            catch (InvalidOperationException) { rejectedWrongSettingsSnapshot = true; }
+            Check("Motivity scoring rejects unconfirmed blocks and settings snapshots that do not match the candidate",
+                rejectedUnconfirmedBlock && rejectedWrongSettingsSnapshot);
+
             var overshootGuidance = IssueGuidanceCatalog.Get("OVERSHOOT");
             var trackingGuidance = IssueGuidanceCatalog.Get("TRACK_BEHIND");
             var historicalGuidance = IssueGuidanceCatalog.Get("HESITATE");
