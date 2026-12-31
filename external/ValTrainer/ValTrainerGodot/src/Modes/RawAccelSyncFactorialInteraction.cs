@@ -619,6 +619,10 @@ public static class RawAccelSyncFactorialInteraction
     public static RawAccelSyncFactorialInteractionPlan? LoadByBaseline(string runId) =>
         LoadAll().FirstOrDefault(x => x.SourceBaselineRunId == runId);
 
+    public static bool HasStudyForSourceGroup(string experimentGroupId) =>
+        !string.IsNullOrWhiteSpace(experimentGroupId)
+        && LoadAll().Any(x => string.Equals(x.SourceExperimentGroupId, experimentGroupId, StringComparison.Ordinal));
+
     public static bool TrySave(RawAccelSyncFactorialInteractionPlan plan, out string reason)
     {
         reason = "";
