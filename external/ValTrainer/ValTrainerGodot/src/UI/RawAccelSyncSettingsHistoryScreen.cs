@@ -229,6 +229,9 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                         "Unavailable · fewer than 3 independent sessions", UiTheme.Dim);
                 }
 
+                if (!isBaseline)
+                    card.AddChild(BuildProfileOrderSchedulePanel(group.Key, groupRecords, candidate.CandidateId, k));
+
                 var curveAxis = RawAccelSyncAxis.Create(axis.Gain, axis.Motivity, axis.Gamma, axis.SyncSpeed, axis.Smooth);
                 var curve = RawAccelSynchronousSettingsFinder.SummarizeCurve(curveAxis, axis.SyncSpeed, latest.Profile.RangeX);
                 AddRow(rows, "10–90% transition speed",
@@ -242,6 +245,192 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         }
     }
 
+    Control BuildProfileOrderSchedulePanel(
+        string groupId,
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
+        string candidateId,
+        float k)
+    {
+        var panel = new VPanel
+        {
+            Title = "COUNTERBALANCED PROFILE ORDER",
+            Caption = "8 INDEPENDENT SESSIONS · 4 BASELINE A + 4 CANDIDATE B · PERSISTED SEQUENCE",
+            K = k,
+        };
+        var body = VBox(8 * k);
+        panel.AddChild(body);
+
+        void AddStage(string stage)
+        {
+            var stagePanel = new VPanel
+            {
+                Title = stage == RawAccelSyncProfileOrder.StageScreening
+                    ? "SCREENING ORDER"
+                    : "MATCHED HOLDOUT ORDER",
+                Caption = stage == RawAccelSyncProfileOrder.StageScreening
+                    ? "BALANCED A/B COMPARISON BEFORE CANDIDATE SELECTION"
+                    : "SEPARATE COUNTERBALANCED CONFIRMATION AFTER SCREENING AND MARGIN REGISTRATION",
+                K = k,
+            };
+            var rows = VBox(4 * k);
+            stagePanel.AddChild(rows);
+            var schedule = RawAccelSyncSettingsHistory.LoadProfileOrderSchedule(groupId, candidateId, stage);
+            if (schedule != null)
+            {
+                int completed = schedule.CompletedRunIds.Count;
+                string nextCondition = completed < RawAccelSyncProfileOrder.SessionCount
+                    ? RawAccelSyncProfileOrder.ConditionAt(schedule.OrderPattern, completed)
+                    : "COMPLETE";
+                AddRow(rows, "Persisted order", schedule.OrderPattern, UiTheme.Teal);
+                AddRow(rows, "Progress", $"{completed}/{RawAccelSyncProfileOrder.SessionCount} valid independent sessions", 
+                    completed == RawAccelSyncProfileOrder.SessionCount ? UiTheme.Good : UiTheme.Warn);
+                AddRow(rows, "Next profile", nextCondition == "A" ? "BASELINE A" : nextCondition == "B" ? "CANDIDATE B" : "COMPLETE",
+                    nextCondition == "COMPLETE" ? UiTheme.Good : UiTheme.Text);
+                AddRow(rows, "Warm-up / minimum rest",
+                    $"{schedule.WarmupSeconds:0.##} s / {schedule.MinimumRestSeconds:0.##} s", UiTheme.Text);
+                AddRow(rows, "Last valid session",
+                    schedule.LastCompletedUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", Inv) ?? "Not started", UiTheme.Dim);
+
+                if (completed < RawAccelSyncProfileOrder.SessionCount)
+                {
+                    var start = new Button
+                    {
+                        Text = "START NEXT ORDERED SESSION",
+                        CustomMinimumSize = new Vector2(300 * k, 46 * k),
+                        SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                    };
+                    start.Pressed += () =>
+                        Main.I.StartMode(() => new RawAccelSynchronousSettingsFinderMode(schedule.ScheduleId));
+                    rows.AddChild(start);
+                }
+            }
+            else
+            {
+                bool eligible = false;
+                string explanation;
+                if (stage == RawAccelSyncProfileOrder.StageScreening)
+                {
+                    bool hasBaseline = groupRecords.Any(x => x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0);
+                    bool hasPreview = groupRecords.Any(x => !x.IsBaseline && !x.IsHoldout
+                        && x.Metrics.ValidBlocks > 0
+                        && string.Equals(x.CandidateId, candidateId, StringComparison.Ordinal));
+                    eligible = hasBaseline && hasPreview && !groupRecords.Any(x => x.IsHoldout);
+                    explanation = eligible
+                        ? "Exploratory baseline and candidate runs are available. Register the balanced schedule before collecting comparison sessions."
+                        : "A valid exploratory baseline and one valid run for this candidate are required first. These preview runs are not used in the scheduled comparison.";
+                }
+                else
+                {
+                    var screeningSchedules = RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(groupId)
+                        .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
+                    var margins = RawAccelSyncSettingsHistory.LoadNonInferiorityMargins(groupId);
+                    var screeningRecords = RawAccelSyncSettingsHistory.OrderScreeningRecords(groupRecords, groupId)
+                        .Where(x => x.Metrics.ValidBlocks > 0).ToArray();
+                    var provisional = screeningRecords.Length > 0
+                        ? RawAccelSynchronousSettingsFinder.Recommend(
+                            RawAccelSyncSettingsHistory.AggregateCandidates(screeningRecords), holdoutConfirmed: false)
+                        : null;
+                    bool isWinner = string.Equals(provisional?.CandidateId, candidateId, StringComparison.Ordinal);
+                    eligible = screeningSchedules.Length > 0
+                        && screeningSchedules.All(RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete)
+                        && margins != null
+                        && isWinner;
+                    explanation = eligible
+                        ? "This candidate is the current provisional screening winner. The six holdout margins are registered; create its separate matched holdout order."
+                        : margins == null
+                            ? "Register all six non-inferiority margins first."
+                            : screeningSchedules.Length == 0 || screeningSchedules.Any(x => !RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete(x))
+                                ? "Complete every screening order schedule before creating a holdout order."
+                                : isWinner
+                                    ? "Holdout order is not available yet."
+                                    : "Only the current provisional screening winner can receive a holdout schedule.";
+                }
+
+                rows.AddChild(Paragraph(L.T(explanation), UiTheme.Body, 13, eligible ? UiTheme.Text : UiTheme.Dim));
+                if (eligible)
+                {
+                    var fields = new GridContainer
+                    {
+                        Columns = 2,
+                        SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                    };
+                    rows.AddChild(fields);
+
+                    LineEdit AddDurationField(string label)
+                    {
+                        var row = new HBoxContainer
+                        {
+                            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                            CustomMinimumSize = new Vector2(0, 42 * k),
+                        };
+                        row.AddChild(new Label
+                        {
+                            Text = label,
+                            CustomMinimumSize = new Vector2(210 * k, 0),
+                            VerticalAlignment = VerticalAlignment.Center,
+                            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+                            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                        });
+                        var input = new LineEdit
+                        {
+                            PlaceholderText = "Required · seconds",
+                            CustomMinimumSize = new Vector2(130 * k, 36 * k),
+                            SizeFlagsHorizontal = SizeFlags.ShrinkEnd,
+                        };
+                        row.AddChild(input);
+                        fields.AddChild(row);
+                        return input;
+                    }
+
+                    var warmup = AddDurationField("Unscored warm-up");
+                    var rest = AddDurationField("Minimum rest between sessions");
+                    var create = new Button
+                    {
+                        Text = stage == RawAccelSyncProfileOrder.StageScreening
+                            ? "CREATE SCREENING ORDER"
+                            : "CREATE HOLDOUT ORDER",
+                        CustomMinimumSize = new Vector2(250 * k, 44 * k),
+                    };
+                    var status = new Label
+                    {
+                        Text = "Enter both durations. Values are required and become immutable after schedule creation.",
+                        AutowrapMode = TextServer.AutowrapMode.WordSmart,
+                        SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                    };
+                    create.Pressed += () =>
+                    {
+                        bool validWarmup = double.TryParse(warmup.Text, NumberStyles.Float, Inv, out double warmupSeconds)
+                            && double.IsFinite(warmupSeconds) && warmupSeconds > 0;
+                        bool validRest = double.TryParse(rest.Text, NumberStyles.Float, Inv, out double restSeconds)
+                            && double.IsFinite(restSeconds) && restSeconds > 0;
+                        if (!validWarmup || !validRest)
+                        {
+                            status.Text = "Enter finite positive values for both durations. No defaults are assumed.";
+                            return;
+                        }
+
+                        if (RawAccelSyncSettingsHistory.TryCreateProfileOrderSchedule(
+                                groupRecords, candidateId, stage, warmupSeconds, restSeconds,
+                                out _, out string reason))
+                            Main.I.ShowRawAccelSyncSettingsHistory();
+                        else
+                            status.Text = reason;
+                    };
+                    rows.AddChild(create);
+                    rows.AddChild(status);
+                }
+            }
+
+            body.AddChild(stagePanel);
+        }
+
+        AddStage(RawAccelSyncProfileOrder.StageScreening);
+        AddStage(RawAccelSyncProfileOrder.StageHoldout);
+        body.AddChild(Paragraph(L.T(
+            "Sequence order alternates between ABBA-BAAB and BAAB-ABBA as schedules are created. A is the unchanged baseline; B is this one-parameter candidate. The same target-layout seed is used across profiles within the stage. Each session requires manual profile confirmation, rest and an unscored warm-up. The active kernel driver is not verified by the app."),
+            UiTheme.Body, 12, UiTheme.Dim));
+        return panel;
+    }
 
     Control BuildNonInferiorityMarginsPanel(
         string groupId,
