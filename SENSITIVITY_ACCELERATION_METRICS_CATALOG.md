@@ -459,6 +459,13 @@ These fields extend the existing per-frame target-relative data into candidate-l
 | Peak Angular Speed / Time-to-Peak | [DERIVED] | Maximum camera angular velocity and its time from movement onset. |
 | Braking Onset / Stopping Distance | [DERIVED] | Sustained deceleration start and angular distance travelled before stopping. |
 | Correction Count / Correction Efficiency | [DERIVED] | Distinct post-initial movements and whether each reduces target-relative error. |
+| Target Re-entry (TRE) | [DERIVED] | Number of enter → exit → re-enter events per target attempt. |
+| Task-Axis Crossing (TAC) | [DERIVED] | Meaningful crossings of the ideal start-to-target axis. |
+| Movement Direction Changes (MDC) | [DERIVED] | Meaningful along-axis direction changes during acquisition. |
+| Orthogonal Direction Changes (ODC) | [DERIVED] | Meaningful cross-track direction changes during acquisition. |
+| Movement Variability (MV) | [DERIVED] | Spread of path samples around their mean cross-track offset. |
+| Movement Error (ME) | [DERIVED] | Mean absolute cross-track deviation from the target approach axis. |
+| Movement Offset (MO) | [DERIVED] | Signed mean cross-track deviation / directional path bias. |
 
 ### Tracking and jitter
 
