@@ -1752,7 +1752,7 @@ public static class RawAccelSyncSettingsHistory
                 return false;
             }
             temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, System.IO.FileAccess.Write, FileShare.None))
                 JsonSerializer.Serialize(stream, schedule, JsonOptions);
             File.Move(temporary, path, overwrite: false);
             createdSchedule = schedule;
@@ -1837,7 +1837,7 @@ public static class RawAccelSyncSettingsHistory
         try
         {
             temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, System.IO.FileAccess.Write, FileShare.None))
                 JsonSerializer.Serialize(stream, updated, JsonOptions);
             File.Move(temporary, path, overwrite: true);
             updatedSchedule = updated;
