@@ -105,7 +105,7 @@ public static class RawAccelSyncCrossFactorDesign
         new("Flick", "OvershootRate", "Flick overshoot rate", "proportion",
             x => (x.Analysis.AlongAxisOvershootDepthRadii ?? 0) > 0 ? 1.0 : 0.0),
         new("Flick", "UnderreachRate", "Flick underreach rate", "proportion",
-            x => (x.Analysis.UndershootDepthRadii ?? 0) > 0 ? 1.0 : 0.0),
+            x => !x.Hit && (x.Analysis.UndershootDepthRadii ?? 0) > 0 ? 1.0 : 0.0),
         new("Micro", "HitRate", "Micro hit rate", "proportion",
             x => x.Hit ? 1.0 : 0.0),
         new("Micro", "EndpointError", "Micro endpoint error", "target radii",
