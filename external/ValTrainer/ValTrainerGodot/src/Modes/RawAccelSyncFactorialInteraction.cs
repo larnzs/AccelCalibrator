@@ -595,7 +595,9 @@ public static class RawAccelSyncFactorialInteraction
             && run.InteractionSlotIndex == slot && run.InteractionConditionIndex == cellIndex
             && run.CandidateId == cell.CandidateId && run.ProfileSignature == cell.ProfileSignature
             && run.ExperimentGroupId == studyId && run.ExperimentContextId == plan.ExperimentContextId
-            && run.OrderScheduleId == studyId && run.OrderSlotIndex == slot && run.OrderCondition == cell.Code
+            && run.OrderScheduleId == studyId && run.OrderPairCandidateId == cell.CandidateId
+            && run.OrderStage == "FactorialInteraction"
+            && run.OrderSlotIndex == slot && run.OrderCondition == cell.Code
             && Math.Abs(run.OrderWarmupSeconds - plan.WarmupSeconds) < 1e-9
             && Math.Abs(run.OrderMinimumRestSeconds - plan.MinimumRestSeconds) < 1e-9
             && run.OrderRestAcknowledged
@@ -644,6 +646,7 @@ public static class RawAccelSyncFactorialInteraction
             int condition = plan.SessionOrder[slot];
             var cell = plan.Cells[condition];
             if (!byId.TryGetValue(plan.CompletedRunIds[slot], out var run)
+                || run.SchemaVersion < 6
                 || run.InteractionSlotIndex != slot || run.InteractionConditionIndex != condition
                 || run.Metrics.ValidBlocks <= 0 || !run.DriverProfileManuallyConfirmed
                 || run.Metrics.CandidateId != cell.CandidateId
