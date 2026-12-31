@@ -259,6 +259,10 @@ public static class RawAccelSynchronousSettingsFinderCheck
             !RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
                 baseline, snapAndSpeedChanged, out string confounded)
             && confounded.Contains("Confounded", StringComparison.Ordinal));
+        Check("Whole/Combined mode rejects changes to the inactive Y profile axis",
+            !RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
+                baseline, baseline with { Y = baseline.Y with { SyncSpeed = 6.0 } }, out string inactiveYParameter)
+            && inactiveYParameter.Contains("Inactive Y-axis", StringComparison.OrdinalIgnoreCase));
         Check("controlled-variable guard treats equal X/Y Domain changes as one shared parameter",
             RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
                 baseline, baseline with { DomainX = 1.25, DomainY = 1.25 }, out string domainParameter)
