@@ -288,14 +288,13 @@ public sealed class RawAccelSyncAxis
 
         double x = Math.Max(speed, double.Epsilon);
         double logSpace = gammaConst * (Math.Log(x) - Math.Log(SyncSpeed));
+        if (speed == SyncSpeed) return 1;
         if (sharpness >= 16)
         {
             if (logSpace < -1) return 1 / Motivity;
             if (logSpace > 1) return Motivity;
             return Math.Exp(logSpace * logMotivity);
         }
-
-        if (Math.Abs(speed - SyncSpeed) < 1e-12) return 1;
         double logDiff = Math.Log(x) - Math.Log(SyncSpeed);
         if (logDiff > 0)
         {
@@ -312,7 +311,7 @@ public sealed class RawAccelSyncAxis
     }
 
     /// <summary>Raw Accel's Gain variant integrates the Synchronous activation and divides by speed.</summary>
-    double EvaluateGain(double speed)
+    public double EvaluateGain(double speed)
     {
         var table = gainTable ??= BuildGainTable();
         const int start = -3, stop = 9, num = 8;
@@ -344,15 +343,36 @@ public sealed class RawAccelSyncAxis
                 sum += EvaluateLegacy(a + interval) * interval;
                 sum += EvaluateLegacy(a + 2 * interval) * interval;
                 a = b;
-                table[n++] = sum;
+                // Raw Accel stores each cumulative LUT sample as float, not double.
+                table[n++] = (double)(float)sum;
             }
         }
-        table[n] = sum;
+        table[n] = (double)(float)sum;
         return table;
     }
 
     /// <summary>Effective sensitivity S(v) for Gain ON: the integrated Gain LUT divided by input speed.</summary>
     public double EvaluateIntegratedGainSensitivity(double speed) => EvaluateGain(Math.Max(0, speed));
+
+    /// <summary>
+    /// Derivative of the actual piecewise-linear, float-stored Raw Accel Gain LUT.
+    /// This is the driver-realized Gain f'(v), not the underlying continuous Legacy activation.
+    /// </summary>
+    public double EvaluateIntegratedGainDerivative(double speed)
+    {
+        var table = gainTable ??= BuildGainTable();
+        const int start = -3, stop = 9, num = 8;
+        const double xStart = 0.125;
+        if (!double.IsFinite(speed) || speed < 0)
+            throw new ArgumentOutOfRangeException(nameof(speed));
+        if (speed <= xStart) return table[0] / xStart;
+
+        int exponent = Math.Min((int)Math.Floor(Math.Log2(speed)), stop - 1);
+        double interval = Math.Pow(2, exponent) / num;
+        double indexFloat = num * ((exponent - start) + (speed / Math.Pow(2, exponent) - 1));
+        int index = Math.Min(Math.Max((int)Math.Floor(indexFloat), 0), table.Length - 2);
+        return (table[index + 1] - table[index]) / interval;
+    }
 
     public static RawAccelSyncAxis Create(bool gain, double motivity, double gamma, double syncSpeed, double smooth)
     {

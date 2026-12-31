@@ -974,3 +974,20 @@ This catalog intentionally leaves placement and interpretation decisions open fo
 - Which raw values should be exported per trial, per block, per stage, and per full session?
 
 No new optimizer behaviour is specified by this file. It is a shared inventory for deciding those questions before implementation.
+
+## 15. Raw Accel Synchronous Finder implementation coverage (prototype)
+
+This catalogue remains the shared metric inventory; the dedicated Synchronous Finder currently implements only a constrained subset. The exact boundary is documented in [the Synchronous Finder implementation status](docs/sensfinder-rawaccel-syncronous.md#14-current-implementation-status-and-constraints-2026-12-31).
+
+Implemented by the current prototype:
+
+- Read-only profile snapshot, explicitly confirmed Mouse Sensor DPI (no 800-DPI default fallback), and Raw Accel Device DPI resolution.
+- Raw Accel device/default polling rate, constant-time mode, minimum-time and maximum-time clamp context.
+- Fixed Game Sensitivity, official Gain LUT sensitivity and LUT-derivative Gain, supported-profile preflight and Domain-scaled Sync Speed bracket.
+- Baseline-grouped one-parameter screening, deterministic matched screening layouts, distinct seeded holdout, and task-level Flick / Micro / Tracking outcome metrics.
+- Flick spawn-to-click median and an 80 ms in-target stable-acquisition dwell median plus successful count/rate; these are separate measurements.
+- One-valid-session quality gate, dropped-frame-gap count, Pareto frontier and explicit holdout regression guardrails.
+
+Not available as measured values yet: verified pre-driver physical hand speed, raw HID velocity quantiles, tracking lag, spectral jitter, Fitts throughput, task-general stable acquisition, comfort/fatigue, randomized/counterbalanced candidate order, confidence intervals and effect sizes. These fields must remain unavailable or explicitly proxy-labelled; they must not be inferred from post-driver game movement.
+
+The current target-relative Tracking Jitter is a second-difference residual of the game-observed error vector. It is an end-to-end proxy, not physical hand jitter. Flick stable acquisition is defined by the prototype's 80 ms dwell and must not be generalized to other task families without validation.

@@ -101,6 +101,21 @@ public static class RawAccelSynchronousSettingsFinderCheck
             !wrongOutput.CanRun && !wrongOutput.OutputDpiIsStandard
             && wrongOutput.BlockingReasons.Any(x => x.Contains("Output DPI", StringComparison.OrdinalIgnoreCase)));
 
+        var invalidTimeClampState = CreateState(outputDpi: 1000, defaultDpi: 0)
+            with { DefaultMinimumTimeMs = 0.0, DefaultMaximumTimeMs = 100.0 };
+        var invalidTimeClamp = RawAccelSynchronousSettingsFinder.BuildPreflight(
+            800, RawAccelSynchronousSettingsFinder.FixedGameSensitivity, invalidTimeClampState, "default");
+        Check("invalid effective Raw Accel time clamps block the Finder",
+            !invalidTimeClamp.CanRun
+            && invalidTimeClamp.BlockingReasons.Any(x => x.Contains("time clamp", StringComparison.OrdinalIgnoreCase)));
+
+        var unconfirmedSensorDpi = RawAccelSynchronousSettingsFinder.BuildPreflight(
+            800, RawAccelSynchronousSettingsFinder.FixedGameSensitivity, baseState, "default",
+            mouseSensorDpiConfirmed: false);
+        Check("legacy 800-DPI display default cannot be used until the hardware DPI is explicitly confirmed",
+            !unconfirmedSensorDpi.CanRun
+            && unconfirmedSensorDpi.BlockingReasons.Any(x => x.Contains("not been explicitly confirmed", StringComparison.OrdinalIgnoreCase)));
+
         var wrongGameSens = RawAccelSynchronousSettingsFinder.BuildPreflight(
             800, 1.0, baseState, "default");
         Check("game sensitivity is validated but never mutated",
@@ -112,6 +127,12 @@ public static class RawAccelSynchronousSettingsFinderCheck
         Check("Gain ON has a finite, non-zero low-speed limit and matching derivative",
             lowSpeed.EffectiveSensitivity > 0 && double.IsFinite(lowSpeed.EffectiveSensitivity)
             && Math.Abs(lowSpeed.ActualGain - lowSpeed.EffectiveSensitivity) < 1e-10);
+        var stableSample = new RawAccelSyncTaskMetrics(
+            "stable-sample", FlickTrials: 18, FlickHits: 16,
+            MedianFlickStableAcquisitionMs: 350, FlickStableAcquisitionCount: 12);
+        Check("stable acquisition median and rate preserve the successful dwell count",
+            Math.Abs((stableSample.FlickStableAcquisitionRate ?? 0) - (12.0 / 18.0)) < 1e-10
+            && stableSample.MedianFlickStableAcquisitionMs == 350);
         var officialGainGolden = new[]
         {
             (Speed: 0.0, Sens: 0.666666686535, Gain: 0.666666686535),
@@ -141,6 +162,14 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 gainOnDerivativeMatches = false;
         }
         Check("Gain ON Actual Gain is the derivative of driver-LUT output velocity", gainOnDerivativeMatches);
+
+        var rangedResponse = RawAccelSynchronousSettingsFinder.EvaluateCurve(gainOn, 3.7, 0.5);
+        double expectedLow = 1 + (1.0 / gainOn.Motivity - 1) * 0.5;
+        double expectedHigh = 1 + (gainOn.Motivity - 1) * 0.5;
+        double expectedProgress = Math.Clamp(
+            (rangedResponse.EffectiveSensitivity - expectedLow) / (expectedHigh - expectedLow), 0, 1);
+        Check("Gain ON transition progress uses integrated, Range-adjusted Effective Sensitivity",
+            Math.Abs(rangedResponse.TransitionProgress - expectedProgress) < 1e-10);
 
         var summary = RawAccelSynchronousSettingsFinder.SummarizeCurve(gainOn, 5.0);
         Check("curve summary derives transition, steepest region and elasticity",
@@ -188,12 +217,25 @@ public static class RawAccelSynchronousSettingsFinderCheck
         Check("unequal Whole-mode Domain weights are blocked",
             !unequalDomain.CanRun
             && unequalDomain.BlockingReasons.Any(x => x.Contains("unequal X/Y Domain", StringComparison.OrdinalIgnoreCase)));
+        var unequalRange = RawAccelSynchronousSettingsFinder.BuildPreflight(
+            800, RawAccelSynchronousSettingsFinder.FixedGameSensitivity,
+            CreateState(outputDpi: 1000, defaultDpi: 0, rangeX: 1, rangeY: 0.8), "default");
+        Check("unequal X/Y Range weights are blocked because Whole-mode directional weighting is angle-dependent",
+            !unequalRange.CanRun
+            && unequalRange.BlockingReasons.Any(x => x.Contains("Unequal X/Y Range", StringComparison.OrdinalIgnoreCase)));
+
         var byComponent = RawAccelSynchronousSettingsFinder.BuildPreflight(
             800, RawAccelSynchronousSettingsFinder.FixedGameSensitivity,
             CreateState(outputDpi: 1000, defaultDpi: 0, combinedInput: false), "default");
         Check("By Component is blocked until independent X/Y protocols exist",
             !byComponent.CanRun
             && byComponent.BlockingReasons.Any(x => x.Contains("By Component", StringComparison.OrdinalIgnoreCase)));
+        var cappedPreflight = RawAccelSynchronousSettingsFinder.BuildPreflight(
+            800, RawAccelSynchronousSettingsFinder.FixedGameSensitivity,
+            CreateState(outputDpi: 1000, defaultDpi: 0, inputCap: 10), "default");
+        Check("an Input Speed Cap blocks the uncalibrated single-anchor search",
+            !cappedPreflight.CanRun
+            && cappedPreflight.BlockingReasons.Any(x => x.Contains("Input Speed Cap", StringComparison.OrdinalIgnoreCase)));
 
         var domainProfile = CreateProfile(outputDpi: 1000, defaultDpi: 0,
             domainX: 2, domainY: 3, inputCap: 2, syncSpeed: 5);
@@ -217,31 +259,44 @@ public static class RawAccelSynchronousSettingsFinderCheck
             !RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
                 baseline, snapAndSpeedChanged, out string confounded)
             && confounded.Contains("Confounded", StringComparison.Ordinal));
+        Check("controlled-variable guard treats equal X/Y Domain changes as one shared parameter",
+            RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
+                baseline, baseline with { DomainX = 1.25, DomainY = 1.25 }, out string domainParameter)
+            && domainParameter == "Domain");
+        Check("controlled-variable guard treats equal X/Y Range changes as one shared parameter",
+            RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
+                baseline, baseline with { RangeX = 0.8, RangeY = 0.8 }, out string rangeParameter)
+            && rangeParameter == "Range");
         Check("controlled-variable guard accepts an isolated Sync Speed change",
             RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
                 baseline, changed, out string parameter)
             && parameter == "X Sync Speed");
 
         var candidateA = new RawAccelSyncTaskMetrics(
-            "A", FlickTrials: 20, FlickHits: 18, MedianFlickAcquisitionMs: 300,
+            "A", FlickTrials: 20, FlickHits: 18, MedianFlickSpawnToClickMs: 300,
             FlickOvershootRate: 0.10, MicroTrials: 20, MicroHits: 16,
             MedianMicroEndpointErrorRadii: 0.30, MicroCorrectionCount: 2,
             MicroPathEfficiency: 0.75, TrackingNormalizedErrorRms: 0.45,
             TrackingJitterRms: 0.20, ValidBlocks: 4);
         var candidateB = new RawAccelSyncTaskMetrics(
-            "B", FlickTrials: 20, FlickHits: 16, MedianFlickAcquisitionMs: 330,
+            "B", FlickTrials: 20, FlickHits: 16, MedianFlickSpawnToClickMs: 330,
             FlickOvershootRate: 0.15, MicroTrials: 20, MicroHits: 19,
             MedianMicroEndpointErrorRadii: 0.18, MicroCorrectionCount: 1,
             MicroPathEfficiency: 0.85, TrackingNormalizedErrorRms: 0.35,
             TrackingJitterRms: 0.15, ValidBlocks: 4);
         var dominated = new RawAccelSyncTaskMetrics(
-            "C", FlickTrials: 20, FlickHits: 12, MedianFlickAcquisitionMs: 420,
+            "C", FlickTrials: 20, FlickHits: 12, MedianFlickSpawnToClickMs: 420,
             FlickOvershootRate: 0.35, MicroTrials: 20, MicroHits: 11,
             MedianMicroEndpointErrorRadii: 0.55, MicroCorrectionCount: 4,
             MicroPathEfficiency: 0.50, TrackingNormalizedErrorRms: 0.70,
             TrackingJitterRms: 0.35, ValidBlocks: 4);
         var frontier = RawAccelSynchronousSettingsFinder.ParetoFrontier(
             new[] { candidateA, candidateB, dominated });
+        var invalidCandidate = candidateA with { CandidateId = "invalid", ValidBlocks = 0 };
+        var frontierWithInvalid = RawAccelSynchronousSettingsFinder.ParetoFrontier(
+            new[] { candidateA, candidateB, dominated, invalidCandidate });
+        Check("session quality gate excludes invalid runs from the Pareto frontier",
+            frontierWithInvalid.Count == 2 && frontierWithInvalid.All(x => x.CandidateId != "invalid"));
         Check("Pareto selection preserves Flick-vs-Micro/Tracking trade-offs and removes a dominated candidate",
             frontier.Count == 2
             && frontier.Any(x => x.CandidateId == "A")
@@ -254,7 +309,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
         var baselineProfile = RawAccelSyncProfile.FromSettingsProfile(CreateProfile(1000, 0, syncSpeed: 5));
         var winningProfile = RawAccelSyncProfile.FromSettingsProfile(CreateProfile(1000, 0, syncSpeed: 6));
         var baselineMetrics = new RawAccelSyncTaskMetrics(
-            "baseline", FlickTrials: 20, FlickHits: 10, MedianFlickAcquisitionMs: 400,
+            "baseline", FlickTrials: 20, FlickHits: 10, MedianFlickSpawnToClickMs: 400,
             FlickOvershootRate: 0.35, MedianFlickOvershootRadii: 0.35,
             FlickUnderreachRate: 0.20, MedianFlickUnderreachRadii: 0.25,
             MicroTrials: 20, MicroHits: 10, MedianMicroEndpointErrorRadii: 0.80,
@@ -262,7 +317,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
             TrackingNormalizedErrorRms: 0.80, TrackingJitterRms: 0.50,
             TrackingReversalError: 0.70, ValidBlocks: 4);
         var winningMetrics = new RawAccelSyncTaskMetrics(
-            "winner", FlickTrials: 20, FlickHits: 18, MedianFlickAcquisitionMs: 300,
+            "winner", FlickTrials: 20, FlickHits: 18, MedianFlickSpawnToClickMs: 300,
             FlickOvershootRate: 0.10, MedianFlickOvershootRadii: 0.20,
             FlickUnderreachRate: 0.02, MedianFlickUnderreachRadii: 0.05,
             MicroTrials: 20, MicroHits: 18, MedianMicroEndpointErrorRadii: 0.20,
@@ -272,7 +327,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
         var holdoutMetrics = winningMetrics with
         {
             FlickHits = 17,
-            MedianFlickAcquisitionMs = 310,
+            MedianFlickSpawnToClickMs = 310,
             FlickOvershootRate = 0.11,
             MicroHits = 17,
             MedianMicroEndpointErrorRadii = 0.22,
@@ -299,6 +354,13 @@ public static class RawAccelSynchronousSettingsFinderCheck
         var contextGuard = RawAccelSyncSettingsHistory.Recommendation(new[] { baselineRecord, badContextRecord });
         Check("candidate history blocks comparisons when Mouse Sensor DPI changes",
             contextGuard.Status == "Confounded experiment context");
+        var timingDriftRecord = CreateRunRecord("bad-time-context", winningProfile, winningMetrics,
+            recommendationPreflight.Dpi, DateTimeOffset.UtcNow, "sync-speed-stage-1", false, false)
+            with { DefaultMinimumTimeMs = 0.125 };
+        var timingContextGuard = RawAccelSyncSettingsHistory.Recommendation(
+            new[] { baselineRecord, timingDriftRecord });
+        Check("candidate history rejects changed Raw Accel timing clamps",
+            timingContextGuard.Status == "Confounded experiment context");
 
         var failingHoldoutRecord = CreateRunRecord("winner", winningProfile,
             holdoutMetrics with { FlickHits = 5 }, recommendationPreflight.Dpi,
@@ -353,7 +415,15 @@ public static class RawAccelSynchronousSettingsFinderCheck
             1200,
             1200,
             experimentGroupId,
-            isBaseline);
+            isBaseline,
+            "test-context-" + experimentGroupId,
+            12345,
+            false,
+            0.0625,
+            100.0,
+            false,
+            0.0625,
+            100.0);
 
     static RawAccelSettingsService.State CreateState(
         double outputDpi,
@@ -362,6 +432,8 @@ public static class RawAccelSynchronousSettingsFinderCheck
         bool? defaultDeviceDisabled = false,
         double domainX = 1,
         double domainY = 1,
+        double rangeX = 1,
+        double rangeY = 1,
         double inputCap = 0,
         double syncSpeed = 5,
         bool combinedInput = true)
@@ -371,7 +443,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
             null, null, 1, 1.5, null, null, null, null, syncSpeed, null);
         var profile = new RawAccelSettingsService.Profile(
             "default", axis, axis, outputDpi, 1, 1, 1,
-            domainX, domainY, 1, 1, combinedInput, 2, 0, 0, 0, 0, 0, inputCap);
+            domainX, domainY, rangeX, rangeY, combinedInput, 2, 0, 0, 0, 0, 0, inputCap);
         var discovery = new RawAccelSettingsService.Discovery(
             "settings.json", true, "self-test fixture", null, null, null, false, "fixture");
         return new RawAccelSettingsService.State(

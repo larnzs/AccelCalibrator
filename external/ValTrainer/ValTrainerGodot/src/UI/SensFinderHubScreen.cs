@@ -133,9 +133,64 @@ public partial class SensFinderHubScreen : ScreenBase
             () => Main.I.StartMode(() => new RawAccelSensFinderMode()), 320, 54, 18);
         start.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         actions.AddChild(start);
-        actions.AddChild(Btn("DEDICATED HISTORY", VButton.Look.Secondary,
+        actions.AddChild(Btn("BASE SENS HISTORY", VButton.Look.Secondary,
             Main.I.ShowRawAccelHistory, 210, 54, 16));
         body.AddChild(actions);
+
+        // Synchronous calibration is deliberately independent from the Base Sens Finder above.
+        var syncPreflight = RawAccelSynchronousSettingsFinder.BuildPreflight(
+            settings.Dpi, Main.I.Sens, state, settings.RawAccelSelectedProfile,
+            settings.MouseSensorDpiConfirmed);
+        var syncHistory = RawAccelSyncSettingsHistory.Load();
+        var syncRecommendation = RawAccelSyncSettingsHistory.Recommendation(syncHistory);
+        var syncPanel = new VPanel
+        {
+            Title = "RAW ACCEL · SYNCHRONOUS SETTINGS FINDER",
+            Caption = "FIXED GAME SENS 3.1818181818 · EXTERNAL DRIVER · READ-ONLY PROFILE",
+            K = k,
+        };
+        var syncRows = VBox(0);
+        syncPanel.AddChild(syncRows);
+        AddRow(syncRows, "Finder preflight", syncPreflight.CanRun ? "READY" : "BLOCKED",
+            syncPreflight.CanRun ? UiTheme.Good : UiTheme.Warn);
+        AddRow(syncRows, "Fixed game sensitivity", RawAccelSynchronousSettingsFinder.FixedGameSensitivity.ToString("0.0000000000", Inv),
+            Math.Abs(Main.I.Sens - RawAccelSynchronousSettingsFinder.FixedGameSensitivity) < 1e-6 ? UiTheme.Good : UiTheme.Warn);
+        AddRow(syncRows, "Mouse Sensor DPI", settings.MouseSensorDpiConfirmed
+            ? settings.Dpi.ToString(Inv) + " · confirmed"
+            : settings.Dpi.ToString(Inv) + " · NOT CONFIRMED",
+            settings.MouseSensorDpiConfirmed ? UiTheme.Teal : UiTheme.Warn);
+        AddRow(syncRows, "Raw Accel DPI normalization", syncPreflight.Dpi.Normalization.ToString(),
+            syncPreflight.Dpi.IsKnown ? UiTheme.Good : UiTheme.Warn);
+        AddRow(syncRows, "Sync Speed bracket", syncPreflight.Dpi.Bracket is { } syncBracket
+            ? $"{syncBracket.Minimum:0.###} – {syncBracket.Maximum:0.###} · {syncBracket.Unit} · Domain ×{syncPreflight.Dpi.DomainScale:0.###}"
+            : "Unknown · resolve device DPI",
+            syncPreflight.Dpi.Bracket != null ? UiTheme.Teal : UiTheme.Warn);
+        AddRow(syncRows, "Output DPI / factor", syncPreflight.OutputDpi is { } syncOutput
+            ? $"{syncOutput:0.###} / {(syncOutput / RawAccelSynchronousSettingsFinder.StandardOutputDpi):0.###}"
+            : "Unknown",
+            syncPreflight.OutputDpiIsStandard ? UiTheme.Good : UiTheme.Warn);
+        AddRow(syncRows, "Saved Synchronous runs", syncHistory.Count.ToString(Inv), UiTheme.Accent);
+        AddRow(syncRows, "Latest experiment status", syncRecommendation.Status, UiTheme.Text);
+        body.AddChild(syncPanel);
+        if (!settings.MouseSensorDpiConfirmed)
+            body.AddChild(Paragraph(L.T("Confirm the actual hardware sensor DPI in Game Settings. ValTrainer's legacy default (800) is not treated as a hardware reading."), 
+                UiTheme.Body, 13, UiTheme.Warn));
+        if (syncPreflight.BlockingReasons.Count > 0)
+            body.AddChild(Paragraph(L.T("Preflight blockers: " + string.Join(" · ", syncPreflight.BlockingReasons)),
+                UiTheme.Body, 13, UiTheme.Warn));
+        if (syncPreflight.Warnings.Count > 0)
+            body.AddChild(Paragraph(L.T("Warnings: " + string.Join(" · ", syncPreflight.Warnings)),
+                UiTheme.Body, 13, UiTheme.Dim));
+        body.AddChild(Paragraph(L.T("This experiment changes no driver settings and never applies a Raw Accel curve to game input. You must edit the external profile yourself and manually confirm it. Press B in the mode to start a new baseline group, run one-parameter candidates, then use H for an independently seeded holdout. Candidate order is still player-controlled, not automatically counterbalanced."),
+            UiTheme.Body, 14, UiTheme.Warn));
+        var syncActions = HBox(10 * k);
+        var syncStart = Btn("START SYNCHRONOUS SETTINGS FINDER", VButton.Look.Primary,
+            () => Main.I.StartMode(() => new RawAccelSynchronousSettingsFinderMode()), 360, 54, 17);
+        syncStart.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        syncActions.AddChild(syncStart);
+        syncActions.AddChild(Btn("SYNCHRONOUS HISTORY", VButton.Look.Secondary,
+            Main.I.ShowRawAccelSyncSettingsHistory, 230, 54, 16));
+        body.AddChild(syncActions);
     }
 
     void AddRow(VBoxContainer rows, string label, string value, Color tint)

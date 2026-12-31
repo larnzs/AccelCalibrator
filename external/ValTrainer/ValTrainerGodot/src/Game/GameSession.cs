@@ -420,7 +420,8 @@ public partial class GameSession : Node3D, IGame
                         Main.I.Settings.MousepadWidthCm, Main.I.Settings.MousepadHeightCm,
                         MousePlaystyle.Name(Main.I.Settings.MousePlaystyle),
                         rawAccelStateSnapshot?.DefaultDpi,
-                        rawAccelStateSnapshot?.Devices.Count == 0);
+                        rawAccelStateSnapshot is { DefaultDeviceDisabled: false } activeDefault
+                            && activeDefault.Devices.All(x => x.Disabled == true));
                 }
                 catch (Exception ex)
                 {

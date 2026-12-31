@@ -115,6 +115,15 @@ jobs:
           & $env:GODOT --headless --editor --path external/ValTrainer/ValTrainerGodot --build-solutions --quit
           if ($LASTEXITCODE -ne 0) { throw "Godot C# solution build failed." }
 
+      - name: Run Raw Accel Synchronous Settings Finder checks
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $scratch = Join-Path $env:RUNNER_TEMP "rawaccel-sync-settings-check"
+          New-Item -ItemType Directory -Force $scratch | Out-Null
+          & $env:GODOT --headless --path external/ValTrainer/ValTrainerGodot -- --dev --data-dir $scratch --rawaccel-synchronous-settings-check
+          if ($LASTEXITCODE -ne 0) { throw "Raw Accel Synchronous Settings Finder checks failed." }
+
       - name: Run Native Session Analysis end-to-end check
         timeout-minutes: 3
         shell: pwsh

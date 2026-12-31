@@ -171,7 +171,7 @@ public sealed class RawAccelSessionTelemetry
     {
         var yAxis = profile == null ? null : profile.CombinedInput == true ? profile.Horizontal : profile.Vertical;
         double? resolvedDeviceDpi = device != null
-            ? device.Dpi ?? defaultDeviceDpi
+            ? device.Dpi
             : defaultDeviceDpiApplies ? defaultDeviceDpi : null;
         string modeX = (profile?.Horizontal.Mode ?? "").Trim().ToLowerInvariant();
         string modeY = (yAxis?.Mode ?? "").Trim().ToLowerInvariant();

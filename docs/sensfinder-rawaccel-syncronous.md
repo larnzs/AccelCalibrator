@@ -1,6 +1,6 @@
 # Raw Accel Synchronous Sens Finder — Research Notes
 
-> Status: Research / design in progress. This document records the current model and hypotheses; it is not yet an implementation specification.
+> Status: Research-backed design with a constrained code prototype. This is not a complete production implementation; see Section 14 for what is implemented and what remains deferred.
 >
 > File name intentionally follows the requested project spelling: `sensfinder-rawaccel-syncronous.md`. The Raw Accel mode itself is named **Synchronous**.
 
@@ -1910,33 +1910,41 @@ Therefore:
 
 The finder should clearly distinguish measured gameplay outcomes, imported configuration values, user-confirmed state, and any future verified pre-driver telemetry.
 
-## 14. Implementation constraints
+## 14. Current implementation status and constraints (2026-12-31)
 
-The existing Raw Accel Sens Finder path currently resembles the ordinary Sens Finder and varies trial/game sensitivity. That behaviour is incompatible with this design.
+The Synchronous Settings Finder is a constrained prototype of this design, not yet the full research-grade optimizer described in Sections 8–13. The implementation deliberately blocks profiles whose input or output semantics are not yet modelled with sufficient fidelity.
 
-The Synchronous Settings Finder must have its own experiment path:
+### 14.1 Implemented in the current prototype
 
-1. Keep game sensitivity fixed at **3.1818181818** throughout every trial.
-2. Never set trial sensitivity from the block's candidate value.
-3. Treat Gain as an externally changed profile property.
-4. Require the user to confirm the active profile before a block/session is accepted.
-5. Save the full profile snapshot with each session.
-6. Compare the two Gain conditions using matched task conditions and block-level statistics.
-7. Do not attempt to control or reapply Raw Accel settings from inside ValTrainer.
+1. **Separate experiment path.** The Synchronous Settings Finder is independent from Standard Sens Finder and Raw Accel Base Sens Finder. Its code does not modify `G.TrialSens`, write `settings.json`, control the external driver, or apply a second acceleration transform to game input.
+2. **Fixed game sensitivity.** Preflight requires Game Sensitivity to already equal **3.1818181818**. The mode does not change it.
+3. **Read-only profile and conservative DPI resolution.** Mouse Sensor DPI is the player-declared physical sensor DPI and must be explicitly confirmed in Game Settings before Finder preflight can pass; the legacy UI value of 800 is not treated as a sensor reading. A matched device must contain an explicit Device DPI value; a missing per-device value is not inherited from Default Device. Default Device DPI is accepted only when no enabled device record applies and Raw Accel explicitly enables the default device. Ambiguous device assignments block the run.
+4. **Input-speed reference.** The initial 400-DPI empirical Sync Speed bracket is scaled by Mouse Sensor DPI when normalization is disabled, or by the Raw Accel 1000-DPI normalization reference when enabled. Equal X/Y Domain weights are applied once as a multiplier to the bracket. Polling rate is not used as a direct Sync Speed multiplier.
+5. **Constrained profile support.** The initial protocol accepts Whole/Combined, Euclidean `LpNorm = 2`, equal positive X/Y Domain weights, equal non-negative X/Y Range weights, Output DPI 1000, neutral directional output ratios, no Input Speed Cap, and zero Rotation / Angle Snapping. Unequal Range weights activate angle-dependent directional weighting in Whole mode, so they are blocked rather than approximated. By Component and unsupported profile configurations are also blocked.
+6. **Formula fidelity.** Gain ON uses the official two-partition integration procedure and float-stored LUT samples. Effective Sensitivity is derived from the integrated LUT; Actual Gain is the derivative of the driver's piecewise-linear LUT output velocity. Gain OFF reports the derivative of its output-velocity function. The exact Sync Speed anchor is handled explicitly.
+7. **Per-axis display semantics.** Whole/Combined uses the shared activation function; the evaluator still applies the horizontal or vertical Domain/Range component at the correct point. The constrained preflight requires X/Y Domain and Range weights to be equal, so the supported initial profile is direction-independent.
+8. **Experiment groups.** Press **B** to create a new baseline group. A screening candidate must differ from that baseline by exactly one controlled parameter, and every candidate in the group must test that same parameter. Press **H** only for a profile already screened successfully in that group. A new baseline prevents later parameter sweeps from being mixed with the previous stage.
+9. **Matched target sequences.** Flick and Micro screening layouts in one group use the same deterministic seed; their Holdout layout uses a distinct deterministic seed. Tracking uses the same fixed sinusoidal target path in every run and is not seed-randomized. Candidate order is still chosen manually; the prototype does not yet randomize or counterbalance candidate order.
+10. **Context integrity.** Mouse DPI confirmation, Raw Accel Device DPI normalization, device identity, game and Raw Accel polling configuration, constant-time mode, Raw Accel minimum/maximum time clamps, mousepad, playstyle, and fixed profile settings are included in the run signature / context comparison. Invalid effective time clamps block preflight. A profile or timing change during a run aborts it.
+11. **Session quality gate.** Each complete valid run contributes at most one independent session, not three independent blocks merely because it contains Flick, Micro and Tracking tasks. The current operational gate requires all 18 Flick trials, all 24 Micro trials, at least 120 Tracking samples, at least 118 jitter samples, and no more than three frame gaps over 50 ms. Failed sessions remain inspectable but are excluded from Pareto aggregation.
+12. **Honest acquisition metrics.** Flick spawn-to-click time is named as such. A separate Flick stable-acquisition time and successful-dwell count/rate are recorded only after entering the target and remaining within its hit radius for an 80 ms dwell. This is a prototype threshold for Flick only, not a universal dwell definition for all tasks.
+13. **Holdout guardrails.** The selected candidate is not marked holdout-confirmed merely because a holdout file exists. The same candidate and experiment context must have a valid holdout, the required screening/holdout metrics must exist, and the declared task-regression guardrails must pass.
 
-### Formula implementation validation
+### 14.2 Explicitly not implemented yet
 
-Before relying on the evaluator for recommendations, compare the C# implementation against the official Raw Accel implementation over a deterministic matrix of:
+- Automatic candidate-order randomization and counterbalancing.
+- Multiple independent randomized blocks within one session, confidence intervals, effect sizes, a power analysis, or a statistically justified stopping rule. The current `ValidBlocks` count is the number of valid independent sessions.
+- A full acquisition event model with movement onset, first entry, first exit, stable reacquisition, dwell distribution, and task-specific thresholds for Flick, Micro and Tracking. The current 80 ms metric covers only Flick stable acquisition.
+- Tracking lag estimation, frequency-domain / spectral jitter, pre-driver hand-speed quantiles, and a verified raw HID stream. The current Tracking Jitter value is only a game-observed second-difference proxy relative to the target; it is not pre-driver hand jitter.
+- Fitts-law throughput, task-axis / orthogonal path decomposition at the full trial level, movement comfort, fatigue, and user confidence scores.
+- Automatic task-priority weighting. Flick, Micro and Tracking remain separate objectives; Pareto ties are not collapsed into a universal score.
+- Independent X/Y By Component calibration, unequal Domain weights, non-Euclidean Lp norms, Input Speed Cap, non-neutral directional ratios, Rotation and Angle Snapping optimization.
 
-- Motivity, Gamma, Sync Speed and Smooth values
-- Gain ON and OFF
-- Domain and Range values
-- Input speeds below, at and above Sync Speed
-- Near-zero speed and high-speed plateau regions
-- Whole/Combined and By Component input modes
-- Speed-cap behaviour
+### 14.3 Validation required before production recommendations
 
-Known areas requiring explicit validation include the zero-speed limit in Gain evaluation and the low-speed endpoint used by the curve graph. The offline evaluator must not show a discontinuity merely because it returns a placeholder value at zero.
+The headless regression checker compares the C# evaluator to official Gain LUT golden values, checks output-velocity derivatives, tests DPI-resolution rules, Domain scaling, supported-profile guards, one-parameter comparisons, history grouping, session-quality exclusion, and holdout context / regression checks. The Godot CI workflow runs this checker after the C# assembly is built.
+
+Passing these deterministic checks validates the constrained evaluator and its data-integrity guards; it does **not** establish a population-level performance improvement or complete the research protocol. Human playtesting, repeated independent sessions, and the deferred measurements above are still required before a general recommendation can be considered statistically strong.
 
 ## 15. Open questions / next research steps
 

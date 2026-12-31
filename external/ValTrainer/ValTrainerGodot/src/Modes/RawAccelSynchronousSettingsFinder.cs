@@ -59,6 +59,8 @@ public sealed record RawAccelSyncDpiResolution(
     double? SyncSpeedMinimum,
     double? SyncSpeedMaximum)
 {
+    public double DomainScale { get; init; } = 1.0;
+
     public RawAccelSyncSpeedBracket? Bracket => IsKnown
         && ScaleFrom400Dpi is { } scale
         && SyncSpeedMinimum is { } min
@@ -115,7 +117,7 @@ public sealed record RawAccelSyncTaskMetrics(
     string CandidateId,
     int FlickTrials = 0,
     int FlickHits = 0,
-    double? MedianFlickAcquisitionMs = null,
+    double? MedianFlickSpawnToClickMs = null,
     double? FlickOvershootRate = null,
     double? MedianFlickOvershootRadii = null,
     double? FlickUnderreachRate = null,
@@ -131,7 +133,8 @@ public sealed record RawAccelSyncTaskMetrics(
     double? TrackingReversalError = null,
     double? ComfortScore = null,
     int ValidBlocks = 0,
-    int DroppedSamples = 0)
+    int DroppedSamples = 0,
+    double? MedianFlickStableAcquisitionMs = null)
 {
     public double? FlickHitRate => FlickTrials > 0 ? (double)FlickHits / FlickTrials : null;
     public double? MicroHitRate => MicroTrials > 0 ? (double)MicroHits / MicroTrials : null;
@@ -164,11 +167,14 @@ public static class RawAccelSynchronousSettingsFinder
         int mouseSensorDpi,
         double currentGameSensitivity,
         RawAccelSettingsService.State? state,
-        string? preferredProfileName = null)
+        string? preferredProfileName = null,
+        bool mouseSensorDpiConfirmed = true)
     {
         var warnings = new List<string>();
         var blockers = new List<string>();
 
+        if (!mouseSensorDpiConfirmed)
+            blockers.Add("Mouse Sensor DPI has not been explicitly confirmed. Open Game Settings, enter the actual sensor DPI and press Enter; the default displayed value is not proof of the hardware DPI.");
         if (mouseSensorDpi <= 0 || mouseSensorDpi > 100_000)
             blockers.Add("Mouse Sensor DPI is missing or invalid. Set the actual mouse sensor DPI in ValTrainer Game Settings; no fallback DPI is assumed.");
 
@@ -230,12 +236,37 @@ public static class RawAccelSynchronousSettingsFinder
                 if (hasTemporalSmoothing)
                     warnings.Add("This profile uses temporal input/scale/output smoothing. The static curve remains analyzable, but live output is history-dependent; keep all half-life values fixed across candidates.");
 
-                if (!combined && selected.DomainX != selected.DomainY)
-                    warnings.Add("By Component mode uses separate X/Y speed domains. Sync Speed must be compared per axis, not as one combined vector.");
+                if (!combined)
+                    blockers.Add("By Component mode is not supported by this single-profile experiment. It requires independent X and Y candidate series.");
 
                 dpi = ResolveDpi(mouseSensorDpi, state, selected, resolved.Source);
                 if (!dpi.IsKnown)
                     blockers.Add(dpi.Status);
+
+                if (matchedDevice != null)
+                    ValidateTimeClamp(blockers, "Matched Raw Accel device",
+                        matchedDevice.MinimumTimeMs, matchedDevice.MaximumTimeMs);
+                else
+                    ValidateTimeClamp(blockers, "Raw Accel Default Device",
+                        state.DefaultMinimumTimeMs, state.DefaultMaximumTimeMs);
+
+                double domainScale = selected.DomainX ?? 1.0;
+                if (dpi.IsKnown && IsFinitePositive(domainScale))
+                {
+                    dpi = dpi with
+                    {
+                        ScaleFrom400Dpi = dpi.ScaleFrom400Dpi * domainScale,
+                        SyncSpeedMinimum = dpi.SyncSpeedMinimum * domainScale,
+                        SyncSpeedMaximum = dpi.SyncSpeedMaximum * domainScale,
+                        DomainScale = domainScale,
+                        Status = dpi.Status + $" Shared Domain X/Y weight scales the input-speed bracket by ×{domainScale:0.###}."
+                    };
+                    if (dpi.SyncSpeedMinimum is not { } scaledMinimum
+                        || dpi.SyncSpeedMaximum is not { } scaledMaximum
+                        || !double.IsFinite(scaledMinimum) || !double.IsFinite(scaledMaximum)
+                        || scaledMinimum <= 0 || scaledMaximum <= scaledMinimum)
+                        blockers.Add("The combined DPI and Domain scaling produces an invalid Sync Speed bracket.");
+                }
             }
         }
 
@@ -245,8 +276,28 @@ public static class RawAccelSynchronousSettingsFinder
                 blockers.Add("Domain weights must be finite and greater than zero.");
             if (!IsFiniteNonNegative(selected.RangeX ?? 1) || !IsFiniteNonNegative(selected.RangeY ?? 1))
                 blockers.Add("Range weights must be finite and non-negative.");
+            if (Math.Abs((selected.RangeX ?? 1) - (selected.RangeY ?? 1)) > ParameterTolerance)
+                blockers.Add("Unequal X/Y Range weights are not supported in the initial Whole/Combined curve model.");
             if (!IsFinitePositive(selected.LpNorm ?? 2))
                 blockers.Add("The Lp norm must be finite and greater than zero.");
+            else if (Math.Abs((selected.LpNorm ?? 2) - 2.0) > ParameterTolerance)
+                blockers.Add("The initial Sync Speed search supports Euclidean LpNorm = 2 only.");
+
+            if (Math.Abs((selected.DomainX ?? 1) - (selected.DomainY ?? 1)) > ParameterTolerance)
+                blockers.Add("Unequal X/Y Domain weights are not supported by the single-anchor Sync Speed search.");
+
+            if ((selected.InputSpeedCap ?? 0) > ParameterTolerance)
+                blockers.Add("Input Speed Cap must be disabled (0) for the initial Sync Speed bracket; capped input-speed distributions are not yet calibrated.");
+
+            if (Math.Abs(selected.RotationDegrees ?? 0) > ParameterTolerance)
+                blockers.Add("Non-zero Rotation is not supported by the initial Synchronous Finder.");
+            if (Math.Abs(selected.AngleSnappingDegrees ?? 0) > ParameterTolerance)
+                blockers.Add("Non-zero Angle Snapping is not supported by the initial Synchronous Finder.");
+
+            if (Math.Abs((selected.YxOutputDpiRatio ?? 1) - 1) > ParameterTolerance
+                || Math.Abs((selected.LrOutputDpiRatio ?? 1) - 1) > ParameterTolerance
+                || Math.Abs((selected.UdOutputDpiRatio ?? 1) - 1) > ParameterTolerance)
+                blockers.Add("Directional output DPI ratios must remain neutral (1.0) for the initial Synchronous Finder.");
         }
 
         return new RawAccelSynchronousPreflight(
@@ -284,24 +335,32 @@ public static class RawAccelSynchronousSettingsFinder
         string identity;
         if (assigned.Length == 1)
         {
-            rawDpi = assigned[0].Dpi ?? state.DefaultDpi;
-            source = assigned[0].Dpi.HasValue
-                ? "matched Raw Accel device configuration"
-                : "matched device inherits Raw Accel default-device DPI";
+            // A device-specific configuration is authoritative. Do not silently inherit the default
+            // configuration when this matched device omits DPI: it may intentionally be independent.
+            rawDpi = assigned[0].Dpi;
+            if (rawDpi == null)
+                return UnknownDpi(mouseSensorDpi,
+                    "The matched Raw Accel device has no explicit Device DPI value. Default Device DPI is not inherited for a matched device.");
+            source = "matched Raw Accel device configuration";
             identity = string.IsNullOrWhiteSpace(assigned[0].Id)
                 ? assigned[0].Name ?? "matched device (no ID)"
                 : assigned[0].Id!;
         }
         else
         {
-            bool hasOtherActiveAssignments = state.Devices.Any(d => d.Disabled != true
-                && !string.IsNullOrWhiteSpace(d.ProfileName));
-            if (hasOtherActiveAssignments || state.Devices.Count > 0)
+            bool hasEnabledDeviceRecords = state.Devices.Any(d => d.Disabled != true);
+            if (hasEnabledDeviceRecords)
                 return UnknownDpi(mouseSensorDpi,
                     "No unique enabled device assignment matches the selected profile. The default-device DPI cannot safely be assumed for this mouse.");
 
-            rawDpi = state.DefaultDpi ?? 0;
-            source = "Raw Accel default-device configuration";
+            if (state.DefaultDeviceDisabled != false)
+                return UnknownDpi(mouseSensorDpi,
+                    "No matched device exists and Raw Accel Default Device is not explicitly enabled; default-device DPI cannot be assumed.");
+
+            rawDpi = state.DefaultDpi;
+            if (rawDpi == null)
+                return UnknownDpi(mouseSensorDpi, "Raw Accel Default Device DPI is missing or invalid.");
+            source = "enabled Raw Accel default-device configuration";
             identity = "default device configuration";
         }
 
@@ -347,6 +406,15 @@ public static class RawAccelSynchronousSettingsFinder
         false, reason, dpi, null, RawAccelDpiNormalizationState.Unknown,
         RawAccelSyncSpeedUnit.Unknown, "unresolved", "unresolved", null, null, null);
 
+    static void ValidateTimeClamp(
+        List<string> blockers, string label, double? minimumTimeMs, double? maximumTimeMs)
+    {
+        if (minimumTimeMs is not { } minimum || maximumTimeMs is not { } maximum
+            || !double.IsFinite(minimum) || !double.IsFinite(maximum)
+            || minimum <= 0 || maximum < minimum)
+            blockers.Add($"{label} minimum/maximum time clamp is missing or invalid. Use finite positive millisecond values with maximum >= minimum.");
+    }
+
     static bool IsFinitePositive(double x) => double.IsFinite(x) && x > 0;
     static bool IsFiniteNonNegative(double x) => double.IsFinite(x) && x >= 0;
 
@@ -364,21 +432,21 @@ public static class RawAccelSynchronousSettingsFinder
             throw new InvalidOperationException("The response evaluator accepts Synchronous axes only.");
 
         double speed = curveInputSpeed;
-        double rawActivation = axis.EvaluateLegacy(speed);
         double effectiveSensitivity;
         double actualGain;
 
         if (axis.Gain)
         {
-            // Gain ON: the selected Legacy activation is the actual Gain curve.
-            // The driver integrates it and divides by speed for the multiplier (running-average sensitivity).
+            // Gain ON: Effective Sensitivity is the driver's integrated LUT / speed;
+            // Actual Gain is the derivative of the driver's piecewise-linear output-velocity LUT.
             double rawAverageSensitivity = axis.EvaluateGain(speed);
             effectiveSensitivity = ApplyRange(rawAverageSensitivity, rangeWeight);
-            actualGain = ApplyRange(rawActivation, rangeWeight);
+            actualGain = ApplyRange(axis.EvaluateIntegratedGainDerivative(speed), rangeWeight);
         }
         else
         {
             // Gain OFF: the selected Legacy activation is sensitivity, not actual Gain.
+            double rawActivation = axis.EvaluateLegacy(speed);
             effectiveSensitivity = ApplyRange(rawActivation, rangeWeight);
             double derivative = Derivative(axis, speed);
             actualGain = effectiveSensitivity + speed * derivative * rangeWeight;
@@ -388,10 +456,12 @@ public static class RawAccelSynchronousSettingsFinder
         double elasticity = speed > 0 && effectiveSensitivity > 0
             ? actualGain / effectiveSensitivity
             : double.NaN;
-        double low = 1.0 / axis.Motivity;
-        double high = axis.Motivity;
+        // Transition progress describes the effective sensitivity actually presented by the curve,
+        // including Gain's integrated LUT and the configured Range weight.
+        double low = ApplyRange(1.0 / axis.Motivity, rangeWeight);
+        double high = ApplyRange(axis.Motivity, rangeWeight);
         double progress = high > low
-            ? Math.Clamp((rawActivation - low) / (high - low), 0, 1)
+            ? Math.Clamp((effectiveSensitivity - low) / (high - low), 0, 1)
             : 0;
 
         return new RawAccelSyncCurveResponse(
@@ -478,8 +548,9 @@ public static class RawAccelSynchronousSettingsFinder
         if (!string.Equals(axis.Mode, "synchronous", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The selected profile axis is not Synchronous.");
 
-        double domain = vertical && !combined ? profile.DomainY ?? 1 : profile.DomainX ?? 1;
-        double range = vertical && !combined ? profile.RangeY ?? 1 : profile.RangeX ?? 1;
+        // Whole/Combined shares one activation curve, but Domain and Range are still applied per output axis.
+        double domain = vertical ? profile.DomainY ?? 1 : profile.DomainX ?? 1;
+        double range = vertical ? profile.RangeY ?? 1 : profile.RangeX ?? 1;
         double syncSpeed = axis.SyncSpeed;
         if (!IsFinitePositive(domain) || !IsFinitePositive(syncSpeed))
             throw new InvalidOperationException("The selected axis has invalid Domain or Sync Speed.");
@@ -655,6 +726,7 @@ public static class RawAccelSynchronousSettingsFinder
             || !Same(baseline.LrOutputDpiRatio, candidate.LrOutputDpiRatio)
             || !Same(baseline.UdOutputDpiRatio, candidate.UdOutputDpiRatio)) changes.Add("Directional Output Ratios");
         if (!Same(baseline.RotationDegrees, candidate.RotationDegrees)) changes.Add("Rotation");
+        if (!Same(baseline.SnapDegrees, candidate.SnapDegrees)) changes.Add("Angle Snapping");
         if (!Same(baseline.InputSpeedCap, candidate.InputSpeedCap)) changes.Add("Input Speed Cap");
         if (!Same(baseline.InputSmoothHalfLife, candidate.InputSmoothHalfLife)
             || !Same(baseline.ScaleSmoothHalfLife, candidate.ScaleSmoothHalfLife)
@@ -683,8 +755,10 @@ public static class RawAccelSynchronousSettingsFinder
         IReadOnlyList<RawAccelSyncTaskMetrics> candidates)
     {
         if (candidates == null || candidates.Count == 0) return Array.Empty<RawAccelSyncTaskMetrics>();
-        return candidates.Where(candidate =>
-            !candidates.Any(other => !ReferenceEquals(candidate, other)
+        // Exclude sessions that failed the independent-session data-quality gate from optimization.
+        return candidates.Where(candidate => candidate.ValidBlocks > 0
+            && !candidates.Any(other => other.ValidBlocks > 0
+                && !ReferenceEquals(candidate, other)
                 && !string.Equals(candidate.CandidateId, other.CandidateId, StringComparison.Ordinal)
                 && Dominates(other, candidate)))
             .OrderByDescending(x => x.ValidBlocks)
@@ -696,7 +770,8 @@ public static class RawAccelSynchronousSettingsFinder
         var objectives = new (double? A, double? B, bool HigherIsBetter)[]
         {
             (a.FlickHitRate, b.FlickHitRate, true),
-            (a.MedianFlickAcquisitionMs, b.MedianFlickAcquisitionMs, false),
+            (a.MedianFlickSpawnToClickMs, b.MedianFlickSpawnToClickMs, false),
+            (a.MedianFlickStableAcquisitionMs, b.MedianFlickStableAcquisitionMs, false),
             (a.FlickOvershootRate, b.FlickOvershootRate, false),
             (a.MedianFlickOvershootRadii, b.MedianFlickOvershootRadii, false),
             (a.FlickUnderreachRate, b.FlickUnderreachRate, false),

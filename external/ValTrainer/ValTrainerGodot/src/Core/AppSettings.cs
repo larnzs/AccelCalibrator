@@ -9,7 +9,8 @@ public sealed class AppSettings
     public string? AccountId;          // null = Valorant's last used account
     public bool UseSensOverride;
     public float SensOverride = 0.4f;
-    public int Dpi = 800;              // only used to show eDPI and cm/360
+    public int Dpi = 800;              // retained legacy UI default; Raw Accel Finder requires explicit sensor confirmation
+    public bool MouseSensorDpiConfirmed; // true only after the player explicitly enters or steps the actual hardware sensor DPI
     /// <summary>Mouse polling rate in Hz as the player entered it (ValTrainer can't read it from the mouse); 0 = not set.
     /// Saved with every run so the coach's sens history can compare setups (ESC menu or Settings → General).</summary>
     public int PollingHz = 0;

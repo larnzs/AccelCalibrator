@@ -81,6 +81,13 @@ public partial class Main : Node
         // These deterministic headless checks need only the engine, file paths and pure game math.
         // Run them before settings imports, VALORANT discovery and 3D preload so CI does not depend on
         // a complete interactive application startup.
+        if (startArgs.Contains("--dev") && startArgs.Contains("--rawaccel-synchronous-settings-check"))
+        {
+            Dev = true;
+            int failures = Modes.RawAccelSynchronousSettingsFinderCheck.Run();
+            GetTree().Quit(failures == 0 ? 0 : 1);
+            return;
+        }
         if (startArgs.Contains("--dev") && startArgs.Contains("--native-session-analysis-check"))
         {
             Dev = true;
@@ -482,6 +489,7 @@ public partial class Main : Node
     public void ShowStandardSensFinder() => SetScreen(new SensFinderHubScreen());
     public void ShowRawAccelSensFinder() => SetScreen(new SensFinderHubScreen { RawAccel = true });
     public void ShowRawAccelHistory() => SetScreen(new RawAccelSensHistoryScreen());
+    public void ShowRawAccelSyncSettingsHistory() => SetScreen(new RawAccelSyncSettingsHistoryScreen());
     /// <summary>Progress: level, stars, challenges, next unlocks, the level track (menu account strip).</summary>
     public void ShowProgress() => SetScreen(new ProgressScreen());
     /// <summary>The Lock-In setup screen (menu LOCK IN).</summary>

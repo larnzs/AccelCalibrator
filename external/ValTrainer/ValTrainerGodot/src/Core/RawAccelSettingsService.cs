@@ -73,7 +73,10 @@ public static class RawAccelSettingsService
         string? ProfileName,
         bool? Disabled,
         double? Dpi,
-        double? PollingRateHz);
+        double? PollingRateHz,
+        bool? PollTimeLock = null,
+        double? MinimumTimeMs = null,
+        double? MaximumTimeMs = null);
 
     public sealed record State(
         Discovery Discovery,
@@ -85,7 +88,10 @@ public static class RawAccelSettingsService
         double? DefaultPollingRateHz,
         IReadOnlyList<Profile> Profiles,
         IReadOnlyList<Device> Devices,
-        string? Error)
+        string? Error,
+        bool? DefaultPollTimeLock = null,
+        double? DefaultMinimumTimeMs = null,
+        double? DefaultMaximumTimeMs = null)
     {
         public bool IsReadOnlySnapshot => true;
         public bool ActiveProfileVerified => false;
@@ -220,12 +226,15 @@ public static class RawAccelSettingsService
                 profiles.Count > 0 ? "valid" : "valid_json_no_profiles",
                 Text(Get(root, "version")),
                 NullableBool(Get(defaultConfig, "disable")),
-                NullableBool(Get(defaultConfig, "Use constant time interval based on polling rate")),
+                NullableBool(Get(defaultConfig, "Use constant time interval based on polling rate")) ?? false,
                 Number(Get(defaultConfig, "DPI (normalizes input speed unit: counts/ms -> in/s)")),
                 Number(Get(defaultConfig, "Polling rate Hz (keep at 0 for automatic adjustment)")),
                 profiles,
                 devices,
-                null);
+                null,
+                NullableBool(Get(defaultConfig, "Use constant time interval based on polling rate")),
+                Number(Get(defaultConfig, "minimumTime"), 0.0625),
+                Number(Get(defaultConfig, "maximumTime"), 100.0));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException
                                    or InvalidDataException or ArgumentException or NotSupportedException)
@@ -493,7 +502,10 @@ public static class RawAccelSettingsService
             Text(Get(device, "profile")),
             NullableBool(Get(config, "disable")),
             Number(Get(config, "DPI (normalizes input speed unit: counts/ms -> in/s)")),
-            Number(Get(config, "Polling rate Hz (keep at 0 for automatic adjustment)")));
+            Number(Get(config, "Polling rate Hz (keep at 0 for automatic adjustment)")),
+            NullableBool(Get(config, "Use constant time interval based on polling rate")) ?? false,
+            Number(Get(config, "minimumTime"), 0.0625),
+            Number(Get(config, "maximumTime"), 100.0));
     }
 
     static State Empty(Discovery discovery, string status) =>
