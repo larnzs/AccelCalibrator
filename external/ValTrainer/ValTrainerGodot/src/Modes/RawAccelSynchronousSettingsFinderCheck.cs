@@ -334,6 +334,21 @@ public static class RawAccelSynchronousSettingsFinderCheck
             geometry.StableAcquisitionTimeMs is > 0
             && geometry.FirstEntryToClickMs is > 0
             && geometry.OnTargetDwellBeforeClickMs is > 0);
+        var microStable = RawAccelSyncTrialAnalyzer.AnalyzeDiscrete(discrete, 0.20);
+        var microNotStable = RawAccelSyncTrialAnalyzer.AnalyzeDiscrete(discrete, 0.30);
+        Check("Micro stable acquisition uses its separately declared continuous dwell and is reset by an exit",
+            microStable.StableAcquisitionTimeMs is > 0
+            && microStable.FirstEntryToStableMs is > 0
+            && microNotStable.StableAcquisitionTimeMs == null);
+        var gapSeparatedDwell = new[]
+        {
+            AimSample(22, 0.00, 0, 0), AimSample(22, 0.01, 0, 0), AimSample(22, 0.02, 0, 0),
+            AimSample(22, 0.20, 0, 0), AimSample(22, 0.21, 0, 0),
+        };
+        var gapDwell = RawAccelSyncTrialAnalyzer.AnalyzeDiscrete(gapSeparatedDwell, 0.05);
+        Check("a missing-sample interval breaks continuous dwell instead of fabricating stable acquisition",
+            gapDwell.TimestampGapCount > 0 && gapDwell.StableAcquisitionTimeMs == null
+            && gapDwell.LongestOnTargetDwellMs is < 50);
         Check("signed along-axis overshoot and orthogonal cross-track error are not conflated",
             geometry.AlongAxisOvershootDepthRadii is > 0
             && geometry.CrossTrackMissRadii is > 0
@@ -440,6 +455,26 @@ public static class RawAccelSynchronousSettingsFinderCheck
         Check("irregular sample timing withholds frequency-domain jitter analysis",
             !irregularSpectrum.SpectrumValid
             && irregularSpectrum.SpectrumStatus.Contains("irregular", StringComparison.OrdinalIgnoreCase));
+
+        var taskTrackingSamples = new List<RawAccelSyncAimSample>();
+        for (int i = 0; i <= 160; i++)
+        {
+            double time = i / 80.0;
+            double error = time < 0.35 ? 0.30 : 0.02;
+            taskTrackingSamples.Add(new RawAccelSyncAimSample(
+                23, "Tracking", time, error, 0, 0.14, 18, 1,
+                "medium", "single", "sinusoidal", "horizontal", i < 20 ? 1 : -1, 0, 0, 0));
+        }
+        var taskTracking = RawAccelSyncTrialAnalyzer.AnalyzeTracking(
+            taskTrackingSamples, stableDwellSeconds: 0.05, reacquisitionDwellSeconds: 0.05);
+        Check("Tracking stable acquisition starts after first entry plus its own uninterrupted dwell",
+            taskTracking.Geometry.FirstEntryTimeMs is > 0
+            && taskTracking.Geometry.StableAcquisitionTimeMs is > 0
+            && taskTracking.Geometry.FirstEntryToStableMs is > 0);
+        Check("Tracking stable re-acquisition requires a real post-reversal exit and a complete dwell",
+            taskTracking.MedianReacquisitionAfterReversalMs is > 0
+            && taskTracking.MedianStableReacquisitionAfterReversalMs is > taskTracking.MedianReacquisitionAfterReversalMs
+            && taskTracking.StableReacquisitionCount > 0);
 
         // Section 10: uncertainty calculations use independent sessions, never the frames in one run.
         Check("95% confidence intervals are withheld below three independent sessions",
@@ -991,9 +1026,11 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 "medium", "single", "sinusoidal", "horizontal", targetVelocity, 0,
                 -yaw, 0);
         }).ToArray();
-        var reacquisitionCheck = RawAccelSyncTrialAnalyzer.AnalyzeTracking(alreadyInsideAtReversal);
-        Check("tracking reacquisition is not recorded as zero when target-relative error never exits the target",
-            reacquisitionCheck.MedianReacquisitionAfterReversalMs == null);
+        var reacquisitionCheck = RawAccelSyncTrialAnalyzer.AnalyzeTracking(
+            alreadyInsideAtReversal, stableDwellSeconds: 0.05, reacquisitionDwellSeconds: 0.05);
+        Check("tracking entry and stable re-acquisition are not recorded when target-relative error never exits",
+            reacquisitionCheck.MedianReacquisitionAfterReversalMs == null
+            && reacquisitionCheck.MedianStableReacquisitionAfterReversalMs == null);
 
         var unresolvedHoldoutRecords = MakeSessions("winner", winningProfile,
             holdoutBaselineMetrics, holdout: true, baseline: false, count: 3,
@@ -1107,9 +1144,10 @@ public static class RawAccelSynchronousSettingsFinderCheck
             FlickOvershootRate: 0.20, FlickUnderreachRate: 0.18,
             MicroTrials: 100, MicroHits: 65, MedianMicroEndpointErrorRadii: 0.80,
             TrackingNormalizedErrorRms: 0.70, ValidBlocks: 1);
+        string factorialGroupId = "factorial-source-group-" + Guid.NewGuid().ToString("N");
         var rawFactorialBaseline = CreateRunRecord(
             "factorial-source", factorialProfile, factorialBaseMetrics, factorialPreflight.Dpi,
-            DateTimeOffset.UtcNow.AddHours(-1), "factorial-source-group", isHoldout: false, isBaseline: true);
+            DateTimeOffset.UtcNow.AddHours(-1), factorialGroupId, isHoldout: false, isBaseline: true);
         string factorialBaselineSignature =
             RawAccelSynchronousSettingsFinderMode.BuildProfileSignature(rawFactorialBaseline, factorialProfile);
         string factorialBaselineId =
@@ -1120,6 +1158,22 @@ public static class RawAccelSynchronousSettingsFinderCheck
             ProfileSignature = factorialBaselineSignature,
             Metrics = factorialBaseMetrics with { CandidateId = factorialBaselineId }
         };
+        var factorialAcquisitionPolicy = new RawAccelSyncAcquisitionPolicy(
+            1, factorialGroupId, DateTimeOffset.UtcNow,
+            RawAccelSyncAcquisitionPolicyValidation.ExistingFlickStableDwellMs,
+            120, 180, 220, "Deterministic fixture thresholds for task-specific continuous dwell.");
+        Check("15.5 acquisition policy validates explicit Micro and Tracking criteria while keeping Flick at 80 ms",
+            RawAccelSyncAcquisitionPolicyValidation.Validate(factorialAcquisitionPolicy, factorialGroupId, out _)
+            && !RawAccelSyncAcquisitionPolicyValidation.Validate(
+                factorialAcquisitionPolicy with { MicroStableDwellMs = 0 }, factorialGroupId, out _)
+            && !RawAccelSyncAcquisitionPolicyValidation.Validate(
+                factorialAcquisitionPolicy with { FlickStableDwellMs = 100 }, factorialGroupId, out _)
+            && !RawAccelSyncAcquisitionPolicyValidation.Validate(
+                factorialAcquisitionPolicy with { TrackingReacquisitionDwellMs = double.NaN }, factorialGroupId, out _));
+        Check("15.5 acquisition policy is saved as an immutable pre-schedule group registration",
+            RawAccelSyncSettingsHistory.TrySaveAcquisitionPolicy(
+                new[] { factorialBaseline }, factorialAcquisitionPolicy, out _)
+            && RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(factorialGroupId) == factorialAcquisitionPolicy);
         var factorialInputs = RawAccelSyncFactorialInteraction.Endpoints.Select(x =>
             new RawAccelSyncPowerEndpointInput(
                 x.MetricKey,
@@ -1248,7 +1302,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
                     factorialPlan.StudyId, isHoldout: false, isBaseline: cellIndex == 0);
                 interactionRecords.Add(record with
                 {
-                    SchemaVersion = 6,
+                    SchemaVersion = 7,
                     CandidateId = cell.CandidateId,
                     ProfileSignature = cell.ProfileSignature,
                     Metrics = metrics,
@@ -1265,7 +1319,8 @@ public static class RawAccelSynchronousSettingsFinderCheck
                     OrderWarmupSeconds = factorialPlan.WarmupSeconds,
                     OrderMinimumRestSeconds = factorialPlan.MinimumRestSeconds,
                     OrderRestElapsedSeconds = slot == 0 ? 0 : factorialPlan.MinimumRestSeconds,
-                    OrderRestAcknowledged = true
+                    OrderRestAcknowledged = true,
+                    AcquisitionPolicy = factorialPlan.AcquisitionPolicy
                 });
             }
             var completeFactorialPlan = factorialPlan with
@@ -1287,6 +1342,12 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 ordinaryWithOnlyInteractions.Status == ordinaryWithoutInteractions.Status
                 && ordinaryWithOnlyInteractions.CandidateId == ordinaryWithoutInteractions.CandidateId);
         }
+        try
+        {
+            string policyPath = RawAccelSyncSettingsHistory.AcquisitionPolicyFilePath(factorialGroupId);
+            if (File.Exists(policyPath)) File.Delete(policyPath);
+        }
+        catch { }
 
         var syntheticContrastCells = new[]
         {
