@@ -1835,14 +1835,34 @@ public static class RawAccelSyncSettingsHistory
             reason = "The exploratory baseline records do not all refer to one manually confirmed, unchanged profile snapshot. Start a fresh baseline group.";
             return false;
         }
+        foreach (var baselineRecord in baselineRecords.Skip(1))
+        {
+            if (!SameExperimentContext(baseline, baselineRecord, out string baselineContextReason))
+            {
+                reason = "A repeated exploratory baseline changed the fixed experiment context: " + baselineContextReason;
+                return false;
+            }
+        }
 
         var candidateRecordGroups = groupRecords.Where(x => !x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)
             .GroupBy(x => x.CandidateId, StringComparer.Ordinal).ToArray();
-        if (candidateRecordGroups.Any(group => group.Any(x => !x.DriverProfileManuallyConfirmed
-                || !string.Equals(x.ProfileSignature, group.First().ProfileSignature, StringComparison.Ordinal))))
+        foreach (var candidateGroup in candidateRecordGroups)
         {
-            reason = "A candidate has exploratory preview runs with different profile signatures or missing manual confirmation. Start a fresh one-parameter preview for that profile.";
-            return false;
+            var firstCandidate = candidateGroup.First();
+            foreach (var preview in candidateGroup)
+            {
+                if (!preview.DriverProfileManuallyConfirmed
+                    || !string.Equals(preview.ProfileSignature, firstCandidate.ProfileSignature, StringComparison.Ordinal))
+                {
+                    reason = $"Candidate {candidateGroup.Key} has preview runs with different profile signatures or missing manual confirmation. Start a fresh preview for that profile.";
+                    return false;
+                }
+                if (!SameExperimentContext(baseline, preview, out string previewContextReason))
+                {
+                    reason = $"Candidate {candidateGroup.Key} has a preview with a changed fixed experiment context: {previewContextReason}";
+                    return false;
+                }
+            }
         }
         var candidates = candidateRecordGroups
             .Select(x => x.OrderBy(r => r.CreatedUtc).First())
