@@ -197,14 +197,14 @@ public partial class VPanel : MarginContainer
     public float Pad = 22f;
     public Color Fill = new(0.07f, 0.11f, 0.15f, 0.84f);
 
-    public float TitleH => Title.Length > 0 ? 56 * K : 0;
+    public float TitleH => Title.Length > 0 ? 64 * K : 0;
 
     public override void _Ready()
     {
         int p = (int)(Pad * K);
         AddThemeConstantOverride("margin_left", p);
         AddThemeConstantOverride("margin_right", p);
-        AddThemeConstantOverride("margin_top", (int)(Title.Length > 0 ? TitleH + 6 * K : p));
+        AddThemeConstantOverride("margin_top", (int)(Title.Length > 0 ? TitleH + 12 * K : p));
         AddThemeConstantOverride("margin_bottom", p);
         MouseFilter = MouseFilterEnum.Ignore;
     }
@@ -216,7 +216,7 @@ public partial class VPanel : MarginContainer
         Gfx.Plate(this, r, 16 * k, Fill, new Color(UiTheme.Text, 0.1f));
         DrawRect(new Rect2(0, 0, 34 * k, 2 * k), UiTheme.Accent);
         if (Title.Length == 0) return;
-        float cy = 28 * k;
+        float cy = 30 * k;
         int fs = UiTheme.Fs(19, k);
         DrawRect(new Rect2(Pad * k, cy - 3 * k, 6 * k, 6 * k), UiTheme.Accent);
         int cs = UiTheme.Fs(13, k);
@@ -250,7 +250,7 @@ public partial class SectionLabel : Control
 
     public SectionLabel() => MouseFilter = MouseFilterEnum.Ignore;
 
-    public override void _Ready() => CustomMinimumSize = new Vector2(CustomMinimumSize.X, Mathf.Max(CustomMinimumSize.Y, 30 * K));
+    public override void _Ready() => CustomMinimumSize = new Vector2(CustomMinimumSize.X, Mathf.Max(CustomMinimumSize.Y, 38 * K));
 
     /// <summary>Outside English the caption asks for its (translated) width, so a fixed-width label next to buttons
     /// doesn't run under them. English keeps the designed sizes.</summary>
@@ -271,14 +271,15 @@ public partial class SectionLabel : Control
         float titleWidth = Math.Max(20 * k, right - 14 * k - noteWidth - (Note == null ? 0 : 10 * k));
         Gfx.TextFit(this, UiTheme.HudWide, Text, 14 * k, Gfx.Mid(cy, fs), fs, UiTheme.Dim, titleWidth);
         float lineX = 14 * k + Math.Min(w, titleWidth) + 14 * k;
+        float ruleY = cy + 7 * k;
         if (noteWidth > 0)
         {
             Gfx.TextFit(this, UiTheme.Body, Note!, right - noteWidth, Gfx.Mid(cy, ns), ns,
                 UiTheme.Faint, noteWidth, HorizontalAlignment.Right);
             if (right - noteWidth - 8 * k > lineX)
-                DrawRect(new Rect2(lineX, cy, right - noteWidth - 8 * k - lineX, 1), new Color(UiTheme.Text, 0.08f));
+                DrawRect(new Rect2(lineX, ruleY, right - noteWidth - 8 * k - lineX, 1), new Color(UiTheme.Text, 0.08f));
         }
-        else if (Size.X > lineX) DrawRect(new Rect2(lineX, cy, Size.X - lineX, 1), new Color(UiTheme.Text, 0.08f));
+        else if (Size.X > lineX) DrawRect(new Rect2(lineX, ruleY, Size.X - lineX, 1), new Color(UiTheme.Text, 0.08f));
     }
 }
 

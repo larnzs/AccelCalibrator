@@ -213,24 +213,50 @@ public partial class SettingsScreen
             ? L.F($"The native profile '{profile.Name}' is active. Editing is local to ValTrainer.")
             : L.N("Edit and preview this native profile, then press USE PROFILE to make it active.")));
 
-        root.AddChild(new SectionLabel { Text = "GENERAL", K = k });
-        root.AddChild(NativeCrosshairToggle("Scale with resolution", () => profile.ScaleToResolution,
-            value => profile.ScaleToResolution = value, "Scale every dimension proportionally with the render resolution."));
-        root.AddChild(NativeCrosshairColor("Crosshair color", () => NativeColor(profile.ColorR, profile.ColorG, profile.ColorB, profile.ColorA),
-            color => { profile.ColorR = color.R; profile.ColorG = color.G; profile.ColorB = color.B; profile.ColorA = color.A; }));
-        root.AddChild(NativeCrosshairToggle("Outline", () => profile.OutlineEnabled, value => profile.OutlineEnabled = value,
-            "Draw an outline around every visible crosshair component."));
-        root.AddChild(NativeCrosshairColor("Outline color", () => NativeColor(profile.OutlineR, profile.OutlineG, profile.OutlineB, profile.OutlineA),
-            color => { profile.OutlineR = color.R; profile.OutlineG = color.G; profile.OutlineB = color.B; profile.OutlineA = color.A; }));
-        root.AddChild(NativeCrosshairSlider("Outline thickness", () => profile.OutlineThickness, value => profile.OutlineThickness = value, 0, 8, 0.1f));
-        root.AddChild(NativeCrosshairSlider("Outline opacity", () => profile.OutlineOpacity, value => profile.OutlineOpacity = value, 0, 1, 0.01f));
-        root.AddChild(NativeCrosshairToggle("Center dot", () => profile.CenterDotEnabled, value => profile.CenterDotEnabled = value,
-            "Show or hide the centre dot independently of the four line groups."));
-        root.AddChild(NativeCrosshairSlider("Center dot size", () => profile.CenterDotSize, value => profile.CenterDotSize = value, 0, 20, 0.25f));
-        root.AddChild(NativeCrosshairSlider("Center dot opacity", () => profile.CenterDotOpacity, value => profile.CenterDotOpacity = value, 0, 1, 0.01f));
+        int viewportWidth = (int)GetViewportRect().Size.X;
+        var settingsGrid = new GridContainer
+        {
+            Columns = viewportWidth < 900 ? 1 : viewportWidth < 1400 ? 2 : 3,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        settingsGrid.AddThemeConstantOverride("h_separation", (int)(12 * k));
+        settingsGrid.AddThemeConstantOverride("v_separation", (int)(12 * k));
 
-        AddNativeCrosshairLineGroup(root, "INNER LINES", profile.Inner);
-        AddNativeCrosshairLineGroup(root, "OUTER LINES", profile.Outer);
+        var generalPanel = new VPanel { Title = "GENERAL", Caption = "COLOR · OUTLINE · DOT", K = k, Pad = 12, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        var generalBody = VBox(9 * k);
+        generalBody.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        generalPanel.AddChild(generalBody);
+        generalBody.AddChild(NativeCrosshairToggle("Scale with resolution", () => profile.ScaleToResolution,
+            value => profile.ScaleToResolution = value, "Scale every dimension proportionally with the render resolution."));
+        generalBody.AddChild(NativeCrosshairColor("Crosshair color", () => NativeColor(profile.ColorR, profile.ColorG, profile.ColorB, profile.ColorA),
+            color => { profile.ColorR = color.R; profile.ColorG = color.G; profile.ColorB = color.B; profile.ColorA = color.A; }));
+        generalBody.AddChild(NativeCrosshairToggle("Outline", () => profile.OutlineEnabled, value => profile.OutlineEnabled = value,
+            "Draw an outline around every visible crosshair component."));
+        generalBody.AddChild(NativeCrosshairColor("Outline color", () => NativeColor(profile.OutlineR, profile.OutlineG, profile.OutlineB, profile.OutlineA),
+            color => { profile.OutlineR = color.R; profile.OutlineG = color.G; profile.OutlineB = color.B; profile.OutlineA = color.A; }));
+        generalBody.AddChild(NativeCrosshairSlider("Outline thickness", () => profile.OutlineThickness, value => profile.OutlineThickness = value, 0, 8, 0.1f));
+        generalBody.AddChild(NativeCrosshairSlider("Outline opacity", () => profile.OutlineOpacity, value => profile.OutlineOpacity = value, 0, 1, 0.01f));
+        generalBody.AddChild(NativeCrosshairToggle("Center dot", () => profile.CenterDotEnabled, value => profile.CenterDotEnabled = value,
+            "Show or hide the centre dot independently of the four line groups."));
+        generalBody.AddChild(NativeCrosshairSlider("Center dot size", () => profile.CenterDotSize, value => profile.CenterDotSize = value, 0, 20, 0.25f));
+        generalBody.AddChild(NativeCrosshairSlider("Center dot opacity", () => profile.CenterDotOpacity, value => profile.CenterDotOpacity = value, 0, 1, 0.01f));
+
+        var innerPanel = new VPanel { Title = "INNER LINES", Caption = "PRIMARY ARMS", K = k, Pad = 12, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        var innerBody = VBox(9 * k);
+        innerBody.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        innerPanel.AddChild(innerBody);
+        AddNativeCrosshairLineGroup(innerBody, profile.Inner);
+
+        var outerPanel = new VPanel { Title = "OUTER LINES", Caption = "SECONDARY ARMS", K = k, Pad = 12, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        var outerBody = VBox(9 * k);
+        outerBody.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        outerPanel.AddChild(outerBody);
+        AddNativeCrosshairLineGroup(outerBody, profile.Outer);
+
+        settingsGrid.AddChild(generalPanel);
+        settingsGrid.AddChild(innerPanel);
+        settingsGrid.AddChild(outerPanel);
+        root.AddChild(settingsGrid);
         return root;
     }
 
@@ -289,8 +315,8 @@ public partial class SettingsScreen
             MaxValue = max,
             Step = step,
             Value = Math.Clamp(get(), (float)min, (float)max),
-            CustomMinimumSize = new Vector2(0, 22 * k),
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(232 * k, 18 * k),
+            SizeFlagsHorizontal = SizeFlags.ShrinkCenter,
             TooltipText = L.T($"Adjust {label.ToLowerInvariant()} for the built-in crosshair."),
         };
         slider.ValueChanged += raw =>
@@ -301,7 +327,9 @@ public partial class SettingsScreen
             CrosshairList.SaveBuiltIn();
             RefreshAll();
         };
-        box.AddChild(slider);
+        var track = new CenterContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 22 * k) };
+        track.AddChild(slider);
+        box.AddChild(track);
         refreshers.Add(() =>
         {
             if (!slider.HasFocus())
@@ -343,11 +371,8 @@ public partial class SettingsScreen
         return row;
     }
 
-    void AddNativeCrosshairLineGroup(VBoxContainer parent, string title, NativeCrosshairLineSettings line)
+    void AddNativeCrosshairLineGroup(VBoxContainer parent, NativeCrosshairLineSettings line)
     {
-        float k = K;
-        parent.AddChild(Spacer(0, 4 * k));
-        parent.AddChild(new SectionLabel { Text = title, K = k });
         parent.AddChild(NativeCrosshairToggle("Show this line group", () => line.Show, value => line.Show = value,
             "Enable or disable this group without changing its saved dimensions."));
         parent.AddChild(NativeCrosshairSlider("Thickness", () => line.Thickness, value => line.Thickness = value, 0, 20, 0.25f));
