@@ -182,6 +182,52 @@ public sealed record RawAccelSyncRecommendation(
     IReadOnlyList<string> Tradeoffs,
     string Confidence);
 
+
+public sealed record RawAccelSyncTaskExperience(
+    string Task,
+    DateTimeOffset CapturedUtc,
+    int ControlQuality,
+    int Smoothness,
+    int Confidence,
+    int Effort,
+    int Fatigue,
+    bool Interrupted,
+    double RestDurationSeconds);
+
+public static class RawAccelSyncTaskExperienceValidation
+{
+    public static readonly IReadOnlyList<string> RequiredTasks = new[] { "Flick", "Micro", "Tracking" };
+
+    public static bool Validate(IReadOnlyList<RawAccelSyncTaskExperience>? captures, out string reason)
+    {
+        reason = "";
+        if (captures == null || captures.Count != RequiredTasks.Count
+            || captures.Select(x => x.Task).Distinct(StringComparer.Ordinal).Count() != RequiredTasks.Count
+            || RequiredTasks.Any(task => !captures.Any(x => string.Equals(x.Task, task, StringComparison.Ordinal))))
+        {
+            reason = "Human feedback must contain exactly one capture for each scored task: Flick, Micro and Tracking.";
+            return false;
+        }
+
+        foreach (var capture in captures)
+        {
+            if (capture == null || capture.CapturedUtc == default
+                || capture.ControlQuality is < 1 or > 7
+                || capture.Smoothness is < 1 or > 7
+                || capture.Confidence is < 1 or > 7
+                || capture.Effort is < 1 or > 7
+                || capture.Fatigue is < 1 or > 7
+                || !double.IsFinite(capture.RestDurationSeconds)
+                || capture.RestDurationSeconds < 0)
+            {
+                reason = $"Human feedback for '{capture?.Task ?? "unknown"}' has a missing timestamp, invalid 1–7 rating, or invalid rest duration.";
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
 public sealed record RawAccelSyncTaskPriorityPolicy(
     int SchemaVersion,
     string ExperimentGroupId,
