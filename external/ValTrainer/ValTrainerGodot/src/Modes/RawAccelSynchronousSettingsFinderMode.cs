@@ -2719,9 +2719,10 @@ public static class RawAccelSyncSettingsHistory
             .Where(x => !x.IsHoldout && x.Metrics.ValidBlocks > 0).ToArray();
         var baselineSessions = validScreening.Where(x => x.IsBaseline
             && string.Equals(x.CandidateId, baseline.CandidateId, StringComparison.Ordinal)).ToArray();
-        if (baselineSessions.Length < 3)
+        int requiredScreeningSessions = powerPlan?.PlannedSessionsPerCondition ?? 3;
+        if (baselineSessions.Length < requiredScreeningSessions)
             return new("More baseline sessions required", null, previousPareto,
-                new[] { $"Only {baselineSessions.Length} valid baseline sessions are available. Run the same baseline profile with R until there are at least 3 independent sessions; frames and trials inside one session do not increase this count." },
+                new[] { $"Only {baselineSessions.Length} valid baseline sessions are available; the pre-registered plan requires at least {requiredScreeningSessions} per condition for every candidate comparison. Frames and trials inside one session do not increase this count." },
                 Array.Empty<string>(), "Low");
 
         foreach (var run in validScreening)
@@ -2739,12 +2740,12 @@ public static class RawAccelSyncSettingsHistory
                 new[] { "Run at least one valid candidate after the baseline, changing exactly one Synchronous parameter." },
                 Array.Empty<string>(), "None");
 
-        var underSampled = candidateGroups.Where(g => g.Count() < 3)
-            .Select(g => $"{g.Key}: {g.Count()}/3 sessions").ToArray();
+        var underSampled = candidateGroups.Where(g => g.Count() < requiredScreeningSessions)
+            .Select(g => $"{g.Key}: {g.Count()}/{requiredScreeningSessions} sessions").ToArray();
         if (underSampled.Length > 0)
-            return new("More independent screening sessions required", null,
+            return new("Fixed-N screening sessions required", null,
                 candidateGroups.Select(x => x.Key).ToArray(),
-                new[] { "Confidence intervals and effect sizes are not available yet: " + string.Join("; ", underSampled) + ". Repeat each profile as an independent session. The minimum of three is an uncertainty-reporting floor, not a power analysis or a guarantee of adequate precision." },
+                new[] { "The pre-registered fixed-N target has not been met: " + string.Join("; ", underSampled) + ". Invalid attempts do not count. No interim efficacy recommendation is made." },
                 Array.Empty<string>(), "Low");
 
         string? testedParameter = null;
@@ -2857,14 +2858,15 @@ public static class RawAccelSyncSettingsHistory
                 new[] { "Baseline and winner holdout sessions do not share a single target-layout seed. Re-run matched holdouts using the same saved holdout layout." },
                 Array.Empty<string>(), "Low");
 
-        if (holdoutBase.Length < 3 || holdoutCandidate.Length < 3)
+        int requiredHoldoutSessions = powerPlan?.PlannedSessionsPerCondition ?? 3;
+        if (holdoutBase.Length < requiredHoldoutSessions || holdoutCandidate.Length < requiredHoldoutSessions)
             return provisional with
             {
                 Status = "More matched holdout sessions required",
                 Confidence = "Low",
                 Reasons = provisional.Reasons.Concat(new[]
                 {
-                    $"Holdout needs at least 3 independent sessions for both baseline and winner. Current counts: baseline {holdoutBase.Length}/3, winner {holdoutCandidate.Length}/3. Press H on the unchanged baseline profile and on the winning candidate; both use the same holdout seed."
+                    $"The registered fixed-N holdout target requires {requiredHoldoutSessions} independent sessions for both baseline and winner. Current counts: baseline {holdoutBase.Length}/{requiredHoldoutSessions}, winner {holdoutCandidate.Length}/{requiredHoldoutSessions}. Invalid attempts do not count."
                 }).ToArray()
             };
 
@@ -2900,12 +2902,12 @@ public static class RawAccelSyncSettingsHistory
                 false, registeredMargins.TrackingNormalizedErrorIncreaseRadii),
         };
 
-        var missing = comparisons.Where(x => x.Baseline.Count(double.IsFinite) < 3
-                || x.Candidate.Count(double.IsFinite) < 3)
+        var missing = comparisons.Where(x => x.Baseline.Count(double.IsFinite) < requiredHoldoutSessions
+                || x.Candidate.Count(double.IsFinite) < requiredHoldoutSessions)
             .Select(x => x.Name).ToArray();
         if (missing.Length > 0)
             return new("Holdout incomplete", null, new[] { winner },
-                new[] { "At least three finite session-level values are required on both holdout profiles for: " + string.Join(", ", missing) },
+                new[] { $"The fixed-N target requires {requiredHoldoutSessions} finite independent session-level values on both holdout profiles for: " + string.Join(", ", missing) },
                 Array.Empty<string>(), "Low");
 
         var resolvedRegressions = new List<string>();
@@ -2915,7 +2917,9 @@ public static class RawAccelSyncSettingsHistory
         {
             // Bonferroni-adjusted intervals keep the six predeclared guardrails at 95% family-wise coverage.
             var ci = RawAccelSyncStatistics.IndependentMeanDifferenceConfidenceInterval(
-                item.Baseline, item.Candidate, familywiseAlpha: 0.05, simultaneousComparisons: comparisons.Length);
+                item.Baseline, item.Candidate,
+                familywiseAlpha: powerPlan?.FamilywiseAlpha ?? 0.05,
+                simultaneousComparisons: comparisons.Length);
             if (ci == null)
             {
                 unresolved.Add(item.Name + ": simultaneous session-level CI unavailable (insufficient sessions or zero observed variance)");
