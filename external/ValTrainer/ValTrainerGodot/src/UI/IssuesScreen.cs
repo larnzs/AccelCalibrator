@@ -265,7 +265,9 @@ public partial class IssuesScreen : ScreenBase
             Pad = 12,
             CustomMinimumSize = new Vector2(0, 86 * k),
         };
-        var metrics = HBox(24 * k);
+        var metrics = new GridContainer { Columns = 3, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        metrics.AddThemeConstantOverride("h_separation", (int)(18 * k));
+        metrics.AddThemeConstantOverride("v_separation", (int)(8 * k));
         metrics.AddChild(SummaryMetric("CURRENTLY FLAGGED",
             profile == null ? "—" : activeCount.ToString(CultureInfo.InvariantCulture),
             profile == null ? UiTheme.Dim : activeCount > 0 ? UiTheme.Warn : UiTheme.Good));
@@ -286,22 +288,31 @@ public partial class IssuesScreen : ScreenBase
         var body = VBox(10 * k);
         listPanel.AddChild(body);
         if (profile == null)
-            body.AddChild(Lbl("CURRENT COACH CLASSIFICATION IS STILL LOADING · SAVED ISSUE HISTORY IS AVAILABLE BELOW",
-                UiTheme.Body, 11, UiTheme.Dim));
+            body.AddChild(Paragraph("CURRENT COACH CLASSIFICATION IS STILL LOADING · SAVED ISSUE HISTORY IS AVAILABLE BELOW",
+                UiTheme.Body, 12, UiTheme.Dim));
 
         var toolbar = HBox(8 * k);
-        toolbar.AddChild(TabButton("OVERVIEW", IssueTab.Overview));
-        toolbar.AddChild(TabButton("SAMPLES", IssueTab.Samples));
-        toolbar.AddChild(Spacer(6 * k, 0));
-        toolbar.AddChild(FilterButton("ALL", IssueFilter.All));
-        toolbar.AddChild(FilterButton("ACTIVE", IssueFilter.Active));
-        toolbar.AddChild(FilterButton("PAST", IssueFilter.Past));
-        toolbar.AddChild(Spacer(8 * k, 0));
+        var filters = new HFlowContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        filters.AddThemeConstantOverride("h_separation", (int)(7 * k));
+        filters.AddThemeConstantOverride("v_separation", (int)(6 * k));
+        filters.AddChild(TabButton("OVERVIEW", IssueTab.Overview));
+        filters.AddChild(TabButton("SAMPLES", IssueTab.Samples));
+        filters.AddChild(FilterButton("ALL", IssueFilter.All));
+        filters.AddChild(FilterButton("ACTIVE", IssueFilter.Active));
+        filters.AddChild(FilterButton("PAST", IssueFilter.Past));
+        toolbar.AddChild(filters);
+        toolbar.AddChild(Expander());
+        var refresh = Btn("REFRESH", VButton.Look.Ghost, RefreshHistory, 112, 38, 14);
+        refresh.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
+        toolbar.AddChild(refresh);
+        body.AddChild(toolbar);
+
+        var searchRow = HBox(8 * k);
         var input = new LineEdit
         {
             PlaceholderText = L.T("Search issue, drill, mode or evidence…"),
             Text = searchText,
-            CustomMinimumSize = new Vector2(300 * k, 34 * k),
+            CustomMinimumSize = new Vector2(0, 40 * k),
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             ClearButtonEnabled = true,
         };
@@ -311,9 +322,8 @@ public partial class IssuesScreen : ScreenBase
             sampleRowsLimit = IssueSamplePageSize;
             FillIssues(body);
         };
-        toolbar.AddChild(input);
-        toolbar.AddChild(Btn("REFRESH", VButton.Look.Ghost, RefreshHistory, 104, 34, 13));
-        body.AddChild(toolbar);
+        searchRow.AddChild(input);
+        body.AddChild(searchRow);
 
         var scroller = new ScrollContainer
         {
@@ -331,9 +341,11 @@ public partial class IssuesScreen : ScreenBase
 
     Control SummaryMetric(string label, string value, Color tint)
     {
-        var box = VBox(2 * K);
+        var box = VBox(3 * K);
         box.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        box.AddChild(Lbl(label, UiTheme.HudWide, 10.5f, UiTheme.Dim));
+        var caption = Paragraph(label, UiTheme.HudWide, 11, UiTheme.Dim);
+        caption.CustomMinimumSize = new Vector2(120 * K, 0);
+        box.AddChild(caption);
         box.AddChild(Lbl(value, UiTheme.Display, 25, tint));
         return box;
     }
@@ -554,8 +566,8 @@ public partial class IssuesScreen : ScreenBase
             Rebuild();
         }, 110, 32, 12));
         destination.AddChild(header);
-        destination.AddChild(Lbl("Each sample is a time-bounded occurrence from an original run. OPEN REPLAY seeks to its exact start time.",
-            UiTheme.Body, 12, UiTheme.Dim));
+        destination.AddChild(Paragraph("Each sample is a time-bounded occurrence from an original run. OPEN REPLAY seeks to its exact start time.",
+            UiTheme.Body, 13, UiTheme.Dim));
 
         var sampleGroups = selectedIssueCode == null
             ? visible
@@ -628,30 +640,39 @@ public partial class IssuesScreen : ScreenBase
             CustomMinimumSize = new Vector2(0, 2 * k),
             OnDraw = d => d.DrawRect(new Rect2(0, 0, d.Size.X, 2 * k), strip),
         });
-        var content = VBox(7 * k);
+        var content = VBox(11 * k);
+        content.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         panel.AddChild(content);
+        // Keep a visual breathing-space after the panel title/divider and the severity marker.
+        content.AddChild(Spacer(0, 6 * k));
 
         if (diagnosis != null)
         {
-            content.AddChild(Lbl($"{CoachSkills.SeverityName(diagnosis.Severity)}  ·  {CoachSkills.Name(diagnosis.Skill)}  ·  {sampleCount:N0} SAMPLE(S)",
-                UiTheme.HudWide, 12, CoachSkills.SeverityColor(diagnosis.Severity)));
+            var meta = Paragraph($"{CoachSkills.SeverityName(diagnosis.Severity)}  ·  {CoachSkills.Name(diagnosis.Skill)}  ·  {sampleCount:N0} SAMPLE(S)",
+                UiTheme.HudWide, 13.5f, CoachSkills.SeverityColor(diagnosis.Severity));
+            meta.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            content.AddChild(meta);
             if (!string.IsNullOrWhiteSpace(diagnosis.Evidence))
-                content.AddChild(Lbl(diagnosis.Evidence, UiTheme.Body, 15, UiTheme.Text));
+            {
+                var evidence = Paragraph(diagnosis.Evidence, UiTheme.Body, 15.5f, UiTheme.Text);
+                evidence.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+                content.AddChild(evidence);
+            }
         }
         else
         {
-            content.AddChild(Lbl("HISTORICAL · NOT FLAGGED BY THE CURRENT COACH PROFILE",
-                UiTheme.HudWide, 11, UiTheme.Faint));
+            content.AddChild(Paragraph("HISTORICAL · NOT FLAGGED BY THE CURRENT COACH PROFILE",
+                UiTheme.HudWide, 12, UiTheme.Faint));
             if (occurrences.Count > 0)
-                content.AddChild(Lbl($"Last recorded: {occurrences[0].Run.When.ToLocalTime():yyyy-MM-dd HH:mm} · {occurrences[0].Moment.Label}",
-                    UiTheme.Body, 13, UiTheme.Dim));
+                content.AddChild(Paragraph($"Last recorded: {occurrences[0].Run.When.ToLocalTime():yyyy-MM-dd HH:mm} · {occurrences[0].Moment.Label}",
+                    UiTheme.Body, 14, UiTheme.Dim));
         }
 
         string? why = !string.IsNullOrWhiteSpace(diagnosis?.Why) ? diagnosis!.Why : guidance?.Mechanism;
         if (!string.IsNullOrWhiteSpace(why))
         {
             content.AddChild(new SectionLabel { Text = "TECHNICAL EXPLANATION", K = k });
-            content.AddChild(Lbl(why, UiTheme.Body, 14, UiTheme.Dim));
+            content.AddChild(Paragraph(why, UiTheme.Body, 15, UiTheme.Dim));
         }
 
         var fixes = diagnosis?.Fixes?.Where(x => !string.IsNullOrWhiteSpace(x)).ToArray();
@@ -660,7 +681,7 @@ public partial class IssuesScreen : ScreenBase
         {
             content.AddChild(new SectionLabel { Text = "HOW TO IMPROVE", K = k });
             foreach (string fix in fixes)
-                content.AddChild(Lbl("• " + fix, UiTheme.Body, 14, UiTheme.Text));
+                content.AddChild(Paragraph("• " + fix, UiTheme.Body, 15, UiTheme.Text));
         }
 
         var drills = (diagnosis?.Drills ?? Array.Empty<string>())
@@ -668,16 +689,26 @@ public partial class IssuesScreen : ScreenBase
         if (drills.Count > 0)
         {
             var drillRow = HBox(8 * k);
-            drillRow.AddChild(Lbl("PRACTISE", UiTheme.HudWide, 11, UiTheme.Dim));
+            var practise = Lbl("PRACTISE", UiTheme.HudWide, 12, UiTheme.Dim);
+            practise.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+            drillRow.AddChild(practise);
+            drillRow.AddChild(Expander());
+            var drillActions = new HFlowContainer();
+            drillActions.AddThemeConstantOverride("h_separation", (int)(8 * k));
+            drillActions.AddThemeConstantOverride("v_separation", (int)(6 * k));
+            drillActions.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
             foreach (string drill in drills)
-                drillRow.AddChild(Btn(L.Upper(CoachData.DrillName(drill)), VButton.Look.Secondary,
-                    () => CoachData.StartDrill(drill, CoachData.FocusFrom(diagnosis!)), 142, 36, 12));
+                drillActions.AddChild(Btn(L.Upper(CoachData.DrillName(drill)), VButton.Look.Secondary,
+                    () => CoachData.StartDrill(drill, CoachData.FocusFrom(diagnosis!)), 148, 38, 13));
+            drillRow.AddChild(drillActions);
             content.AddChild(drillRow);
         }
 
         var footer = HBox(8 * k);
-        footer.AddChild(Lbl($"{count} · {runs:N0} RUN(S)", UiTheme.Body, 12, UiTheme.Faint));
-        footer.AddChild(Spacer(1, 0));
+        var footerMeta = Paragraph($"{count} · {runs:N0} RUN(S)", UiTheme.Body, 13, UiTheme.Faint);
+        footerMeta.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        footer.AddChild(footerMeta);
+        footer.AddChild(Expander());
         footer.AddChild(Btn("VIEW SAMPLES", VButton.Look.Secondary, () =>
         {
             selectedIssueCode = code;
@@ -685,7 +716,7 @@ public partial class IssuesScreen : ScreenBase
             sampleRowsLimit = IssueSamplePageSize;
             RequestSampleMetrics();
             Rebuild();
-        }, 142, 36, 12));
+        }, 150, 38, 13));
         content.AddChild(footer);
         return panel;
     }
@@ -696,34 +727,37 @@ public partial class IssuesScreen : ScreenBase
         var runMetrics = MetricsFor(occurrence.Run.ReplayFile);
         bool hasRawAccel = runMetrics?.RawAccelProfile != null || runMetrics?.RawAccelSensFinderProfile != null;
         var row = HBox(12 * k);
-        row.CustomMinimumSize = new Vector2(0, (hasRawAccel ? 92 : 52) * k);
+        row.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        row.CustomMinimumSize = new Vector2(0, (hasRawAccel ? 112 : 68) * k);
         row.AddChild(new DrawBox
         {
             CustomMinimumSize = new Vector2(3 * k, 40 * k),
+            SizeFlagsVertical = SizeFlags.ExpandFill,
             OnDraw = d => d.DrawRect(new Rect2(0, 0, d.Size.X, d.Size.Y), RewindData.CodeColor(occurrence.Moment.Code)),
         });
-        var text = VBox(2 * k);
+        var text = VBox(4 * k);
         text.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        text.CustomMinimumSize = new Vector2(0, 0);
         string when = occurrence.Run.When.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
         string mode = RewindData.ModeName(occurrence.Run.Mode);
         string sensLabel = occurrence.Run.Mode == "rawaccel_sensfinder" ? "BASE SENS" : "SENS";
         string sens = occurrence.Run.Sens > 0 ? $" · {sensLabel} {occurrence.Run.Sens:0.000}" : "";
-        text.AddChild(Lbl($"{when}  ·  {L.Upper(mode)}{sens}  ·  {occurrence.Run.Dpi} DPI",
-            UiTheme.Body, 12.5f, UiTheme.Text));
-        text.AddChild(Lbl($"{occurrence.Moment.T0:0.00}s – {occurrence.Moment.T1:0.00}s  ·  {occurrence.Moment.Label}",
-            UiTheme.Body, 12, UiTheme.Dim));
+        text.AddChild(Paragraph($"{when}  ·  {L.Upper(mode)}{sens}  ·  {occurrence.Run.Dpi} DPI",
+            UiTheme.Body, 13, UiTheme.Text));
+        text.AddChild(Paragraph($"{occurrence.Moment.T0:0.00}s – {occurrence.Moment.T1:0.00}s  ·  {occurrence.Moment.Label}",
+            UiTheme.Body, 12.5f, UiTheme.Dim));
 
         if (runMetrics?.RawAccelSensFinderProfile is { } rawSnapshot)
         {
             string xMode = $"{rawSnapshot.ModeX} · {(rawSnapshot.GainX ? "GAIN" : "LEGACY")}";
             string yMode = $"{rawSnapshot.ModeY} · {(rawSnapshot.GainY ? "GAIN" : "LEGACY")}";
-            var profileLine = Lbl($"RAW ACCEL · {rawSnapshot.InputMode} · X {xMode} · Y {yMode}",
-                UiTheme.Body, 10.5f, UiTheme.Warn);
+            var profileLine = Paragraph($"RAW ACCEL · {rawSnapshot.InputMode} · X {xMode} · Y {yMode}",
+                UiTheme.Body, 11.5f, UiTheme.Warn);
             profileLine.TooltipText = "Exact Raw Accel profile snapshot captured when this Sens Finder run started. It does not prove which kernel-driver profile was active.";
             text.AddChild(profileLine);
-            var responseLine = Lbl(
+            var responseLine = Paragraph(
                 $"SYNC {rawSnapshot.SyncSpeedX:0.###}/{rawSnapshot.SyncSpeedY:0.###} · MOT {rawSnapshot.MotivityX:0.###}/{rawSnapshot.MotivityY:0.###} · γ {rawSnapshot.GammaX:0.###}/{rawSnapshot.GammaY:0.###} · DOMAIN {rawSnapshot.DomainX:0.###}/{rawSnapshot.DomainY:0.###} · RANGE {rawSnapshot.RangeX:0.###}/{rawSnapshot.RangeY:0.###}",
-                UiTheme.Body, 10, UiTheme.Dim);
+                UiTheme.Body, 11, UiTheme.Dim);
             responseLine.TooltipText = "Sync Speed is the reference speed of the Synchronous curve; Motivity sets its gain range; Gamma shapes the logarithmic transition; Domain scales speed before curve evaluation; Range scales the acceleration delta.";
             text.AddChild(responseLine);
         }
@@ -731,16 +765,17 @@ public partial class IssuesScreen : ScreenBase
         {
             string xMode = $"{rawProfile.Horizontal.Mode} · {(rawProfile.Horizontal.GainEnabled == true ? "GAIN" : "LEGACY")}";
             string yMode = $"{rawProfile.Vertical.Mode} · {(rawProfile.Vertical.GainEnabled == true ? "GAIN" : "LEGACY")}";
-            var profileLine = Lbl($"RAW ACCEL · {(rawProfile.CombinedInput == true ? "WHOLE" : "BY COMPONENT")} · X {xMode} · Y {yMode}",
-                UiTheme.Body, 10.5f, UiTheme.Warn);
+            var profileLine = Paragraph($"RAW ACCEL · {(rawProfile.CombinedInput == true ? "WHOLE" : "BY COMPONENT")} · X {xMode} · Y {yMode}",
+                UiTheme.Body, 11.5f, UiTheme.Warn);
             profileLine.TooltipText = "Read-only settings.json profile captured at the start of this run. Driver assignment is not programmatically verified.";
             text.AddChild(profileLine);
-            var responseLine = Lbl(
+            var responseLine = Paragraph(
                 $"SYNC {rawProfile.Horizontal.SyncSpeed:0.###}/{rawProfile.Vertical.SyncSpeed:0.###} · MOT {rawProfile.Horizontal.Motivity:0.###}/{rawProfile.Vertical.Motivity:0.###} · γ {rawProfile.Horizontal.Gamma:0.###}/{rawProfile.Vertical.Gamma:0.###} · DOMAIN {rawProfile.DomainX:0.###}/{rawProfile.DomainY:0.###} · RANGE {rawProfile.RangeX:0.###}/{rawProfile.RangeY:0.###}",
-                UiTheme.Body, 10, UiTheme.Dim);
+                UiTheme.Body, 11, UiTheme.Dim);
             responseLine.TooltipText = "These are the X / Y profile parameters saved with this historical run. Sync Speed is the curve reference; Motivity and Gamma shape the response; Domain changes sampled input speed; Range scales the acceleration delta.";
             text.AddChild(responseLine);
         }
+        text.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         row.AddChild(text);
 
         VButton? open = null;
