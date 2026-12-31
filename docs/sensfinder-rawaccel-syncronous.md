@@ -1763,8 +1763,8 @@ The Finder should report separate Flick, Micro and Tracking results even when it
 
 **Implemented task-priority utility (Sections 15.8 / 11):** for each candidate on the Pareto frontier, calculate task-level practical improvement in MDE units:
 
-- Flick: mean of \\(\Delta\\) hit rate in percentage points / Flick-hit MDE, reduction in overshoot percentage points / overshoot MDE, and reduction in underreach percentage points / underreach MDE.
-- Micro: mean of \\(\Delta\\) hit rate in percentage points / Micro-hit MDE and reduction in median endpoint error / Micro-error MDE.
+- Flick: mean of \(\Delta\) hit rate in percentage points / Flick-hit MDE, reduction in overshoot percentage points / overshoot MDE, and reduction in underreach percentage points / underreach MDE.
+- Micro: mean of \(\Delta\) hit rate in percentage points / Micro-hit MDE and reduction in median endpoint error / Micro-error MDE.
 - Tracking: reduction in normalized-error RMS / Tracking MDE.
 
 The overall utility is the weighted sum of those three task scores using the pre-registered task percentages. The same six endpoint MDEs that were registered for power planning are used; no new hidden scale or default is introduced. The score is reported in MDE units and is not a p-value, confidence interval, effect-size guarantee or replacement for the original family of endpoint results. Only Pareto candidates are ranked; a missing endpoint produces “score unavailable”, a utility tie within numerical tolerance produces “no unique winner”, and the baseline remains eligible for a legitimate retain-baseline / no-change result. The utility chooses a provisional holdout candidate. That candidate must still pass all six registered holdout non-inferiority guardrails before adoption; a weighted score cannot waive an inconclusive or inferior holdout result. Subjective feedback is displayed separately and is not folded into this utility.
