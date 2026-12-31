@@ -1822,7 +1822,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
         flickTargetCount = useCrossFactorDesign ? RawAccelSyncCrossFactorDesign.RowsPerTask : LegacyFlickTargetCount;
         microTargetCount = useCrossFactorDesign ? RawAccelSyncCrossFactorDesign.RowsPerTask : LegacyMicroTargetCount;
-        trialSeed = SeedFor(experimentGroupId + (holdoutRun ? "|holdout" : "|screening") + "|" + targetDesignId);
+        string seedMaterial = experimentGroupId + (holdoutRun ? "|holdout" : "|screening");
+        if (useCrossFactorDesign) seedMaterial += "|" + targetDesignId;
+        trialSeed = SeedFor(seedMaterial);
         trialRandom = new Random(trialSeed);
         flickConditions = useCrossFactorDesign
             ? BuildCrossFactorTrialConditions(flick: true)
