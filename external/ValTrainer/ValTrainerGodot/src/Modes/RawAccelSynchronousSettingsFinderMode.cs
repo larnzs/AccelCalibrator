@@ -2306,6 +2306,7 @@ public static class RawAccelSyncSettingsHistory
             return false;
         }
         if (LoadProfileOrderSchedules(groupId).Count > 0
+            || RawAccelSyncFactorialInteraction.HasStudyForSourceGroup(groupId)
             || groupRecords.Any(x => x.IsHoldout || !string.IsNullOrWhiteSpace(x.OrderScheduleId)
                 || !string.IsNullOrWhiteSpace(x.InteractionStudyId)))
         {
