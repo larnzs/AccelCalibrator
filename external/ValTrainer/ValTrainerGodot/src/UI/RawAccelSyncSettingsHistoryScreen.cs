@@ -307,7 +307,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                             speed.Available ? UiTheme.Teal : UiTheme.Dim);
                         AddRow(rows, $"Curve exposure · {deviceLabel}",
                             deviceInput.CurveExposure.Available
-                                ? $"{deviceInput.CurveExposure.Mode} · low {deviceInput.CurveExposure.LowPlateauPercent:0.0}% / transition {deviceInput.CurveExposure.TransitionPercent:0.0}% / high {deviceInput.CurveExposure.HighPlateauPercent:0.0}%"
+                                ? $"{deviceInput.CurveExposure.Mode} · low {deviceInput.CurveExposure.LowPlateauPercent:0.0}% / transition {deviceInput.CurveExposure.TransitionPercent:0.0}% / high {deviceInput.CurveExposure.HighPlateauPercent:0.0}% · {deviceInput.CurveExposure.ExposureMilliseconds:0.###} ms"
                                 : deviceInput.CurveExposure.Status,
                             deviceInput.CurveExposure.Available ? UiTheme.Teal : UiTheme.Dim);
                         foreach (var taskInput in deviceInput.Tasks)
@@ -320,7 +320,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                                 taskSpeed.Available ? UiTheme.Text : UiTheme.Dim);
                             AddRow(rows, $"{taskInput.Task} · Curve exposure",
                                 taskInput.CurveExposure.Available
-                                    ? $"low {taskInput.CurveExposure.LowPlateauPercent:0.0}% / transition {taskInput.CurveExposure.TransitionPercent:0.0}% / high {taskInput.CurveExposure.HighPlateauPercent:0.0}%"
+                                    ? $"low {taskInput.CurveExposure.LowPlateauPercent:0.0}% / transition {taskInput.CurveExposure.TransitionPercent:0.0}% / high {taskInput.CurveExposure.HighPlateauPercent:0.0}% · {taskInput.CurveExposure.ExposureMilliseconds:0.###} ms"
                                     : taskInput.CurveExposure.Status,
                                 taskInput.CurveExposure.Available ? UiTheme.Text : UiTheme.Dim);
                         }
