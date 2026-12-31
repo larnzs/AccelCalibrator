@@ -313,8 +313,15 @@ public static class RawAccelSyncFactorialInteraction
             || source.CandidateId != plan.BaselineCandidateId
             || source.ProfileSignature != plan.BaselineProfileSignature
             || source.Metrics.CandidateId != source.CandidateId
-            || (plan.AcquisitionPolicy != null
-                && RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(plan.SourceExperimentGroupId) != plan.AcquisitionPolicy))
+            || (plan.SchemaVersion >= 2
+                ? plan.AcquisitionPolicy == null
+                    || !RawAccelSyncAcquisitionPolicyValidation.Validate(
+                        plan.AcquisitionPolicy, plan.SourceExperimentGroupId, out _)
+                    || plan.AcquisitionPolicy.RegisteredUtc > plan.RegisteredUtc
+                    || (RawAccelSyncSettingsHistory.AcquisitionPolicyFileExists(plan.SourceExperimentGroupId)
+                        && RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(plan.SourceExperimentGroupId) != plan.AcquisitionPolicy)
+                : plan.AcquisitionPolicy != null
+                    || RawAccelSyncSettingsHistory.AcquisitionPolicyFileExists(plan.SourceExperimentGroupId)))
         {
             reason = "The original independently confirmed baseline run is missing or its recorded identity/context no longer matches the preregistration.";
             return false;
@@ -398,7 +405,8 @@ public static class RawAccelSyncFactorialInteraction
             || string.IsNullOrWhiteSpace(p.PilotDataSource) || string.IsNullOrWhiteSpace(p.MdeRationale)
             || !string.Equals(p.SampleSizeMethod, SampleSizeMethod, StringComparison.Ordinal)
             || !string.Equals(p.StoppingRule, StoppingRule, StringComparison.Ordinal)
-            || (p.SchemaVersion >= 2
+            || (p.SchemaVersion == 1 && p.AcquisitionPolicy != null)
+            || (p.SchemaVersion == 2
                 && (!RawAccelSyncAcquisitionPolicyValidation.Validate(p.AcquisitionPolicy, p.SourceExperimentGroupId, out _)
                     || p.AcquisitionPolicy!.RegisteredUtc > p.RegisteredUtc))
             || p.SessionOrder == null || p.SessionOrder.Count != p.TargetSessionsPerCell * 4
@@ -653,9 +661,13 @@ public static class RawAccelSyncFactorialInteraction
         if (slot >= plan.SessionOrder.Count) { reason = "The fixed-N factorial schedule is complete."; return false; }
         int cellIndex = plan.SessionOrder[slot];
         var cell = plan.Cells[cellIndex];
-        bool valid = plan.SchemaVersion >= 2 && plan.AcquisitionPolicy != null
-            && run != null && run.SchemaVersion >= 7 && run.Metrics.ValidBlocks > 0
-            && run.AcquisitionPolicy == plan.AcquisitionPolicy
+        bool acquisitionPolicyMatches = run != null && (plan.SchemaVersion >= 2
+            ? plan.AcquisitionPolicy != null && run.SchemaVersion >= 7
+                && run.AcquisitionPolicy == plan.AcquisitionPolicy
+            : plan.SchemaVersion == 1 && plan.AcquisitionPolicy == null
+                && run.SchemaVersion >= 6 && run.AcquisitionPolicy == null);
+        bool valid = acquisitionPolicyMatches
+            && run != null && run.Metrics.ValidBlocks > 0
             && run.DriverProfileManuallyConfirmed && run.Metrics.CandidateId == cell.CandidateId
             && !run.IsHoldout && run.IsBaseline == (cellIndex == 0)
             && run.CreatedUtc == completedUtc && run.InteractionStudyId == studyId
