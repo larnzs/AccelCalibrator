@@ -2984,7 +2984,7 @@ public static class RawAccelSyncSettingsHistory
         var nonInferiorGuardrails = new List<string>();
         foreach (var item in comparisons)
         {
-            // Bonferroni-adjusted intervals keep the six predeclared guardrails at 95% family-wise coverage.
+            // Bonferroni-adjusted intervals use the pre-registered family-wise alpha across all six guardrails.
             var ci = RawAccelSyncStatistics.IndependentMeanDifferenceConfidenceInterval(
                 item.Baseline, item.Candidate,
                 familywiseAlpha: powerPlan?.FamilywiseAlpha ?? 0.05,
@@ -3003,7 +3003,7 @@ public static class RawAccelSyncSettingsHistory
             {
                 double boundary = item.HigherIsBetter ? -item.Margin : item.Margin;
                 resolvedRegressions.Add(
-                    $"{item.Name}: adjusted 95% family-wise CI [{ci.Lower95:0.###}, {ci.Upper95:0.###}] lies wholly beyond the harmful NI boundary {boundary:0.###} ({effectText}).");
+                    $"{item.Name}: adjusted family-wise interval [{ci.LowerBound:0.###}, {ci.UpperBound:0.###}] lies wholly beyond the harmful NI boundary {boundary:0.###} ({effectText}).");
             }
             else if (decision == RawAccelSyncNonInferiorityDecision.NonInferior)
             {
@@ -3020,7 +3020,7 @@ public static class RawAccelSyncSettingsHistory
             {
                 double boundary = item.HigherIsBetter ? -item.Margin : item.Margin;
                 unresolved.Add(
-                    $"{item.Name}: adjusted 95% CI [{ci.Lower95:0.###}, {ci.Upper95:0.###}] overlaps the harmful NI boundary {boundary:0.###}; non-inferiority is not established.");
+                    $"{item.Name}: adjusted family-wise interval [{ci.LowerBound:0.###}, {ci.UpperBound:0.###}] overlaps the harmful NI boundary {boundary:0.###}; non-inferiority is not established.");
             }
         }
 
