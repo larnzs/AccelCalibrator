@@ -1579,8 +1579,10 @@ public static class RawAccelSyncPowerPlanning
             || plan.RegisteredUtc == default
             || !double.IsFinite(plan.FamilywiseAlpha) || plan.FamilywiseAlpha <= 0 || plan.FamilywiseAlpha >= 0.5
             || !double.IsFinite(plan.TargetPower) || plan.TargetPower <= 0.5 || plan.TargetPower >= 1
+            || plan.CandidateIds.Count > int.MaxValue / definitions.Count
             || plan.SimultaneousHypotheses != plan.CandidateIds.Count * definitions.Count
             || plan.Endpoints == null || plan.Endpoints.Count != definitions.Count
+            || plan.Endpoints.Any(x => x == null)
             || plan.Endpoints.Select(x => x.MetricKey).Distinct(StringComparer.Ordinal).Count() != definitions.Count
             || string.IsNullOrWhiteSpace(plan.PilotDataSource)
             || string.IsNullOrWhiteSpace(plan.MdeRationale)
@@ -1866,6 +1868,7 @@ public static class RawAccelSyncSettingsHistory
 
         var definitions = RawAccelSyncPowerPlanning.EndpointDefinitions;
         if (endpointInputs == null || endpointInputs.Count != definitions.Count
+            || endpointInputs.Any(x => x == null)
             || endpointInputs.Select(x => x.MetricKey).Distinct(StringComparer.Ordinal).Count() != definitions.Count
             || definitions.Any(x => !endpointInputs.Any(input => string.Equals(input.MetricKey, x.MetricKey, StringComparison.Ordinal))))
         {
@@ -1979,6 +1982,7 @@ public static class RawAccelSyncSettingsHistory
                     && string.IsNullOrWhiteSpace(schedule.PowerPlanId)
                 : schedule.SchemaVersion == 2
                     && schedule.TargetSessionsPerCondition >= RawAccelSyncProfileOrder.SessionsPerConditionPerBlock
+                    && schedule.TargetSessionsPerCondition <= int.MaxValue / 2
                     && schedule.TargetSessionsPerCondition % RawAccelSyncProfileOrder.SessionsPerConditionPerBlock == 0
                     && !string.IsNullOrWhiteSpace(schedule.PowerPlanId));
         if (schedule == null
