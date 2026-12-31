@@ -1430,12 +1430,34 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 message = L.N("The original confirmed baseline record is missing or no longer matches this factorial plan.");
                 return false;
             }
-            acquisitionPolicy = RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(study.SourceExperimentGroupId);
-            if (acquisitionPolicy == null || study.AcquisitionPolicy != acquisitionPolicy)
+            var persistedAcquisitionPolicy = RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(study.SourceExperimentGroupId);
+            if (study.SchemaVersion >= 2)
             {
-                phase = Phase.Blocked;
-                message = L.N("This factorial study has no valid immutable 15.5 acquisition policy. Register the policy on its source baseline group and create a new factorial study.");
-                return false;
+                if (study.AcquisitionPolicy == null
+                    || !RawAccelSyncAcquisitionPolicyValidation.Validate(
+                        study.AcquisitionPolicy, study.SourceExperimentGroupId, out _)
+                    || study.AcquisitionPolicy.RegisteredUtc > study.RegisteredUtc
+                    || (RawAccelSyncSettingsHistory.AcquisitionPolicyFileExists(study.SourceExperimentGroupId)
+                        && persistedAcquisitionPolicy != study.AcquisitionPolicy)
+                    || (persistedAcquisitionPolicy != null && persistedAcquisitionPolicy != study.AcquisitionPolicy))
+                {
+                    phase = Phase.Blocked;
+                    message = L.N("This factorial study has a missing, invalid or mismatched immutable 15.5 acquisition-policy snapshot. No session was scored.");
+                    return false;
+                }
+                acquisitionPolicy = study.AcquisitionPolicy;
+            }
+            else
+            {
+                // Legacy factorial plans may finish without retroactively applying 15.5 thresholds.
+                if (study.AcquisitionPolicy != null
+                    || RawAccelSyncSettingsHistory.AcquisitionPolicyFileExists(study.SourceExperimentGroupId))
+                {
+                    phase = Phase.Blocked;
+                    message = L.N("This legacy factorial study cannot receive 15.5 criteria retroactively. Complete it without Micro/Tracking stable-acquisition fields, or create a new baseline group for a 15.5-controlled study.");
+                    return false;
+                }
+                acquisitionPolicy = null;
             }
             if (!RawAccelSyncFactorialInteraction.ValidateAgainstSource(study, source, out string sourceValidationError))
             {
