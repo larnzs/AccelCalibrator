@@ -338,6 +338,8 @@ public static class RawAccelSyncTrialAnalyzer
         int exits = 0;
         for (int i = 1; i < inside.Length; i++)
         {
+            if (medianDt > 0 && samples[i].TimeSeconds - samples[i - 1].TimeSeconds > medianDt * 3.0)
+                continue; // Unobserved intervals do not imply a target-boundary crossing.
             if (!inside[i - 1] && inside[i]) entries++;
             else if (inside[i - 1] && !inside[i]) exits++;
         }
@@ -834,6 +836,14 @@ public static class RawAccelSyncTrialAnalyzer
             {
                 double velocity = targetVelocity(samples[i]);
                 if (Math.Abs(velocity) < 1e-6) continue;
+                if (previousIndex >= 0 && medianDt > 0
+                    && samples[i].TimeSeconds - samples[previousIndex].TimeSeconds > medianDt * 3.0)
+                {
+                    // Do not infer a reversal across an interval whose intervening motion was unobserved.
+                    previousIndex = i;
+                    previousVelocity = velocity;
+                    continue;
+                }
                 if (previousIndex >= 0 && Math.Sign(previousVelocity) != Math.Sign(velocity))
                 {
                     count++;
