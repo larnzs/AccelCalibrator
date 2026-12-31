@@ -309,6 +309,12 @@ public static class RawAccelSyncFactorialInteraction
             || p.FactorA != (p.FactorPair == RawAccelSyncFactorPair.SyncSpeedMotivity ? RawAccelSyncFactor.SyncSpeed : RawAccelSyncFactor.Gamma)
             || p.FactorB != (p.FactorPair == RawAccelSyncFactorPair.SyncSpeedMotivity ? RawAccelSyncFactor.Motivity : RawAccelSyncFactor.Smooth)
             || p.Axis is not (RawAccelSyncTuningAxis.X or RawAccelSyncTuningAxis.Y)
+            || (p.Cells != null && p.Cells.Count > 0 && p.Cells[0].Profile?.Combined == true
+                && p.Axis != RawAccelSyncTuningAxis.X)
+            || !Valid(p.FactorA, p.FactorALevel0) || !Valid(p.FactorA, p.FactorALevel1)
+            || !Valid(p.FactorB, p.FactorBLevel0) || !Valid(p.FactorB, p.FactorBLevel1)
+            || NearlyEqual(p.FactorALevel0, p.FactorALevel1)
+            || NearlyEqual(p.FactorBLevel0, p.FactorBLevel1)
             || p.RegisteredUtc == default || !double.IsFinite(p.FamilywiseAlpha) || p.FamilywiseAlpha <= 0 || p.FamilywiseAlpha >= 0.5
             || !double.IsFinite(p.TargetPower) || p.TargetPower <= 0.5 || p.TargetPower >= 1
             || p.SimultaneousHypotheses != SimultaneousHypotheses
@@ -417,6 +423,14 @@ public static class RawAccelSyncFactorialInteraction
                     SyncSpeed = baselineX.SyncSpeed, Motivity = baselineX.Motivity,
                     Gamma = baselineX.Gamma, Smooth = baselineX.Smooth
                 };
+                if (cell.Profile.Combined)
+                {
+                    candidateY = candidateY with
+                    {
+                        SyncSpeed = baselineY.SyncSpeed, Motivity = baselineY.Motivity,
+                        Gamma = baselineY.Gamma, Smooth = baselineY.Smooth
+                    };
+                }
                 if (candidateX != baselineX || candidateY != baselineY)
                 {
                     reason = $"Factorial cell {Code(i)} changed an axis field outside the two registered factors.";
@@ -615,7 +629,14 @@ public static class RawAccelSyncFactorialInteraction
         {
             if (!byId.TryGetValue(plan.CompletedRunIds[slot], out var run)
                 || run.InteractionSlotIndex != slot || run.InteractionConditionIndex != plan.SessionOrder[slot]
-                || run.Metrics.ValidBlocks <= 0 || !run.DriverProfileManuallyConfirmed) return null;
+                || run.Metrics.ValidBlocks <= 0 || !run.DriverProfileManuallyConfirmed
+                || run.CandidateId != plan.Cells[plan.SessionOrder[slot]].CandidateId
+                || run.ProfileSignature != plan.Cells[plan.SessionOrder[slot]].ProfileSignature
+                || run.ExperimentGroupId != plan.StudyId
+                || run.ExperimentContextId != plan.ExperimentContextId
+                || run.OrderScheduleId != plan.StudyId
+                || run.OrderSlotIndex != slot
+                || run.OrderCondition != plan.Cells[plan.SessionOrder[slot]].Code) return null;
             records[slot] = run;
         }
         var byCell = Enumerable.Range(0, 4).Select(i => records.Where(x => x.InteractionConditionIndex == i).ToArray()).ToArray();
@@ -650,7 +671,7 @@ public static class RawAccelSyncFactorialInteraction
             RawAccelSyncFactorialContrast? C(string name, RawAccelSyncLinearContrastInterval? x) =>
                 x == null ? null : new(name, x.Estimate, x.StandardError, x.DegreesOfFreedom,
                     x.LowerBound, x.UpperBound, mde,
-                    (x.LowerBound > 0 || x.UpperBound < 0) && Math.Abs(x.Estimate) >= mde);
+                    x.LowerBound > mde || x.UpperBound < -mde);
             results.Add(new(endpoint.MetricKey, endpoint.DisplayName, endpoint.Unit, means,
                 C("Factor A", a), C("Factor B", b), C("A × B", interaction)));
         }
