@@ -23,7 +23,7 @@ M_0 = \max(\operatorname{nextafter}(1,+\infty), C/h)
 M_1 = C\,h
 \]
 
-The lower boundary is above 1.000000001 because the current ValTrainer Synchronous evaluator intentionally treats values at or below that threshold as neutral. No undocumented upper Motivity limit is invented; non-finite candidates are rejected.
+When a downward step would cross 1.000000001, the lower candidate stays at the current centre instead of creating a nearly neutral value. The current ValTrainer Synchronous evaluator treats Motivity at or below that threshold as neutral. No undocumented upper Motivity limit is invented; non-finite candidates are rejected.
 
 The candidates retain the imported profile's Gain / Legacy mode and every other curve / profile setting. In Combined mode, the updated X curve is also retained as the shared Y representation.
 
