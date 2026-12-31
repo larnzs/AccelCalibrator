@@ -1,3 +1,6 @@
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using ValTrainer.Core;
 
 namespace ValTrainer.Modes;
@@ -587,6 +590,26 @@ public static class RawAccelSynchronousSettingsFinderCheck
                         orderSchedule.ScheduleId, wrongCondition, sessionTime,
                         out _, out _);
                 }
+                if (slot == 1)
+                {
+                    var tooShortRest = scheduledRun with
+                    {
+                        OrderRestElapsedSeconds = orderSchedule.MinimumRestSeconds - 1,
+                    };
+                    Check("profile order rejects a session before its configured minimum rest",
+                        !RawAccelSyncSettingsHistory.TryCompleteProfileOrderSession(
+                            orderSchedule.ScheduleId, tooShortRest, sessionTime, out _, out _));
+                }
+                if (slot == 2)
+                {
+                    var invalidSession = scheduledRun with
+                    {
+                        Metrics = scheduledRun.Metrics with { ValidBlocks = 0 },
+                    };
+                    Check("profile order does not advance for an invalid session",
+                        !RawAccelSyncSettingsHistory.TryCompleteProfileOrderSession(
+                            orderSchedule.ScheduleId, invalidSession, sessionTime, out _, out _));
+                }
 
                 bool committed = RawAccelSyncSettingsHistory.TryCompleteProfileOrderSession(
                     orderSchedule.ScheduleId, scheduledRun, sessionTime,
@@ -609,6 +632,10 @@ public static class RawAccelSynchronousSettingsFinderCheck
             Check("screening uses only the eight committed sessions, not exploratory previews",
                 RawAccelSyncSettingsHistory.OrderScreeningRecords(orderTestRecords, orderTestGroup).Count
                 == RawAccelSyncProfileOrder.SessionCount);
+            string scheduleIdentity = string.Join("|", orderTestGroup, "order-candidate", RawAccelSyncProfileOrder.StageScreening);
+            string scheduleKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scheduleIdentity)));
+            string schedulePath = Path.Combine(RawAccelSyncSettingsHistory.DirectoryPath, "profile-order-" + scheduleKey + ".json");
+            if (File.Exists(schedulePath)) File.Delete(schedulePath);
         }
 
         var holdoutBaselineMetrics = baselineMetrics with
