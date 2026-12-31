@@ -313,15 +313,17 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             .GroupBy(x => x.CandidateId, StringComparer.Ordinal)
             .Select(x => x.OrderBy(r => r.CreatedUtc).First())
             .OrderBy(x => x.CandidateId, StringComparer.Ordinal).ToArray();
-        string CandidateProfileName(string candidateId) =>
-            groupRecords.Where(x => string.Equals(x.CandidateId, candidateId, StringComparison.Ordinal))
-                .OrderBy(x => x.CreatedUtc).Select(x => x.ProfileName).FirstOrDefault()
-            ?? candidateId;
+        string CandidateProfileName(string candidateId)
+        {
+            string name = groupRecords.Where(x => string.Equals(x.CandidateId, candidateId, StringComparison.Ordinal))
+                .OrderBy(x => x.CreatedUtc).Select(x => x.ProfileName).FirstOrDefault() ?? "Unknown profile";
+            return $"{name} [{candidateId[..Math.Min(8, candidateId.Length)]}]";
+        }
 
         if (plan != null)
         {
             AddRow(body, "Study plan", "REGISTERED · LOCKED", UiTheme.Good);
-            AddRow(body, "Baseline reference", baseline?.ProfileName ?? plan.BaselineCandidateId, UiTheme.Text);
+            AddRow(body, "Baseline reference", baseline == null ? plan.BaselineCandidateId : CandidateProfileName(plan.BaselineCandidateId), UiTheme.Text);
             AddRow(body, "Locked candidate family",
                 string.Join(", ", plan.CandidateIds.Select(CandidateProfileName)), UiTheme.Teal);
             AddRow(body, "Candidate comparisons / simultaneous hypotheses",
@@ -372,7 +374,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             return panel;
         }
 
-        AddRow(body, "Baseline reference", baseline!.ProfileName, UiTheme.Text);
+        AddRow(body, "Baseline reference", CandidateProfileName(baseline!.CandidateId), UiTheme.Text);
         AddRow(body, "Candidate family preview",
             string.Join(", ", candidates.Select(x => x.ProfileName)), UiTheme.Teal);
         AddRow(body, "Candidate comparisons / simultaneous hypotheses",
