@@ -153,12 +153,12 @@ public static class RawAccelSynchronousSettingsFinderCheck
         bool gainOnDerivativeMatches = true;
         foreach (double speed in new[] { 0.0, 0.19, 0.73, 1.37, 3.7, 6.5, 14.0 })
         {
-            double derivativeStep = speed == 0 ? 1e-7 : Math.Max(1e-8, speed * 1e-8);
+            double derivativeStep = Math.Max(1e-7, speed * 1e-8);
             var response = RawAccelSynchronousSettingsFinder.EvaluateCurve(gainOn, speed);
-            double lo = Math.Max(0, speed - derivativeStep), hi = speed + derivativeStep;
-            double lower = RawAccelSynchronousSettingsFinder.EvaluateCurve(gainOn, lo).OutputVelocity;
-            double upper = RawAccelSynchronousSettingsFinder.EvaluateCurve(gainOn, hi).OutputVelocity;
-            if (Math.Abs((upper - lower) / (hi - lo) - response.ActualGain) > 2e-4)
+            double at = response.OutputVelocity;
+            double ahead = RawAccelSynchronousSettingsFinder.EvaluateCurve(gainOn, speed + derivativeStep).OutputVelocity;
+            // At exact LUT knots the derivative is the slope of the segment beginning at that knot.
+            if (Math.Abs((ahead - at) / derivativeStep - response.ActualGain) > 2e-4)
                 gainOnDerivativeMatches = false;
         }
         Check("Gain ON Actual Gain is the derivative of driver-LUT output velocity", gainOnDerivativeMatches);
@@ -259,10 +259,10 @@ public static class RawAccelSynchronousSettingsFinderCheck
             !RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
                 baseline, snapAndSpeedChanged, out string confounded)
             && confounded.Contains("Confounded", StringComparison.Ordinal));
-        Check("Whole/Combined mode rejects changes to the inactive Y profile axis",
+        Check("Whole/Combined mode ignores a change to the inactive Y profile axis",
             !RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
                 baseline, baseline with { Y = baseline.Y with { SyncSpeed = 6.0 } }, out string inactiveYParameter)
-            && inactiveYParameter.Contains("Inactive Y-axis", StringComparison.OrdinalIgnoreCase));
+            && inactiveYParameter == "No change");
         Check("controlled-variable guard treats equal X/Y Domain changes as one shared parameter",
             RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
                 baseline, baseline with { DomainX = 1.25, DomainY = 1.25 }, out string domainParameter)

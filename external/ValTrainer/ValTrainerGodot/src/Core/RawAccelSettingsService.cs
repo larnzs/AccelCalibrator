@@ -74,9 +74,9 @@ public static class RawAccelSettingsService
         bool? Disabled,
         double? Dpi,
         double? PollingRateHz,
-        bool? PollTimeLock = null,
-        double? MinimumTimeMs = null,
-        double? MaximumTimeMs = null);
+        bool? PollTimeLock = false,
+        double? MinimumTimeMs = 0.0625,
+        double? MaximumTimeMs = 100.0);
 
     public sealed record State(
         Discovery Discovery,
@@ -89,9 +89,9 @@ public static class RawAccelSettingsService
         IReadOnlyList<Profile> Profiles,
         IReadOnlyList<Device> Devices,
         string? Error,
-        bool? DefaultPollTimeLock = null,
-        double? DefaultMinimumTimeMs = null,
-        double? DefaultMaximumTimeMs = null)
+        bool? DefaultPollTimeLock = false,
+        double? DefaultMinimumTimeMs = 0.0625,
+        double? DefaultMaximumTimeMs = 100.0)
     {
         public bool IsReadOnlySnapshot => true;
         public bool ActiveProfileVerified => false;

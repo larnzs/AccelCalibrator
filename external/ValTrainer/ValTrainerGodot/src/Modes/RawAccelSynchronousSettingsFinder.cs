@@ -736,24 +736,14 @@ public static class RawAccelSynchronousSettingsFinder
             || !Same(baseline.OutputSmoothHalfLife, candidate.OutputSmoothHalfLife)) changes.Add("Temporal Smoothing");
 
         CompareAxis(baseline.X, candidate.X, "X", changes);
-        bool changedInactiveYAxis = false;
-        if (baseline.Combined)
-        {
-            var inactiveYChanges = new List<string>();
-            CompareAxis(baseline.Y, candidate.Y, "Y", inactiveYChanges);
-            changedInactiveYAxis = inactiveYChanges.Count > 0;
-            if (changedInactiveYAxis)
-                changes.Add("Inactive Y-axis settings (ignored in Whole/Combined mode)");
-        }
-        else
-        {
+        // Whole/Combined mode evaluates only the X Synchronous curve for the full input vector.
+        // RawAccelSyncProfile.FromSettingsProfile therefore aliases Y to X in this mode; a standalone
+        // Y edit is inert and must neither count as a parameter nor veto an isolated X change.
+        if (!baseline.Combined)
             CompareAxis(baseline.Y, candidate.Y, "Y", changes);
-        }
 
         changedParameter = changes.Count == 1 ? changes[0] : changes.Count == 0 ? "No change" : "Confounded: " + string.Join(", ", changes);
-        // In Whole/Combined mode the Y profile is not active. A change to it cannot be accepted as
-        // the one controlled parameter because it would not change the evaluated curve.
-        return changes.Count == 1 && !changedInactiveYAxis;
+        return changes.Count == 1;
     }
 
     static void CompareAxis(RawAccelSyncAxis a, RawAccelSyncAxis b, string prefix, List<string> changes)
