@@ -100,15 +100,20 @@ public static class RawAccelOriginalInputAnalyzer
             double? intervalMs = null;
             string timingSource = "unavailable";
 
-            if (sample.OriginalInputPollTimeLock == true)
+            bool pollingRateKnown = device.PollingRateHz is double configuredRate
+                && configuredRate > 0 && double.IsFinite(configuredRate);
+            double? pollingIntervalMs = pollingRateKnown
+                ? 1000.0 / device.PollingRateHz!.Value
+                : null;
+            bool fixedPollingInterval = sample.OriginalInputPollTimeLock == true
+                && pollingIntervalMs is > 0;
+
+            if (fixedPollingInterval)
             {
-                // Raw Accel's poll-time-lock path uses the persisted clamp minimum as its constant dt.
-                // PollingRateHz is metadata; deriving 1/rate here would discard the driver's saved value.
-                if (double.IsFinite(device.MinimumTimeMs) && device.MinimumTimeMs > 0)
-                {
-                    intervalMs = device.MinimumTimeMs;
-                    timingSource = "configured_poll_interval";
-                }
+                // Raw Accel driver.cpp: when poll_time_lock is true and polling_rate is given,
+                // keep_time is false and the driver's clamp is set to [1000/rate, 1000/rate].
+                intervalMs = pollingIntervalMs;
+                timingSource = "configured_poll_interval";
             }
             else
             {
@@ -158,7 +163,11 @@ public static class RawAccelOriginalInputAnalyzer
             bool wasClamped = false;
             if (timingSource.StartsWith("wm_input_interarrival", StringComparison.Ordinal))
             {
-                double minimum = device.MinimumTimeMs;
+                // Raw Accel driver.cpp overwrites clamp.min with 1000/polling_rate whenever
+                // a polling rate is configured and keep_time remains enabled (Auto timing).
+                double minimum = pollingRateKnown
+                    ? pollingIntervalMs!.Value
+                    : device.MinimumTimeMs;
                 double maximum = device.MaximumTimeMs;
 
                 if (!double.IsFinite(minimum) || !double.IsFinite(maximum)
