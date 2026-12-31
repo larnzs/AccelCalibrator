@@ -891,9 +891,256 @@ Motivity is not finalized once. Re-test it briefly after meaningful changes to S
 - Whether improvements in fast acquisition create a measurable loss in micro or tracking.
 
 
-## 8. First experiment: Gain A/B
+## 8. Sync Speed calibration — the input-speed anchor
 
-### 8.1 Controlled variables
+### 8.1 Why Sync Speed is the central calibration variable
+
+Sync Speed \(s\) is the **input-speed anchor** of the Synchronous curve. It is the speed at which the underlying Synchronous Gain function equals 1. The official Raw Accel guide calls it the most important Synchronous variable: when this anchor is placed correctly, the curve becomes easier to estimate and use with reasonable values of the other parameters. [Official Synchronous guide](https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md).
+
+In practical terms, Sync Speed decides **which part of the curve a player's normal mouse movements encounter**:
+
+- If Sync Speed is too low, ordinary tracking and flick movements may sit well above the anchor and enter the high-speed side of the curve too early.
+- If Sync Speed is too high, many movements may remain on the low-speed side, so the player has to move the mouse farther or faster before receiving the desired output speed.
+- The useful value is the one that gives the player controllable low-speed precision, dependable medium-speed tracking, and enough output for large / fast target switches without making those actions jumpy or tiring.
+
+The user's experience-based estimate is that Sync Speed may account for roughly **80% of whether the overall Synchronous curve feels right**. Record this as a high-priority calibration hypothesis from the user's testing, not as a measured universal percentage or a literal 80% score weight.
+
+### 8.2 What speed does Raw Accel actually compare with Sync Speed?
+
+The curve does not compare Sync Speed with screen pixels, target distance, cursor distance, or the mouse's advertised DPI number directly. It compares Sync Speed with the driver's **input-speed estimate**, expressed in counts per millisecond unless device DPI normalization is enabled.
+
+In Whole / Combined mode with the ordinary Euclidean norm, the raw speed estimate is based on the magnitude of the mouse count delta divided by elapsed time:
+
+\[
+v_{raw}=\frac{\sqrt{\Delta x^2+\Delta y^2}}{\Delta t_{ms}}
+\quad\text{counts/ms}
+\]
+
+The driver then applies configured input-speed processing, including Domain weights and any enabled input-speed smoothing, before evaluating the curve. For Domain = 1, no speed cap, and no input-speed smoothing, the curve's input speed corresponds directly to the raw counts/ms estimate. The official driver computes speed from the input vector and elapsed time, applies Domain weighting, and then evaluates the acceleration function. [Official driver source](https://github.com/RawAccelOfficial/rawaccel/blob/master/common/rawaccel.hpp).
+
+For By Component mode, horizontal and vertical input speeds are evaluated separately rather than using one combined vector magnitude. Therefore the exact speed distribution depends on the selected input mode and must be kept fixed during Sync Speed calibration. [Official guide — Whole vs By Component](https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md#horizontal-and-vertical).
+
+### 8.3 DPI relationship — the user's proportional scaling rule
+
+When **device DPI normalization is OFF** (the Raw Accel Advanced > Device DPI field is unset / zero), the same physical hand speed produces approximately proportional counts/ms at different mouse DPI values. Consequently, to preserve the same physical-speed anchor, Sync Speed should be scaled in the same proportion as the actual mouse DPI:
+
+\[
+s_{target}=s_{reference}\times
+\frac{DPI_{target}}{DPI_{reference}}
+\]
+
+The user's empirical reference bracket is **Sync Speed 1–5 at 400 DPI**:
+
+| Actual mouse DPI | Proportional Sync Speed search bracket | Scale from 400 DPI |
+|---:|---:|---:|
+| 400 | 1–5 | 1× |
+| 800 | 2–10 | 2× |
+| 1000 | 2.5–12.5 | 2.5× |
+| 1600 | 4–20 | 4× |
+| 3200 | 8–40 | 8× |
+
+Examples of equivalent starting points:
+
+- 400 DPI / Sync Speed 5 ↔ 800 DPI / Sync Speed 10
+- 400 DPI / Sync Speed 2 ↔ 1600 DPI / Sync Speed 8
+- 400 DPI / Sync Speed 1 ↔ 800 DPI / Sync Speed 2
+
+This is the same proportional relationship the user reports testing. It is the correct starting conversion for an unnormalized input-speed scale, assuming the reported DPI is the mouse's actual effective DPI and the other input-speed settings remain unchanged.
+
+**Important: DPI normalization changes this rule.** If the Raw Accel device DPI field is set to the mouse's actual DPI, the driver normalizes input so the acceleration behaves as though the device were operating at 1000 DPI. In that case, use the common 1000-DPI-normalized Sync Speed scale; do **not** multiply Sync Speed by the physical DPI again. [Official guide — DPI normalization](https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md#dpi-normalization).
+
+Do not confuse this Device DPI normalization setting with **Charts > Scale by DPI and Poll Rate**. The chart option only changes the displayed input-speed window; it does not rescale the actual acceleration curve. [Official guide — chart scaling](https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md#menu-options).
+
+### 8.4 How Sync Speed moves the curve
+
+The normalized log-speed coordinate is:
+
+\[
+q(v)=\frac{\gamma}{\ln(m)}\ln\left(\frac{v}{s}\right)
+\]
+
+Changing Sync Speed changes the ratio \(v/s\). If Sync Speed is multiplied by a factor \(k\), the entire curve shifts horizontally by that same factor on the raw input-speed axis. Its shape as a function of the normalized ratio \(v/s\) remains the same, assuming Motivity, Gamma, Smooth, Gain, Domain and Range are unchanged.
+
+This gives the clearest interpretation:
+
+- Lower Sync Speed shifts the transition left: a given physical movement speed lands farther to the high-speed side.
+- Higher Sync Speed shifts the transition right: the same physical movement speed lands farther to the low-speed side.
+- Sync Speed does not, by itself, change Motivity's theoretical low/high limits or Gamma's normalized curve shape.
+- It changes how often the player's actual movements occupy each region of that curve.
+
+With Gain ON, remember that the plotted Synchronous function is the Gain function. The effective sensitivity is the running average of that Gain curve. The Gain value equals 1 at \(v=s\), but effective sensitivity at the anchor is generally not 1.
+
+### 8.5 Sync Speed comparison graphs
+
+The following graphs use the user's **400 DPI, no-DPI-normalization** reference scale.
+
+Fixed illustrative profile:
+
+| Parameter | Value |
+|---|---:|
+| Gain | ON |
+| Motivity | 1.5 |
+| Gamma | 1.0 |
+| Smooth | 1.0 |
+| Sync Speed candidates | 1, 2, 3, 4, 5 |
+| Domain | 1 |
+| Range | 1 |
+| Input mode | Whole / Combined, Euclidean norm 2 |
+| Input-speed smoothing | 0 |
+| Device DPI normalization | OFF |
+
+The horizontal axis is raw input speed in counts/ms. These examples isolate Sync Speed only; they do not state that the fixed Motivity, Gamma or Smooth values are final recommendations.
+
+**Graph A — Gain function**
+
+![Synchronous Gain function for Sync Speed 1 to 5](images/synchronous-sync-speed-gain-function.svg)
+
+**Graph B — effective sensitivity with Gain ON**
+
+![Effective sensitivity for Sync Speed 1 to 5 with Gain ON](images/synchronous-sync-speed-effective-sensitivity.svg)
+
+The curves show that at one fixed raw input speed, a lower Sync Speed places the player farther into the high-speed side of the curve. A higher Sync Speed places the same input speed farther into the low-speed side.
+
+Selected example values at a fixed raw input speed of 5 counts/ms:
+
+| Sync Speed | Gain function at 5 counts/ms | Effective sensitivity at 5 counts/ms |
+|---:|---:|---:|
+| 1 | 1.457 | 1.256 |
+| 2 | 1.395 | 1.078 |
+| 3 | 1.303 | 0.938 |
+| 4 | 1.175 | 0.834 |
+| 5 | 1.000 | 0.768 |
+
+These values come from the continuous Synchronous formula with a numerical integral for Gain ON. The production driver uses a finite lookup table, so small numerical differences are expected.
+
+### 8.6 Too-low Sync Speed — expected symptoms
+
+If Sync Speed is too low for the player's actual movement-speed distribution:
+
+- A large share of regular tracking movements may already sit on the upper side of the curve.
+- Medium flicks and fast target switches may reach the upper Gain region too early.
+- The player may have less time / movement-speed headroom to transition into the high-output region deliberately.
+- The response can feel jumpy or over-responsive, especially when the player is trying to make controlled near- and medium-range adjustments.
+- Overshoot frequency/depth, post-flick corrections, and output variation can increase.
+- Tracking can become harder to stabilize if small hand-speed fluctuations occur while the cursor is already in a high-response region.
+
+This is not a claim that the formula itself has a discontinuous jump. The Synchronous curve remains shaped by Gamma and Smooth; “jumpy” describes the player's perceived response and the fact that ordinary movements are operating too far above the chosen anchor.
+
+### 8.7 Too-high Sync Speed — expected symptoms
+
+If Sync Speed is too high for the player's actual movement-speed distribution:
+
+- Many movements stay on the lower side of the curve.
+- The effective output for a given hand movement may be too low for comfortable large target switches.
+- The player may need more physical travel or a faster hand movement to get the desired screen displacement.
+- Large / distant target switches may take longer or under-reach.
+- The player may feel that the mouse is too slow or that the arm has to work harder, increasing fatigue over long sessions.
+- Tracking and micro-control can remain stable, but the player pays for that stability with excessive movement distance or acquisition time.
+
+A high Sync Speed is not automatically more accurate. It can simply place the curve too far to the right for the player's natural movement range.
+
+### 8.8 The target-control balance: the useful Sync Speed
+
+The goal is not to maximize or minimize speed. It is to find a setting where the player's real movement range can use the whole profile deliberately:
+
+- **Near-target / micro work:** enough low-speed control to make small adjustments without a sudden output response.
+- **Medium-distance tracking:** enough stability to stay on target while hand speed changes naturally.
+- **Large / distant target switches:** enough upper-side output to acquire the target without excessive physical travel or fatigue.
+- **Flick stopping:** enough control margin to stop on target instead of repeatedly overshooting and correcting.
+
+The user describes Sync Speed around 5 at 400 DPI as more patient / extended and gradual than 1, but requiring more mouse travel. This is recorded as a user-tested example, not a universal ranking. The correct choice is the value that balances tracking, flicking and sustained movement comfort for that player.
+
+Do not infer required Sync Speed from target screen distance alone. A nearby target can be reached with a very fast hand flick; a distant target can be tracked slowly. Use target geometry and movement speed together, and judge candidates by measured outcomes.
+
+### 8.9 What else can change the apparent Sync Speed?
+
+Sync Speed must be tuned while the following factors remain controlled:
+
+1. **Actual DPI and Device DPI normalization.** This determines the input-speed scale. Record the actual sensor DPI and whether the Raw Accel device DPI field is zero or set to the actual DPI.
+2. **Polling and time measurement.** Speed is counts divided by elapsed milliseconds. Keep polling configuration, constant-time setting, time clamps and driver timing stable. Do not scale Sync Speed directly by polling rate without evidence.
+3. **Domain weights.** Domain multiplies / stretches the speed presented to the curve. Domain = 2 makes the same input reach a given curve speed at half the raw count rate; Domain = 0.5 requires twice the raw count rate. Hold Domain fixed, preferably at 1 for the baseline experiment.
+4. **Whole / Combined versus By Component.** Whole typically uses the vector magnitude; By Component evaluates axes separately. The candidate Sync Speed has different practical meaning across these modes.
+5. **Lp norm and diagonal movement.** In Whole mode the norm determines how diagonal count deltas combine into speed. Keep it fixed; Raw Accel recommends the Euclidean norm \(p=2\) for most users.
+6. **Input-speed half-life.** This changes the speed estimate presented to the curve. Keep it fixed during Sync Speed testing.
+7. **Speed caps.** A cap can prevent the input from reaching some parts of the curve. Keep it unchanged and verify it does not clip the movement range being tested.
+8. **Motivity, Gamma and Smooth.** These do not change the input count stream, but they change the output associated with the same normalized input speed. A Sync Speed winner must be revalidated after material changes to the curve envelope or shape.
+9. **Gain.** Gain ON changes the effective sensitivity relationship. Calibrate Sync Speed under the chosen Gain mode; do not reuse the same candidate without validation under Gain OFF.
+10. **Output DPI and directional settings.** These do not define the input-speed anchor, but they can change the final screen-space response and therefore must remain fixed during gameplay A/B trials.
+11. **Movement technique and playstyle.** Arm, wrist and hybrid use can produce different natural speed distributions and physical travel limits. Use these as contextual priors, then let task performance decide.
+12. **Mousepad dimensions and fatigue.** The player must be able to perform repeated large movements without running out of pad space or changing technique. A setting that wins one short flick block may be unsustainable over a longer session.
+13. **Telemetry provenance.** Current ValTrainer game-side movement is potentially post-driver. It cannot be treated as an authoritative physical input-speed histogram. Until verified pre-driver counts/time telemetry is integrated, recommend Sync Speed from controlled end-to-end performance tests, not from an invented physical-speed distribution.
+
+### 8.10 Finder strategy — search for the player's anchor
+
+The Finder should search for a Sync Speed that balances flick, tracking and movement effort, rather than presenting one default number for every DPI.
+
+**Stage A — normalize the search scale**
+
+- Read actual configured DPI and the Raw Accel per-device DPI normalization value.
+- If normalization is OFF, compute the candidate bracket from the user's 400-DPI reference:
+  \[
+  [s_{min},s_{max}]=[1,5]\times\frac{DPI}{400}
+  \]
+- If normalization is ON, use the corresponding 1000-DPI-normalized reference bracket and do not multiply it by physical DPI again.
+- Verify Domain, input-speed smoothing, Whole/By Component and Lp norm before starting.
+
+**Stage B — coarse search**
+
+- For 400 DPI with normalization OFF, screen Sync Speed candidates **1, 2, 3, 4, 5**.
+- For other DPIs, scale that bracket proportionally using the formula above.
+- Keep Gain ON, game sensitivity at **3.1818181818**, and Motivity, Gamma, Smooth, Domain, Range, Output DPI, filters, input mode, Lp norm, DPI and polling configuration fixed.
+- Use matched task seeds and balanced / counterbalanced blocks. The user changes Sync Speed externally in Raw Accel; ValTrainer records the profile snapshot and manual confirmation only.
+
+**Stage C — refine near the best region**
+
+- After coarse screening, test smaller increments around the best-performing candidate (for example, ±0.5 steps on the 400-DPI reference scale, then finer if the result is sensitive).
+- Do not assume the highest combined score is correct when one candidate causes a serious tracking or micro-control regression.
+- If low Sync Speed wins on acquisition time but loses on overshoot and corrections, move upward. If high Sync Speed wins tracking but produces excessive travel / slower acquisition / fatigue, move downward.
+- Prefer a candidate that repeats across several blocks and balances all three task families.
+
+**Stage D — confirm the interaction chain**
+
+After selecting a provisional Sync Speed, perform a shorter confirmation sweep after material changes to Motivity, Gamma or Smooth. These parameters change the effective response around the anchor, so the optimal anchor may shift. Revisit Sync Speed at the end of the linked parameter-calibration cycle rather than permanently freezing it.
+
+### 8.11 Sync Speed decision metrics
+
+**Flick / target switch**
+
+- Hit rate.
+- Initial movement time and total confirmed acquisition time.
+- First endpoint error, before any correction.
+- Overshoot frequency and normalized depth.
+- Undershoot frequency and normalized depth.
+- Post-flick correction count, correction amplitude and settle time.
+
+**Tracking**
+
+- On-target time ratio.
+- RMS / median tracking error normalized by target size or target speed.
+- Output jitter amplitude / variance while tracking.
+- Lag, reversal frequency and reacquisition time.
+- Unplanned target exits.
+
+**Micro and close-target control**
+
+- Fine-target hit rate and endpoint error.
+- Micro overshoot / undershoot.
+- Correction count and time to settle.
+- Target exits during fine correction.
+
+**Physical effort and repeatability**
+
+- Mouse travel required for a standardized target switch.
+- Whether the player has to change from normal wrist/arm technique to an exaggerated movement.
+- Repeated-session fatigue rating (as a subjective secondary measure).
+- Block-to-block performance spread.
+
+A candidate must not be selected merely because it reaches the target fastest. The objective is a repeatable balance of fast acquisition, controllable stopping, stable tracking, micro precision and sustainable physical movement.
+
+
+## 9. First experiment: Gain A/B
+
+### 9.1 Controlled variables
 
 Use two externally configured profiles that differ only in Gain:
 
@@ -918,19 +1165,19 @@ Keep all of the following identical:
 
 The user switches the profile in the Raw Accel interface. ValTrainer must not toggle the driver. Each captured session should include a settings snapshot and an explicit manual confirmation from the user.
 
-### 8.2 Trial ordering
+### 9.2 Trial ordering
 
 Avoid running all OFF trials first and all ON trials second. Use balanced, randomized or counterbalanced blocks (for example, ABBA / BAAB across repeated sessions) to reduce learning, fatigue and order effects.
 
 The experimental unit for uncertainty estimation should be the block/session, not every individual mouse sample treated as independent.
 
-### 8.3 Primary comparison
+### 9.3 Primary comparison
 
 The primary comparison should be **operational**: compare the two profiles with the same configured settings, including Output DPI. This answers the practical question: “Which profile works better when I switch only Gain?”
 
 A separate normalized curve-shape experiment may later compensate for global output scaling at a shared reference point. It must remain separate from the operational test because normalization changes the question being answered.
 
-## 9. Metrics for consistency and control
+## 10. Metrics for consistency and control
 
 No single metric should decide whether Gain is beneficial. Compare task-level outcomes and their stability across blocks.
 
@@ -975,7 +1222,7 @@ For each task family, examine:
 
 The existing task scoring can provide a starting point, but the Gain experiment must preserve task-specific metrics alongside any combined score. A combined score must not hide a meaningful regression in micro-adjustment or tracking.
 
-## 10. Telemetry and interpretation limits
+## 11. Telemetry and interpretation limits
 
 Current Raw Accel session telemetry captures the movement observed by the game/ValTrainer path (for example, applied screen-relative movement). That movement may already have been transformed by the Raw Accel driver.
 
@@ -989,7 +1236,7 @@ Therefore:
 
 The finder should clearly distinguish measured gameplay outcomes, imported configuration values, user-confirmed state, and any future verified pre-driver telemetry.
 
-## 11. Implementation constraints
+## 12. Implementation constraints
 
 The existing Raw Accel Sens Finder path currently resembles the ordinary Sens Finder and varies trial/game sensitivity. That behaviour is incompatible with this design.
 
@@ -1017,17 +1264,17 @@ Before relying on the evaluator for recommendations, compare the C# implementati
 
 Known areas requiring explicit validation include the zero-speed limit in Gain evaluation and the low-speed endpoint used by the curve graph. The offline evaluator must not show a discontinuity merely because it returns a placeholder value at zero.
 
-## 12. Open questions / next research steps
+## 13. Open questions / next research steps
 
-- Confirm whether the active profile uses **Whole / Combined** input or **By Component**. The correct vector-speed and axis evaluation path depends on this.
+- Confirm whether the active profile uses **Whole / Combined** input or **By Component**. The Sync Speed chapter's graphs and example bracket assume Whole / Combined, Euclidean norm 2, Domain 1, and no input-speed smoothing.
 - Confirm which driver-side setting the product should expose as the user's intended “Raw Accel sensitivity” control. Output DPI is a global output scaling stage, but that interpretation must be agreed before it becomes the candidate variable.
 - Define the exact minimum number of blocks/sessions and stopping rule for Gain A/B.
 - Decide how task-family trade-offs should affect the final recommendation.
-- After the initial Gain comparison, continue the linked calibration research for Sync Speed, Motivity, Gamma and Smooth. Gamma is documented in Section 5 and Smooth in Section 6. Their recommendations must be revisited together after any major change to the anchor or gain envelope. Keep XY ratio and Rotation as separate later experiments.
+- The initial 400-DPI / no-normalization Sync Speed bracket is 1–5 from the user's empirical tests; validate the proportional mapping on each device before treating it as a starting bracket. Gamma is documented in Section 5 and Smooth in Section 6. Their recommendations must be revisited together after any major change to the anchor or gain envelope. Keep XY ratio and Rotation as separate later experiments.
 
-## 13. References
+## 14. References
 
-- Raw Accel official guide (Synchronous Motivity bounds, Gamma, Smooth, Gain, Range and input-speed model): https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md
+- Raw Accel official guide (Sync Speed anchor, input-speed calculation, DPI normalization, Motivity, Gamma, Smooth and Gain): https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md
 - Official Synchronous implementation (Gamma, Smooth formula and Gain LUT): https://github.com/RawAccelOfficial/rawaccel/blob/master/common/accel-synchronous.hpp
 - Official coalescing / packet-smoothing explanation: https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md#coalescion
 - Official default parameter structure (Gamma defaults to 1.0): https://github.com/RawAccelOfficial/rawaccel/blob/master/common/rawaccel-base.hpp
