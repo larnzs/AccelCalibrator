@@ -1870,15 +1870,13 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     TrialCondition[] BuildCrossFactorTrialConditions(bool flick)
     {
         double referenceRadius = AimPlusMath.RadiusDeg(0.14f, 18f);
-        var plan = RawAccelSyncCrossFactorDesign.Build(flick, referenceRadius);
-        var conditions = plan.Select(x => new TrialCondition(
+        var plan = RawAccelSyncCrossFactorDesign.BuildBalancedSequence(flick, referenceRadius, trialRandom);
+        return plan.Select(x => new TrialCondition(
             x.DistanceStratum, x.DistanceMinimum, x.DistanceMaximum,
             x.SizeStratum, x.TargetAngularRadiusDeg,
             x.AmplitudeStratum, x.AmplitudeMinimumDeg, x.AmplitudeMaximumDeg,
             x.DirectionStratum,
             x.RowIndex, x.DistanceLevel, x.SizeLevel, x.AmplitudeLevel, x.DirectionLevel)).ToArray();
-        Shuffle(conditions);
-        return conditions;
     }
 
     TrialCondition[] BuildTrialConditions(int count, bool flick)
