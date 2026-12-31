@@ -241,7 +241,7 @@ public sealed class RawAccelSyncAxis
         {
             Enabled = !noAccel && mode.Length > 0,
             Mode = mode.Length == 0 ? "unknown" : mode,
-            Gain = axis.GainEnabled ?? false,
+            Gain = axis.GainEnabled ?? true,
             // Only populate fields consumed by this selected mode. Zero is an explicit inactive value,
             // not a guessed Synchronous default leaking into Jump / No Accel profiles.
             Motivity = synchronous ? axis.Motivity ?? 0 : 0,
@@ -314,11 +314,11 @@ public sealed class RawAccelSyncAxis
     /// <summary>Raw Accel's Gain variant integrates the Synchronous activation and divides by speed.</summary>
     double EvaluateGain(double speed)
     {
-        if (speed <= 0) return 0;
         var table = gainTable ??= BuildGainTable();
         const int start = -3, stop = 9, num = 8;
         const double xStart = 0.125;
-        if (speed < xStart) return table[0] / xStart;
+        // Use the first LUT average as the continuous low-speed limit. Zero must not be forced to zero.
+        if (speed <= xStart) return table[0] / xStart;
 
         int exponent = Math.Min((int)Math.Floor(Math.Log2(speed)), stop - 1);
         double indexFloat = num * ((exponent - start) + (speed / Math.Pow(2, exponent) - 1));
@@ -350,6 +350,9 @@ public sealed class RawAccelSyncAxis
         table[n] = sum;
         return table;
     }
+
+    /// <summary>Effective sensitivity S(v) for Gain ON: the integrated Gain LUT divided by input speed.</summary>
+    public double EvaluateIntegratedGainSensitivity(double speed) => EvaluateGain(Math.Max(0, speed));
 
     public static RawAccelSyncAxis Create(bool gain, double motivity, double gamma, double syncSpeed, double smooth)
     {

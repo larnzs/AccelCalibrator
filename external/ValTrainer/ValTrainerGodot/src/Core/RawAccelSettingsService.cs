@@ -110,8 +110,13 @@ public static class RawAccelSettingsService
 
             if (distinct.Count == 1)
             {
-                var device = assigned.First(x => string.Equals(x.ProfileName, distinct[0], StringComparison.OrdinalIgnoreCase));
-                return (byName[distinct[0]], device, "single enabled device assignment");
+                var matchingDevices = assigned
+                    .Where(x => string.Equals(x.ProfileName, distinct[0], StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (matchingDevices.Count == 1)
+                    return (byName[distinct[0]], matchingDevices[0], "single enabled device assignment");
+                return (byName[distinct[0]], null,
+                    "ambiguous: multiple enabled devices share this profile; device DPI is unresolved");
             }
 
             if (distinct.Count > 1)
@@ -119,8 +124,14 @@ public static class RawAccelSettingsService
                 if (!string.IsNullOrWhiteSpace(preferredName)
                     && distinct.Contains(preferredName, StringComparer.OrdinalIgnoreCase))
                 {
-                    var device = assigned.First(x => string.Equals(x.ProfileName, preferredName, StringComparison.OrdinalIgnoreCase));
-                    return (byName[preferredName], device, "user preference among multiple enabled device assignments");
+                    var matchingDevices = assigned
+                        .Where(x => string.Equals(x.ProfileName, preferredName, StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    if (matchingDevices.Count == 1)
+                        return (byName[preferredName], matchingDevices[0],
+                            "user preference among multiple enabled device assignments");
+                    return (byName[preferredName], null,
+                        "ambiguous: multiple enabled devices share the preferred profile; device DPI is unresolved");
                 }
                 return (null, null, "ambiguous: enabled devices use different profiles");
             }

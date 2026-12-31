@@ -423,6 +423,155 @@ These are **new experiment dimensions**, not existing results:
 
 A valid tuning result needs randomized / balanced trial order, recorded profile snapshots per block, repeated samples, uncertainty, and the same replay-backed scoring for every condition. A theoretical curve alone is not proof of improved player performance.
 
+
+## 7.4 Target-relative analysis fields for the Synchronous Settings Finder
+
+These fields extend the existing per-frame target-relative data into candidate-level evidence. They are **not all implemented in the Raw Accel Settings Finder score yet**. A value marked [DERIVED] can be computed from existing samples, but still needs an analyzer and validation. [PLANNED] means the test protocol or capture schema must be extended.
+
+### Target geometry and acquisition
+
+| Proposed field | Status | Intended meaning |
+|---|---|---|
+| Normalized Crosshair Error | [DERIVED] | Target-centre angular error divided by current angular target radius. |
+| Target Edge Margin | [DERIVED] | Target angular radius minus centre error; positive inside the angular boundary. |
+| Centre / Edge Occupancy | [DERIVED] | Distribution of samples by normalized radial distance from target centre. |
+| Along-axis Residual | [DERIVED] | Signed target-relative error projected onto the initial start-to-target approach axis. |
+| Cross-track Residual | [DERIVED] | Target-relative error perpendicular to the approach axis. |
+| First Target Entry Time | [DERIVED] | First timestamp at which the view ray enters the active target. |
+| First Centre Crossing Time | [DERIVED] | First crossing of the target-centre plane along the approach axis. |
+| Stable Acquisition Time | [DERIVED] | First entry followed by a task-defined uninterrupted in-target dwell. |
+| On-target Dwell / Longest Dwell | [DERIVED] | Total and longest continuous time inside the target. |
+| Exit / Re-entry Count | [DERIVED] | Number of target boundary exits and reacquisitions during one attempt. |
+| Click / Endpoint Residual Vector | [DERIVED] | Two-dimensional angular error at click / task termination. |
+| Final Edge Margin | [DERIVED] | Signed distance from the target boundary at click / termination. |
+
+### Movement path and correction quality
+
+| Proposed field | Status | Intended meaning |
+|---|---|---|
+| Along-axis Overshoot Depth | [DERIVED] | Amount the crosshair passes beyond the far edge along the target approach axis. |
+| Undershoot Depth | [DERIVED] | Remaining along-axis distance before the near edge. |
+| Cross-track Miss Distance | [DERIVED] | Perpendicular miss distance independent of along-axis overshoot. |
+| Centre Crossing Count | [DERIVED] | Number of meaningful crossings through the target-centre plane. |
+| Angular Path Length | [DERIVED] | Cumulative camera / crosshair angular travel over a trial. |
+| Path Efficiency | [DERIVED] | Net angular displacement divided by cumulative path length over the same interval. |
+| Cross-track Path Deviation | [DERIVED] | Accumulated deviation from the direct target approach axis. |
+| Peak Angular Speed / Time-to-Peak | [DERIVED] | Maximum camera angular velocity and its time from movement onset. |
+| Braking Onset / Stopping Distance | [DERIVED] | Sustained deceleration start and angular distance travelled before stopping. |
+| Correction Count / Correction Efficiency | [DERIVED] | Distinct post-initial movements and whether each reduces target-relative error. |
+| Target Re-entry (TRE) | [DERIVED] | Number of enter → exit → re-enter events per target attempt. |
+| Task-Axis Crossing (TAC) | [DERIVED] | Meaningful crossings of the ideal start-to-target axis. |
+| Movement Direction Changes (MDC) | [DERIVED] | Meaningful along-axis direction changes during acquisition. |
+| Orthogonal Direction Changes (ODC) | [DERIVED] | Meaningful cross-track direction changes during acquisition. |
+| Movement Variability (MV) | [DERIVED] | Spread of path samples around their mean cross-track offset. |
+| Movement Error (ME) | [DERIVED] | Mean absolute cross-track deviation from the target approach axis. |
+| Movement Offset (MO) | [DERIVED] | Signed mean cross-track deviation / directional path bias. |
+
+### Tracking and jitter
+
+| Proposed field | Status | Intended meaning |
+|---|---|---|
+| Normalized Tracking Error Median / RMS / P95 | [DERIVED] | Distribution of target-relative angular error normalized by target radius. |
+| Target-relative Jitter RMS / P95 | [PARTIAL] | High-frequency residual error while tracking, in degrees and target radii. |
+| Jitter Band Power / Dominant Frequency | [PARTIAL] | Frequency-domain tracking-error energy when timestamps and sampling rate support the analysis. |
+| Target Direction Reversal Response | [DERIVED, PLANNED] | Error and crosshair response before / after known target direction changes. |
+| Tracking Lag / Lead | [DERIVED, PLANNED] | Target-relative phase / time lag or anticipation, evaluated on validated target motion. |
+| Physical Pre-driver Jitter | [PLANNED] | Device-side input variation measured before Raw Accel; never inferred from game-side deltas. |
+
+### Target strata and statistical quality
+
+| Proposed field | Status | Intended meaning |
+|---|---|---|
+| Target World Distance | [PLANNED] | Actual game-space distance to the target for near / medium / far strata. |
+| Angular Target Radius / Movement Amplitude | [RECORDED] | Apparent target size and start-to-target angular distance. |
+| Direction Stratum | [DERIVED] | Horizontal, vertical and diagonal target approach group. |
+| Valid Sample Ratio / Timestamp Gap Count | [DERIVED] | Proportion of usable samples and count of intervals that invalidate derivative / jitter metrics. |
+| Effective Target Width | [DERIVED] | Endpoint spread projected onto the task axis over a comparable sequence. |
+| Effective Amplitude / Effective Index of Difficulty | [DERIVED] | Actual movement amplitude and task difficulty based on selection coordinates. |
+| Sequence Throughput | [DERIVED] | Effective index of difficulty divided by movement time, calculated over a sequence rather than a single trial. |
+| Holdout Layout / Seed Identity | [PLANNED] | Identifier for target sequences reserved for independent confirmation rather than parameter fitting. |
+
+### Interpretation constraints
+
+- The current live Raw Accel Sens Finder captures game-observed target-relative geometry, not verified physical hand movement.
+- Jitter derived from current frame samples describes target-relative / game-observed output stability. It is not proof of raw sensor jitter or physical hand tremor.
+- Spectral metrics require valid monotonic timestamps, a sufficient sample rate, appropriate resampling or irregular-sample handling, and sample-gap quality gates.
+- Target world distance must not be inferred from angular radius alone. Record it explicitly for the dedicated near / medium / far test design.
+- A theoretical Raw Accel curve, a derived effective sensitivity, and measured player performance are separate evidence layers and must remain separately labelled.
+
+
+
+## 7.5 Synchronous response-curve analysis fields
+
+These fields describe the theoretical Raw Accel response and the player's observed task outcomes. They must remain separate data groups.
+
+### Theoretical curve descriptors
+
+| Proposed field | Status | Intended meaning |
+|---|---|---|
+| Input Speed | [DERIVED] | The input-speed value supplied to the theoretical driver curve, with its unit and normalization state attached. |
+| Output Velocity | [DERIVED] | The theoretical output-speed magnitude for the given input speed and selected profile. |
+| Effective Sensitivity | [DERIVED] | Output velocity divided by input speed. |
+| Actual Gain | [DERIVED] | Derivative of output velocity with respect to input velocity. Do not equate this with the selected Synchronous curve when Gain is OFF. |
+| Response Elasticity | [DERIVED] | Dimensionless \(d\ln F / d\ln v\), describing percentage output-velocity change per percentage input-speed change. |
+| Transition Progress | [DERIVED] | Normalized position between the low and high Synchronous response limits. |
+| Transition Occupancy | [DERIVED, PLANNED] | Share of verified input-speed samples falling in low, transition and high response regions. |
+| Transition Width / Steepest Region | [DERIVED] | Input-speed span and speed location of the strongest theoretical transition. |
+| Response Curvature | [DERIVED] | Local change in actual Gain / response elasticity over log input speed; a model descriptor, not a direct player metric. |
+| Curve Exposure by Task | [DERIVED, PLANNED] | Distribution of verified input-speed ratios relative to Sync Speed, stratified by Flick, Micro, Tracking, braking and correction phases. |
+| Candidate Curve Snapshot | [RECORDED] | Exact imported settings plus generated output-velocity, sensitivity and Gain curves for that candidate. |
+
+### DPI provenance and speed-unit resolution
+
+| Proposed / existing field | Status | Intended meaning |
+|---|---|---|
+| Game Settings DPI | [RECORDED] | Configured DPI read from the game's settings. In the current Raw Accel Sens Finder path this is Main.I.Settings.Dpi. |
+| Game DPI Source / Validity | [DERIVED] | Provenance and validity of the value supplied by the game; it is not proof of hardware-probed sensor CPI. |
+| Raw Accel Default Device DPI | [RECORDED] | DPI-normalization value in the settings.json default-device configuration. |
+| Raw Accel Matched Device DPI | [RECORDED] | DPI-normalization value associated with the resolved device entry. |
+| Resolved DPI Normalization State | [DERIVED, PLANNED] | Whether the actual matched device's input-speed unit is counts/ms or normalized inches/second. Must remain unknown if device assignment is ambiguous. |
+| Resolved Raw Accel Device Identity | [PARTIAL] | Device identity and assignment source used to resolve the settings profile / DPI normalization. |
+| Sync Speed Candidate Unit | [DERIVED] | The unit for every Sync Speed candidate after resolving device normalization. |
+| Game DPI / Raw Accel DPI Consistency | [DERIVED, PLANNED] | Warning when game-configured DPI and Raw Accel's normalization configuration disagree or cannot be reconciled. |
+
+DPI rules:
+
+- Use Game Settings DPI automatically; do not prompt for the same value again.
+- Keep Game Settings DPI separate from Raw Accel Device DPI normalization.
+- Do not silently assume a default DPI when the Game Settings value is invalid.
+- Do not apply the proportional physical-DPI conversion when Raw Accel already normalizes the matched device to the 1000-DPI reference domain.
+- Record the source and unit on every candidate and session so old results remain interpretable if the user's DPI configuration changes.
+
+### Verified input-speed distribution
+
+| Proposed field | Status | Intended meaning |
+|---|---|---|
+| Pre-driver Speed P10 / P25 / P50 / P75 / P90 / P95 / P99 | [PLANNED] | Quantiles of verified pre-driver input speed, separately by task / phase. |
+| Speed Ratio Quantiles | [DERIVED, PLANNED] | Quantiles of input speed divided by the matching Sync Speed. |
+| Low / Transition / High Curve Exposure | [DERIVED, PLANNED] | Fraction of intentional movement samples in each normalized curve region. |
+| Flick / Micro / Tracking Speed Distribution | [DERIVED, PLANNED] | Per-task input-speed distributions, including separate tracking reversal and braking phases. |
+| Input-speed Reconstruction Confidence | [DERIVED, PLANNED] | Trust score / status based on device mapping, time source, matched sample count, replay match quality and skipped samples. |
+
+Do not calculate these distributions from game-side AppliedDeltaMagnitudePerSecond and label them physical hand speed. That value is post-driver / game-observed and may include aggregation by frame timing.
+
+## 7.6 Recommendation diagnosis and experiment-quality fields
+
+| Proposed field | Status | Intended meaning |
+|---|---|---|
+| Baseline Profile Snapshot | [RECORDED] | The player's starting, manually confirmed profile and associated settings context. |
+| Candidate Profile Snapshot | [RECORDED] | Profile values for the specific candidate / block. |
+| Fixed-Variable Verification | [DERIVED, PLANNED] | Check that all values except the intended test parameter remained identical. |
+| Candidate Order / Familiarization State | [PLANNED] | Condition ordering and whether the candidate received its standard warm-up. |
+| Diagnostic Pattern ID | [DERIVED, PLANNED] | The observed combination of task-specific symptoms used to generate possible causes. |
+| Candidate Cause List | [DERIVED, PLANNED] | Plausible parameter explanations and the evidence supporting / contradicting each. |
+| Parameter Interaction Flag | [DERIVED, PLANNED] | Indicates where Domain, Range, Motivity, Gamma, Smooth, Gain, output scale or input mode may confound interpretation. |
+| Pareto Status | [DERIVED, PLANNED] | Whether a candidate is dominated across the declared performance objectives. |
+| Practical Effect Size | [DERIVED, PLANNED] | Magnitude of improvement / regression relative to baseline and predefined meaningful thresholds. |
+| Holdout Validation Result | [DERIVED, PLANNED] | Performance on target seeds / layouts not used for candidate selection. |
+| Comfort / Confidence / Fatigue Rating | [RECORDED, PLANNED] | User-reported secondary experience measures; never merged silently into objective aim performance. |
+| Recommendation Confidence / Reason | [DERIVED, PLANNED] | Confidence level, sample count, uncertainty, evidence and unresolved alternatives accompanying the suggested setting. |
+
+
 ---
 
 # 8. Native session report and data quality

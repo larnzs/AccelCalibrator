@@ -33,8 +33,17 @@ public sealed class RawAccelSessionTelemetry
     public string AccelMode { get; init; } = "unknown";
     public string InputMode { get; init; } = "";
     public float StartingBaseSens { get; init; }
-    /// <summary>DPI entered in ValTrainer settings; not hardware-probed.</summary>
+    /// <summary>
+    /// Mouse sensor DPI declared in ValTrainer Game Settings. This is the player's actual device-DPI value used by
+    /// the Finder; ValTrainer does not independently probe the sensor hardware.
+    /// </summary>
     public int Dpi { get; init; }
+    public string DpiSource { get; init; } = "ValTrainer Game Settings · user-declared mouse sensor DPI";
+    public double? RawAccelDefaultDeviceDpi { get; init; }
+    public double? RawAccelMatchedDeviceDpi { get; init; }
+    public string DpiNormalizationState { get; init; } = "unknown";
+    public string SyncSpeedUnit { get; init; } = "unknown";
+    public double OutputDpiFactor { get; init; } = 1.0;
     /// <summary>Polling rate entered in ValTrainer settings; not read from the mouse.</summary>
     public int PollingHzConfigured { get; init; }
     public float MousepadWidthCm { get; set; }
@@ -94,6 +103,12 @@ public sealed class RawAccelSessionTelemetry
         InputMode = InputMode,
         StartingBaseSens = StartingBaseSens,
         Dpi = Dpi,
+        DpiSource = DpiSource,
+        RawAccelDefaultDeviceDpi = RawAccelDefaultDeviceDpi,
+        RawAccelMatchedDeviceDpi = RawAccelMatchedDeviceDpi,
+        DpiNormalizationState = DpiNormalizationState,
+        SyncSpeedUnit = SyncSpeedUnit,
+        OutputDpiFactor = OutputDpiFactor,
         PollingHzConfigured = PollingHzConfigured,
         MousepadWidthCm = MousepadWidthCm,
         MousepadHeightCm = MousepadHeightCm,
@@ -151,9 +166,13 @@ public sealed class RawAccelSessionTelemetry
         string mode, string sessionId, RawAccelSettingsService.Device? device,
         string? profileSelectionStatus, string modeName, string modeCategory,
         int tier, string weapon, string map, bool freePlay,
-        float mousepadWidthCm = 0, float mousepadHeightCm = 0, string playstyle = "Hybrid")
+        float mousepadWidthCm = 0, float mousepadHeightCm = 0, string playstyle = "Hybrid",
+        double? defaultDeviceDpi = null, bool defaultDeviceDpiApplies = false)
     {
         var yAxis = profile == null ? null : profile.CombinedInput == true ? profile.Horizontal : profile.Vertical;
+        double? resolvedDeviceDpi = device != null
+            ? device.Dpi ?? defaultDeviceDpi
+            : defaultDeviceDpiApplies ? defaultDeviceDpi : null;
         string modeX = (profile?.Horizontal.Mode ?? "").Trim().ToLowerInvariant();
         string modeY = (yAxis?.Mode ?? "").Trim().ToLowerInvariant();
         string accelMode = profile == null ? "unavailable"
@@ -175,6 +194,13 @@ public sealed class RawAccelSessionTelemetry
             InputMode = profile == null ? "unknown" : profile.CombinedInput == true ? "Combined" : "By Component",
             StartingBaseSens = baseSens,
             Dpi = dpi,
+            RawAccelDefaultDeviceDpi = defaultDeviceDpi,
+            RawAccelMatchedDeviceDpi = device?.Dpi,
+            DpiNormalizationState = profile == null || !resolvedDeviceDpi.HasValue ? "unknown"
+                : resolvedDeviceDpi.Value > 0 ? "enabled" : "disabled",
+            SyncSpeedUnit = profile == null || !resolvedDeviceDpi.HasValue ? "unknown"
+                : resolvedDeviceDpi.Value > 0 ? "normalized inches/second" : "counts/millisecond",
+            OutputDpiFactor = profile?.OutputDpi is { } outDpi ? outDpi / 1000.0 : 1.0,
             PollingHzConfigured = Math.Max(0, pollingHz),
             MousepadWidthCm = Math.Max(0, mousepadWidthCm),
             MousepadHeightCm = Math.Max(0, mousepadHeightCm),
@@ -201,12 +227,19 @@ public sealed class RawAccelSessionTelemetry
             for (int i = 0; i <= 96; i++)
             {
                 double ratio = 0.125 * Math.Pow(2, i / 8.0);
-                // Raw Accel's reference speeds are compared after Domain weighting. EvaluateAxis accepts
-                // the pre-Domain speed, so convert the desired reference ratio back through each Domain.
+                // ReferenceSpeed is already in the post-Domain curve domain. The theoretical curve evaluator
+                // consumes that value directly; divide-by-Domain here would shift the curve a second time.
+                double xSpeed = referenceX * ratio;
+                double ySpeed = referenceY * ratio;
+                if (profile.InputSpeedCap is > 0)
+                {
+                    xSpeed = Math.Min(xSpeed, profile.InputSpeedCap.Value * domainX);
+                    ySpeed = Math.Min(ySpeed, profile.InputSpeedCap.Value * domainY);
+                }
                 var x = RawAccelCurveMath.EvaluateAxis(profile, vertical: false,
-                    referenceX * ratio / domainX, profile.RangeX ?? 1);
+                    xSpeed, profile.RangeX ?? 1);
                 var y = RawAccelCurveMath.EvaluateAxis(profile, vertical: true,
-                    referenceY * ratio / domainY, profile.RangeY ?? 1);
+                    ySpeed, profile.RangeY ?? 1);
                 t.TheoreticalCurve.Add(new RawAccelCurvePoint
                 {
                     InputSpeedSyncRatio = ratio,
@@ -346,6 +379,12 @@ public sealed class RawAccelRunTelemetryInfo
     public string InputMode { get; set; } = "";
     public float StartingBaseSens { get; set; }
     public int Dpi { get; set; }
+    public string DpiSource { get; set; } = "";
+    public double? RawAccelDefaultDeviceDpi { get; set; }
+    public double? RawAccelMatchedDeviceDpi { get; set; }
+    public string DpiNormalizationState { get; set; } = "unknown";
+    public string SyncSpeedUnit { get; set; } = "unknown";
+    public double OutputDpiFactor { get; set; } = 1.0;
     public int PollingHzConfigured { get; set; }
     public float MousepadWidthCm { get; set; }
     public float MousepadHeightCm { get; set; }
