@@ -892,9 +892,11 @@ public static class RawAccelSyncTrialAnalyzer
                         reacquisitionEntry.Add((entrySegment.Start - reversalTime) * 1000);
                         if (reacquisitionDwellSeconds is > 0 && double.IsFinite(reacquisitionDwellSeconds.Value))
                         {
+                            // The first re-entry must occur in the existing two-second reversal window.
+                            // Its stable dwell may finish later, provided the complete dwell is observed
+                            // within this Tracking capture (the segment duration already enforces that).
                             var stableSegment = dwellSegments.FirstOrDefault(segment =>
                                 segment.Start >= entrySegment.Start
-                                && segment.Start + reacquisitionDwellSeconds.Value <= reversalTime + 2
                                 && segment.Duration >= reacquisitionDwellSeconds.Value);
                             if (stableSegment != null)
                                 stableReacquisition.Add(
