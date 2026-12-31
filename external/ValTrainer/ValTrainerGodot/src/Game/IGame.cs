@@ -96,6 +96,8 @@ public interface IGame : IBotWorld
     void ClearSmokes();
     /// <summary>Distance to the first wall along the bullet being processed (walls stop bullets).</summary>
     float BulletWallDist { get; }
+    /// <summary>Consent-gated Raw Accel Original Input analysis for this run; null when no session capture is available.</summary>
+    ValTrainer.Analysis.RawAccelOriginalInputSummary? RawAccelOriginalInputSummary => null;
     /// <summary>Mouse delta delivered to the game in the current frame. With Raw Accel active this may already be driver-transformed; it is not guaranteed to be raw HID movement.</summary>
     Vector2 AppliedMouseDelta => Vector2.Zero;
     /// <summary>Sensitivity override for this session (sens finder trials); null = the player's sens.</summary>

@@ -13,6 +13,12 @@ namespace ValTrainer.Game;
 /// Records live frames for drills, Practice and calibration modes; writes compressed JSON.
 /// Mouse deltas come from Godot ScreenRelative and may already include an external driver transformation.
 /// </summary>
+public sealed record RawAccelOriginalInputConsentEvent(
+    string Action,
+    long? MonotonicTimestampTicks,
+    DateTimeOffset AtUtc,
+    string Source);
+
 public sealed class SessionAnalysisTelemetry
 {
     const int KeepPerFolder = int.MaxValue; // Session reports and raw telemetry are permanent history; ReplayArchive has no age/count pruning.
@@ -50,7 +56,16 @@ public sealed class SessionAnalysisTelemetry
     /// <summary>Number of WM_INPUT packets with non-zero ExtraInformation; this is a candidate count, not a trusted HID count.</summary>
     public int RawInputExtraInformationCandidateCount => RawInputEvents.Count(x => x.ExtraInformation != 0);
     public string RawInputExtraInformationInterpretation { get; init; } =
-        "Raw ulExtraInformation is retained unverified. Raw Accel may store original signed X/Y here only when enabled for the matching device; arbitrary devices / filters may use it differently. No physical-input claim is made.";
+        "Raw ulExtraInformation is retained only after explicit per-recording opt-in and is trusted only when a unique Raw Accel device/default configuration enables setExtraInfo. This is Raw Accel original input before its transform, not a raw USB/HID report.";
+    public bool OriginalInputConsentGranted { get; private set; }
+    public bool OriginalInputConsentRevoked { get; private set; }
+    public string OriginalInputConsentStatus { get; private set; } = "not_consented";
+    public string OriginalInputConsentSource { get; private set; } = "";
+    public long? OriginalInputConsentAtTicks { get; private set; }
+    public DateTimeOffset? OriginalInputConsentAtUtc { get; private set; }
+    public long? OriginalInputConsentRevokedAtTicks { get; private set; }
+    public List<RawAccelOriginalInputConsentEvent> OriginalInputConsentEvents { get; } = new();
+    [JsonIgnore] public RawAccelSettingsService.State? RawAccelSettingsSnapshot { get; private set; }
     public List<RawInputMouseSample> RawInputEvents { get; } = new(4096);
     public int DroppedRawInputEvents { get; private set; }
     [JsonIgnore] readonly HashSet<string> rawInputDevicePaths = new(StringComparer.OrdinalIgnoreCase);
@@ -155,8 +170,107 @@ public sealed class SessionAnalysisTelemetry
         if (endedAtTicks is > 0) RawInputCaptureEndedAtTicks = endedAtTicks;
     }
 
-    public void AddRawInputSample(RawInputMouseSample sample)
+    public void SetRawAccelSettingsSnapshot(RawAccelSettingsService.State? snapshot) =>
+        RawAccelSettingsSnapshot = snapshot;
+
+    /// <summary>
+    /// Per-recording opt-in for the Raw Accel setExtraInfo original-count channel.
+    /// Revocation immediately scrubs every original-count candidate already buffered in this session.
+    /// </summary>
+    public void SetOriginalInputConsent(
+        bool granted,
+        long timestampTicks,
+        DateTimeOffset timestampUtc,
+        string source = "F9 session consent")
     {
+        if (granted)
+        {
+            if (!OriginalInputConsentGranted)
+            {
+                OriginalInputConsentGranted = true;
+                OriginalInputConsentRevoked = false;
+                OriginalInputConsentStatus = "granted";
+                OriginalInputConsentSource = source;
+                OriginalInputConsentAtTicks = timestampTicks > 0 ? timestampTicks : null;
+                OriginalInputConsentAtUtc = timestampUtc;
+                OriginalInputConsentRevokedAtTicks = null;
+                OriginalInputConsentEvents.Add(new RawAccelOriginalInputConsentEvent(
+                    "granted", timestampTicks > 0 ? timestampTicks : null, timestampUtc, source));
+            }
+            return;
+        }
+
+        if (!OriginalInputConsentGranted) return;
+        OriginalInputConsentGranted = false;
+        OriginalInputConsentRevoked = true;
+        OriginalInputConsentStatus = "revoked";
+        OriginalInputConsentRevokedAtTicks = timestampTicks > 0 ? timestampTicks : null;
+        OriginalInputConsentEvents.Add(new RawAccelOriginalInputConsentEvent(
+            "revoked", timestampTicks > 0 ? timestampTicks : null, timestampUtc, source));
+        foreach (RawInputMouseSample existing in RawInputEvents)
+            existing.ClearOriginalInput();
+    }
+
+    public void AddRawInputSample(RawInputMouseSample sample, string? task = null)
+    {
+        ArgumentNullException.ThrowIfNull(sample);
+        if (!string.IsNullOrWhiteSpace(task)) sample.Task = task;
+
+        if (!OriginalInputConsentGranted || !sample.OriginalInputConsentActive)
+        {
+            sample.ClearOriginalInput();
+            sample.OriginalInputStatus = OriginalInputConsentRevoked ? "consent_revoked" : "not_consented";
+        }
+        else if (RawAccelSettingsSnapshot == null)
+        {
+            sample.ClearOriginalInput();
+            sample.OriginalInputStatus = "settings_snapshot_unavailable";
+        }
+        else
+        {
+            RawAccelSettingsService.ExtraInfoResolution resolution =
+                RawAccelSettingsSnapshot.ResolveExtraInfo(sample.DevicePath);
+            sample.OriginalInputConfigSource = resolution.Source;
+            sample.OriginalInputDeviceId = resolution.DeviceId;
+            sample.OriginalInputDeviceName = resolution.DeviceName;
+            sample.OriginalInputProfileName = resolution.ProfileName;
+            sample.OriginalInputDeviceDpi = resolution.DeviceDpi;
+            sample.OriginalInputPollingRateHz = resolution.PollingRateHz;
+            sample.OriginalInputPollTimeLock = resolution.PollTimeLock;
+            sample.OriginalInputMinimumTimeMs = resolution.MinimumTimeMs;
+            sample.OriginalInputMaximumTimeMs = resolution.MaximumTimeMs;
+
+            if (!resolution.Resolved || !resolution.Enabled)
+            {
+                sample.ExtraInformation = 0;
+                sample.OriginalDx = null;
+                sample.OriginalDy = null;
+                sample.OriginalInputTrusted = false;
+                sample.OriginalInputStatus = resolution.Status;
+            }
+            else if (sample.ExtraInformation == 0)
+            {
+                sample.OriginalInputStatus = "no_original_payload";
+            }
+            else
+            {
+                var original = WindowsRawInputCapture.DecodeExtraInformationCandidate(sample.ExtraInformation);
+                if (original.X == 0 && original.Y == 0
+                    && (sample.OutputDx != 0 || sample.OutputDy != 0))
+                {
+                    sample.ExtraInformation = 0;
+                    sample.OriginalInputStatus = "zero_original_pair_conflicts_with_output";
+                }
+                else
+                {
+                    sample.OriginalDx = original.X;
+                    sample.OriginalDy = original.Y;
+                    sample.OriginalInputTrusted = true;
+                    sample.OriginalInputStatus = "trusted_rawaccel_original_input";
+                }
+            }
+        }
+
         if (RawInputEvents.Count >= MaximumRawInputEvents)
         {
             DroppedRawInputEvents++;

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Godot;
+using ValTrainer.Analysis;
 using ValTrainer.Core;
 using ValTrainer.Game;
 
@@ -173,6 +174,15 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         ? new AimFocus(targetId, target.GlobalPosition, target.Radius)
         : null;
     public override bool Done => phase is Phase.Complete or Phase.Blocked or Phase.Aborted;
+
+    /// <summary>Best-effort task label at WM_INPUT receipt; it is not a packet-batch or target-trial timestamp.</summary>
+    public string CurrentInputTaskLabel => phase switch
+    {
+        Phase.Flick => "Flick",
+        Phase.Micro => "Micro",
+        Phase.Tracking => "Tracking",
+        _ => "Setup",
+    };
 
     public override IEnumerable<string> HudLines()
     {
@@ -1033,7 +1043,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 orderSchedule?.MinimumRestSeconds ?? 0,
                 orderSchedule == null ? null : orderRestElapsedSeconds,
                 orderSchedule != null && orderRestAcknowledged,
-                humanFeedback.ToArray());
+                humanFeedback.ToArray(),
+                G.RawAccelOriginalInputSummary);
             savedRecordPath = RawAccelSyncSettingsHistory.Save(record);
 
             if (savedRecordPath != null && orderSchedule != null)
@@ -1669,7 +1680,8 @@ public sealed record RawAccelSyncSettingsRunRecord(
     double OrderMinimumRestSeconds = 0,
     double? OrderRestElapsedSeconds = null,
     bool OrderRestAcknowledged = false,
-    IReadOnlyList<RawAccelSyncTaskExperience>? HumanFeedback = null);
+    IReadOnlyList<RawAccelSyncTaskExperience>? HumanFeedback = null,
+    RawAccelOriginalInputSummary? OriginalInput = null);
 
 public sealed record RawAccelSyncNonInferiorityMargins(
     int SchemaVersion,

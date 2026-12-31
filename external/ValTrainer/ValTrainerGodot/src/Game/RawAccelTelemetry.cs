@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ValTrainer.Analysis;
 using ValTrainer.Core;
 using ValTrainer.Modes;
 
@@ -78,6 +79,7 @@ public sealed class RawAccelSessionTelemetry
     public List<RawAccelSyncTuningStageResult> SyncTuningStages { get; } = new();
     public RawAccelSensFinderResult? SearchResult { get; set; }
     public RawAccelComparisonResult? Comparison { get; set; }
+    public RawAccelOriginalInputSummary? OriginalInput { get; set; }
     public string? SavedFile { get; private set; }
 
     /// <summary>Compact metadata for the corresponding .vtt / .metrics.json header.</summary>
@@ -123,6 +125,7 @@ public sealed class RawAccelSessionTelemetry
         HardwareMovementStatus = HardwareMovementStatus,
         RawAccelProfileStatus = RawAccelProfileStatus,
         Profile = Profile,
+        OriginalInput = OriginalInput,
         AppliedMovementSampleCount = AppliedMovement.Count,
         EventCount = Events.Count,
         TheoreticalCurvePointCount = TheoreticalCurve.Count,
@@ -400,6 +403,7 @@ public sealed class RawAccelRunTelemetryInfo
     public string HardwareMovementStatus { get; set; } = "";
     public string RawAccelProfileStatus { get; set; } = "";
     public RawAccelProfileSnapshot? Profile { get; set; }
+    public RawAccelOriginalInputSummary? OriginalInput { get; set; }
     public int AppliedMovementSampleCount { get; set; }
     public int EventCount { get; set; }
     public int TheoreticalCurvePointCount { get; set; }

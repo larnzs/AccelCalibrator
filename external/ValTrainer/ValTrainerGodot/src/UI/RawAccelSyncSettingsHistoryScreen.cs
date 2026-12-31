@@ -272,7 +272,63 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     UiTheme.Body, 11, UiTheme.Dim));
                 }
                 AddRow(rows, "Raw input interpretation",
-                    "Game-observed target-relative trajectory · not physical HID speed", UiTheme.Dim);
+                    "Game-observed target-relative trajectory · separate from consented Raw Accel Original Input", UiTheme.Dim);
+                var originalInput = latest.OriginalInput;
+                if (originalInput == null)
+                {
+                    AddRow(rows, "Raw Accel Original Input",
+                        "Not captured by this history record · consent is off by default", UiTheme.Dim);
+                }
+                else
+                {
+                    AddRow(rows, "Raw Accel Original Input",
+                        $"{originalInput.Status} · consent {originalInput.ConsentStatus} · trusted {originalInput.TrustedPackets}/{originalInput.CandidatePackets} candidates · rejected {originalInput.RejectedPackets}",
+                        originalInput.TrustedPackets > 0 ? UiTheme.Good : UiTheme.Warn);
+                    AddRow(rows, "Original Input timing confidence",
+                        $"{originalInput.TimingConfidence} · sources: {(originalInput.TimingSources.Length == 0 ? "none" : string.Join(", ", originalInput.TimingSources))}",
+                        originalInput.TimingConfidence.Contains("low", StringComparison.OrdinalIgnoreCase)
+                            ? UiTheme.Warn : originalInput.TimingConfidence == "unavailable" ? UiTheme.Dim : UiTheme.Teal);
+                    AddRow(rows, "Original Input integrity",
+                        $"dropped {originalInput.DroppedRawInputPackets} · callback/read errors {originalInput.CaptureCallbackErrors}/{originalInput.CaptureReadErrors} · non-monotonic {originalInput.NonMonotonicTimestamps} · invalid dt {originalInput.InvalidIntervals} · long gaps {originalInput.LongInterarrivalGaps} · clamped {originalInput.ClampedIntervals}",
+                        originalInput.DroppedRawInputPackets + originalInput.CaptureCallbackErrors
+                            + originalInput.CaptureReadErrors + originalInput.NonMonotonicTimestamps
+                            + originalInput.InvalidIntervals + originalInput.LongInterarrivalGaps > 0
+                            ? UiTheme.Warn : UiTheme.Text);
+                    foreach (var deviceInput in originalInput.Devices)
+                    {
+                        string deviceLabel = !string.IsNullOrWhiteSpace(deviceInput.DeviceName)
+                            ? deviceInput.DeviceName!
+                            : deviceInput.ProfileName ?? deviceInput.DevicePath;
+                        var speed = deviceInput.Speed;
+                        AddRow(rows, $"Original speed · {deviceLabel}",
+                            speed.Available
+                                ? $"n={speed.Samples} · P10/P50/P90/P99 {speed.P10:0.###}/{speed.P50:0.###}/{speed.P90:0.###}/{speed.P99:0.###} · {speed.Unit}"
+                                : speed.Status,
+                            speed.Available ? UiTheme.Teal : UiTheme.Dim);
+                        AddRow(rows, $"Curve exposure · {deviceLabel}",
+                            deviceInput.CurveExposure.Available
+                                ? $"{deviceInput.CurveExposure.Mode} · low {deviceInput.CurveExposure.LowPlateauPercent:0.0}% / transition {deviceInput.CurveExposure.TransitionPercent:0.0}% / high {deviceInput.CurveExposure.HighPlateauPercent:0.0}% · {deviceInput.CurveExposure.ExposureMilliseconds:0.###} ms"
+                                : deviceInput.CurveExposure.Status,
+                            deviceInput.CurveExposure.Available ? UiTheme.Teal : UiTheme.Dim);
+                        foreach (var taskInput in deviceInput.Tasks)
+                        {
+                            var taskSpeed = taskInput.Speed;
+                            AddRow(rows, $"{taskInput.Task} · Original speed P10/P50/P90",
+                                taskSpeed.Available
+                                    ? $"{taskSpeed.P10:0.###}/{taskSpeed.P50:0.###}/{taskSpeed.P90:0.###} {taskSpeed.Unit} · n={taskSpeed.Samples}"
+                                    : taskSpeed.Status,
+                                taskSpeed.Available ? UiTheme.Text : UiTheme.Dim);
+                            AddRow(rows, $"{taskInput.Task} · Curve exposure",
+                                taskInput.CurveExposure.Available
+                                    ? $"low {taskInput.CurveExposure.LowPlateauPercent:0.0}% / transition {taskInput.CurveExposure.TransitionPercent:0.0}% / high {taskInput.CurveExposure.HighPlateauPercent:0.0}% · {taskInput.CurveExposure.ExposureMilliseconds:0.###} ms"
+                                    : taskInput.CurveExposure.Status,
+                                taskInput.CurveExposure.Available ? UiTheme.Text : UiTheme.Dim);
+                        }
+                    }
+                    rows.AddChild(Paragraph(L.T(
+                        "Original Input is Raw Accel's setExtraInfo signed count pair, retained only after per-session opt-in and device/config validation. It is not a USB/HID report. Auto timing uses WM_INPUT inter-arrival estimates; settings.json is not proof of the live kernel-driver state."),
+                        UiTheme.Body, 11, UiTheme.Dim));
+                }
                 AddRow(rows, "Independent runs / valid samples",
                     $"{candidate.ValidBlocks} / {candidate.DroppedSamples}", UiTheme.Text);
 
