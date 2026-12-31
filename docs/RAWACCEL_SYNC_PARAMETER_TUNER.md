@@ -23,7 +23,7 @@ M_0 = \max(\operatorname{nextafter}(1,+\infty), C/h)
 M_1 = C\,h
 \]
 
-The lower boundary is strictly greater than one because the Synchronous formula requires Motivity greater than one. No undocumented upper Motivity limit is invented; non-finite candidates are rejected.
+The lower boundary is above 1.000000001 because the current ValTrainer Synchronous evaluator intentionally treats values at or below that threshold as neutral. No undocumented upper Motivity limit is invented; non-finite candidates are rejected.
 
 The candidates retain the imported profile's Gain / Legacy mode and every other curve / profile setting. In Combined mode, the updated X curve is also retained as the shared Y representation.
 
