@@ -1,4 +1,6 @@
-# Raw Accel Synchronous Sens Finder
+# Raw Accel Base Sens Finder (not the Synchronous Settings Finder)
+
+> This document describes `RawAccelSensFinderMode`, which searches the game's Raw Accel Base Sens value while an imported Synchronous profile remains fixed. It is not the Synchronous Settings Finder that compares Sync Speed, Motivity, Gamma and Smooth. The latter's authoritative implementation and experiment protocol are documented in `docs/sensfinder-rawaccel-syncronous.md`.
 
 ## Purpose and isolation
 
