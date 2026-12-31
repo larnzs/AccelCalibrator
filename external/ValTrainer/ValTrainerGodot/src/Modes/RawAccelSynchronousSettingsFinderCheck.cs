@@ -697,6 +697,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
                     CreatedUtc = sessionTime,
                     IsBaseline = isBaseline,
                     IsHoldout = false,
+                    Metrics = SessionMetrics(template.Metrics, template.CandidateId, slot + 1),
                     OrderScheduleId = orderSchedule.ScheduleId,
                     OrderPairCandidateId = orderSchedule.CandidateId,
                     OrderStage = RawAccelSyncProfileOrder.StageScreening,
