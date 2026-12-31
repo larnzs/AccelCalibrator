@@ -1533,7 +1533,8 @@ public static class RawAccelSynchronousSettingsFinderCheck
             oaValidCaptureCheck.IsValid
             && oaValidCaptureCheck.FlickRows == 72
             && oaValidCaptureCheck.MicroRows == 72);
-        var oaDuplicateRows = firstSessionCaptures.Skip(1).Concat(firstSessionCaptures.Take(1)).ToArray();
+        var oaDuplicateRows = firstSessionCaptures.ToArray();
+        oaDuplicateRows[1] = oaDuplicateRows[0];
         var oaDuplicateCheck = RawAccelSyncCrossFactorDesign.ValidateRun(
             oaDuplicateRows, RawAccelSyncCrossFactorDesign.DesignId);
         Check("15.7 missing/duplicate OA row IDs invalidate the session",
