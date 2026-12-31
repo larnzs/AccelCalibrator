@@ -1361,7 +1361,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (requestedInteractionStudyId.Length > 0)
         {
             var study = RawAccelSyncFactorialInteraction.Load(requestedInteractionStudyId);
-            if (study == null || !RawAccelSyncFactorialInteraction.Validate(study, out string studyError))
+            string studyError = study == null ? "Study ID was not found." : "";
+            if (study == null || !RawAccelSyncFactorialInteraction.Validate(study, out studyError))
             {
                 phase = Phase.Blocked;
                 message = L.F($"The factorial interaction study is unavailable or invalid: {studyError}");
