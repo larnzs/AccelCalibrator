@@ -572,11 +572,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             humanFeedbackRatings[4],
             humanFeedbackInterrupted,
             restDurationSeconds));
-        Event($"rawaccel_sync_{humanFeedbackTask.ToLowerInvariant()}_human_feedback_completed",
-            humanFeedbackRatings[0], humanFeedbackRatings[1], humanFeedbackRatings[2],
-            humanFeedbackRatings[3], humanFeedbackRatings[4], humanFeedbackInterrupted ? 1 : 0);
-        Event($"rawaccel_sync_{humanFeedbackTask.ToLowerInvariant()}_rest_duration",
-            (float)restDurationSeconds);
+        // Detailed ratings, interruption status and rest seconds are persisted in the session record.
+        // Event telemetry records only stage markers; do not duplicate user-reported values into frame telemetry.
+        Event($"rawaccel_sync_{humanFeedbackTask.ToLowerInvariant()}_human_feedback_completed");
 
         taskInterruptionKeyDown = Input.IsKeyPressed(Godot.Key.I);
         string completedTask = humanFeedbackTask;
