@@ -863,16 +863,18 @@ public static class RawAccelSyncTrialAnalyzer
                         }
                         if (!exitedAfterReversal) continue;
                         var entrySegment = dwellSegments.FirstOrDefault(segment =>
-                            segment.Start >= reversalTime && segment.Start <= samples[j].TimeSeconds + medianDt * 0.01
+                            segment.Start >= reversalTime && segment.Start <= samples[j].TimeSeconds
                             && segment.Duration > 0);
                         if (entrySegment == null) continue;
                         reacquisitionEntry.Add((entrySegment.Start - reversalTime) * 1000);
-                        if (reacquisitionDwellSeconds is > 0
-                            && double.IsFinite(reacquisitionDwellSeconds.Value)
-                            && entrySegment.Duration >= reacquisitionDwellSeconds.Value)
+                        if (reacquisitionDwellSeconds is > 0 && double.IsFinite(reacquisitionDwellSeconds.Value))
                         {
-                            stableReacquisition.Add(
-                                (entrySegment.Start + reacquisitionDwellSeconds.Value - reversalTime) * 1000);
+                            var stableSegment = dwellSegments.FirstOrDefault(segment =>
+                                segment.Start >= reversalTime
+                                && segment.Duration >= reacquisitionDwellSeconds.Value);
+                            if (stableSegment != null)
+                                stableReacquisition.Add(
+                                    (stableSegment.Start + reacquisitionDwellSeconds.Value - reversalTime) * 1000);
                         }
                         break;
                     }
