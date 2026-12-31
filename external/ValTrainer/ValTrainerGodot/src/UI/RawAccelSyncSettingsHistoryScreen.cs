@@ -479,6 +479,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         };
         var body = VBox(8 * k);
         panel.AddChild(body);
+        var powerPlan = RawAccelSyncSettingsHistory.LoadPowerPlan(groupId);
 
         void AddStage(string stage)
         {
@@ -498,12 +499,16 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             if (schedule != null)
             {
                 int completed = schedule.CompletedRunIds.Count;
-                string nextCondition = completed < RawAccelSyncProfileOrder.SessionCount
+                int totalSessions = RawAccelSyncProfileOrder.TotalSessionCount(schedule);
+                string nextCondition = completed < totalSessions
                     ? RawAccelSyncProfileOrder.ConditionAt(schedule.OrderPattern, completed)
                     : "COMPLETE";
                 AddRow(rows, "Persisted order", schedule.OrderPattern, UiTheme.Teal);
-                AddRow(rows, "Progress", $"{completed}/{RawAccelSyncProfileOrder.SessionCount} valid independent sessions", 
-                    completed == RawAccelSyncProfileOrder.SessionCount ? UiTheme.Good : UiTheme.Warn);
+                AddRow(rows, "Fixed-N progress", $"{completed}/{totalSessions} valid independent sessions",
+                    completed == totalSessions ? UiTheme.Good : UiTheme.Warn);
+                AddRow(rows, "Planned N per condition",
+                    $"{schedule.TargetSessionsPerCondition} baseline + {schedule.TargetSessionsPerCondition} candidate",
+                    UiTheme.Text);
                 AddRow(rows, "Next profile", nextCondition == "A" ? "BASELINE A" : nextCondition == "B" ? "CANDIDATE B" : "COMPLETE",
                     nextCondition == "COMPLETE" ? UiTheme.Good : UiTheme.Text);
                 AddRow(rows, "Warm-up / minimum rest",
@@ -511,7 +516,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 AddRow(rows, "Last valid session",
                     schedule.LastCompletedUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", Inv) ?? "Not started", UiTheme.Dim);
 
-                if (completed < RawAccelSyncProfileOrder.SessionCount)
+                if (completed < totalSessions)
                 {
                     var start = new Button
                     {
@@ -534,10 +539,17 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     bool hasPreview = groupRecords.Any(x => !x.IsBaseline && !x.IsHoldout
                         && x.Metrics.ValidBlocks > 0
                         && string.Equals(x.CandidateId, candidateId, StringComparison.Ordinal));
-                    eligible = hasBaseline && hasPreview && !groupRecords.Any(x => x.IsHoldout);
+                    bool planIncludesCandidate = powerPlan != null
+                        && powerPlan.CandidateIds.Contains(candidateId, StringComparer.Ordinal);
+                    eligible = hasBaseline && hasPreview && !groupRecords.Any(x => x.IsHoldout)
+                        && planIncludesCandidate;
                     explanation = eligible
-                        ? "Exploratory baseline and candidate runs are available. Register the balanced schedule before collecting comparison sessions."
-                        : "A valid exploratory baseline and one valid run for this candidate are required first. These preview runs are not used in the scheduled comparison.";
+                        ? $"Power plan locked at N={powerPlan!.PlannedSessionsPerCondition} per condition. Create this candidate's screening order; exploratory previews are not included in the analysis."
+                        : !hasBaseline || !hasPreview
+                            ? "A valid exploratory baseline and one valid run for this candidate are required first. These previews are not included in the analysis."
+                            : powerPlan == null
+                                ? "Register and lock the power analysis and fixed-N stopping plan above before creating any candidate order."
+                                : "This candidate is not part of the immutable pre-registered comparison family. Start a new baseline group to add it.";
                 }
                 else
                 {
@@ -551,19 +563,25 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                             RawAccelSyncSettingsHistory.AggregateCandidates(screeningRecords), holdoutConfirmed: false)
                         : null;
                     bool isWinner = string.Equals(provisional?.CandidateId, candidateId, StringComparison.Ordinal);
-                    eligible = screeningSchedules.Length > 0
+                    eligible = powerPlan != null
+                        && screeningSchedules.Length == powerPlan.CandidateIds.Count
                         && screeningSchedules.All(RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete)
+                        && screeningSchedules.All(x => x.TargetSessionsPerCondition == powerPlan.PlannedSessionsPerCondition
+                            && string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal))
                         && margins != null
                         && isWinner;
                     explanation = eligible
-                        ? "This candidate is the current provisional screening winner. The six holdout margins are registered; create its separate matched holdout order."
-                        : margins == null
-                            ? "Register all six non-inferiority margins first."
-                            : screeningSchedules.Length == 0 || screeningSchedules.Any(x => !RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete(x))
-                                ? "Complete every screening order schedule before creating a holdout order."
-                                : isWinner
-                                    ? "Holdout order is not available yet."
-                                    : "Only the current provisional screening winner can receive a holdout schedule.";
+                        ? $"This candidate is the current provisional screening winner. The six holdout margins are registered; create its separate fixed-N holdout order (N={powerPlan!.PlannedSessionsPerCondition} per condition)."
+                        : powerPlan == null
+                            ? "Register the power analysis and fixed-N stopping plan before order collection."
+                            : margins == null
+                                ? "Register all six non-inferiority margins first."
+                                : screeningSchedules.Length != powerPlan.CandidateIds.Count
+                                    || screeningSchedules.Any(x => !RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete(x))
+                                    ? "Complete every pre-registered fixed-N screening order before creating a holdout order."
+                                    : isWinner
+                                        ? "Holdout order is not available yet."
+                                        : "Only the current provisional screening winner can receive a holdout schedule.";
                 }
 
                 rows.AddChild(Paragraph(L.T(explanation), UiTheme.Body, 13, eligible ? UiTheme.Text : UiTheme.Dim));
