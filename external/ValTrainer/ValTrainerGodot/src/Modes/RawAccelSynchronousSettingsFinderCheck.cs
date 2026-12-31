@@ -1170,15 +1170,28 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 factorialAcquisitionPolicy with { FlickStableDwellMs = 100 }, factorialGroupId, out _)
             && !RawAccelSyncAcquisitionPolicyValidation.Validate(
                 factorialAcquisitionPolicy with { TrackingReacquisitionDwellMs = double.NaN }, factorialGroupId, out _));
-        Check("15.5 acquisition policy is saved as an immutable pre-schedule group registration",
-            RawAccelSyncSettingsHistory.TrySaveAcquisitionPolicy(
-                new[] { factorialBaseline }, factorialAcquisitionPolicy, out _)
-            && RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(factorialGroupId) == factorialAcquisitionPolicy);
         var factorialInputs = RawAccelSyncFactorialInteraction.Endpoints.Select(x =>
             new RawAccelSyncPowerEndpointInput(
                 x.MetricKey,
                 x.Unit == "R" ? 0.02 : 1.0,
                 x.Unit == "R" ? 0.08 : 8.0)).ToArray();
+        Check("15.5 factorial creation is blocked until the immutable acquisition policy exists",
+            !RawAccelSyncFactorialInteraction.TryCreate(
+                factorialBaseline, RawAccelSyncFactorPair.SyncSpeedMotivity, RawAccelSyncTuningAxis.X,
+                alternativeA: 6.0, alternativeB: 2.0, alpha: 0.05, power: 0.8,
+                inputs: factorialInputs, pilotSource: "deterministic regression fixture",
+                mdeRationale: "test-only MDEs expressed in each endpoint's registered unit",
+                warmupSeconds: 1, restSeconds: 1, out _, out _));
+        Check("15.5 acquisition policy is saved as an immutable pre-schedule group registration",
+            RawAccelSyncSettingsHistory.TrySaveAcquisitionPolicy(
+                new[] { factorialBaseline }, factorialAcquisitionPolicy, out _)
+            && RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(factorialGroupId) == factorialAcquisitionPolicy);
+        Check("15.5 acquisition policy cannot be overwritten after registration",
+            !RawAccelSyncSettingsHistory.TrySaveAcquisitionPolicy(
+                new[] { factorialBaseline },
+                factorialAcquisitionPolicy with { MicroStableDwellMs = 140 },
+                out _)
+            && RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(factorialGroupId) == factorialAcquisitionPolicy);
 
         Check("15.6 Sync Speed × Motivity registers a baseline-anchored 00/10/01/11 factorial family",
             RawAccelSyncFactorialInteraction.TryCreate(
