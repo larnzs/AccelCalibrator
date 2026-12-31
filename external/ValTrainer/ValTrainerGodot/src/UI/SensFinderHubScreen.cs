@@ -181,7 +181,7 @@ public partial class SensFinderHubScreen : ScreenBase
         if (syncPreflight.Warnings.Count > 0)
             body.AddChild(Paragraph(L.T("Warnings: " + string.Join(" · ", syncPreflight.Warnings)),
                 UiTheme.Body, 13, UiTheme.Dim));
-        body.AddChild(Paragraph(L.T("This experiment changes no driver settings and never applies a Raw Accel curve to game input. You must edit the external profile yourself and manually confirm it. Press B in the mode to start a new baseline group, run one-parameter candidates, then use H for an independently seeded holdout. Candidate order is still player-controlled, not automatically counterbalanced."),
+        body.AddChild(Paragraph(L.T("This experiment changes no driver settings and never applies a Raw Accel curve to game input. You must edit the external profile yourself and manually confirm it; the app compares the imported settings snapshot but does not verify the active kernel driver. Start with B for a baseline, then run one exploratory session for each one-parameter candidate. In Synchronous History, create a persisted 8-session counterbalanced order for each candidate and a separate matched holdout order for the provisional winner. Each scheduled session requires manual profile confirmation, an unscored warm-up and a minimum rest interval. Legacy unscheduled groups retain their prior B/R/H workflow."),
             UiTheme.Body, 14, UiTheme.Warn));
         var syncActions = HBox(10 * k);
         var syncStart = Btn("START SYNCHRONOUS SETTINGS FINDER", VButton.Look.Primary,
