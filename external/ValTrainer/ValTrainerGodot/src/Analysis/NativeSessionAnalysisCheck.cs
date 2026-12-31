@@ -202,7 +202,13 @@ public static class NativeSessionAnalysisCheck
                 Check("Synchronous curve exposure is evaluated from the imported profile and task-tagged Original Input",
                     originalInputSummary.Devices[0].Tasks.Single().Task == "Flick"
                     && originalInputSummary.Devices[0].Tasks.Single().CurveExposure.Available
-                    && originalInputSummary.Devices[0].Tasks.Single().CurveExposure.TransitionPercent > 0);
+                    && originalInputSummary.Devices[0].Tasks.Single().CurveExposure.TransitionPercent > 0
+                    && Math.Abs(originalInputSummary.Devices[0].Tasks.Single().CurveExposure.ExposureMilliseconds - 1.0) < 0.01
+                    && Math.Abs(
+                        originalInputSummary.Devices[0].Tasks.Single().CurveExposure.LowPlateauPercent.GetValueOrDefault()
+                        + originalInputSummary.Devices[0].Tasks.Single().CurveExposure.TransitionPercent.GetValueOrDefault()
+                        + originalInputSummary.Devices[0].Tasks.Single().CurveExposure.HighPlateauPercent.GetValueOrDefault()
+                        - 100.0) < 0.001);
 
                 var pollLockedSnapshot = settingsSnapshot with
                 {
