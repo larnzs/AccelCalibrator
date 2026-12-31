@@ -1394,10 +1394,10 @@ Do not replace raw hit rate or overshoot metrics with throughput. Report through
 |---|---|---|
 | Crosshair-to-centre distance | Per-frame FocusYaw, FocusPitch, TargetErrorDeg | Derive normalized error distribution and error-versus-time profile per target / candidate |
 | Distance to target edge | Target angular radius and TargetErrorDeg | Derive signed edge margin and centre / edge occupancy |
-| Inside / outside target | Per-frame OnTarget; actual ray test in dedicated mode | Derive dwell, exits, re-entries and stable acquisition episodes |
-| Flick timing / hit | Target amplitude, radius, onset-derived movement time, hit, misses | Add signed endpoint residual, first-entry, stable acquisition, overshoot depth and correction trajectory |
-| Micro precision | Click error in target radii, settle, misses, overshoot flag, exits | Add continuous along-axis / cross-track path, overshoot depth and correction efficiency |
-| Tracking | Per-frame error and on-target samples; on-target windows and block summaries | Add normalized error distribution, target-reversal response, lag/lead and dedicated jitter spectrum |
+| Inside / outside target | Per-frame OnTarget; actual ray test in dedicated mode | Gap-safe dwell, observed exits / re-entries and task-specific stable-acquisition episodes are implemented in 15.5; player-defined Micro / Tracking dwell repeatability still needs empirical validation |
+| Flick timing / hit | Target amplitude, radius, onset-derived movement time, hit / miss, signed endpoint residual, first entry, 80 ms stable acquisition, overshoot depth and correction trajectory | The existing 80 ms dwell remains the defined Flick protocol criterion; human repeatability is still required |
+| Micro precision | Click error in target radii, first entry, continuous along-axis / cross-track path, overshoot depth, correction count / efficiency and policy-defined stable dwell | Empirically validate the player's registered Micro dwell and its repeatability across layouts / sessions |
+| Tracking | Per-frame normalized error distribution, on-target dwell, reversal response, lag / lead, jitter spectrum, policy-defined stable acquisition and post-exit stable re-acquisition | Empirically validate the player's registered Tracking / re-acquisition dwell criteria and repeatability |
 | Jitter | Generic run-analysis catalog contains tracking jitter metrics | Verify the generic metric path for Raw Accel trials and wire valid target-relative jitter metrics into the Raw Accel Settings Finder |
 | Near / medium / far | Generic Run Analysis catalog defines range breakdowns | Add controlled world-distance strata to the dedicated Finder tasks and candidate report |
 | Movement path | Applied game-side DX/DY, timestamps and view/target angles | Derive camera angular velocity, path efficiency, braking and corrections; keep post-driver caveat |
@@ -1405,7 +1405,7 @@ Do not replace raw hit rate or overshoot metrics with throughput. Report through
 | Physical input speed | Separate replay-validation workflow can conditionally compare trusted original ExtraInformation pairs with post-driver Raw Input | Not yet an independently verified pre-driver input stream in the live Sens Finder path; integrate only with strict device mapping / trust checks |
 | Statistics | Repeated blocks, task-specific outcomes, balanced condition order and block-level uncertainty | Add a multi-objective candidate report, practical-effect thresholds and cross-session confirmation |
 
-Important current-code distinction: the Raw Accel Sens Finder presently uses a Base Sens comparison path and sets G.TrialSens from the block candidate. This is not yet the independent Synchronous Settings Finder described in this document. The presence of target-relative telemetry does not mean the dedicated mode already optimizes Gain, Sync Speed, Motivity, Gamma or Smooth.
+Important current-code distinction: the original Raw Accel Sens Finder remains a Base Sens comparison path and sets G.TrialSens from the block candidate. The Synchronous Settings Finder is a separate, read-only experiment described in Sections 14–15: it compares supported Synchronous profile settings without changing G.TrialSens or writing Raw Accel settings. The two modes share target-relative analysis concepts but are not the same optimizer.
 
 ### 9.12 Recommended decision model — do not let one score hide a failure
 
