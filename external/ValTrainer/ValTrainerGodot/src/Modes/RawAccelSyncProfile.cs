@@ -7,7 +7,7 @@ namespace ValTrainer.Modes;
 /// Read-only representation of one official Raw Accel Synchronous profile. This is profile metadata and an
 /// analytical evaluator only: it never writes to, activates, or emulates the Raw Accel driver.
 /// </summary>
-public sealed class RawAccelSyncProfile
+public sealed record RawAccelSyncProfile
 {
     public string Name { get; init; } = "default";
     public bool Combined { get; init; }
@@ -189,7 +189,7 @@ public sealed class RawAccelSyncProfile
 }
 
 /// <summary>One axis of Raw Accel's official Synchronous activation curve.</summary>
-public sealed class RawAccelSyncAxis
+public sealed record RawAccelSyncAxis
 {
     double[]? gainTable;
     public bool Enabled { get; init; }

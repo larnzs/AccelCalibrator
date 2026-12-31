@@ -134,8 +134,11 @@ public sealed record RawAccelSyncTaskMetrics(
     double? ComfortScore = null,
     int ValidBlocks = 0,
     int DroppedSamples = 0,
-    double? MedianFlickStableAcquisitionMs = null)
+    double? MedianFlickStableAcquisitionMs = null,
+    int FlickStableAcquisitionCount = 0)
 {
+    public double? FlickStableAcquisitionRate => FlickTrials > 0
+        ? (double)FlickStableAcquisitionCount / FlickTrials : null;
     public double? FlickHitRate => FlickTrials > 0 ? (double)FlickHits / FlickTrials : null;
     public double? MicroHitRate => MicroTrials > 0 ? (double)MicroHits / MicroTrials : null;
 }

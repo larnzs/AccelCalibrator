@@ -223,9 +223,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             if (profileChanged) return;
         }
 
-        bool confirm = Input.IsKeyPressed(Key.P);
-        bool holdout = Input.IsKeyPressed(Key.H);
-        bool baseline = Input.IsKeyPressed(Key.B);
+        bool confirm = Input.IsKeyPressed(Godot.Key.P);
+        bool holdout = Input.IsKeyPressed(Godot.Key.H);
+        bool baseline = Input.IsKeyPressed(Godot.Key.B);
         if (phase == Phase.AwaitConfirmation)
         {
             if (baseline && !previousBaseline)
@@ -469,7 +469,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 G.Sound("head", 0.6f);
             }
             Event("rawaccel_sync_flick_result", targetId, hit ? 1 : 0);
-            Event("rawaccel_sync_flick_overshoot", targetId, overshootDepth);
+            Event("rawaccel_sync_flick_overshoot", targetId, (float)overshootDepth);
         }
         else
         {
@@ -489,9 +489,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             microCorrections.Add(corrections);
             microPathEfficiency.Add(efficiency);
             Event("rawaccel_sync_micro_result", targetId, hit ? 1 : 0);
-            Event("rawaccel_sync_micro_endpoint_error_radii", targetId, normalizedEndpoint);
-            Event("rawaccel_sync_micro_corrections", targetId, corrections);
-            Event("rawaccel_sync_micro_path_efficiency", targetId, efficiency);
+            Event("rawaccel_sync_micro_endpoint_error_radii", targetId, (float)normalizedEndpoint);
+            Event("rawaccel_sync_micro_corrections", targetId, (float)corrections);
+            Event("rawaccel_sync_micro_path_efficiency", targetId, (float)efficiency);
         }
 
         Event("rawaccel_sync_trial_end", targetId, hit ? 1 : 0);
@@ -872,7 +872,7 @@ public static class RawAccelSyncSettingsHistory
             string path = Path.Combine(DirectoryPath,
                 $"{record.CreatedUtc.UtcDateTime:yyyyMMdd_HHmmss_fff}_{record.RunId}.json");
             temporary = path + ".tmp";
-            using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var stream = new FileStream(temporary, FileMode.Create, System.IO.FileAccess.Write, FileShare.None))
                 JsonSerializer.Serialize(stream, record, JsonOptions);
             File.Move(temporary, path, overwrite: false);
             return path;

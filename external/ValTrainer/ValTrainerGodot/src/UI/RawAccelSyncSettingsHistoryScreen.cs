@@ -108,7 +108,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 AddRow(rows, "DPI normalization / Device DPI",
                     $"{latest.DpiResolution.Normalization} / {latest.DpiResolution.RawAccelDeviceDpi?.ToString("0.###", Inv) ?? "Unknown"}", UiTheme.Text);
                 AddRow(rows, "Sync Speed reference bracket", latest.DpiResolution.Bracket is { } bracket
-                    ? $"{bracket.Minimum:0.###} – {bracket.Maximum:0.###} · Domain ×{bracket.DomainScale:0.###}" : "Unknown", UiTheme.Text);
+                    ? $"{bracket.Minimum:0.###} – {bracket.Maximum:0.###} · Domain ×{latest.DpiResolution.DomainScale:0.###}" : "Unknown", UiTheme.Text);
                 AddRow(rows, "Game Sensitivity", latest.GameSensitivity.ToString("0.0000000000", Inv), UiTheme.Text);
                 AddRow(rows, "Output DPI / factor",
                     $"{latest.Profile.OutputDpi:0.###} / {(latest.Profile.OutputDpi / RawAccelSynchronousSettingsFinder.StandardOutputDpi):0.###}", UiTheme.Text);

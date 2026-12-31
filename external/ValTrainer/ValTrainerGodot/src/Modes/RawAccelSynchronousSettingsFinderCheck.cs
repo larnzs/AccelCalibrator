@@ -153,9 +153,9 @@ public static class RawAccelSynchronousSettingsFinderCheck
         bool gainOnDerivativeMatches = true;
         foreach (double speed in new[] { 0.0, 0.19, 0.73, 1.37, 3.7, 6.5, 14.0 })
         {
-            double h = speed == 0 ? 1e-7 : Math.Max(1e-8, speed * 1e-8);
+            double derivativeStep = speed == 0 ? 1e-7 : Math.Max(1e-8, speed * 1e-8);
             var response = RawAccelSynchronousSettingsFinder.EvaluateCurve(gainOn, speed);
-            double lo = Math.Max(0, speed - h), hi = speed + h;
+            double lo = Math.Max(0, speed - derivativeStep), hi = speed + derivativeStep;
             double lower = RawAccelSynchronousSettingsFinder.EvaluateCurve(gainOn, lo).OutputVelocity;
             double upper = RawAccelSynchronousSettingsFinder.EvaluateCurve(gainOn, hi).OutputVelocity;
             if (Math.Abs((upper - lower) / (hi - lo) - response.ActualGain) > 2e-4)
