@@ -1295,6 +1295,19 @@ A useful correction is one that reduces target-relative error. A movement that i
 
 Use robust filtering and minimum movement thresholds for path segmentation. Tiny sign changes caused by frame quantization or noise must not inflate correction counts.
 
+Add the established pointer-path event measures described by MacKenzie, Kauppinen and Silfverberg (CHI 2001), adapted to angular target space:
+
+- **Target Re-entry (TRE):** target entries after the first, where the crosshair enters, leaves and later re-enters the target region.
+- **Task-Axis Crossing (TAC):** meaningful crossings of the ideal start-to-target axis during a discrete acquisition.
+- **Movement Direction Changes (MDC):** changes in the along-axis direction of the crosshair path.
+- **Orthogonal Direction Changes (ODC):** changes in the cross-track direction, which can reveal side-to-side correction instability.
+- **Movement Variability (MV):** spread of path samples around their mean cross-track offset.
+- **Movement Error (ME):** mean absolute cross-track deviation from the task axis.
+- **Movement Offset (MO):** signed mean cross-track deviation, revealing a consistent directional bias.
+
+These complement the existing overshoot, correction and path-efficiency metrics. They must be computed in the local angular target plane, normalized where appropriate, and aggregated per trial / sequence. Do not count tiny quantization-driven sign changes as meaningful events. The original pointing-device study found that path measures can expose differences that gross movement-time and error-rate measures miss; the exact thresholds and interpretation still require validation for this camera-control task. [MacKenzie et al., CHI 2001](https://www.yorku.ca/mack/CHI01.htm).
+
+
 ### 9.7 Tracking quality: position, lag, response to reversals and stability
 
 For moving-target tracking, analyze the crosshair relative to the target at every sample. At minimum, report:
@@ -1388,6 +1401,7 @@ Do not replace raw hit rate or overshoot metrics with throughput. Report through
 | Jitter | Generic run-analysis catalog contains tracking jitter metrics | Verify the generic metric path for Raw Accel trials and wire valid target-relative jitter metrics into the Raw Accel Settings Finder |
 | Near / medium / far | Generic Run Analysis catalog defines range breakdowns | Add controlled world-distance strata to the dedicated Finder tasks and candidate report |
 | Movement path | Applied game-side DX/DY, timestamps and view/target angles | Derive camera angular velocity, path efficiency, braking and corrections; keep post-driver caveat |
+| Pointer-path event / variability measures | Timestamped target-relative trajectory | Derive TRE, TAC, MDC, ODC, Movement Variability, Movement Error and Movement Offset in the task-aligned angular plane |
 | Physical input speed | Separate replay-validation workflow can conditionally compare trusted original ExtraInformation pairs with post-driver Raw Input | Not yet an independently verified pre-driver input stream in the live Sens Finder path; integrate only with strict device mapping / trust checks |
 | Statistics | Repeated blocks, task-specific outcomes, balanced condition order and block-level uncertainty | Add a multi-objective candidate report, practical-effect thresholds and cross-session confirmation |
 
