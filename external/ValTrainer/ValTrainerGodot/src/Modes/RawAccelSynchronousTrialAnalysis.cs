@@ -166,8 +166,8 @@ public sealed record RawAccelSyncTrialCapture(
     public string PlannedSizeStratum { get; init; } = "";
     public string PlannedAmplitudeStratum { get; init; } = "";
     public string PlannedDirectionStratum { get; init; } = "";
-    public double PlannedAmplitudeMinimumDeg { get; init; } = double.NaN;
-    public double PlannedAmplitudeMaximumDeg { get; init; } = double.NaN;
+    public double? PlannedAmplitudeMinimumDeg { get; init; }
+    public double? PlannedAmplitudeMaximumDeg { get; init; }
 }
 
 public sealed record RawAccelSyncFittsThroughput(
