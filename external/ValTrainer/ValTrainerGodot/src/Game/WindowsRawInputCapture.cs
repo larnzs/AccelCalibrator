@@ -208,6 +208,7 @@ public sealed class WindowsRawInputCapture : IDisposable
             OutputDy = mouse.LastY,
             ExtraInformation = captureOriginalInput ? mouse.ExtraInformation : 0,
             OriginalInputConsentActive = captureOriginalInput,
+            OriginalInputCandidateReceived = captureOriginalInput && mouse.ExtraInformation != 0,
             ForegroundProcessId = Environment.ProcessId,
         });
     }
@@ -368,6 +369,7 @@ public sealed class RawInputMouseSample
     public uint ExtraInformation { get; set; }
     /// <summary>Whether the user opted in when this packet was captured; not driver-state verification.</summary>
     public bool OriginalInputConsentActive { get; set; }
+    public bool OriginalInputCandidateReceived { get; set; }
     public int? OriginalDx { get; set; }
     public int? OriginalDy { get; set; }
     public bool OriginalInputTrusted { get; set; }
@@ -389,6 +391,7 @@ public sealed class RawInputMouseSample
     {
         ExtraInformation = 0;
         OriginalInputConsentActive = false;
+        OriginalInputCandidateReceived = false;
         OriginalDx = null;
         OriginalDy = null;
         OriginalInputTrusted = false;
