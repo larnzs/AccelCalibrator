@@ -1482,6 +1482,25 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && oaFlickPlan.Select(x => x.AmplitudeLevel).Distinct().Count() == 3);
         Check("15.7 all six pairwise factor cross-products are exactly balanced",
             RawAccelSyncCrossFactorDesign.ValidateOrthogonality(out string oaDesignReason));
+
+        var oaSequenceA = RawAccelSyncCrossFactorDesign.BuildBalancedSequence(
+            flick: true, oaReferenceRadius, new Random(1729));
+        var oaSequenceB = RawAccelSyncCrossFactorDesign.BuildBalancedSequence(
+            flick: true, oaReferenceRadius, new Random(1729));
+        bool oaPairedSequence = oaSequenceA.Count == 72
+            && oaSequenceA.Select(x => x.RowIndex).Distinct().Count() == 72;
+        for (int i = 0; i < oaSequenceA.Count && oaPairedSequence; i += 2)
+        {
+            oaPairedSequence =
+                RawAccelSyncCrossFactorDesign.AreOppositeDirections(
+                    oaSequenceA[i].DirectionLevel, oaSequenceA[i + 1].DirectionLevel)
+                && oaSequenceA[i].AmplitudeLevel == oaSequenceA[i + 1].AmplitudeLevel;
+        }
+        Check("15.7 run order pairs opposite directions at the same amplitude without dropping OA rows",
+            oaPairedSequence);
+        Check("15.7 OA72 sequence is deterministic for a fixed run seed",
+            oaSequenceA.Select(x => x.RowIndex).SequenceEqual(oaSequenceB.Select(x => x.RowIndex)));
+
         var oaSyntheticCaptures = new List<RawAccelSyncTrialCapture>();
         for (int session = 0; session < 3; session++)
         {
