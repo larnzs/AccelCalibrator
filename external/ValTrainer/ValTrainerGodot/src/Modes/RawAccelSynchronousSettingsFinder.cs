@@ -202,6 +202,7 @@ public static class RawAccelSyncTaskExperienceValidation
     {
         reason = "";
         if (captures == null || captures.Count != RequiredTasks.Count
+            || captures.Any(x => x == null)
             || captures.Select(x => x.Task).Distinct(StringComparer.Ordinal).Count() != RequiredTasks.Count
             || RequiredTasks.Any(task => !captures.Any(x => string.Equals(x.Task, task, StringComparison.Ordinal))))
         {
@@ -324,9 +325,20 @@ public static class RawAccelSyncTaskPriority
     {
         score = null;
         reason = "";
-        if (candidate == null || baseline == null || plan == null || policy == null)
+        if (candidate == null || baseline == null || plan == null || policy == null || plan.Endpoints == null)
         {
             reason = "Candidate, baseline, power plan and task-priority policy are all required.";
+            return false;
+        }
+        if (!Validate(policy, plan.ExperimentGroupId, out reason)
+            || policy.RegisteredUtc < plan.RegisteredUtc
+            || !string.Equals(baseline.CandidateId, plan.BaselineCandidateId, StringComparison.Ordinal)
+            || (!string.Equals(candidate.CandidateId, plan.BaselineCandidateId, StringComparison.Ordinal)
+                && !plan.CandidateIds.Contains(candidate.CandidateId, StringComparer.Ordinal)))
+        {
+            reason = string.IsNullOrWhiteSpace(reason)
+                ? "The baseline, candidate or task-priority registration does not match the locked power-plan family."
+                : reason;
             return false;
         }
 
