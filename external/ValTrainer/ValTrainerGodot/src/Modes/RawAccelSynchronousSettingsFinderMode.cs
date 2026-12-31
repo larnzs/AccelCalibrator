@@ -1484,12 +1484,36 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             }
 
             experimentGroupId = schedule.ExperimentGroupId;
-            acquisitionPolicy = RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(experimentGroupId);
-            if (acquisitionPolicy == null)
+            var persistedAcquisitionPolicy = RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(experimentGroupId);
+            if (schedule.SchemaVersion >= 3)
             {
-                phase = Phase.Blocked;
-                message = L.N("This ordered comparison has no valid immutable 15.5 acquisition policy. Existing schedules cannot be assigned thresholds retrospectively; start a new baseline group.");
-                return false;
+                if (schedule.AcquisitionPolicy == null
+                    || !RawAccelSyncAcquisitionPolicyValidation.Validate(
+                        schedule.AcquisitionPolicy, experimentGroupId, out _)
+                    || schedule.AcquisitionPolicy.RegisteredUtc >= schedule.CreatedUtc
+                    || (RawAccelSyncSettingsHistory.AcquisitionPolicyFileExists(experimentGroupId)
+                        && persistedAcquisitionPolicy != schedule.AcquisitionPolicy)
+                    || (persistedAcquisitionPolicy != null
+                        && persistedAcquisitionPolicy != schedule.AcquisitionPolicy))
+                {
+                    phase = Phase.Blocked;
+                    message = L.N("This 15.5 order schedule has a missing, invalid or mismatched immutable acquisition-policy snapshot. No session was scored.");
+                    return false;
+                }
+                acquisitionPolicy = schedule.AcquisitionPolicy;
+            }
+            else
+            {
+                // Schema-1/2 schedules predate 15.5. They may be completed as legacy comparisons,
+                // but must not acquire a threshold retrospectively. Their Micro/Tracking stable fields stay unavailable.
+                if (schedule.AcquisitionPolicy != null
+                    || RawAccelSyncSettingsHistory.AcquisitionPolicyFileExists(experimentGroupId))
+                {
+                    phase = Phase.Blocked;
+                    message = L.N("This legacy order schedule cannot be assigned 15.5 criteria retroactively. Complete it without Micro/Tracking stable-acquisition fields, or start a new baseline group for a 15.5-controlled comparison.");
+                    return false;
+                }
+                acquisitionPolicy = null;
             }
             var groupRecords = history.Where(x => string.Equals(x.ExperimentGroupId, experimentGroupId, StringComparison.Ordinal)).ToArray();
             var baseline = groupRecords.Where(x => x.IsBaseline && !x.IsHoldout
