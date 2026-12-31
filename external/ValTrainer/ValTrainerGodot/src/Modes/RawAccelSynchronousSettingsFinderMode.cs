@@ -1378,25 +1378,22 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
             int condition = RawAccelSyncFactorialInteraction.ConditionAt(study, slot);
             var cell = study.Cells[condition];
-            var source = history.FirstOrDefault(x => x.RunId == study.SourceBaselineRunId
-                && x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0
-                && x.DriverProfileManuallyConfirmed
-                && x.ExperimentGroupId == study.SourceExperimentGroupId
-                && x.ExperimentContextId == study.ExperimentContextId
-                && x.ProfileSignature == study.BaselineProfileSignature);
+            var source = RawAccelSyncSettingsHistory.LoadByRunIds(new[] { study.SourceBaselineRunId })
+                .FirstOrDefault(x => x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0
+                    && x.DriverProfileManuallyConfirmed
+                    && x.ExperimentGroupId == study.SourceExperimentGroupId
+                    && x.ExperimentContextId == study.ExperimentContextId
+                    && x.ProfileSignature == study.BaselineProfileSignature);
             if (source == null)
             {
                 phase = Phase.Blocked;
                 message = L.N("The original confirmed baseline record is missing or no longer matches this factorial plan.");
                 return false;
             }
-            if (!string.Equals(BuildProfileSignature(source, source.Profile), study.BaselineProfileSignature, StringComparison.Ordinal)
-                || study.Cells.Any(x =>
-                    !string.Equals(BuildProfileSignature(source, x.Profile), x.ProfileSignature, StringComparison.Ordinal)
-                    || !string.Equals(BuildCandidateId(x.ProfileSignature), x.CandidateId, StringComparison.Ordinal)))
+            if (!RawAccelSyncFactorialInteraction.ValidateAgainstSource(study, source, out string sourceValidationError))
             {
                 phase = Phase.Blocked;
-                message = L.N("One or more persisted factorial cell profiles do not reproduce their registered profile signature. No session was scored.");
+                message = L.F($"The source baseline or one of the persisted factorial cells failed identity validation: {sourceValidationError}. No session was scored.");
                 return false;
             }
             if (!string.Equals(experimentContextId, study.ExperimentContextId, StringComparison.Ordinal))
