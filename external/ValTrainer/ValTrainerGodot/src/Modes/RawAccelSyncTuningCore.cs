@@ -178,9 +178,11 @@ public static class RawAccelSyncTuningCore
         if (!double.IsFinite(current) || current <= 1.0)
             throw new ArgumentOutOfRangeException(nameof(centre), "Motivity must be finite and greater than 1.");
 
-        // Motivity has a strict lower boundary at 1. Keep the lower candidate valid even when the
-        // current centre is close to that boundary. There is no invented upper limit; overflow is rejected.
-        double lower = Math.Max(Math.BitIncrement(MinimumEffectiveMotivityExclusive), current / multiplicativeHalfWidth);
+        // Do not manufacture an almost-neutral candidate when the centre is close to the evaluator's
+        // neutral boundary. In that case compare the current centre against the higher candidate.
+        // There is no invented upper limit; overflow is rejected.
+        double proposedLower = current / multiplicativeHalfWidth;
+        double lower = proposedLower > MinimumEffectiveMotivityExclusive ? proposedLower : current;
         double upper = current * multiplicativeHalfWidth;
         if (!double.IsFinite(upper) || !(lower < upper))
             throw new ArgumentOutOfRangeException(nameof(multiplicativeHalfWidth),
