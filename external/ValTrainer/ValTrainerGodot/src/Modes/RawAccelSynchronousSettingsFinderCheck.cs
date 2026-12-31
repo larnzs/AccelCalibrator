@@ -616,16 +616,6 @@ public static class RawAccelSynchronousSettingsFinderCheck
             orderBaselinePreview,
             orderCandidatePreview,
         };
-        var orderAcquisitionPolicy = new RawAccelSyncAcquisitionPolicy(
-            1, orderTestGroup, DateTimeOffset.UtcNow,
-            RawAccelSyncAcquisitionPolicyValidation.ExistingFlickStableDwellMs,
-            120, 180, 220,
-            "Synthetic fixture values exercise the immutable per-task acquisition policy.");
-        bool orderAcquisitionPolicySaved = RawAccelSyncSettingsHistory.TrySaveAcquisitionPolicy(
-            orderTestRecords, orderAcquisitionPolicy, out _);
-        Check("15.5 registers explicit task acquisition criteria before a new order schedule",
-            orderAcquisitionPolicySaved
-            && RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(orderTestGroup) == orderAcquisitionPolicy);
         var powerEndpointInputs = RawAccelSyncPowerPlanning.EndpointDefinitions
             .Select(x => new RawAccelSyncPowerEndpointInput(x.MetricKey, 0.1, 0.25))
             .ToArray();
@@ -758,6 +748,20 @@ public static class RawAccelSynchronousSettingsFinderCheck
             orderPrioritySaved && orderPriorityCannotBeReplaced
             && RawAccelSyncSettingsHistory.LoadTaskPriorityPolicy(orderTestGroup) == orderPriorityPolicy);
 
+        bool scheduleBlockedWithoutAcquisitionPolicy = !RawAccelSyncSettingsHistory.TryCreateProfileOrderSchedule(
+            orderTestRecords, "order-candidate", RawAccelSyncProfileOrder.StageScreening,
+            warmupSeconds: 5, minimumRestSeconds: 30, out _, out _);
+        var orderAcquisitionPolicy = new RawAccelSyncAcquisitionPolicy(
+            1, orderTestGroup, DateTimeOffset.UtcNow,
+            RawAccelSyncAcquisitionPolicyValidation.ExistingFlickStableDwellMs,
+            120, 180, 220,
+            "Synthetic fixture values exercise the immutable per-task acquisition policy.");
+        bool orderAcquisitionPolicySaved = RawAccelSyncSettingsHistory.TrySaveAcquisitionPolicy(
+            orderTestRecords, orderAcquisitionPolicy, out _);
+        Check("15.5 requires explicit acquisition criteria before any new order schedule",
+            scheduleBlockedWithoutAcquisitionPolicy && orderAcquisitionPolicySaved
+            && RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(orderTestGroup) == orderAcquisitionPolicy);
+
         bool orderCreated = RawAccelSyncSettingsHistory.TryCreateProfileOrderSchedule(
             orderTestRecords, "order-candidate", RawAccelSyncProfileOrder.StageScreening,
             warmupSeconds: 5, minimumRestSeconds: 30,
@@ -769,7 +773,9 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && orderSchedule.AcquisitionPolicy == orderAcquisitionPolicy
             && orderSchedule.TargetSessionsPerCondition == powerPlan?.PlannedSessionsPerCondition
             && orderSchedule.PowerPlanId == powerPlan?.PlanId
-            && RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule) == 8);
+            && RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule) == 8
+            && RawAccelSyncSettingsHistory.ValidateProfileOrderSchedule(
+                orderSchedule with { SchemaVersion = 2, AcquisitionPolicy = null }, out _));
         if (orderCreated && orderSchedule != null)
         {
             Check("exploratory previews are excluded from scheduled screening observations",
