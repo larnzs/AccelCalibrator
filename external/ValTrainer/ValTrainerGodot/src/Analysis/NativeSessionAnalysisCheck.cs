@@ -34,6 +34,194 @@ public static class NativeSessionAnalysisCheck
                 && !typeof(RawAccelCurveMath).GetNestedTypes(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
                     .Any(type => type.Name == "Processor"));
 
+            // Parse the actual settings schema, then resolve the Raw Input interface against Raw Accel's
+            // shorter BusQueryDeviceID prefix. The per-device setting must override the default config.
+            string settingsPath = Path.Combine(Path.GetTempPath(),
+                $"rawaccel-original-input-{Guid.NewGuid():N}.json");
+            try
+            {
+                var axisSettings = new Dictionary<string, object?>
+                {
+                    ["mode"] = "synchronous",
+                    ["Gain / Velocity"] = false,
+                    ["smooth"] = 0.5,
+                    ["gamma"] = 1.0,
+                    ["motivity"] = 1.5,
+                    ["syncSpeed"] = 5.0,
+                };
+                var deviceConfig = new Dictionary<string, object?>
+                {
+                    ["disable"] = false,
+                    ["DPI (normalizes input speed unit: counts/ms -> in/s)"] = 0,
+                    ["Polling rate Hz (keep at 0 for automatic adjustment)"] = 1000,
+                    ["Use constant time interval based on polling rate"] = false,
+                    ["minimumTime"] = 0.0625,
+                    ["maximumTime"] = 100.0,
+                    ["setExtraInfo"] = true,
+                };
+                var defaultConfig = new Dictionary<string, object?>(deviceConfig)
+                {
+                    ["setExtraInfo"] = true,
+                };
+                var profileSettings = new Dictionary<string, object?>
+                {
+                    ["name"] = "Sync Test",
+                    ["Whole or horizontal accel parameters"] = axisSettings,
+                    ["Vertical accel parameters"] = axisSettings,
+                    ["Output DPI"] = 1000.0,
+                    ["Y/X output DPI ratio (vertical sens multiplier)"] = 1.0,
+                    ["L/R output DPI ratio (left sens multiplier)"] = 1.0,
+                    ["U/D output DPI ratio (up sens multiplier)"] = 1.0,
+                    ["Domain"] = new Dictionary<string, object?> { ["x"] = 1.0, ["y"] = 1.0 },
+                    ["Range"] = new Dictionary<string, object?> { ["x"] = 1.0, ["y"] = 1.0 },
+                    ["Speed"] = new Dictionary<string, object?>
+                    {
+                        ["Whole/combined accel (set false for 'by component' mode)"] = true,
+                        ["lpNorm"] = 2.0,
+                    },
+                };
+                var deviceSettings = new Dictionary<string, object?>
+                {
+                    ["name"] = "Synthetic Mouse",
+                    ["id"] = @"HID\VID_1234&PID_5678",
+                    ["profile"] = "Sync Test",
+                    ["config"] = deviceConfig,
+                };
+                string settingsJson = JsonSerializer.Serialize(new Dictionary<string, object?>
+                {
+                    ["version"] = "1.7.0",
+                    ["defaultDeviceConfig"] = defaultConfig,
+                    ["profiles"] = new[] { profileSettings },
+                    ["devices"] = new[] { deviceSettings },
+                });
+                File.WriteAllText(settingsPath, settingsJson);
+                RawAccelSettingsService.State settingsSnapshot = RawAccelSettingsService.Load(settingsPath);
+                const string rawInputPath = @"\\?\HID#VID_1234&PID_5678#SYNTHETIC_INSTANCE#{12345678-0000-0000-0000-000000000000}";
+                var resolution = settingsSnapshot.ResolveExtraInfo(rawInputPath);
+                Check("settings.json parses setExtraInfo from a uniquely matched Raw Accel device",
+                    settingsSnapshot.ParseStatus == "valid"
+                    && settingsSnapshot.Devices.Single().SetExtraInfo == true
+                    && resolution.Resolved && resolution.Enabled
+                    && resolution.Source == "per_device"
+                    && resolution.ProfileName == "Sync Test"
+                    && resolution.DeviceDpi == 0);
+                Check("Raw Input full interface path matches the BusQueryDeviceID prefix without false prefix matches",
+                    RawAccelSettingsService.RawInputPathMatchesRawAccelDeviceId(
+                        rawInputPath, @"HID\VID_1234&PID_5678")
+                    && !RawAccelSettingsService.RawInputPathMatchesRawAccelDeviceId(
+                        rawInputPath, @"HID\VID_1234&PID_56780")
+                    && !RawAccelSettingsService.RawInputPathMatchesRawAccelDeviceId(null,
+                        @"HID\VID_1234&PID_5678"));
+                var disabledOverride = settingsSnapshot with
+                {
+                    Devices = new[]
+                    {
+                        settingsSnapshot.Devices.Single() with { SetExtraInfo = false }
+                    },
+                };
+                Check("matched device setExtraInfo=false overrides a default setExtraInfo=true",
+                    !disabledOverride.ResolveExtraInfo(rawInputPath).Enabled
+                    && disabledOverride.ResolveExtraInfo(rawInputPath).Status == "set_extra_info_disabled");
+                var ambiguous = settingsSnapshot with
+                {
+                    Devices = new[]
+                    {
+                        settingsSnapshot.Devices.Single(),
+                        settingsSnapshot.Devices.Single() with { Name = "Duplicate mapping" },
+                    },
+                };
+                Check("ambiguous device mappings fail closed",
+                    !ambiguous.ResolveExtraInfo(rawInputPath).Resolved
+                    && ambiguous.ResolveExtraInfo(rawInputPath).Status == "ambiguous_device_match");
+                var defaultFallback = settingsSnapshot with
+                {
+                    Devices = Array.Empty<RawAccelSettingsService.Device>(),
+                };
+                var fallbackResolution = defaultFallback.ResolveExtraInfo(rawInputPath);
+                Check("unmatched interface uses the explicitly enabled defaultDeviceConfig",
+                    fallbackResolution.Resolved && fallbackResolution.Enabled
+                    && fallbackResolution.Source == "default_device_config");
+
+                long originalInputStart = Stopwatch.GetTimestamp();
+                var originalInputSession = new SessionAnalysisTelemetry
+                {
+                    ModeKey = "rawaccel_sync_settings",
+                    ModeName = "Synchronous Settings Finder",
+                    ModeCategory = "Raw Accel",
+                    SessionKind = "rawaccel_sync_settings",
+                    StartedAtMonotonicTicks = originalInputStart,
+                    StartedAtMonotonicTimestampNs = SessionAnalysisTelemetry.QpcToNanoseconds(originalInputStart),
+                    ClockFrequencyHz = Stopwatch.Frequency,
+                    Dpi = 400,
+                    PollingRateHzConfigured = 1000,
+                    UserSelectedRawAccelProfile = "Sync Test",
+                    UsesStandardRunHistory = false,
+                };
+                originalInputSession.SetRawAccelSettingsSnapshot(settingsSnapshot);
+                originalInputSession.SetOriginalInputConsent(
+                    true, originalInputStart, DateTimeOffset.UtcNow, "synthetic integration consent");
+                originalInputSession.AddRawInputSample(new RawInputMouseSample
+                {
+                    Index = 0,
+                    MonotonicTimestampTicks = originalInputStart,
+                    MonotonicTimestampNs = SessionAnalysisTelemetry.QpcToNanoseconds(originalInputStart),
+                    DeviceHandle = 1,
+                    DevicePath = rawInputPath,
+                    OriginalInputConsentActive = true,
+                    OutputDx = 0,
+                    OutputDy = 0,
+                }, "Flick");
+                long originalInputSecond = originalInputStart + Stopwatch.Frequency / 1000;
+                originalInputSession.AddRawInputSample(new RawInputMouseSample
+                {
+                    Index = 1,
+                    MonotonicTimestampTicks = originalInputSecond,
+                    MonotonicTimestampNs = SessionAnalysisTelemetry.QpcToNanoseconds(originalInputSecond),
+                    DeviceHandle = 1,
+                    DevicePath = rawInputPath,
+                    OriginalInputConsentActive = true,
+                    OriginalInputCandidateReceived = true,
+                    ExtraInformation = 0x00040003u,
+                    OutputDx = 5,
+                    OutputDy = 5,
+                }, "Flick");
+                RawAccelOriginalInputSummary originalInputSummary =
+                    RawAccelOriginalInputAnalyzer.Analyze(originalInputSession);
+                Check("per-recording consent validates and decodes the signed Original X/Y pair",
+                    originalInputSession.RawInputEvents[1].OriginalInputTrusted
+                    && originalInputSession.RawInputEvents[1].OriginalDx == 3
+                    && originalInputSession.RawInputEvents[1].OriginalDy == 4
+                    && originalInputSession.RawInputEvents[1].OriginalInputStatus == "trusted_rawaccel_original_input");
+                Check("Original Input timing and speed distribution produce the expected counts/ms quantiles",
+                    originalInputSummary.Status == "available_with_timing_qualification"
+                    && originalInputSummary.TrustedPackets == 1
+                    && originalInputSummary.Devices.Count == 1
+                    && originalInputSummary.Devices[0].Speed.Samples == 1
+                    && Math.Abs(originalInputSummary.Devices[0].Speed.P50.GetValueOrDefault() - 5.0) < 0.001
+                    && originalInputSummary.Devices[0].Speed.Unit == "counts/millisecond");
+                Check("Synchronous curve exposure is evaluated from the imported profile and task-tagged Original Input",
+                    originalInputSummary.Devices[0].Tasks.Single().Task == "Flick"
+                    && originalInputSummary.Devices[0].Tasks.Single().CurveExposure.Available
+                    && originalInputSummary.Devices[0].Tasks.Single().CurveExposure.TransitionPercent > 0);
+                var nativeOriginalInputReport = NativeSessionAnalyzer.Analyze(originalInputSession);
+                Check("Native Session report exposes Raw Accel Original Input without claiming USB/HID capture",
+                    nativeOriginalInputReport.RawAccelOriginalInput.TrustedPackets == 1
+                    && nativeOriginalInputReport.DataQuality.RawAccelOriginalInputAvailable
+                    && !nativeOriginalInputReport.DataQuality.PreDriverPhysicalInputAvailable);
+                originalInputSession.SetOriginalInputConsent(
+                    false, Stopwatch.GetTimestamp(), DateTimeOffset.UtcNow);
+                Check("revoking consent scrubs previously buffered original counts but preserves post-driver deltas",
+                    !originalInputSession.RawInputEvents[1].OriginalInputTrusted
+                    && originalInputSession.RawInputEvents[1].OriginalDx == null
+                    && originalInputSession.RawInputEvents[1].ExtraInformation == 0
+                    && !originalInputSession.RawInputEvents[1].OriginalInputCandidateReceived
+                    && originalInputSession.RawInputEvents[1].OutputDx == 5);
+            }
+            finally
+            {
+                try { if (File.Exists(settingsPath)) File.Delete(settingsPath); } catch { }
+            }
+
             // The first Synchronous tuner stage changes one Motivity axis only and keeps the other curve controls fixed.
             var tuningProfile = new RawAccelSyncProfile
             {
