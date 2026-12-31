@@ -601,6 +601,10 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && powerPlan.PlannedSessionsPerCondition == 4
             && powerPlan.MaximumRequiredSessionsPerCondition <= powerPlan.PlannedSessionsPerCondition
             && RawAccelSyncPowerPlanning.Validate(powerPlan, orderTestGroup, out _));
+        Check("fixed-N planning states the no-interim-look stopping rule",
+            powerPlan?.StoppingRule == RawAccelSyncPowerPlanning.FixedNStoppingRule
+            && powerPlan.PilotDataSource.Contains("synthetic deterministic regression fixture", StringComparison.Ordinal)
+            && powerPlan.MdeRationale.Contains("synthetic values", StringComparison.Ordinal));
         if (powerPlan != null)
         {
             var changedPlan = powerPlan with { PlannedSessionsPerCondition = powerPlan.PlannedSessionsPerCondition + 4 };
@@ -680,6 +684,9 @@ public static class RawAccelSynchronousSettingsFinderCheck
         {
             Check("exploratory previews are excluded from scheduled screening observations",
                 RawAccelSyncSettingsHistory.OrderScreeningRecords(orderTestRecords, orderTestGroup).Count == 0);
+            Check("no-interim-look rule withholds inferential intervals until every fixed-N order is complete",
+                RawAccelSyncSettingsHistory.Uncertainty(orderTestRecords).Count == 0
+                && RawAccelSyncSettingsHistory.Recommendation(orderTestRecords).Status == "Profile order schedule incomplete");
 
             bool firstSlotMismatchRejected = false;
             for (int slot = 0; slot < RawAccelSyncProfileOrder.SessionCount; slot++)
@@ -744,6 +751,9 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 }
                 orderSchedule = updatedOrderSchedule;
                 orderTestRecords.Add(scheduledRun);
+                if (slot == 0)
+                    Check("partial fixed-N collection does not expose interim confidence intervals",
+                        RawAccelSyncSettingsHistory.Uncertainty(orderTestRecords).Count == 0);
             }
 
             Check("profile order rejects a mismatched condition without advancing the slot",
@@ -754,6 +764,9 @@ public static class RawAccelSynchronousSettingsFinderCheck
             Check("screening uses only the fixed-N committed sessions, not exploratory previews",
                 RawAccelSyncSettingsHistory.OrderScreeningRecords(orderTestRecords, orderTestGroup).Count
                 == RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule));
+            Check("inferential intervals become available only after the fixed-N order completes",
+                RawAccelSyncSettingsHistory.Uncertainty(orderTestRecords)
+                    .All(x => x.IndependentSessions >= orderSchedule.TargetSessionsPerCondition));
             string scheduleIdentity = string.Join("|", orderTestGroup, "order-candidate", RawAccelSyncProfileOrder.StageScreening);
             string scheduleKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scheduleIdentity)));
             string schedulePath = Path.Combine(RawAccelSyncSettingsHistory.DirectoryPath, "profile-order-" + scheduleKey + ".json");
