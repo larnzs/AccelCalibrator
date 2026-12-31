@@ -166,6 +166,79 @@ public static class RawAccelSyncCrossFactorDesign
         return rows;
     }
 
+    static readonly (int First, int Second)[] OppositeDirectionPairs =
+    {
+        (0, 1), // Horizontal left / right
+        (2, 3), // Vertical up / down
+        (4, 7), // Diagonal up-left / down-right
+        (5, 6), // Diagonal up-right / down-left
+    };
+
+    public static bool AreOppositeDirections(int first, int second) =>
+        OppositeDirectionPairs.Any(x =>
+            (x.First == first && x.Second == second)
+            || (x.First == second && x.Second == first));
+
+    /// <summary>
+    /// Returns the OA72 rows in a seeded order that places opposite directions with the
+    /// same amplitude level next to each other. This reduces cumulative camera-pitch drift
+    /// while preserving the row set and all marginal / pairwise balance.
+    /// </summary>
+    public static IReadOnlyList<Condition> BuildBalancedSequence(
+        bool flick,
+        double referenceAngularRadiusDeg,
+        Random random)
+    {
+        ArgumentNullException.ThrowIfNull(random);
+        var conditions = Build(flick, referenceAngularRadiusDeg);
+        var pairs = new List<(Condition First, Condition Second)>(RowsPerTask / 2);
+
+        foreach (var directionPair in OppositeDirectionPairs)
+        for (int amplitude = 0; amplitude < 3; amplitude++)
+        {
+            var first = conditions.Where(x =>
+                x.DirectionLevel == directionPair.First
+                && x.AmplitudeLevel == amplitude).ToArray();
+            var second = conditions.Where(x =>
+                x.DirectionLevel == directionPair.Second
+                && x.AmplitudeLevel == amplitude).ToArray();
+            if (first.Length != 3 || second.Length != 3)
+                throw new InvalidOperationException("Each opposite-direction / amplitude group must contain exactly three rows.");
+
+            Shuffle(first, random);
+            Shuffle(second, random);
+            for (int i = 0; i < first.Length; i++)
+                pairs.Add((first[i], second[i]));
+        }
+
+        var orderedPairs = pairs.ToArray();
+        Shuffle(orderedPairs, random);
+        var result = new List<Condition>(RowsPerTask);
+        foreach (var pair in orderedPairs)
+        {
+            if (random.Next(2) == 0)
+            {
+                result.Add(pair.First);
+                result.Add(pair.Second);
+            }
+            else
+            {
+                result.Add(pair.Second);
+                result.Add(pair.First);
+            }
+        }
+        return result;
+    }
+
+    static void Shuffle<T>(T[] values, Random random)
+    {
+        for (int i = values.Length - 1; i > 0; i--)
+        {
+            int j = random.Next(i + 1);
+            (values[i], values[j]) = (values[j], values[i]);
+        }
+    }
+
     public static bool ValidateOrthogonality(out string reason)
     {
         reason = "";
