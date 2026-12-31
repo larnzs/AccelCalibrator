@@ -471,15 +471,17 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         string candidateId,
         float k)
     {
+        var powerPlan = RawAccelSyncSettingsHistory.LoadPowerPlan(groupId);
         var panel = new VPanel
         {
             Title = "COUNTERBALANCED PROFILE ORDER",
-            Caption = "8 INDEPENDENT SESSIONS · 4 BASELINE A + 4 CANDIDATE B · PERSISTED SEQUENCE",
+            Caption = powerPlan == null
+                ? "IMMUTABLE ABBA/BAAB ORDER · POWER PLAN REQUIRED FOR NEW COMPARISONS"
+                : $"FIXED-N · {powerPlan.PlannedSessionsPerCondition} BASELINE + {powerPlan.PlannedSessionsPerCondition} CANDIDATE SESSIONS PER COMPARISON",
             K = k,
         };
         var body = VBox(8 * k);
         panel.AddChild(body);
-        var powerPlan = RawAccelSyncSettingsHistory.LoadPowerPlan(groupId);
 
         void AddStage(string stage)
         {
@@ -506,6 +508,11 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 AddRow(rows, "Persisted order", schedule.OrderPattern, UiTheme.Teal);
                 AddRow(rows, "Fixed-N progress", $"{completed}/{totalSessions} valid independent sessions",
                     completed == totalSessions ? UiTheme.Good : UiTheme.Warn);
+                AddRow(rows, "Power plan",
+                    schedule.SchemaVersion >= 2
+                        ? schedule.PowerPlanId[..Math.Min(8, schedule.PowerPlanId.Length)] + " · fixed-N"
+                        : "Legacy schedule · not power planned",
+                    schedule.SchemaVersion >= 2 ? UiTheme.Teal : UiTheme.Warn);
                 AddRow(rows, "Planned N per condition",
                     $"{schedule.TargetSessionsPerCondition} baseline + {schedule.TargetSessionsPerCondition} candidate",
                     UiTheme.Text);
