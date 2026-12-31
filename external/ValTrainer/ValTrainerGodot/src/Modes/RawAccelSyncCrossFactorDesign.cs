@@ -461,8 +461,8 @@ public static class RawAccelSyncCrossFactorDesign
         {
             var observations = validRuns
                 .Select(run => ComputeInteraction(run.TrialCaptures!, metric, pair))
-                .Where(x => x != null)
-                .Select(x => x!)
+                .Where(x => x.HasValue)
+                .Select(x => x!.Value)
                 .ToArray();
 
             double[] rmsValues = observations.Select(x => x.Rms).ToArray();
