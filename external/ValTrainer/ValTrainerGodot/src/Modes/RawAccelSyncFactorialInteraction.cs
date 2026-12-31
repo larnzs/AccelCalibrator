@@ -308,12 +308,14 @@ public static class RawAccelSyncFactorialInteraction
             || p.FactorPair is not (RawAccelSyncFactorPair.SyncSpeedMotivity or RawAccelSyncFactorPair.GammaSmooth)
             || p.FactorA != (p.FactorPair == RawAccelSyncFactorPair.SyncSpeedMotivity ? RawAccelSyncFactor.SyncSpeed : RawAccelSyncFactor.Gamma)
             || p.FactorB != (p.FactorPair == RawAccelSyncFactorPair.SyncSpeedMotivity ? RawAccelSyncFactor.Motivity : RawAccelSyncFactor.Smooth)
+            || p.Axis is not (RawAccelSyncTuningAxis.X or RawAccelSyncTuningAxis.Y)
             || p.RegisteredUtc == default || !double.IsFinite(p.FamilywiseAlpha) || p.FamilywiseAlpha <= 0 || p.FamilywiseAlpha >= 0.5
             || !double.IsFinite(p.TargetPower) || p.TargetPower <= 0.5 || p.TargetPower >= 1
             || p.SimultaneousHypotheses != SimultaneousHypotheses
             || p.Cells == null || p.Cells.Count != 4
-            || p.Cells.Select(x => x.Index).Distinct().Count() != 4
+            || !p.Cells.Select((cell, index) => cell != null && cell.Index == index).All(x => x)
             || p.Cells.Select(x => x.CandidateId).Distinct(StringComparer.Ordinal).Count() != 4
+            || p.Cells.Select(x => x.ProfileSignature).Distinct(StringComparer.Ordinal).Count() != 4
             || p.Endpoints == null || p.Endpoints.Count != Endpoints.Count
             || p.Endpoints.Select(x => x.MetricKey).Distinct(StringComparer.Ordinal).Count() != Endpoints.Count
             || p.TargetSessionsPerCell != RoundN(p.MaximumRequiredSessionsPerCell)
@@ -326,33 +328,116 @@ public static class RawAccelSyncFactorialInteraction
             || p.CompletedRunIds == null || p.CompletedRunIds.Count > p.SessionOrder.Count
             || p.CompletedRunIds.Any(string.IsNullOrWhiteSpace)
             || p.CompletedRunIds.Distinct(StringComparer.Ordinal).Count() != p.CompletedRunIds.Count
-            || (p.CompletedRunIds.Count == 0) != (p.LastCompletedUtc == null))
+            || (p.CompletedRunIds.Count == 0) != (p.LastCompletedUtc == null)
+            || (p.LastCompletedUtc is { } last && last < p.RegisteredUtc))
         {
             reason = "Factorial plan failed schema, identities, fixed-N, endpoint, timing or progress validation.";
             return false;
         }
-        foreach (var e in Endpoints)
+
+        foreach (var definition in Endpoints)
         {
-            var x = p.Endpoints.FirstOrDefault(y => y.MetricKey == e.MetricKey);
-            if (x == null || x.DisplayName != e.DisplayName || x.Unit != e.Unit || x.HigherIsBetter != e.HigherIsBetter
-                || !double.IsFinite(x.PilotStandardDeviation) || x.PilotStandardDeviation <= 0
-                || !double.IsFinite(x.SmallestMeaningfulDifference) || x.SmallestMeaningfulDifference <= 0
-                || x.RequiredSessionsPerCell < 3)
+            var endpoint = p.Endpoints.FirstOrDefault(x => x.MetricKey == definition.MetricKey);
+            if (endpoint == null || endpoint.DisplayName != definition.DisplayName
+                || endpoint.Unit != definition.Unit || endpoint.HigherIsBetter != definition.HigherIsBetter
+                || !double.IsFinite(endpoint.PilotStandardDeviation) || endpoint.PilotStandardDeviation <= 0
+                || !double.IsFinite(endpoint.SmallestMeaningfulDifference) || endpoint.SmallestMeaningfulDifference <= 0)
             {
-                reason = $"Factorial endpoint {e.MetricKey} is invalid.";
+                reason = $"Factorial endpoint {definition.MetricKey} is invalid.";
+                return false;
+            }
+            int? expected = RawAccelSyncStatistics.RequiredSessionsPerCondition(
+                endpoint.PilotStandardDeviation * Math.Sqrt(2.0),
+                endpoint.SmallestMeaningfulDifference, p.FamilywiseAlpha, p.TargetPower, SimultaneousHypotheses);
+            if (expected == null || endpoint.RequiredSessionsPerCell != expected.Value)
+            {
+                reason = $"Factorial endpoint {definition.MetricKey} has a power target inconsistent with its pilot SD, MDE and multiplicity.";
                 return false;
             }
         }
+
+        if (p.Cells[0].CandidateId != p.BaselineCandidateId
+            || p.Cells[0].ProfileSignature != p.BaselineProfileSignature)
+        {
+            reason = "Cell 00 must exactly match the immutable source baseline signature and candidate identity.";
+            return false;
+        }
+
+        double BaselineFactor(RawAccelSyncFactor factor) => Get(
+            p.Axis == RawAccelSyncTuningAxis.X ? p.Cells[0].Profile.X : p.Cells[0].Profile.Y, factor);
+        double[] expectedA = { p.FactorALevel0, p.FactorALevel1, p.FactorALevel0, p.FactorALevel1 };
+        double[] expectedB = { p.FactorBLevel0, p.FactorBLevel0, p.FactorBLevel1, p.FactorBLevel1 };
         for (int i = 0; i < 4; i++)
         {
-            var c = p.Cells.FirstOrDefault(x => x.Index == i);
-            if (c == null || c.Code != Code(i) || c.Profile == null || string.IsNullOrWhiteSpace(c.ProfileSignature)
-                || c.CandidateId != RawAccelSynchronousSettingsFinderMode.BuildCandidateId(c.ProfileSignature))
+            var cell = p.Cells[i];
+            if (cell.Code != Code(i) || cell.Profile == null
+                || cell.CandidateId != RawAccelSynchronousSettingsFinderMode.BuildCandidateId(cell.ProfileSignature)
+                || !Valid(p.FactorA, Get(p.Axis == RawAccelSyncTuningAxis.X ? cell.Profile.X : cell.Profile.Y, p.FactorA))
+                || !Valid(p.FactorB, Get(p.Axis == RawAccelSyncTuningAxis.X ? cell.Profile.X : cell.Profile.Y, p.FactorB)))
             {
-                reason = $"Factorial cell {i} has invalid profile identity.";
+                reason = $"Factorial cell {i} has invalid factor values or profile identity.";
                 return false;
             }
+            var cellAxis = p.Axis == RawAccelSyncTuningAxis.X ? cell.Profile.X : cell.Profile.Y;
+            if (!NearlyEqual(Get(cellAxis, p.FactorA), expectedA[i])
+                || !NearlyEqual(Get(cellAxis, p.FactorB), expectedB[i]))
+            {
+                reason = $"Factorial cell {Code(i)} does not contain its registered factor levels.";
+                return false;
+            }
+            if (p.Cells[0].Profile.Combined != cell.Profile.Combined
+                || p.Cells[0].Profile.LpNorm != cell.Profile.LpNorm
+                || p.Cells[0].Profile.DomainX != cell.Profile.DomainX
+                || p.Cells[0].Profile.DomainY != cell.Profile.DomainY
+                || p.Cells[0].Profile.RangeX != cell.Profile.RangeX
+                || p.Cells[0].Profile.RangeY != cell.Profile.RangeY
+                || p.Cells[0].Profile.OutputDpi != cell.Profile.OutputDpi
+                || p.Cells[0].Profile.YxOutputDpiRatio != cell.Profile.YxOutputDpiRatio
+                || p.Cells[0].Profile.LrOutputDpiRatio != cell.Profile.LrOutputDpiRatio
+                || p.Cells[0].Profile.UdOutputDpiRatio != cell.Profile.UdOutputDpiRatio
+                || p.Cells[0].Profile.RotationDegrees != cell.Profile.RotationDegrees
+                || p.Cells[0].Profile.SnapDegrees != cell.Profile.SnapDegrees
+                || p.Cells[0].Profile.InputSpeedCap != cell.Profile.InputSpeedCap
+                || p.Cells[0].Profile.InputSmoothHalfLife != cell.Profile.InputSmoothHalfLife
+                || p.Cells[0].Profile.ScaleSmoothHalfLife != cell.Profile.ScaleSmoothHalfLife
+                || p.Cells[0].Profile.OutputSmoothHalfLife != cell.Profile.OutputSmoothHalfLife)
+            {
+                reason = $"Factorial cell {Code(i)} changed an uncontrolled profile setting.";
+                return false;
+            }
+
+            RawAccelSyncAxis baselineX = p.Cells[0].Profile.X;
+            RawAccelSyncAxis baselineY = p.Cells[0].Profile.Y;
+            RawAccelSyncAxis candidateX = cell.Profile.X;
+            RawAccelSyncAxis candidateY = cell.Profile.Y;
+            if (p.Axis == RawAccelSyncTuningAxis.X)
+            {
+                candidateX = candidateX with
+                {
+                    SyncSpeed = baselineX.SyncSpeed, Motivity = baselineX.Motivity,
+                    Gamma = baselineX.Gamma, Smooth = baselineX.Smooth
+                };
+                if (candidateX != baselineX || candidateY != baselineY)
+                {
+                    reason = $"Factorial cell {Code(i)} changed an axis field outside the two registered factors.";
+                    return false;
+                }
+            }
+            else
+            {
+                candidateY = candidateY with
+                {
+                    SyncSpeed = baselineY.SyncSpeed, Motivity = baselineY.Motivity,
+                    Gamma = baselineY.Gamma, Smooth = baselineY.Smooth
+                };
+                if (candidateY != baselineY || candidateX != baselineX)
+                {
+                    reason = $"Factorial cell {Code(i)} changed an axis field outside the two registered factors.";
+                    return false;
+                }
+            }
         }
+
         for (int start = 0; start < p.SessionOrder.Count; start += 8)
         {
             if (start + 8 > p.SessionOrder.Count) { reason = "Only complete 8-session mirrored blocks are valid."; return false; }
