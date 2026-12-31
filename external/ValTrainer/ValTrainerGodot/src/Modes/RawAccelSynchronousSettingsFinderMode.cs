@@ -3016,7 +3016,13 @@ public static class RawAccelSyncSettingsHistory
         bool isBaselineCondition = condition == "A";
         string expectedCandidateId = isBaselineCondition ? schedule.BaselineCandidateId : schedule.CandidateId;
         string expectedSignature = isBaselineCondition ? schedule.BaselineProfileSignature : schedule.CandidateProfileSignature;
-        bool valid = run != null
+        bool acquisitionPolicyMatches = run != null && (schedule.SchemaVersion >= 3
+            ? schedule.AcquisitionPolicy != null && run.SchemaVersion >= 7
+                && run.AcquisitionPolicy == schedule.AcquisitionPolicy
+            : schedule.AcquisitionPolicy == null && run.AcquisitionPolicy == null
+                && run.SchemaVersion <= 6);
+        bool valid = acquisitionPolicyMatches
+            && run != null
             && run.DriverProfileManuallyConfirmed
             && run.Metrics.ValidBlocks > 0
             && (run.SchemaVersion < 5 || RawAccelSyncTaskExperienceValidation.Validate(run.HumanFeedback, out _))
