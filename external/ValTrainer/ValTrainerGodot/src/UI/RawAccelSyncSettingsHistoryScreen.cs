@@ -313,10 +313,17 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             .GroupBy(x => x.CandidateId, StringComparer.Ordinal)
             .Select(x => x.OrderBy(r => r.CreatedUtc).First())
             .OrderBy(x => x.CandidateId, StringComparer.Ordinal).ToArray();
+        string CandidateProfileName(string candidateId) =>
+            groupRecords.Where(x => string.Equals(x.CandidateId, candidateId, StringComparison.Ordinal))
+                .OrderBy(x => x.CreatedUtc).Select(x => x.ProfileName).FirstOrDefault()
+            ?? candidateId;
 
         if (plan != null)
         {
             AddRow(body, "Study plan", "REGISTERED · LOCKED", UiTheme.Good);
+            AddRow(body, "Baseline reference", baseline?.ProfileName ?? plan.BaselineCandidateId, UiTheme.Text);
+            AddRow(body, "Locked candidate family",
+                string.Join(", ", plan.CandidateIds.Select(CandidateProfileName)), UiTheme.Teal);
             AddRow(body, "Candidate comparisons / simultaneous hypotheses",
                 $"{plan.CandidateIds.Count} / {plan.SimultaneousHypotheses}", UiTheme.Text);
             AddRow(body, "Family-wise alpha / target power",
@@ -365,8 +372,13 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             return panel;
         }
 
+        AddRow(body, "Baseline reference", baseline!.ProfileName, UiTheme.Text);
+        AddRow(body, "Candidate family preview",
+            string.Join(", ", candidates.Select(x => x.ProfileName)), UiTheme.Teal);
+        AddRow(body, "Candidate comparisons / simultaneous hypotheses",
+            $"{candidates.Length} / {candidates.Length * RawAccelSyncPowerPlanning.EndpointDefinitions.Count}", UiTheme.Text);
         body.AddChild(Paragraph(L.T(
-            "Register this plan only after all candidate previews are present and before creating any profile-order schedule. The candidate list and multiplicity are frozen at save time. Pilot SD and MDE are entered separately for each endpoint; no scientific defaults are supplied."),
+            "Register this plan only after all candidate previews are present and before creating any profile-order schedule. Review the baseline and exact candidate family above: the candidate list and multiplicity are frozen at save time. Pilot SD and MDE are entered separately for each endpoint; no scientific defaults are supplied."),
             UiTheme.Body, 13, UiTheme.Text));
 
         var overview = new VBoxContainer();
