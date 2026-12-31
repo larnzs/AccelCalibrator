@@ -574,7 +574,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             restDurationSeconds));
         Event($"rawaccel_sync_{humanFeedbackTask.ToLowerInvariant()}_human_feedback_completed",
             humanFeedbackRatings[0], humanFeedbackRatings[1], humanFeedbackRatings[2],
-            humanFeedbackRatings[3], humanFeedbackRatings[4], humanFeedbackInterrupted ? 1 : 0,
+            humanFeedbackRatings[3], humanFeedbackRatings[4], humanFeedbackInterrupted ? 1 : 0);
+        Event($"rawaccel_sync_{humanFeedbackTask.ToLowerInvariant()}_rest_duration",
             (float)restDurationSeconds);
 
         taskInterruptionKeyDown = Input.IsKeyPressed(Godot.Key.I);
