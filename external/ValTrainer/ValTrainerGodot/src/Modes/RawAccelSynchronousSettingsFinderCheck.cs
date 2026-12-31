@@ -411,11 +411,12 @@ public static class RawAccelSynchronousSettingsFinderCheck
             double errorYaw = viewYaw - targetYaw + 0.18 * Math.Sin(2 * Math.PI * 5 * t);
             double errorPitch = viewPitch - targetPitch + 0.12 * Math.Sin(2 * Math.PI * 4 * t);
             trackingSamples.Add(new RawAccelSyncAimSample(
-                1, "Tracking", t, errorYaw, errorPitch, 1.0, 18, 4,
+                1, "Tracking", t, errorYaw, errorPitch, 0.35, 18, 4,
                 "medium", "single", "periodic", "sinusoidal",
                 targetYawVelocity, targetPitchVelocity, viewYaw, viewPitch));
         }
         var tracking = RawAccelSyncTrialAnalyzer.AnalyzeTracking(trackingSamples);
+        Console.WriteLine($"[rawaccel-sync-check] tracking diagnostic: reversals={tracking.TargetReversalCount}, before={tracking.MedianReversalErrorBeforeRadii}, after={tracking.MedianReversalErrorAfterRadii}, lag={tracking.MedianCrosshairResponseLagMs}, reacquisition={tracking.MedianReacquisitionAfterReversalMs}");
         Check("tracking spectrum is produced only for sufficiently long, uniformly timed samples",
             tracking.SpectrumValid
             && tracking.SpectralSampleRateHz is > 50 and < 70
