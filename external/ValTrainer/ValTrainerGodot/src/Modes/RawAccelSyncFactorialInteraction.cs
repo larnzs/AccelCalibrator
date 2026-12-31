@@ -79,7 +79,10 @@ public sealed record RawAccelSyncFactorialAnalysis(
     IReadOnlyList<RawAccelSyncFactorialEndpointResult> Endpoints,
     IReadOnlyList<string> ParetoCells,
     string? UniqueParetoCell,
-    string RefinementGuidance);
+    string RefinementGuidance,
+    string? SuggestedRefinementBaselineCell = null,
+    double? SuggestedFactorAAlternative = null,
+    double? SuggestedFactorBAlternative = null);
 
 public static class RawAccelSyncFactorialInteraction
 {
@@ -734,9 +737,19 @@ public static class RawAccelSyncFactorialInteraction
                 : mainResolved
                     ? "A main effect is resolved, but no A×B interaction met both the registered MDE and adjusted-interval rule. Refine the supported factor separately."
                     : "No main effect or interaction met the registered MDE plus adjusted-interval rule. Stop this local refinement; prefer the baseline/current Pareto trade-off over an unsupported optimum.";
+        string? refinementBaseline = pareto.Length == 1 ? Code(pareto[0]) : null;
+        double? midpointA = pareto.Length == 1 ? (plan.FactorALevel0 + plan.FactorALevel1) / 2.0 : null;
+        double? midpointB = pareto.Length == 1 ? (plan.FactorBLevel0 + plan.FactorBLevel1) / 2.0 : null;
+        if (refinementBaseline != null && !missing && (interactionResolved || mainResolved))
+            guidance += $" Suggested coarse-to-fine follow-up: manually establish a new independent baseline using Pareto cell {refinementBaseline}, then register a fresh 2×2 using the bracket midpoints A={midpointA:0.####}, B={midpointB:0.####}.";
+        else if (refinementBaseline == null && !missing && (interactionResolved || mainResolved))
+            guidance += " Multiple Pareto cells remain; do not auto-select a refinement centre. Choose a trade-off deliberately and establish it as a new independent baseline before narrowing.";
         return new(plan.StudyId,
             missing ? "Inconclusive contrasts" : interactionResolved ? "Meaningful interaction detected"
                 : mainResolved ? "Main effect detected · no resolved interaction" : "No meaningful local effect resolved",
-            results, pareto.Select(i => Code(i)).ToArray(), pareto.Length == 1 ? Code(pareto[0]) : null, guidance);
+            results, pareto.Select(i => Code(i)).ToArray(), refinementBaseline, guidance,
+            !missing && (interactionResolved || mainResolved) ? refinementBaseline : null,
+            !missing && (interactionResolved || mainResolved) ? midpointA : null,
+            !missing && (interactionResolved || mainResolved) ? midpointB : null);
     }
 }
