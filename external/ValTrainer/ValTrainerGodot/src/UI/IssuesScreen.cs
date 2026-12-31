@@ -705,7 +705,7 @@ public partial class IssuesScreen : ScreenBase
         }
 
         var footer = HBox(8 * k);
-        var footerMeta = Para($"{count} · {runs:N0} RUN(S)", UiTheme.Body, 13, UiTheme.Faint);
+        var footerMeta = Paragraph($"{count} · {runs:N0} RUN(S)", UiTheme.Body, 13, UiTheme.Faint);
         footerMeta.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         footer.AddChild(footerMeta);
         footer.AddChild(Expander());
