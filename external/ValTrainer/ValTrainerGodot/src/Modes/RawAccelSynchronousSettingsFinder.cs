@@ -176,12 +176,16 @@ public sealed record RawAccelSyncTaskMetrics(
     double? TrackingStableReacquisitionMs = null,
     int TrackingStableReacquisitionCount = 0,
     int TrackingTargetExitCount = 0,
-    int TrackingTargetReentryCount = 0)
+    int TrackingTargetReentryCount = 0,
+    int TrackingStableAcquisitionCount = 0,
+    int TrackingTargetReversalCount = 0)
 {
     public double? FlickStableAcquisitionRate => FlickTrials > 0
         ? (double)FlickStableAcquisitionCount / FlickTrials : null;
     public double? MicroStableAcquisitionRate => MicroTrials > 0
         ? (double)MicroStableAcquisitionCount / MicroTrials : null;
+    public double? TrackingStableAcquisitionRate => ValidBlocks > 0
+        ? (double)TrackingStableAcquisitionCount / ValidBlocks : null;
     public double? FlickHitRate => FlickTrials > 0 ? (double)FlickHits / FlickTrials : null;
     public double? MicroHitRate => MicroTrials > 0 ? (double)MicroHits / MicroTrials : null;
 }
@@ -1182,6 +1186,7 @@ public static class RawAccelSynchronousSettingsFinder
             (a.MicroStableAcquisitionRate, b.MicroStableAcquisitionRate, true),
             (a.TrackingNormalizedErrorRms, b.TrackingNormalizedErrorRms, false),
             (a.TrackingStableAcquisitionMs, b.TrackingStableAcquisitionMs, false),
+            (a.TrackingStableAcquisitionRate, b.TrackingStableAcquisitionRate, true),
             (a.TrackingStableReacquisitionMs, b.TrackingStableReacquisitionMs, false),
             (a.TrackingJitterRms, b.TrackingJitterRms, false),
             (a.TrackingLagMs, b.TrackingLagMs, false),
