@@ -15,7 +15,7 @@ namespace ValTrainer.Modes;
 /// </summary>
 public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 {
-    enum Phase { AwaitConfirmation, Warmup, ReadyToStart, Flick, Micro, Tracking, Complete, Blocked, Aborted }
+    enum Phase { AwaitConfirmation, Warmup, ReadyToStart, Flick, Micro, Tracking, HumanFeedback, HumanRest, Complete, Blocked, Aborted }
 
     sealed record TrialCondition(
         string DistanceStratum, float DistanceMinimum, float DistanceMaximum,
@@ -54,6 +54,20 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     float warmupStarted;
     double orderRestElapsedSeconds;
     bool orderRestAcknowledged;
+    readonly List<RawAccelSyncTaskExperience> humanFeedback = new();
+    static readonly string[] HumanFeedbackLabels = { "Control quality", "Smoothness", "Confidence", "Effort", "Fatigue" };
+    readonly int[] humanFeedbackRatings = new int[5];
+    readonly bool[] previousHumanRatingKeys = new bool[8];
+    string humanFeedbackTask = "";
+    int humanFeedbackRatingIndex;
+    bool humanFeedbackKeysArmed;
+    bool previousHumanContinue;
+    bool previousHumanRest;
+    bool previousHumanInterruption;
+    bool taskInterruptionKeyDown;
+    bool humanFeedbackInterrupted;
+    DateTimeOffset humanFeedbackCapturedUtc;
+    DateTimeOffset humanRestStartedUtc;
     int sensorDpi;
     float mousepadWidthCm;
     float mousepadHeightCm;
@@ -176,6 +190,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (phase == Phase.Flick) yield return L.F($"FLICK  {Math.Min(attempts, FlickTargetCount)} / {FlickTargetCount}");
         if (phase == Phase.Micro) yield return L.F($"MICRO  {Math.Min(attempts, MicroTargetCount)} / {MicroTargetCount}");
         if (phase == Phase.Tracking) yield return L.N("TRACKING · FOLLOW THE MOVING TARGET");
+        if (phase == Phase.HumanFeedback)
+            yield return L.F($"PLAYER FEEDBACK · {humanFeedbackTask.ToUpperInvariant()} · {Math.Min(humanFeedbackRatingIndex, HumanFeedbackLabels.Length)}/{HumanFeedbackLabels.Length}");
+        if (phase == Phase.HumanRest)
+            yield return L.F($"REST BREAK · {Math.Max(0, (DateTimeOffset.UtcNow - humanRestStartedUtc).TotalSeconds):0} s");
         if (phase == Phase.AwaitConfirmation)
             yield return L.F($"TRIAL TYPE  {(orderSchedule != null ? $"{orderSchedule.Stage} · {(orderCondition == "A" ? "BASELINE A" : "CANDIDATE B")}" : repeatBaselineRun ? "BASELINE REPEAT" : baselineRun ? "BASELINE" : holdoutRun ? "HOLDOUT" : "CANDIDATE SCREENING")}");
         if (orderSchedule != null)
@@ -210,6 +228,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         Phase.Flick => L.N("Flick to the head and click once. Prioritize controlled stops, not speed alone."),
         Phase.Micro => L.N("Make small corrections, settle on the head, then click."),
         Phase.Tracking => L.N("Follow the moving target smoothly. Avoid chasing every small movement."),
+        Phase.HumanFeedback => HumanFeedbackPrompt(),
+        Phase.HumanRest => L.N("Rest as long as needed. Press P when you are ready; press I once to mark an interruption."),
         Phase.Blocked => L.N("Preflight or profile-order validation failed. Return to Synchronous History and resolve the listed requirements."),
         Phase.Aborted => L.N("The Raw Accel settings changed during the run. This result is discarded."),
         Phase.Complete => L.N("The run is saved. Continue with the next scheduled profile-order slot from Synchronous History."),
