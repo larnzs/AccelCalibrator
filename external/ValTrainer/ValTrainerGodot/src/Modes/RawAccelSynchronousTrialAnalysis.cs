@@ -995,8 +995,16 @@ public sealed record RawAccelSyncConfidenceInterval(
     double Mean,
     double StandardDeviation,
     double StandardError,
-    double Lower95,
-    double Upper95);
+    double LowerBound,
+    double UpperBound,
+    double FamilywiseAlpha = 0.05,
+    int SimultaneousComparisons = 1)
+{
+    // Compatibility aliases for older UI/tests; bounds may be Bonferroni-adjusted beyond nominal 95%.
+    public double Lower95 => LowerBound;
+    public double Upper95 => UpperBound;
+    public double ConfidenceLevel => 1.0 - FamilywiseAlpha;
+}
 
 public sealed record RawAccelSyncIndependentEffectSize(
     int BaselineSessions,
@@ -1011,8 +1019,15 @@ public sealed record RawAccelSyncMeanDifferenceInterval(
     int CandidateSessions,
     double CandidateMinusBaselineMean,
     double StandardError,
-    double Lower95,
-    double Upper95);
+    double LowerBound,
+    double UpperBound,
+    double FamilywiseAlpha = 0.05,
+    int SimultaneousComparisons = 1)
+{
+    public double Lower95 => LowerBound;
+    public double Upper95 => UpperBound;
+    public double ConfidenceLevel => 1.0 - FamilywiseAlpha;
+}
 
 public static class RawAccelSyncStatistics
 {
@@ -1022,17 +1037,26 @@ public static class RawAccelSyncStatistics
         2.086, 2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042
     };
 
-    public static RawAccelSyncConfidenceInterval? MeanConfidenceInterval(IEnumerable<double> independentSessionValues)
+    public static RawAccelSyncConfidenceInterval? MeanConfidenceInterval(
+        IEnumerable<double> independentSessionValues,
+        double familywiseAlpha = 0.05,
+        int simultaneousComparisons = 1)
     {
+        if (!double.IsFinite(familywiseAlpha) || familywiseAlpha <= 0 || familywiseAlpha >= 1
+            || simultaneousComparisons < 1)
+            return null;
         var values = independentSessionValues.Where(double.IsFinite).ToArray();
         if (values.Length < 3) return null;
         double mean = values.Average();
         double sd = Math.Sqrt(values.Sum(x => (x - mean) * (x - mean)) / (values.Length - 1));
         if (!double.IsFinite(sd) || sd <= 1e-12) return null;
         double se = sd / Math.Sqrt(values.Length);
-        double critical = TCritical(values.Length - 1, 0.975);
+        double tailProbability = 1.0 - familywiseAlpha / (2.0 * simultaneousComparisons);
+        double critical = TCritical(values.Length - 1, tailProbability);
+        if (!double.IsFinite(critical)) return null;
         return new RawAccelSyncConfidenceInterval(
-            values.Length, mean, sd, se, mean - critical * se, mean + critical * se);
+            values.Length, mean, sd, se, mean - critical * se, mean + critical * se,
+            familywiseAlpha, simultaneousComparisons);
     }
 
     /// <summary>
@@ -1067,7 +1091,8 @@ public static class RawAccelSyncStatistics
         double critical = TCritical(degreesFreedom, tailProbability);
         double difference = cm - bm;
         return new RawAccelSyncMeanDifferenceInterval(
-            b.Length, c.Length, difference, se, difference - critical * se, difference + critical * se);
+            b.Length, c.Length, difference, se, difference - critical * se, difference + critical * se,
+            familywiseAlpha, simultaneousComparisons);
     }
 
     /// <summary>
