@@ -1192,6 +1192,21 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 factorialAcquisitionPolicy with { MicroStableDwellMs = 140 },
                 out _)
             && RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(factorialGroupId) == factorialAcquisitionPolicy);
+        string? schemaSevenPath = null;
+        var schemaSevenRun = factorialBaseline with
+        {
+            SchemaVersion = 7,
+            RunId = Guid.NewGuid().ToString("N"),
+            CreatedUtc = factorialAcquisitionPolicy.RegisteredUtc.AddSeconds(1),
+            AcquisitionPolicy = factorialAcquisitionPolicy
+        };
+        schemaSevenPath = RawAccelSyncSettingsHistory.Save(schemaSevenRun);
+        Check("15.5 schema-v7 sessions remain visible in both History and exact Run-ID lookup",
+            schemaSevenPath != null
+            && RawAccelSyncSettingsHistory.Load().Any(x => x.RunId == schemaSevenRun.RunId && x.SchemaVersion == 7)
+            && RawAccelSyncSettingsHistory.LoadByRunIds(new[] { schemaSevenRun.RunId })
+                .Any(x => x.RunId == schemaSevenRun.RunId && x.AcquisitionPolicy == factorialAcquisitionPolicy));
+        try { if (schemaSevenPath != null && File.Exists(schemaSevenPath)) File.Delete(schemaSevenPath); } catch { }
 
         Check("15.6 Sync Speed × Motivity registers a baseline-anchored 00/10/01/11 factorial family",
             RawAccelSyncFactorialInteraction.TryCreate(
