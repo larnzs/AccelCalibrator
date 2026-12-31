@@ -65,6 +65,8 @@ public sealed class RawAccelSessionTelemetry
     public List<RawAccelBlockResult> Blocks { get; } = new();
     public List<RawAccelTrialResult> Trials { get; } = new();
     public List<RawAccelStageResult> Stages { get; } = new();
+    /// <summary>Separate Synchronous parameter-tuning experiments; each block retains its expected and observed profile snapshot.</summary>
+    public List<RawAccelSyncTuningStageResult> SyncTuningStages { get; } = new();
     public RawAccelSensFinderResult? SearchResult { get; set; }
     public RawAccelComparisonResult? Comparison { get; set; }
     public string? SavedFile { get; private set; }
@@ -110,6 +112,7 @@ public sealed class RawAccelSessionTelemetry
         EventCount = Events.Count,
         TheoreticalCurvePointCount = TheoreticalCurve.Count,
         DroppedAppliedMovementSamples = DroppedAppliedMovementSamples,
+        SyncTuningStageCount = SyncTuningStages.Count,
     };
 
     public string? Save()
@@ -362,6 +365,7 @@ public sealed class RawAccelRunTelemetryInfo
     public int EventCount { get; set; }
     public int TheoreticalCurvePointCount { get; set; }
     public int DroppedAppliedMovementSamples { get; set; }
+    public int SyncTuningStageCount { get; set; }
 }
 
 public sealed class RawAccelProfileSnapshot
