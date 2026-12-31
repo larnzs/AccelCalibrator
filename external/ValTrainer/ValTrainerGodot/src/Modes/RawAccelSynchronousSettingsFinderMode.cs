@@ -2578,6 +2578,23 @@ public static class RawAccelSyncSettingsHistory
             .OrderByDescending(x => x.CreatedUtc).FirstOrDefault();
         if (latest == null) return Array.Empty<RawAccelSyncCandidateUncertainty>();
         var groupRecords = records.Where(x => x.ExperimentGroupId == latest.ExperimentGroupId).ToArray();
+        var powerPlan = LoadPowerPlan(latest.ExperimentGroupId);
+        bool usesCurrentProtocol = groupRecords.Any(x => x.SchemaVersion >= 4
+            || !string.IsNullOrWhiteSpace(x.OrderScheduleId));
+        if (usesCurrentProtocol && powerPlan == null)
+            return Array.Empty<RawAccelSyncCandidateUncertainty>();
+
+        if (powerPlan != null)
+        {
+            var schedules = LoadProfileOrderSchedules(latest.ExperimentGroupId)
+                .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
+            if (schedules.Length != powerPlan.CandidateIds.Count
+                || schedules.Any(x => !IsProfileOrderScheduleComplete(x)
+                    || x.TargetSessionsPerCondition != powerPlan.PlannedSessionsPerCondition
+                    || !string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal)))
+                return Array.Empty<RawAccelSyncCandidateUncertainty>();
+        }
+
         var screening = OrderScreeningRecords(groupRecords, latest.ExperimentGroupId)
             .Where(x => x.Metrics.ValidBlocks > 0).ToArray();
         var baseline = screening.Where(x => x.IsBaseline).ToArray();
