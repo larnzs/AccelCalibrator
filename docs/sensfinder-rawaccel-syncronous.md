@@ -947,7 +947,7 @@ Examples of equivalent starting points:
 
 This is the same proportional relationship the user reports testing. It is the correct starting conversion for an unnormalized input-speed scale, assuming the reported DPI is the mouse's actual effective DPI and the other input-speed settings remain unchanged.
 
-**Important: DPI normalization changes this rule.** If the Raw Accel device DPI field is set to the mouse's actual DPI, the driver normalizes input so the acceleration behaves as though the device were operating at 1000 DPI. In that case, use the common 1000-DPI-normalized Sync Speed scale; do **not** multiply Sync Speed by the physical DPI again. [Official guide — DPI normalization](https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md#dpi-normalization).
+**Important: DPI normalization changes this rule.** If the Raw Accel device DPI field is set to the mouse's actual DPI, the driver normalizes input so the acceleration behaves as though the device were operating at 1000 DPI. To preserve the same physical-speed anchors represented by the 400-DPI bracket above, the equivalent normalized bracket is **2.5–12.5** (the 400-DPI values multiplied by 1000/400). In that case, use this common 1000-DPI-normalized scale; do **not** multiply it by the physical DPI again. [Official guide — DPI normalization](https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md#dpi-normalization).
 
 Do not confuse this Device DPI normalization setting with **Charts > Scale by DPI and Poll Rate**. The chart option only changes the displayed input-speed window; it does not rescale the actual acceleration curve. [Official guide — chart scaling](https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md#menu-options).
 
@@ -1081,7 +1081,7 @@ The Finder should search for a Sync Speed that balances flick, tracking and move
   \[
   [s_{min},s_{max}]=[1,5]\times\frac{DPI}{400}
   \]
-- If normalization is ON, use the corresponding 1000-DPI-normalized reference bracket and do not multiply it by physical DPI again.
+- If normalization is ON, use the equivalent **1000-DPI-normalized bracket 2.5–12.5** derived from the 400-DPI reference and do not multiply it by physical DPI again.
 - Verify Domain, input-speed smoothing, Whole/By Component and Lp norm before starting.
 
 **Stage B — coarse search**
