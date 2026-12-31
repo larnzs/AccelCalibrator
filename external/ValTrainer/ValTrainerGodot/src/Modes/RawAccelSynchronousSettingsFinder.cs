@@ -178,14 +178,16 @@ public sealed record RawAccelSyncTaskMetrics(
     int TrackingTargetExitCount = 0,
     int TrackingTargetReentryCount = 0,
     int TrackingStableAcquisitionCount = 0,
-    int TrackingTargetReversalCount = 0)
+    int TrackingTargetReversalCount = 0,
+    int MicroAcquisitionCriteriaTrials = 0,
+    int TrackingAcquisitionCriteriaSessions = 0)
 {
     public double? FlickStableAcquisitionRate => FlickTrials > 0
         ? (double)FlickStableAcquisitionCount / FlickTrials : null;
-    public double? MicroStableAcquisitionRate => MicroTrials > 0
-        ? (double)MicroStableAcquisitionCount / MicroTrials : null;
-    public double? TrackingStableAcquisitionRate => ValidBlocks > 0
-        ? (double)TrackingStableAcquisitionCount / ValidBlocks : null;
+    public double? MicroStableAcquisitionRate => MicroAcquisitionCriteriaTrials > 0
+        ? (double)MicroStableAcquisitionCount / MicroAcquisitionCriteriaTrials : null;
+    public double? TrackingStableAcquisitionRate => TrackingAcquisitionCriteriaSessions > 0
+        ? (double)TrackingStableAcquisitionCount / TrackingAcquisitionCriteriaSessions : null;
     public double? FlickHitRate => FlickTrials > 0 ? (double)FlickHits / FlickTrials : null;
     public double? MicroHitRate => MicroTrials > 0 ? (double)MicroHits / MicroTrials : null;
 }
