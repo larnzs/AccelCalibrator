@@ -122,7 +122,7 @@ public static class NativeSessionAnalysisCheck
                 Check("matched device setExtraInfo=false overrides a default setExtraInfo=true",
                     !disabledOverride.ResolveExtraInfo(rawInputPath).Enabled
                     && disabledOverride.ResolveExtraInfo(rawInputPath).Status == "set_extra_info_disabled");
-                var ambiguous = settingsSnapshot with
+                var ambiguousDeviceSettings = settingsSnapshot with
                 {
                     Devices = new[]
                     {
@@ -131,8 +131,8 @@ public static class NativeSessionAnalysisCheck
                     },
                 };
                 Check("ambiguous device mappings fail closed",
-                    !ambiguous.ResolveExtraInfo(rawInputPath).Resolved
-                    && ambiguous.ResolveExtraInfo(rawInputPath).Status == "ambiguous_device_match");
+                    !ambiguousDeviceSettings.ResolveExtraInfo(rawInputPath).Resolved
+                    && ambiguousDeviceSettings.ResolveExtraInfo(rawInputPath).Status == "ambiguous_device_match");
                 var defaultFallback = settingsSnapshot with
                 {
                     Devices = Array.Empty<RawAccelSettingsService.Device>(),
