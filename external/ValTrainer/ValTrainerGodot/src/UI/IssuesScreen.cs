@@ -297,7 +297,7 @@ public partial class IssuesScreen : ScreenBase
         toolbar.AddChild(FilterButton("ALL", IssueFilter.All));
         toolbar.AddChild(FilterButton("ACTIVE", IssueFilter.Active));
         toolbar.AddChild(FilterButton("PAST", IssueFilter.Past));
-        toolbar.AddChild(Spacer(1, 0));
+        toolbar.AddChild(Expander());
         var refresh = Btn("REFRESH", VButton.Look.Ghost, RefreshHistory, 112, 38, 14);
         refresh.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
         toolbar.AddChild(refresh);
@@ -688,7 +688,7 @@ public partial class IssuesScreen : ScreenBase
             var practise = Lbl("PRACTISE", UiTheme.HudWide, 12, UiTheme.Dim);
             practise.SizeFlagsVertical = SizeFlags.ShrinkCenter;
             drillRow.AddChild(practise);
-            drillRow.AddChild(Spacer(1, 0));
+            drillRow.AddChild(Expander());
             var drillActions = new HFlowContainer();
             drillActions.AddThemeConstantOverride("h_separation", (int)(8 * k));
             drillActions.AddThemeConstantOverride("v_separation", (int)(6 * k));
@@ -704,7 +704,7 @@ public partial class IssuesScreen : ScreenBase
         var footerMeta = Para($"{count} · {runs:N0} RUN(S)", UiTheme.Body, 13, UiTheme.Faint);
         footerMeta.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         footer.AddChild(footerMeta);
-        footer.AddChild(Spacer(1, 0));
+        footer.AddChild(Expander());
         footer.AddChild(Btn("VIEW SAMPLES", VButton.Look.Secondary, () =>
         {
             selectedIssueCode = code;
