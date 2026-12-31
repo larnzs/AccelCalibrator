@@ -3070,7 +3070,7 @@ public static class RawAccelSyncSettingsHistory
             {
                 powerPlan != null
                     ? "The registered fixed-N plan sets the pilot-SD/MDE assumptions, family-wise alpha and no-interim-look rule. Screening intervals and matched holdout contrasts are based on independent session-level observations; the two-sample normal approximation is a planning aid, not proof of achieved power or a repeated-measures model. ABBA/BAAB balances a linear position trend but cannot remove all carryover, adaptation, fatigue or day effects."
-                    : "This legacy group has no pre-registered power/stopping plan. Its holdout intervals use nominal family-wise 95% control across six outcomes; treat the result as exploratory. ABBA/BAAB balances a linear position trend but cannot remove all carryover, adaptation, fatigue or day effects.";
+                    : "This legacy group has no pre-registered power/stopping plan. Its holdout intervals use nominal family-wise 95% control across six outcomes; treat the result as exploratory. ABBA/BAAB balances a linear position trend but cannot remove all carryover, adaptation, fatigue or day effects."
             }).ToArray()
         };
     }
