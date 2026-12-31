@@ -15,7 +15,7 @@ namespace ValTrainer.Modes;
 /// </summary>
 public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 {
-    enum Phase { AwaitConfirmation, Flick, Micro, Tracking, Complete, Blocked, Aborted }
+    enum Phase { AwaitConfirmation, Warmup, ReadyToStart, Flick, Micro, Tracking, Complete, Blocked, Aborted }
 
     sealed record TrialCondition(
         string DistanceStratum, float DistanceMinimum, float DistanceMaximum,
@@ -47,6 +47,13 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     float lastProfileCheck;
     string message = "";
     string profileSignature = "";
+    readonly string requestedOrderScheduleId;
+    RawAccelSyncProfileOrderSchedule? orderSchedule;
+    int orderSlotIndex = -1;
+    string orderCondition = "";
+    float warmupStarted;
+    double orderRestElapsedSeconds;
+    bool orderRestAcknowledged;
     int sensorDpi;
     float mousepadWidthCm;
     float mousepadHeightCm;
@@ -133,6 +140,11 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     string? savedRecordPath;
     string abortReason = "";
 
+    public RawAccelSynchronousSettingsFinderMode(string? orderScheduleId = null)
+    {
+        requestedOrderScheduleId = orderScheduleId?.Trim() ?? "";
+    }
+
     public override string Key => "rawaccel_sync_settings_finder";
     public override string Name => L.N("Synchronous Settings Finder");
     public override string Description => L.N("A separate, read-only Raw Accel Synchronous calibration protocol. Keep the external profile fixed for each run and compare candidate snapshots between runs.");
@@ -165,7 +177,21 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (phase == Phase.Micro) yield return L.F($"MICRO  {Math.Min(attempts, MicroTargetCount)} / {MicroTargetCount}");
         if (phase == Phase.Tracking) yield return L.N("TRACKING · FOLLOW THE MOVING TARGET");
         if (phase == Phase.AwaitConfirmation)
-            yield return L.F($"TRIAL TYPE  {(repeatBaselineRun ? "BASELINE REPEAT" : baselineRun ? "BASELINE" : holdoutRun ? "HOLDOUT" : "CANDIDATE SCREENING")}");
+            yield return L.F($"TRIAL TYPE  {(orderSchedule != null ? $"{orderSchedule.Stage} · {(orderCondition == "A" ? "BASELINE A" : "CANDIDATE B")}" : repeatBaselineRun ? "BASELINE REPEAT" : baselineRun ? "BASELINE" : holdoutRun ? "HOLDOUT" : "CANDIDATE SCREENING")}");
+        if (orderSchedule != null)
+        {
+            yield return L.F($"ORDER  {orderSchedule.OrderPattern} · SESSION {Math.Min(orderSlotIndex + 1, RawAccelSyncProfileOrder.SessionCount)}/{RawAccelSyncProfileOrder.SessionCount}");
+            if (phase == Phase.Warmup)
+                yield return L.F($"UNSCORED FAMILIARIZATION  {Math.Max(0, orderSchedule.WarmupSeconds - (Now - warmupStarted)):0} s");
+            if (phase == Phase.ReadyToStart)
+                yield return L.N("FAMILIARIZATION COMPLETE · PRESS P TO START SCORED TRIALS");
+            if (phase == Phase.AwaitConfirmation && orderSchedule.LastCompletedUtc is { } previous)
+            {
+                double remaining = Math.Max(0, orderSchedule.MinimumRestSeconds - (DateTimeOffset.UtcNow - previous).TotalSeconds);
+                if (remaining > 0)
+                    yield return L.F($"REST REQUIRED  {remaining:0} s");
+            }
+        }
         if (phase == Phase.Aborted) yield return L.N("RUN ABORTED · PROFILE CHANGED");
         if (phase == Phase.Complete) yield return L.N("TEST COMPLETE");
         if (message.Length > 0) yield return message;
@@ -173,13 +199,20 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
     public override string? Prompt => phase switch
     {
-        Phase.AwaitConfirmation => L.N("Check the active profile externally. Press B for a new baseline group, R to repeat the unchanged baseline in the same group, H for a matched holdout (baseline and winner), or neither for a one-parameter candidate; then press P."),
+        Phase.AwaitConfirmation when orderSchedule != null =>
+            L.F($"Scheduled {orderSchedule.Stage} session {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.SessionCount}: condition {orderCondition} expects {(orderCondition == "A" ? "the exact baseline profile" : "the exact candidate profile")}. Load it in Raw Accel, verify it yourself, then press P. The driver is not programmatically verified."),
+        Phase.AwaitConfirmation when requestedOrderScheduleId.Length > 0 =>
+            L.N("The saved profile-order schedule could not be loaded. Return to Synchronous History."),
+        Phase.AwaitConfirmation =>
+            L.N("Check the profile in Raw Accel. Press B for a new baseline group, run one exploratory baseline, then run each candidate once. Create its persisted counterbalanced schedule in Synchronous History before collecting comparison sessions. R/H remain available for unscheduled legacy groups only."),
+        Phase.Warmup => L.F($"Unscored familiarization. Practice freely with the scheduled profile for {orderSchedule?.WarmupSeconds:0.##} seconds; the timer must finish before scoring."),
+        Phase.ReadyToStart => L.N("Familiarization is complete. Press P to begin the scored Flick / Micro / Tracking run."),
         Phase.Flick => L.N("Flick to the head and click once. Prioritize controlled stops, not speed alone."),
         Phase.Micro => L.N("Make small corrections, settle on the head, then click."),
         Phase.Tracking => L.N("Follow the moving target smoothly. Avoid chasing every small movement."),
-        Phase.Blocked => L.N("Preflight failed. Return to the Settings Finder hub and resolve the listed requirements."),
+        Phase.Blocked => L.N("Preflight or profile-order validation failed. Return to Synchronous History and resolve the listed requirements."),
         Phase.Aborted => L.N("The Raw Accel settings changed during the run. This result is discarded."),
-        Phase.Complete => L.N("The candidate run is saved. Change one Raw Accel parameter externally before the next comparison."),
+        Phase.Complete => L.N("The run is saved. Continue with the next scheduled profile-order slot from Synchronous History."),
         _ => null,
     };
 
@@ -228,8 +261,13 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             mousepadWidthCm, mousepadHeightCm, playstyle);
         target = G.SpawnTarget(0.14f);
         target.Visible = false;
+        orderSchedule = requestedOrderScheduleId.Length > 0
+            ? RawAccelSyncSettingsHistory.LoadProfileOrderScheduleById(requestedOrderScheduleId)
+            : null;
         phase = Phase.AwaitConfirmation;
-        message = L.N("Read-only profile loaded. No driver settings have been changed.");
+        message = orderSchedule == null && requestedOrderScheduleId.Length > 0
+            ? L.N("The requested profile-order schedule is missing or invalid. Open Synchronous History.")
+            : L.N("Read-only profile loaded. No driver settings have been changed.");
         Event("rawaccel_sync_preflight_ready", sensorDpi, (float)(preflight.Dpi.SyncSpeedMinimum ?? 0));
     }
 
@@ -250,50 +288,92 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         bool holdout = Input.IsKeyPressed(Godot.Key.H);
         bool baseline = Input.IsKeyPressed(Godot.Key.B);
         bool repeatBaseline = Input.IsKeyPressed(Godot.Key.R);
+
+        if (phase == Phase.Warmup)
+        {
+            if (orderSchedule == null)
+            {
+                phase = Phase.Blocked;
+                message = L.N("The persisted order schedule disappeared during familiarization.");
+                return;
+            }
+            if (Now - warmupStarted >= orderSchedule.WarmupSeconds)
+            {
+                phase = Phase.ReadyToStart;
+                message = L.N("Familiarization timer completed. Press P to start the scored run.");
+            }
+            previousConfirm = confirm;
+            return;
+        }
+
+        if (phase == Phase.ReadyToStart)
+        {
+            if (confirm && !previousConfirm)
+            {
+                previousConfirm = confirm;
+                CheckProfileUnchanged();
+                if (profileChanged) return;
+                StartScoredTrials();
+                return;
+            }
+            previousConfirm = confirm;
+            return;
+        }
+
         if (phase == Phase.AwaitConfirmation)
         {
-            if (baseline && !previousBaseline)
+            if (requestedOrderScheduleId.Length == 0)
             {
-                baselineRun = !baselineRun;
-                repeatBaselineRun = false;
-                if (baselineRun) holdoutRun = false;
-                message = baselineRun ? L.N("New baseline group selected. Press P to begin.")
-                    : L.N("Baseline selection cleared. Press R to repeat an existing baseline, H for holdout, or P for candidate screening.");
-                Event("rawaccel_sync_baseline_toggled", baselineRun ? 1 : 0);
+                if (baseline && !previousBaseline)
+                {
+                    baselineRun = !baselineRun;
+                    repeatBaselineRun = false;
+                    if (baselineRun) holdoutRun = false;
+                    message = baselineRun ? L.N("New baseline group selected. Press P to begin.")
+                        : L.N("Baseline selection cleared. Run each candidate once, then create its order schedule in Synchronous History.");
+                    Event("rawaccel_sync_baseline_toggled", baselineRun ? 1 : 0);
+                }
+                if (repeatBaseline && !previousRepeatBaseline)
+                {
+                    repeatBaselineRun = !repeatBaselineRun;
+                    if (repeatBaselineRun) { baselineRun = false; holdoutRun = false; }
+                    message = repeatBaselineRun
+                        ? L.N("Repeat the exact saved baseline only for an unscheduled legacy group. Press P to begin.")
+                        : L.N("Baseline repeat cleared. Press B to create a new group.");
+                    Event("rawaccel_sync_baseline_repeat_toggled", repeatBaselineRun ? 1 : 0);
+                }
+                if (holdout && !previousHoldout)
+                {
+                    holdoutRun = !holdoutRun;
+                    if (holdoutRun) { baselineRun = false; repeatBaselineRun = false; }
+                    message = holdoutRun
+                        ? L.N("For a counterbalanced group, create and launch the holdout order schedule from Synchronous History. Press P only for a legacy unscheduled group.")
+                        : L.N("Holdout selection cleared. Press P for candidate screening.");
+                    Event("rawaccel_sync_holdout_toggled", holdoutRun ? 1 : 0);
+                }
             }
-            if (repeatBaseline && !previousRepeatBaseline)
-            {
-                repeatBaselineRun = !repeatBaselineRun;
-                if (repeatBaselineRun) { baselineRun = false; holdoutRun = false; }
-                message = repeatBaselineRun
-                    ? L.N("Repeat the exact saved baseline in the existing group. Press P to begin.")
-                    : L.N("Baseline repeat cleared. Press B to create a new group.");
-                Event("rawaccel_sync_baseline_repeat_toggled", repeatBaselineRun ? 1 : 0);
-            }
-            if (holdout && !previousHoldout)
-            {
-                holdoutRun = !holdoutRun;
-                if (holdoutRun) { baselineRun = false; repeatBaselineRun = false; }
-                message = holdoutRun ? L.N("Matched holdout selected. Run both unchanged baseline and winning candidate with H using the same group and holdout seed. Press P.")
-                    : L.N("Holdout selection cleared. Press P for candidate screening.");
-                Event("rawaccel_sync_holdout_toggled", holdoutRun ? 1 : 0);
-            }
+
             previousBaseline = baseline;
             previousHoldout = holdout;
             previousRepeatBaseline = repeatBaseline;
             if (confirm && !previousConfirm)
             {
+                previousConfirm = confirm;
+                CheckProfileUnchanged();
+                if (profileChanged) return;
                 if (!PrepareExperimentGroup()) return;
-                manuallyConfirmed = true;
-                phase = Phase.Flick;
-                phaseStarted = Now;
-                attempts = 0;
-                SpawnTrial();
-                Event("rawaccel_sync_profile_manually_confirmed", sensorDpi, (float)(preflight!.OutputDpi ?? 0));
+                if (orderSchedule != null)
+                {
+                    StartScheduledWarmup();
+                    return;
+                }
+                StartScoredTrials();
+                return;
             }
             previousConfirm = confirm;
             return;
         }
+
         previousConfirm = confirm;
         previousHoldout = holdout;
         previousBaseline = baseline;
@@ -313,6 +393,55 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             if (Now - trackingStartTime >= TrackingDuration)
                 CompleteRun();
         }
+    }
+
+    void StartScheduledWarmup()
+    {
+        if (orderSchedule == null)
+        {
+            phase = Phase.Blocked;
+            message = L.N("No persisted profile-order schedule is attached.");
+            return;
+        }
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        orderRestElapsedSeconds = 0;
+        // A completed-but-invalid attempt does not advance the slot, but it still consumes a real session
+        // and must be followed by the same rest interval before retrying that slot.
+        var lastAttempt = RawAccelSyncSettingsHistory.Load()
+            .Where(x => string.Equals(x.OrderScheduleId, orderSchedule.ScheduleId, StringComparison.Ordinal)
+                && x.OrderSlotIndex == orderSlotIndex)
+            .OrderByDescending(x => x.CreatedUtc).FirstOrDefault();
+        DateTimeOffset? restAnchor = lastAttempt?.CreatedUtc ?? orderSchedule.LastCompletedUtc;
+        if (restAnchor is { } previous)
+        {
+            orderRestElapsedSeconds = Math.Max(0, (now - previous).TotalSeconds);
+            double remaining = orderSchedule.MinimumRestSeconds - orderRestElapsedSeconds;
+            if (remaining > 0)
+            {
+                message = L.F($"Rest break not complete. Wait at least {remaining:0.0} more seconds, then press P again.");
+                return;
+            }
+        }
+
+        // Pressing P after the minimum interval is an explicit user acknowledgement that the rest break is complete.
+        orderRestAcknowledged = true;
+        manuallyConfirmed = true;
+        warmupStarted = Now;
+        phase = Phase.Warmup;
+        target.Visible = false;
+        message = L.F($"Profile manually confirmed. Complete {orderSchedule.WarmupSeconds:0.##} seconds of unscored familiarization before pressing P to start.");
+        Event("rawaccel_sync_order_warmup_started", orderSlotIndex + 1, (float)orderRestElapsedSeconds);
+    }
+
+    void StartScoredTrials()
+    {
+        manuallyConfirmed = true;
+        phase = Phase.Flick;
+        phaseStarted = Now;
+        attempts = 0;
+        SpawnTrial();
+        Event("rawaccel_sync_profile_manually_confirmed", sensorDpi, (float)(preflight!.OutputDpi ?? 0));
     }
 
     void CheckProfileUnchanged()
@@ -635,11 +764,15 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         stratumSummaries = RawAccelSyncTrialAnalyzer.SummarizeStrata(trialCaptures);
         fittsThroughput = RawAccelSyncTrialAnalyzer.AnalyzeFittsSequences(trialCaptures);
         metrics = BuildMetrics();
+
+        string runId = Guid.NewGuid().ToString("N");
+        DateTimeOffset createdUtc = DateTimeOffset.UtcNow;
         if (manuallyConfirmed && !profileChanged)
-            savedRecordPath = RawAccelSyncSettingsHistory.Save(new RawAccelSyncSettingsRunRecord(
-                3,
-                Guid.NewGuid().ToString("N"),
-                DateTimeOffset.UtcNow,
+        {
+            var record = new RawAccelSyncSettingsRunRecord(
+                4,
+                runId,
+                createdUtc,
                 candidateId,
                 profileSignature,
                 rawProfile!.Name,
@@ -673,11 +806,52 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 trackingAnalysis,
                 fittsThroughput,
                 stratumSummaries,
-                droppedCaptureSamples));
-        string runRole = repeatBaselineRun ? "Baseline repeat" : baselineRun ? "Baseline" : holdoutRun ? "Holdout" : "Candidate";
-        message = savedRecordPath != null
-            ? L.F($"{runRole} run saved to the dedicated Synchronous Settings Finder history.")
-            : L.F($"{runRole} run complete. History could not be saved in this session.");
+                droppedCaptureSamples,
+                orderSchedule?.ScheduleId ?? "",
+                orderSchedule?.CandidateId ?? "",
+                orderSchedule?.Stage ?? "",
+                orderSlotIndex,
+                orderCondition,
+                orderSchedule?.WarmupSeconds ?? 0,
+                orderSchedule?.MinimumRestSeconds ?? 0,
+                orderSchedule == null ? null : orderRestElapsedSeconds,
+                orderSchedule != null && orderRestAcknowledged);
+            savedRecordPath = RawAccelSyncSettingsHistory.Save(record);
+
+            if (savedRecordPath != null && orderSchedule != null)
+            {
+                if (metrics.ValidBlocks <= 0)
+                {
+                    message = L.F($"Scheduled slot {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.SessionCount} was invalid. It remains due; repeat the same profile and slot after the required rest and familiarization.");
+                }
+                else if (RawAccelSyncSettingsHistory.TryCompleteProfileOrderSession(
+                             orderSchedule.ScheduleId, record, createdUtc,
+                             out var updatedSchedule, out string completionError))
+                {
+                    orderSchedule = updatedSchedule;
+                    int completed = orderSchedule!.CompletedRunIds.Count;
+                    message = completed >= RawAccelSyncProfileOrder.SessionCount
+                        ? L.F($"{orderSchedule.Stage} counterbalanced schedule complete · {completed}/{RawAccelSyncProfileOrder.SessionCount} valid independent sessions.")
+                        : L.F($"Scheduled slot saved · {completed}/{RawAccelSyncProfileOrder.SessionCount}. Next condition: {RawAccelSyncProfileOrder.ConditionAt(orderSchedule.OrderPattern, completed)}.");
+                }
+                else
+                {
+                    message = L.F($"Run saved, but its order slot was not committed: {completionError}. The slot remains due and this saved record is excluded from the schedule analysis.");
+                }
+            }
+        }
+
+        if (savedRecordPath == null)
+        {
+            string runRole = repeatBaselineRun ? "Baseline repeat" : baselineRun ? "Baseline" : holdoutRun ? "Holdout" : "Candidate";
+            message = L.F($"{runRole} run complete. History could not be saved in this session.");
+        }
+        else if (orderSchedule == null)
+        {
+            string runRole = repeatBaselineRun ? "Baseline repeat" : baselineRun ? "Baseline" : holdoutRun ? "Holdout" : "Candidate";
+            message = L.F($"{runRole} exploratory/legacy run saved. For a new comparison, create a counterbalanced order schedule in Synchronous History.");
+        }
+
         Event("rawaccel_sync_run_complete", metrics.FlickTrials, metrics.MicroTrials);
     }
 
@@ -835,6 +1009,16 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             }
         }
         if (experimentGroupId.Length > 0) yield return (L.N("Experiment group"), experimentGroupId);
+        if (orderSchedule != null)
+        {
+            yield return (L.N("Counterbalanced schedule"),
+                $"{orderSchedule.Stage} · {orderSchedule.OrderPattern} · session {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.SessionCount} · condition {orderCondition}");
+            yield return (L.N("Scheduled warm-up / minimum rest"),
+                $"{orderSchedule.WarmupSeconds:0.##} s / {orderSchedule.MinimumRestSeconds:0.##} s");
+            if (orderRestAcknowledged)
+                yield return (L.N("Rest acknowledgement"),
+                    $"{orderRestElapsedSeconds:0.##} s elapsed before unscored familiarization");
+        }
         if (baselineRun) yield return (L.N("Group role"), repeatBaselineRun ? L.N("Baseline repeat") : L.N("Baseline"));
         if (savedRecordPath != null) yield return (L.N("Saved candidate"), savedRecordPath);
         if (abortReason.Length > 0) yield return (L.N("Discard reason"), abortReason);
@@ -882,7 +1066,99 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     bool PrepareExperimentGroup()
     {
         var history = RawAccelSyncSettingsHistory.Load();
-        if (repeatBaselineRun)
+
+        if (requestedOrderScheduleId.Length > 0)
+        {
+            var schedule = RawAccelSyncSettingsHistory.LoadProfileOrderScheduleById(requestedOrderScheduleId);
+            string scheduleError = schedule == null ? "The schedule ID was not found." : "";
+            bool scheduleValid = schedule != null
+                && RawAccelSyncSettingsHistory.ValidateProfileOrderSchedule(schedule, out scheduleError);
+            if (!scheduleValid || schedule == null)
+            {
+                phase = Phase.Blocked;
+                message = L.F($"The requested profile-order schedule is unavailable or invalid: {scheduleError}");
+                return false;
+            }
+
+            experimentGroupId = schedule.ExperimentGroupId;
+            var groupRecords = history.Where(x => string.Equals(x.ExperimentGroupId, experimentGroupId, StringComparison.Ordinal)).ToArray();
+            var baseline = groupRecords.Where(x => x.IsBaseline && !x.IsHoldout
+                    && string.Equals(x.CandidateId, schedule.BaselineCandidateId, StringComparison.Ordinal)
+                    && string.Equals(x.ProfileSignature, schedule.BaselineProfileSignature, StringComparison.Ordinal)
+                    && x.Metrics.ValidBlocks > 0)
+                .OrderBy(x => x.CreatedUtc).FirstOrDefault();
+            var candidate = groupRecords.Where(x => !x.IsBaseline && !x.IsHoldout
+                    && string.Equals(x.CandidateId, schedule.CandidateId, StringComparison.Ordinal)
+                    && string.Equals(x.ProfileSignature, schedule.CandidateProfileSignature, StringComparison.Ordinal)
+                    && x.Metrics.ValidBlocks > 0)
+                .OrderBy(x => x.CreatedUtc).FirstOrDefault();
+
+            string contextReason = "";
+            bool contextMatches = baseline != null && candidate != null
+                && RawAccelSyncSettingsHistory.SameExperimentContext(baseline, candidate, out contextReason);
+            if (baseline == null || candidate == null
+                || !contextMatches
+                || !string.Equals(schedule.ExperimentContextId, experimentContextId, StringComparison.Ordinal)
+                || !string.Equals(schedule.ExperimentContextId, baseline.ExperimentContextId, StringComparison.Ordinal))
+            {
+                phase = Phase.Blocked;
+                message = L.F($"The saved order schedule no longer matches the saved baseline/candidate context. {contextReason}");
+                return false;
+            }
+
+            if (!RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
+                    baseline.Profile, candidate.Profile, out string changedParameter))
+            {
+                phase = Phase.Blocked;
+                message = L.F($"The scheduled profiles are not an isolated one-parameter comparison: {changedParameter}");
+                return false;
+            }
+
+            if (schedule.Stage == RawAccelSyncProfileOrder.StageHoldout)
+            {
+                if (RawAccelSyncSettingsHistory.LoadNonInferiorityMargins(experimentGroupId) == null)
+                {
+                    phase = Phase.Blocked;
+                    message = L.N("The holdout order schedule requires all six non-inferiority margins to be registered first.");
+                    return false;
+                }
+                var screeningSchedule = RawAccelSyncSettingsHistory.LoadProfileOrderSchedule(
+                    experimentGroupId, schedule.CandidateId, RawAccelSyncProfileOrder.StageScreening);
+                if (screeningSchedule == null || !RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete(screeningSchedule))
+                {
+                    phase = Phase.Blocked;
+                    message = L.N("Complete the candidate's counterbalanced screening schedule before running its holdout schedule.");
+                    return false;
+                }
+            }
+
+            orderSlotIndex = schedule.CompletedRunIds.Count;
+            if (orderSlotIndex >= RawAccelSyncProfileOrder.SessionCount)
+            {
+                phase = Phase.Blocked;
+                message = L.N("This profile-order schedule is complete. Create a new experiment group for another comparison.");
+                return false;
+            }
+            orderCondition = RawAccelSyncProfileOrder.ConditionAt(schedule.OrderPattern, orderSlotIndex);
+            string expectedCandidateId = orderCondition == "A" ? schedule.BaselineCandidateId : schedule.CandidateId;
+            string expectedSignature = orderCondition == "A" ? schedule.BaselineProfileSignature : schedule.CandidateProfileSignature;
+            if (!string.Equals(candidateId, expectedCandidateId, StringComparison.Ordinal)
+                || !string.Equals(profileSignature, expectedSignature, StringComparison.Ordinal))
+            {
+                string expectedLabel = orderCondition == "A" ? "BASELINE (A)" : "CANDIDATE (B)";
+                phase = Phase.Blocked;
+                message = L.F($"ORDER SLOT {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.SessionCount} EXPECTS {expectedLabel}. Current settings.json profile does not match. Change the profile externally, then launch this same next slot from Synchronous History. No trial was scored.");
+                return false;
+            }
+
+            orderSchedule = schedule;
+            baselineRun = orderCondition == "A";
+            repeatBaselineRun = false;
+            holdoutRun = schedule.Stage == RawAccelSyncProfileOrder.StageHoldout;
+            orderRestElapsedSeconds = 0;
+            orderRestAcknowledged = false;
+        }
+        else if (repeatBaselineRun)
         {
             var baselineRepeat = history.Where(x => x.IsBaseline && !x.IsHoldout
                     && x.Metrics.ValidBlocks > 0
@@ -896,11 +1172,23 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 return false;
             }
             experimentGroupId = baselineRepeat.ExperimentGroupId;
+            var baselineGroupRecords = history.Where(x =>
+                string.Equals(x.ExperimentGroupId, experimentGroupId, StringComparison.Ordinal)).ToArray();
+            if (RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(experimentGroupId).Count > 0
+                || baselineGroupRecords.Any(x => x.SchemaVersion >= 4))
+            {
+                phase = Phase.Blocked;
+                message = L.N("R is reserved for legacy unscheduled groups. New experiments use the persisted counterbalanced schedule from Synchronous History; do not add manual baseline repeats.");
+                return false;
+            }
             baselineRun = true;
         }
         else if (baselineRun)
         {
             experimentGroupId = Guid.NewGuid().ToString("N");
+            orderSchedule = null;
+            orderSlotIndex = -1;
+            orderCondition = "";
         }
         else
         {
@@ -910,26 +1198,36 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             if (baseline == null)
             {
                 phase = Phase.Blocked;
-                message = L.N("No matching baseline exists. Press B and run a baseline before screening or holdout.");
+                message = L.N("No matching baseline exists. Press B and run a baseline before screening a candidate.");
                 return false;
             }
             experimentGroupId = baseline.ExperimentGroupId;
+            var groupRecords = history.Where(x => string.Equals(x.ExperimentGroupId, experimentGroupId, StringComparison.Ordinal)).ToArray();
+            var schedules = RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(experimentGroupId);
+
             if (holdoutRun)
             {
-                bool screened = history.Any(x => !x.IsHoldout
+                if (schedules.Any(x => x.Stage == RawAccelSyncProfileOrder.StageScreening)
+                    || groupRecords.Any(x => x.SchemaVersion >= 4))
+                {
+                    phase = Phase.Blocked;
+                    message = L.N("This experiment group uses the counterbalanced protocol. Register margins and create/launch the winner's HOLDOUT order schedule from Synchronous History; manual H is reserved for legacy groups without schema-4 sessions.");
+                    return false;
+                }
+
+                bool screened = groupRecords.Any(x => !x.IsHoldout
                     && x.Metrics.ValidBlocks > 0
-                    && string.Equals(x.ExperimentGroupId, experimentGroupId, StringComparison.Ordinal)
                     && string.Equals(x.CandidateId, candidateId, StringComparison.Ordinal));
                 if (!screened)
                 {
                     phase = Phase.Blocked;
-                    message = L.N("This profile has no valid screening run in the selected baseline group. Run it as a candidate before a holdout.");
+                    message = L.N("This profile has no valid screening run in the selected baseline group. Run it once as an exploratory candidate, then register the comparison schedule in Synchronous History.");
                     return false;
                 }
                 if (RawAccelSyncSettingsHistory.LoadNonInferiorityMargins(experimentGroupId) == null)
                 {
                     phase = Phase.Blocked;
-                    message = L.N("Holdout is blocked until all six non-inferiority margins are pre-registered in Synchronous History. If this group already contains an unregistered holdout, start a new baseline group; margins cannot be added retroactively.");
+                    message = L.N("Holdout is blocked until all six non-inferiority margins are pre-registered in Synchronous History.");
                     return false;
                 }
             }
@@ -943,11 +1241,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                     return false;
                 }
 
-                var priorCandidates = history.Where(x => !x.IsBaseline && !x.IsHoldout
-                        && string.Equals(x.ExperimentGroupId, experimentGroupId, StringComparison.Ordinal)
-                        && x.Metrics.ValidBlocks > 0)
-                    .ToArray();
-                foreach (var prior in priorCandidates)
+                foreach (var prior in groupRecords.Where(x => !x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0))
                 {
                     if (!RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
                             baseline.Profile, prior.Profile, out string priorChange)
@@ -957,6 +1251,24 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                         message = L.N("This baseline group already contains a different parameter experiment. Press B to start a separate group.");
                         return false;
                     }
+                }
+
+                if (schedules.Any(x => string.Equals(x.CandidateId, candidateId, StringComparison.Ordinal)
+                    || string.Equals(x.BaselineCandidateId, candidateId, StringComparison.Ordinal)))
+                {
+                    phase = Phase.Blocked;
+                    message = L.N("This profile is already part of a persisted order schedule. Open Synchronous History and use START NEXT ORDERED SESSION.");
+                    return false;
+                }
+
+                bool hasPreview = groupRecords.Any(x => !x.IsBaseline && !x.IsHoldout
+                    && x.Metrics.ValidBlocks > 0
+                    && string.Equals(x.CandidateId, candidateId, StringComparison.Ordinal));
+                if (hasPreview)
+                {
+                    phase = Phase.Blocked;
+                    message = L.N("This candidate already has its one exploratory preview run. Open Synchronous History, enter the warm-up and rest durations, and create its counterbalanced schedule.");
+                    return false;
                 }
             }
         }
@@ -1120,7 +1432,16 @@ public sealed record RawAccelSyncSettingsRunRecord(
     RawAccelSyncTrackingAnalysis? TrackingAnalysis = null,
     IReadOnlyList<RawAccelSyncFittsThroughput>? FittsThroughput = null,
     IReadOnlyList<RawAccelSyncStratumSummary>? StratumSummaries = null,
-    int DroppedCaptureSamples = 0);
+    int DroppedCaptureSamples = 0,
+    string OrderScheduleId = "",
+    string OrderPairCandidateId = "",
+    string OrderStage = "",
+    int OrderSlotIndex = -1,
+    string OrderCondition = "",
+    double OrderWarmupSeconds = 0,
+    double OrderMinimumRestSeconds = 0,
+    double? OrderRestElapsedSeconds = null,
+    bool OrderRestAcknowledged = false);
 
 public sealed record RawAccelSyncNonInferiorityMargins(
     int SchemaVersion,
@@ -1167,10 +1488,410 @@ public static class RawAccelSyncNonInferiority
     }
 }
 
+public static class RawAccelSyncProfileOrder
+{
+    public const string StageScreening = "Screening";
+    public const string StageHoldout = "Holdout";
+    public const int SessionCount = 8;
+
+    // Four A (baseline) and four B (candidate) sessions; both conditions have equal summed period positions.
+    public static string PatternForOrdinal(int ordinal) =>
+        (ordinal & 1) == 0 ? "ABBA-BAAB" : "BAAB-ABBA";
+
+    public static string Sequence(string pattern) => (pattern ?? "").Replace("-", "", StringComparison.Ordinal);
+
+    public static string ConditionAt(string pattern, int zeroBasedIndex)
+    {
+        if (!IsValidPattern(pattern) || zeroBasedIndex < 0 || zeroBasedIndex >= SessionCount)
+            throw new ArgumentOutOfRangeException(nameof(zeroBasedIndex));
+        return Sequence(pattern)[zeroBasedIndex].ToString();
+    }
+
+    public static bool IsValidPattern(string pattern)
+    {
+        if (pattern is not ("ABBA-BAAB" or "BAAB-ABBA")) return false;
+        string sequence = Sequence(pattern);
+        if (sequence.Length != SessionCount || sequence.Count(x => x == 'A') != 4
+            || sequence.Count(x => x == 'B') != 4)
+            return false;
+        int aPositions = sequence.Select((value, index) => (value, index))
+            .Where(x => x.value == 'A').Sum(x => x.index + 1);
+        int bPositions = sequence.Select((value, index) => (value, index))
+            .Where(x => x.value == 'B').Sum(x => x.index + 1);
+        return aPositions == bPositions;
+    }
+
+    public static bool IsValidTiming(double warmupSeconds, double minimumRestSeconds) =>
+        double.IsFinite(warmupSeconds) && warmupSeconds > 0
+        && double.IsFinite(minimumRestSeconds) && minimumRestSeconds > 0;
+}
+
+public sealed record RawAccelSyncProfileOrderSchedule(
+    int SchemaVersion,
+    string ScheduleId,
+    string ExperimentGroupId,
+    string ExperimentContextId,
+    string BaselineCandidateId,
+    string BaselineProfileSignature,
+    string CandidateId,
+    string CandidateProfileSignature,
+    string Stage,
+    string OrderPattern,
+    double WarmupSeconds,
+    double MinimumRestSeconds,
+    DateTimeOffset CreatedUtc,
+    IReadOnlyList<string> CompletedRunIds,
+    DateTimeOffset? LastCompletedUtc = null);
+
 public static class RawAccelSyncSettingsHistory
 {
     static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     public static string DirectoryPath => Paths.DataSubDir("rawaccel/sync-settings-finder");
+
+    static string ProfileOrderSchedulePath(string groupId, string candidateId, string stage)
+    {
+        byte[] identity = Encoding.UTF8.GetBytes(string.Join("|", groupId, candidateId, stage));
+        string key = Convert.ToHexString(SHA256.HashData(identity));
+        return Path.Combine(DirectoryPath, "profile-order-" + key + ".json");
+    }
+
+    public static IReadOnlyList<RawAccelSyncProfileOrderSchedule> LoadProfileOrderSchedules(string? experimentGroupId = null)
+    {
+        try
+        {
+            if (!Directory.Exists(DirectoryPath)) return Array.Empty<RawAccelSyncProfileOrderSchedule>();
+            var result = new List<RawAccelSyncProfileOrderSchedule>();
+            foreach (string path in Directory.GetFiles(DirectoryPath, "profile-order-*.json")
+                         .OrderBy(File.GetLastWriteTimeUtc))
+            {
+                try
+                {
+                    using var stream = File.OpenRead(path);
+                    var schedule = JsonSerializer.Deserialize<RawAccelSyncProfileOrderSchedule>(stream, JsonOptions);
+                    if (ValidateProfileOrderSchedule(schedule, out _)
+                        && (string.IsNullOrWhiteSpace(experimentGroupId)
+                            || string.Equals(schedule!.ExperimentGroupId, experimentGroupId, StringComparison.Ordinal)))
+                        result.Add(schedule!);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+            }
+            return result;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Error($"[rawaccel-sync-finder] profile order load failed: {ex.Message}");
+            return Array.Empty<RawAccelSyncProfileOrderSchedule>();
+        }
+    }
+
+    public static RawAccelSyncProfileOrderSchedule? LoadProfileOrderSchedule(
+        string experimentGroupId, string candidateId, string stage) =>
+        LoadProfileOrderSchedules(experimentGroupId).FirstOrDefault(x =>
+            string.Equals(x.CandidateId, candidateId, StringComparison.Ordinal)
+            && string.Equals(x.Stage, stage, StringComparison.Ordinal));
+
+    public static RawAccelSyncProfileOrderSchedule? LoadProfileOrderScheduleById(string scheduleId) =>
+        string.IsNullOrWhiteSpace(scheduleId) ? null
+            : LoadProfileOrderSchedules().FirstOrDefault(x =>
+                string.Equals(x.ScheduleId, scheduleId, StringComparison.Ordinal));
+
+    public static bool ValidateProfileOrderSchedule(
+        RawAccelSyncProfileOrderSchedule? schedule, out string reason)
+    {
+        reason = "";
+        if (schedule == null
+            || schedule.SchemaVersion != 1
+            || string.IsNullOrWhiteSpace(schedule.ScheduleId)
+            || string.IsNullOrWhiteSpace(schedule.ExperimentGroupId)
+            || string.IsNullOrWhiteSpace(schedule.ExperimentContextId)
+            || string.IsNullOrWhiteSpace(schedule.BaselineCandidateId)
+            || string.IsNullOrWhiteSpace(schedule.BaselineProfileSignature)
+            || string.IsNullOrWhiteSpace(schedule.CandidateId)
+            || string.IsNullOrWhiteSpace(schedule.CandidateProfileSignature)
+            || string.Equals(schedule.BaselineCandidateId, schedule.CandidateId, StringComparison.Ordinal)
+            || schedule.Stage is not (RawAccelSyncProfileOrder.StageScreening or RawAccelSyncProfileOrder.StageHoldout)
+            || !RawAccelSyncProfileOrder.IsValidPattern(schedule.OrderPattern)
+            || !RawAccelSyncProfileOrder.IsValidTiming(schedule.WarmupSeconds, schedule.MinimumRestSeconds)
+            || schedule.CreatedUtc == default
+            || schedule.CompletedRunIds == null
+            || schedule.CompletedRunIds.Count > RawAccelSyncProfileOrder.SessionCount
+            || schedule.CompletedRunIds.Any(string.IsNullOrWhiteSpace)
+            || schedule.CompletedRunIds.Distinct(StringComparer.Ordinal).Count() != schedule.CompletedRunIds.Count
+            || (schedule.CompletedRunIds.Count == 0) != (schedule.LastCompletedUtc == null)
+            || (schedule.LastCompletedUtc is { } completed && completed < schedule.CreatedUtc))
+        {
+            reason = "The persisted profile-order schedule failed schema, identity, pattern, timing, or progress validation.";
+            return false;
+        }
+        return true;
+    }
+
+    public static bool IsProfileOrderScheduleComplete(RawAccelSyncProfileOrderSchedule? schedule) =>
+        ValidateProfileOrderSchedule(schedule, out _)
+        && schedule!.CompletedRunIds.Count == RawAccelSyncProfileOrder.SessionCount;
+
+    public static bool TryCreateProfileOrderSchedule(
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
+        string candidateId,
+        string stage,
+        double warmupSeconds,
+        double minimumRestSeconds,
+        out RawAccelSyncProfileOrderSchedule? createdSchedule,
+        out string reason)
+    {
+        createdSchedule = null;
+        reason = "";
+        if (groupRecords == null || groupRecords.Count == 0
+            || groupRecords.Any(x => !string.Equals(x.ExperimentGroupId, groupRecords[0].ExperimentGroupId, StringComparison.Ordinal))
+            || string.IsNullOrWhiteSpace(groupRecords[0].ExperimentGroupId))
+        {
+            reason = "A single non-empty experiment group is required.";
+            return false;
+        }
+        if (stage is not (RawAccelSyncProfileOrder.StageScreening or RawAccelSyncProfileOrder.StageHoldout))
+        {
+            reason = "Unknown profile-order schedule stage.";
+            return false;
+        }
+        if (!RawAccelSyncProfileOrder.IsValidTiming(warmupSeconds, minimumRestSeconds))
+        {
+            reason = "Enter finite, positive Warm-up and minimum Rest durations. No defaults are supplied.";
+            return false;
+        }
+
+        string groupId = groupRecords[0].ExperimentGroupId;
+        var baseline = groupRecords.Where(x => x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)
+            .OrderBy(x => x.CreatedUtc).FirstOrDefault();
+        var candidate = groupRecords.Where(x => !x.IsBaseline && !x.IsHoldout
+                && x.Metrics.ValidBlocks > 0
+                && string.Equals(x.CandidateId, candidateId, StringComparison.Ordinal))
+            .OrderBy(x => x.CreatedUtc).FirstOrDefault();
+        if (baseline == null || candidate == null)
+        {
+            reason = "Complete a valid exploratory baseline and one valid exploratory run for this candidate before creating its schedule.";
+            return false;
+        }
+        if (!SameExperimentContext(baseline, candidate, out string contextReason))
+        {
+            reason = contextReason;
+            return false;
+        }
+        if (!RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
+                baseline.Profile, candidate.Profile, out string changedParameter))
+        {
+            reason = "The comparison must differ by exactly one controlled parameter: " + changedParameter;
+            return false;
+        }
+        foreach (var priorCandidate in groupRecords.Where(x => !x.IsBaseline && !x.IsHoldout
+                     && x.Metrics.ValidBlocks > 0))
+        {
+            if (!RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
+                    baseline.Profile, priorCandidate.Profile, out string priorParameter)
+                || !string.Equals(priorParameter, changedParameter, StringComparison.Ordinal))
+            {
+                reason = "Every candidate in one baseline group must change the same single parameter. "
+                    + $"Found '{changedParameter}' for the selected candidate and '{priorParameter}' for {priorCandidate.CandidateId}.";
+                return false;
+            }
+        }
+        if (LoadProfileOrderSchedule(groupId, candidateId, stage) != null)
+        {
+            reason = "A profile-order schedule for this candidate and stage already exists and is immutable.";
+            return false;
+        }
+
+        if (stage == RawAccelSyncProfileOrder.StageScreening)
+        {
+            if (groupRecords.Any(x => x.IsHoldout))
+            {
+                reason = "A screening schedule cannot be introduced after holdout data has been collected.";
+                return false;
+            }
+        }
+        else
+        {
+            if (LoadNonInferiorityMargins(groupId) == null)
+            {
+                reason = "Register the six holdout non-inferiority margins before creating a holdout order schedule.";
+                return false;
+            }
+            var screeningSchedules = LoadProfileOrderSchedules(groupId)
+                .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
+            if (screeningSchedules.Length == 0
+                || screeningSchedules.Any(x => !IsProfileOrderScheduleComplete(x)))
+            {
+                reason = "All screening schedules in this group must be complete before creating the holdout schedule.";
+                return false;
+            }
+            var scheduledCandidateIds = screeningSchedules.Select(x => x.CandidateId).ToHashSet(StringComparer.Ordinal);
+            var unscheduledCandidates = groupRecords.Where(x => !x.IsBaseline && !x.IsHoldout
+                    && x.Metrics.ValidBlocks > 0)
+                .Select(x => x.CandidateId).Distinct(StringComparer.Ordinal)
+                .Where(x => !scheduledCandidateIds.Contains(x)).ToArray();
+            if (unscheduledCandidates.Length > 0)
+            {
+                reason = "Create a screening order for every exploratory candidate before creating any holdout: "
+                    + string.Join(", ", unscheduledCandidates);
+                return false;
+            }
+            var orderedScreening = OrderScreeningRecords(groupRecords, groupId)
+                .Where(x => x.Metrics.ValidBlocks > 0).ToArray();
+            var provisional = RawAccelSynchronousSettingsFinder.Recommend(
+                AggregateCandidates(orderedScreening), holdoutConfirmed: false);
+            if (!string.Equals(provisional.CandidateId, candidateId, StringComparison.Ordinal))
+            {
+                reason = "A holdout schedule can only be created for the current provisional screening winner.";
+                return false;
+            }
+        }
+
+        int scheduleOrdinal = LoadProfileOrderSchedules().Count;
+        var schedule = new RawAccelSyncProfileOrderSchedule(
+            1,
+            Guid.NewGuid().ToString("N"),
+            groupId,
+            baseline.ExperimentContextId,
+            baseline.CandidateId,
+            baseline.ProfileSignature,
+            candidate.CandidateId,
+            candidate.ProfileSignature,
+            stage,
+            RawAccelSyncProfileOrder.PatternForOrdinal(scheduleOrdinal),
+            warmupSeconds,
+            minimumRestSeconds,
+            DateTimeOffset.UtcNow,
+            Array.Empty<string>());
+        if (!ValidateProfileOrderSchedule(schedule, out reason)) return false;
+
+        string path = ProfileOrderSchedulePath(groupId, candidateId, stage);
+        string? temporary = null;
+        try
+        {
+            Directory.CreateDirectory(DirectoryPath);
+            if (File.Exists(path))
+            {
+                reason = "A profile-order schedule already exists for this candidate and stage.";
+                return false;
+            }
+            temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, System.IO.FileAccess.Write, FileShare.None))
+                JsonSerializer.Serialize(stream, schedule, JsonOptions);
+            File.Move(temporary, path, overwrite: false);
+            createdSchedule = schedule;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            try { if (temporary != null && File.Exists(temporary)) File.Delete(temporary); } catch { }
+            reason = "Could not save the profile-order schedule: " + ex.Message;
+            return false;
+        }
+    }
+
+    public static bool TryCompleteProfileOrderSession(
+        string scheduleId,
+        RawAccelSyncSettingsRunRecord run,
+        DateTimeOffset completedUtc,
+        out RawAccelSyncProfileOrderSchedule? updatedSchedule,
+        out string reason)
+    {
+        updatedSchedule = null;
+        reason = "";
+        var schedule = LoadProfileOrderScheduleById(scheduleId);
+        if (!ValidateProfileOrderSchedule(schedule, out reason) || schedule == null) return false;
+
+        int slot = schedule.CompletedRunIds.Count;
+        if (slot >= RawAccelSyncProfileOrder.SessionCount)
+        {
+            reason = "All eight profile-order slots are already committed.";
+            return false;
+        }
+        string condition = RawAccelSyncProfileOrder.ConditionAt(schedule.OrderPattern, slot);
+        bool isBaselineCondition = condition == "A";
+        string expectedCandidateId = isBaselineCondition ? schedule.BaselineCandidateId : schedule.CandidateId;
+        string expectedSignature = isBaselineCondition ? schedule.BaselineProfileSignature : schedule.CandidateProfileSignature;
+        bool valid = run != null
+            && run.DriverProfileManuallyConfirmed
+            && run.Metrics.ValidBlocks > 0
+            && string.Equals(run.ExperimentGroupId, schedule.ExperimentGroupId, StringComparison.Ordinal)
+            && string.Equals(run.ExperimentContextId, schedule.ExperimentContextId, StringComparison.Ordinal)
+            && string.Equals(run.OrderScheduleId, schedule.ScheduleId, StringComparison.Ordinal)
+            && string.Equals(run.OrderPairCandidateId, schedule.CandidateId, StringComparison.Ordinal)
+            && string.Equals(run.OrderStage, schedule.Stage, StringComparison.Ordinal)
+            && run.OrderSlotIndex == slot
+            && string.Equals(run.OrderCondition, condition, StringComparison.Ordinal)
+            && string.Equals(run.CandidateId, expectedCandidateId, StringComparison.Ordinal)
+            && string.Equals(run.ProfileSignature, expectedSignature, StringComparison.Ordinal)
+            && run.IsBaseline == isBaselineCondition
+            && run.IsHoldout == (schedule.Stage == RawAccelSyncProfileOrder.StageHoldout)
+            && Math.Abs(run.OrderWarmupSeconds - schedule.WarmupSeconds) < 1e-9
+            && Math.Abs(run.OrderMinimumRestSeconds - schedule.MinimumRestSeconds) < 1e-9
+            && run.CreatedUtc == completedUtc
+            && completedUtc >= schedule.CreatedUtc
+            && !string.IsNullOrWhiteSpace(run.RunId)
+            && !schedule.CompletedRunIds.Contains(run.RunId, StringComparer.Ordinal)
+            && run.OrderRestAcknowledged
+            && (slot == 0 || (run.OrderRestElapsedSeconds is { } elapsed
+                && double.IsFinite(elapsed) && elapsed >= schedule.MinimumRestSeconds
+                && schedule.LastCompletedUtc is { } previousCompleted
+                && (completedUtc - previousCompleted).TotalSeconds >= schedule.MinimumRestSeconds));
+        if (!valid)
+        {
+            reason = "The run does not match the next scheduled profile/condition, manual confirmation, rest acknowledgement, or valid-session gate. The slot remains due.";
+            return false;
+        }
+
+        var current = LoadProfileOrderScheduleById(scheduleId);
+        if (current == null || current.CompletedRunIds.Count != slot)
+        {
+            reason = "The profile-order schedule changed concurrently. Refresh History and retry only the still-due slot.";
+            return false;
+        }
+        var updated = current with
+        {
+            CompletedRunIds = current.CompletedRunIds.Concat(new[] { run.RunId }).ToArray(),
+            LastCompletedUtc = completedUtc,
+        };
+        if (!ValidateProfileOrderSchedule(updated, out reason)) return false;
+
+        string path = ProfileOrderSchedulePath(schedule.ExperimentGroupId, schedule.CandidateId, schedule.Stage);
+        string? temporary = null;
+        try
+        {
+            temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, System.IO.FileAccess.Write, FileShare.None))
+                JsonSerializer.Serialize(stream, updated, JsonOptions);
+            File.Move(temporary, path, overwrite: true);
+            updatedSchedule = updated;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            try { if (temporary != null && File.Exists(temporary)) File.Delete(temporary); } catch { }
+            reason = "Could not commit the completed profile-order slot: " + ex.Message;
+            return false;
+        }
+    }
+
+    public static IReadOnlyList<RawAccelSyncSettingsRunRecord> OrderScreeningRecords(
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
+        string experimentGroupId)
+    {
+        if (groupRecords == null || groupRecords.Count == 0) return Array.Empty<RawAccelSyncSettingsRunRecord>();
+        var schedules = LoadProfileOrderSchedules(experimentGroupId)
+            .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
+        if (schedules.Length == 0)
+            return groupRecords.Where(x => !x.IsHoldout).ToArray();
+
+        var completedRunIds = schedules.SelectMany(x => x.CompletedRunIds).ToHashSet(StringComparer.Ordinal);
+        return groupRecords.Where(x => !x.IsHoldout
+                && x.OrderStage == RawAccelSyncProfileOrder.StageScreening
+                && completedRunIds.Contains(x.RunId)
+                && schedules.Any(schedule => schedule.ScheduleId == x.OrderScheduleId))
+            .GroupBy(x => x.RunId, StringComparer.Ordinal)
+            .Select(x => x.First())
+            .ToArray();
+    }
 
     static string NonInferiorityPolicyPath(string experimentGroupId)
     {
@@ -1313,13 +2034,19 @@ public static class RawAccelSyncSettingsHistory
             if (!Directory.Exists(DirectoryPath)) return Array.Empty<RawAccelSyncSettingsRunRecord>();
             var result = new List<RawAccelSyncSettingsRunRecord>();
             foreach (string path in Directory.GetFiles(DirectoryPath, "*.json")
+                         .Where(path =>
+                         {
+                             string name = Path.GetFileName(path);
+                             return !name.StartsWith("profile-order-", StringComparison.Ordinal)
+                                 && !name.StartsWith("holdout-noninferiority-", StringComparison.Ordinal);
+                         })
                          .OrderByDescending(File.GetLastWriteTimeUtc).Take(Math.Clamp(maximumRuns, 1, 5000)))
             {
                 try
                 {
                     using var stream = File.OpenRead(path);
                     var record = JsonSerializer.Deserialize<RawAccelSyncSettingsRunRecord>(stream);
-                    if (record is { SchemaVersion: 1 or 2 or 3, DriverProfileManuallyConfirmed: true })
+                    if (record is { SchemaVersion: 1 or 2 or 3 or 4, DriverProfileManuallyConfirmed: true })
                         result.Add(record);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
@@ -1416,19 +2143,27 @@ public static class RawAccelSyncSettingsHistory
         var latest = records.Where(x => !string.IsNullOrWhiteSpace(x.ExperimentGroupId))
             .OrderByDescending(x => x.CreatedUtc).FirstOrDefault();
         if (latest == null) return Array.Empty<RawAccelSyncCandidateUncertainty>();
-        var screening = records.Where(x => x.ExperimentGroupId == latest.ExperimentGroupId
-            && !x.IsHoldout && x.Metrics.ValidBlocks > 0).ToArray();
+        var groupRecords = records.Where(x => x.ExperimentGroupId == latest.ExperimentGroupId).ToArray();
+        var screening = OrderScreeningRecords(groupRecords, latest.ExperimentGroupId)
+            .Where(x => x.Metrics.ValidBlocks > 0).ToArray();
         var baseline = screening.Where(x => x.IsBaseline).ToArray();
-        double[] baselineFlick = baseline.Select(x => x.Metrics.FlickHitRate ?? double.NaN).ToArray();
-        double[] baselineMicro = baseline.Select(x => x.Metrics.MicroHitRate ?? double.NaN).ToArray();
-        double[] baselineTracking = baseline.Select(x => x.Metrics.TrackingNormalizedErrorRms ?? double.NaN).ToArray();
-
         return screening.GroupBy(x => x.CandidateId, StringComparer.Ordinal).Select(group =>
         {
             var runs = group.ToArray();
             var metrics = runs.Select(x => x.Metrics).ToArray();
             double[] Flick(Func<RawAccelSyncTaskMetrics, double?> selector) =>
                 metrics.Select(x => selector(x) ?? double.NaN).ToArray();
+            var pairedSchedules = LoadProfileOrderSchedules(latest.ExperimentGroupId)
+                .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening
+                    && string.Equals(x.CandidateId, group.Key, StringComparison.Ordinal))
+                .ToArray();
+            var pairedBaselineIds = pairedSchedules.SelectMany(x => x.CompletedRunIds).ToHashSet(StringComparer.Ordinal);
+            var pairedBaseline = pairedSchedules.Length == 0 ? baseline
+                : screening.Where(x => x.IsBaseline && pairedBaselineIds.Contains(x.RunId)).ToArray();
+            double[] pairedBaselineFlick = pairedBaseline.Select(x => x.Metrics.FlickHitRate ?? double.NaN).ToArray();
+            double[] pairedBaselineMicro = pairedBaseline.Select(x => x.Metrics.MicroHitRate ?? double.NaN).ToArray();
+            double[] pairedBaselineTracking = pairedBaseline.Select(x => x.Metrics.TrackingNormalizedErrorRms ?? double.NaN).ToArray();
+
             return new RawAccelSyncCandidateUncertainty(
                 group.Key,
                 runs.Length,
@@ -1438,11 +2173,11 @@ public static class RawAccelSyncSettingsHistory
                 RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.MedianMicroEndpointErrorRadii)),
                 RawAccelSyncStatistics.MeanConfidenceInterval(Flick(x => x.TrackingNormalizedErrorRms)),
                 group.Key == baseline.FirstOrDefault()?.CandidateId ? null
-                    : RawAccelSyncStatistics.IndependentCohenD(baselineFlick, Flick(x => x.FlickHitRate)),
+                    : RawAccelSyncStatistics.IndependentCohenD(pairedBaselineFlick, Flick(x => x.FlickHitRate)),
                 group.Key == baseline.FirstOrDefault()?.CandidateId ? null
-                    : RawAccelSyncStatistics.IndependentCohenD(baselineMicro, Flick(x => x.MicroHitRate)),
+                    : RawAccelSyncStatistics.IndependentCohenD(pairedBaselineMicro, Flick(x => x.MicroHitRate)),
                 group.Key == baseline.FirstOrDefault()?.CandidateId ? null
-                    : RawAccelSyncStatistics.IndependentCohenD(baselineTracking, Flick(x => x.TrackingNormalizedErrorRms)));
+                    : RawAccelSyncStatistics.IndependentCohenD(pairedBaselineTracking, Flick(x => x.TrackingNormalizedErrorRms)));
         }).ToArray();
     }
 
@@ -1482,7 +2217,31 @@ public static class RawAccelSyncSettingsHistory
                 AggregateCandidates(g.ToArray())).Select(x => x.CandidateId).ToArray())
             .FirstOrDefault() ?? Array.Empty<string>();
 
-        var validScreening = screening.Where(x => x.Metrics.ValidBlocks > 0).ToArray();
+        var screeningSchedules = LoadProfileOrderSchedules(latestRecord.ExperimentGroupId)
+            .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
+        if (screeningSchedules.Length > 0)
+        {
+            var incomplete = screeningSchedules.Where(x => !IsProfileOrderScheduleComplete(x)).ToArray();
+            if (incomplete.Length > 0)
+                return new("Profile order schedule incomplete", null, previousPareto,
+                    incomplete.Select(x => $"{x.CandidateId}: {x.CompletedRunIds.Count}/{RawAccelSyncProfileOrder.SessionCount} sessions · {x.OrderPattern}")
+                        .Prepend("Candidate comparisons are withheld until every created counterbalanced screening schedule is complete.")
+                        .ToArray(), Array.Empty<string>(), "Low");
+
+            var scheduledCandidates = screeningSchedules.Select(x => x.CandidateId).ToHashSet(StringComparer.Ordinal);
+            var unscheduledCandidates = screening.Where(x => !x.IsBaseline && x.Metrics.ValidBlocks > 0)
+                .Select(x => x.CandidateId).Distinct(StringComparer.Ordinal)
+                .Where(x => !scheduledCandidates.Contains(x)).ToArray();
+            if (unscheduledCandidates.Length > 0)
+                return new("Profile order schedule required", null, previousPareto,
+                    unscheduledCandidates.Select(x => $"Candidate {x} has only an exploratory run; create its persisted counterbalanced schedule in Synchronous History.")
+                        .ToArray(), Array.Empty<string>(), "Low");
+        }
+
+        var validScreening = (screeningSchedules.Length > 0
+                ? OrderScreeningRecords(groupRecords, latestRecord.ExperimentGroupId)
+                : screening)
+            .Where(x => !x.IsHoldout && x.Metrics.ValidBlocks > 0).ToArray();
         var baselineSessions = validScreening.Where(x => x.IsBaseline
             && string.Equals(x.CandidateId, baseline.CandidateId, StringComparison.Ordinal)).ToArray();
         if (baselineSessions.Length < 3)
@@ -1577,14 +2336,44 @@ public static class RawAccelSyncSettingsHistory
                 new[] { "The non-inferiority margins were registered after the first holdout session. They cannot be applied retrospectively; start a fresh baseline group and register margins before H." },
                 Array.Empty<string>(), "Low");
 
-        var holdoutBase = groupRecords.Where(x => x.IsHoldout
-            && x.Metrics.ValidBlocks > 0
-            && string.Equals(x.CandidateId, baseline.CandidateId, StringComparison.Ordinal)
-            && SameExperimentContext(baseline, x, out _)).ToArray();
-        var holdoutCandidate = groupRecords.Where(x => x.IsHoldout
-            && x.Metrics.ValidBlocks > 0
-            && string.Equals(x.CandidateId, winner, StringComparison.Ordinal)
-            && SameExperimentContext(baseline, x, out _)).ToArray();
+        RawAccelSyncProfileOrderSchedule? holdoutSchedule = null;
+        RawAccelSyncSettingsRunRecord[] holdoutBase;
+        RawAccelSyncSettingsRunRecord[] holdoutCandidate;
+        if (screeningSchedules.Length > 0)
+        {
+            holdoutSchedule = LoadProfileOrderSchedule(
+                latestRecord.ExperimentGroupId, winner, RawAccelSyncProfileOrder.StageHoldout);
+            if (holdoutSchedule == null)
+                return new("Holdout order schedule required", null, new[] { winner },
+                    new[] { "Create a persisted counterbalanced HOLDOUT schedule for the provisional winner in Synchronous History. H is not used to bypass the order schedule." },
+                    Array.Empty<string>(), "Low");
+            if (!IsProfileOrderScheduleComplete(holdoutSchedule))
+                return new("Holdout order schedule incomplete", null, new[] { winner },
+                    new[] { $"Matched holdout order is {holdoutSchedule.CompletedRunIds.Count}/{RawAccelSyncProfileOrder.SessionCount} sessions ({holdoutSchedule.OrderPattern}). Complete all slots before review." },
+                    Array.Empty<string>(), "Low");
+
+            var committedIds = holdoutSchedule.CompletedRunIds.ToHashSet(StringComparer.Ordinal);
+            var committedHoldouts = groupRecords.Where(x => x.IsHoldout
+                && string.Equals(x.OrderScheduleId, holdoutSchedule.ScheduleId, StringComparison.Ordinal)
+                && committedIds.Contains(x.RunId)
+                && x.Metrics.ValidBlocks > 0
+                && SameExperimentContext(baseline, x, out _)).ToArray();
+            holdoutBase = committedHoldouts.Where(x => x.IsBaseline
+                && string.Equals(x.CandidateId, baseline.CandidateId, StringComparison.Ordinal)).ToArray();
+            holdoutCandidate = committedHoldouts.Where(x => !x.IsBaseline
+                && string.Equals(x.CandidateId, winner, StringComparison.Ordinal)).ToArray();
+        }
+        else
+        {
+            holdoutBase = groupRecords.Where(x => x.IsHoldout
+                && x.Metrics.ValidBlocks > 0
+                && string.Equals(x.CandidateId, baseline.CandidateId, StringComparison.Ordinal)
+                && SameExperimentContext(baseline, x, out _)).ToArray();
+            holdoutCandidate = groupRecords.Where(x => x.IsHoldout
+                && x.Metrics.ValidBlocks > 0
+                && string.Equals(x.CandidateId, winner, StringComparison.Ordinal)
+                && SameExperimentContext(baseline, x, out _)).ToArray();
+        }
 
         var holdoutSeedSet = holdoutBase.Concat(holdoutCandidate)
             .Select(x => x.TrialSeed).Distinct().ToArray();
@@ -1723,7 +2512,7 @@ public static class RawAccelSyncSettingsHistory
                 "Pre-registered non-inferiority margins:"
             }).Concat(nonInferiorGuardrails).Concat(new[]
             {
-                "The simultaneous intervals use independent sessions as observations and Bonferroni family-wise control across the six predeclared outcomes. Candidate-order counterbalancing and a pre-registered power/stopping plan remain necessary for stronger confirmatory claims."
+                "The simultaneous intervals use independent sessions as observations and Bonferroni family-wise control across the six predeclared outcomes. The persisted ABBA/BAAB order balances a linear position trend but cannot remove all carryover, adaptation, fatigue or day effects; a pre-registered power/stopping plan remains necessary for stronger confirmatory claims."
             }).ToArray()
         };
     }
@@ -1732,7 +2521,7 @@ public static class RawAccelSyncSettingsHistory
         ci is null ? "unavailable (<3 independent sessions)" :
         $"[{ci.Lower95:0.###}, {ci.Upper95:0.###}] (n={ci.IndependentSessions})";
 
-    static bool SameExperimentContext(
+    public static bool SameExperimentContext(
         RawAccelSyncSettingsRunRecord baseline,
         RawAccelSyncSettingsRunRecord candidate,
         out string reason)
