@@ -248,10 +248,53 @@ public static class NativeSessionAnalysisCheck
                     ExtraInformation = 0x00040003u,
                 });
                 var pollLockedSummary = RawAccelOriginalInputAnalyzer.Analyze(pollLockedSession);
-                Check("Poll Time Lock uses the persisted Raw Accel minimumTime, not a recomputed 1/polling-rate interval",
+                Check("Poll Time Lock uses the driver's exact 1/polling-rate interval, not the saved auto clamp minimum",
                     pollLockedSummary.Devices.Single().Speed.Samples == 1
-                    && Math.Abs(pollLockedSummary.Devices.Single().Speed.P50.GetValueOrDefault() - 10.0) < 0.001
+                    && Math.Abs(pollLockedSummary.Devices.Single().Speed.P50.GetValueOrDefault() - 5.0) < 0.001
                     && pollLockedSummary.TimingConfidence == "configured_poll_interval");
+
+                var autoClampSnapshot = settingsSnapshot with
+                {
+                    Devices = new[]
+                    {
+                        settingsSnapshot.Devices.Single() with
+                        {
+                            PollTimeLock = false,
+                            PollingRateHz = 1000,
+                            MinimumTimeMs = 0.0625,
+                        }
+                    },
+                };
+                var autoClampSession = new SessionAnalysisTelemetry
+                {
+                    ModeKey = "rawaccel_sync_settings",
+                    ClockFrequencyHz = Stopwatch.Frequency,
+                    UsesStandardRunHistory = false,
+                };
+                autoClampSession.SetRawAccelSettingsSnapshot(autoClampSnapshot);
+                autoClampSession.SetOriginalInputConsent(true, originalInputStart,
+                    DateTimeOffset.UtcNow, "synthetic auto-clamp consent");
+                autoClampSession.AddRawInputSample(new RawInputMouseSample
+                {
+                    Index = 0,
+                    MonotonicTimestampTicks = originalInputStart,
+                    DevicePath = rawInputPath,
+                    OriginalInputConsentActive = true,
+                });
+                autoClampSession.AddRawInputSample(new RawInputMouseSample
+                {
+                    Index = 1,
+                    MonotonicTimestampTicks = originalInputStart + Stopwatch.Frequency / 2000,
+                    DevicePath = rawInputPath,
+                    OriginalInputConsentActive = true,
+                    OriginalInputCandidateReceived = true,
+                    ExtraInformation = 0x00040003u,
+                });
+                var autoClampSummary = RawAccelOriginalInputAnalyzer.Analyze(autoClampSession);
+                Check("Auto timing estimates inter-arrival but applies the driver's 1/polling-rate minimum clamp",
+                    autoClampSummary.Devices.Single().Speed.Samples == 1
+                    && Math.Abs(autoClampSummary.Devices.Single().Speed.P50.GetValueOrDefault() - 5.0) < 0.02
+                    && autoClampSummary.TimingConfidence == "estimated_interarrival");
 
                 var normalizedSnapshot = settingsSnapshot with
                 {
