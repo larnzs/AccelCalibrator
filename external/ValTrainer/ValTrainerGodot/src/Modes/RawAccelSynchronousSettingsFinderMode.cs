@@ -1206,11 +1206,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             var schedules = RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(experimentGroupId);
             var registeredPowerPlan = RawAccelSyncSettingsHistory.LoadPowerPlan(experimentGroupId);
 
-            if (!holdoutRun && registeredPowerPlan != null
-                && !registeredPowerPlan.CandidateIds.Contains(candidateId, StringComparer.Ordinal))
+            if (registeredPowerPlan != null && !holdoutRun)
             {
                 phase = Phase.Blocked;
-                message = L.N("The registered study plan has locked its candidate comparison family. This profile was not pre-registered; start a new baseline group to test it.");
+                message = L.N("This group has an immutable fixed-N power plan. Start the exact next profile-order slot from Synchronous History; manual candidate sessions cannot bypass the registered sequence. Use B to start a separate experiment group for another study.");
                 return false;
             }
 
