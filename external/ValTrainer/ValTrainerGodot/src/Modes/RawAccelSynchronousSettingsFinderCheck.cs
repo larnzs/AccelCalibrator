@@ -830,6 +830,12 @@ public static class RawAccelSynchronousSettingsFinderCheck
                     OrderRestAcknowledged = true,
                     SchemaVersion = 7,
                     AcquisitionPolicy = orderSchedule.AcquisitionPolicy,
+                    HumanFeedback = new[]
+                    {
+                        new RawAccelSyncTaskExperience("Flick", sessionTime, 5, 5, 5, 3, 2, false, 0),
+                        new RawAccelSyncTaskExperience("Micro", sessionTime, 5, 5, 5, 3, 2, false, 0),
+                        new RawAccelSyncTaskExperience("Tracking", sessionTime, 5, 5, 5, 3, 2, false, 0),
+                    },
                 };
 
                 if (slot == 0)
