@@ -508,6 +508,109 @@ public static class RawAccelSynchronousSettingsFinderCheck
             MicroCorrectionCount: 1, MicroPathEfficiency: 0.85,
             TrackingNormalizedErrorRms: 0.25, TrackingJitterRms: 0.10,
             TrackingReversalError: 0.20, ValidBlocks: 1);
+        var orderPatternA = RawAccelSyncProfileOrder.Sequence("ABBA-BAAB");
+        var orderPatternB = RawAccelSyncProfileOrder.Sequence("BAAB-ABBA");
+        int PositionSum(string sequence, char condition) =>
+            sequence.Select((value, index) => (value, index))
+                .Where(x => x.value == condition).Sum(x => x.index + 1);
+        Check("profile order supports both valid 8-session ABBA/BAAB rotations",
+            RawAccelSyncProfileOrder.IsValidPattern("ABBA-BAAB")
+            && RawAccelSyncProfileOrder.IsValidPattern("BAAB-ABBA")
+            && orderPatternA == "ABBABAAB" && orderPatternB == "BAABBABA");
+        Check("counterbalanced conditions have four sessions each and equal summed order positions",
+            orderPatternA.Count(x => x == 'A') == 4 && orderPatternA.Count(x => x == 'B') == 4
+            && PositionSum(orderPatternA, 'A') == PositionSum(orderPatternA, 'B')
+            && PositionSum(orderPatternB, 'A') == PositionSum(orderPatternB, 'B'));
+        Check("profile order alternates schedule patterns and rejects malformed patterns",
+            RawAccelSyncProfileOrder.PatternForOrdinal(0) == "ABBA-BAAB"
+            && RawAccelSyncProfileOrder.PatternForOrdinal(1) == "BAAB-ABBA"
+            && RawAccelSyncProfileOrder.PatternForOrdinal(2) == "ABBA-BAAB"
+            && !RawAccelSyncProfileOrder.IsValidPattern("AAAA-BBBB")
+            && !RawAccelSyncProfileOrder.IsValidPattern("ABBA-BAA"));
+        Check("warm-up and rest durations require finite positive user-entered values",
+            RawAccelSyncProfileOrder.IsValidTiming(5, 30)
+            && !RawAccelSyncProfileOrder.IsValidTiming(0, 30)
+            && !RawAccelSyncProfileOrder.IsValidTiming(5, 0)
+            && !RawAccelSyncProfileOrder.IsValidTiming(double.NaN, 30)
+            && !RawAccelSyncProfileOrder.IsValidTiming(5, double.PositiveInfinity));
+
+        string orderTestGroup = "profile-order-test-" + Guid.NewGuid().ToString("N");
+        var orderBaselinePreview = CreateRunRecord("order-baseline", baselineProfile, baselineMetrics,
+            recommendationPreflight.Dpi, DateTimeOffset.UtcNow, orderTestGroup, false, true);
+        var orderCandidatePreview = CreateRunRecord("order-candidate", winningProfile, winningMetrics,
+            recommendationPreflight.Dpi, DateTimeOffset.UtcNow.AddSeconds(1), orderTestGroup, false, false);
+        var orderTestRecords = new List<RawAccelSyncSettingsRunRecord>
+        {
+            orderBaselinePreview,
+            orderCandidatePreview,
+        };
+        bool orderCreated = RawAccelSyncSettingsHistory.TryCreateProfileOrderSchedule(
+            orderTestRecords, "order-candidate", RawAccelSyncProfileOrder.StageScreening,
+            warmupSeconds: 5, minimumRestSeconds: 30,
+            out var orderSchedule, out string orderCreateReason);
+        Check("profile order schedule is persisted from a one-parameter baseline/candidate pair",
+            orderCreated && orderSchedule != null
+            && RawAccelSyncSettingsHistory.LoadProfileOrderScheduleById(orderSchedule!.ScheduleId) != null);
+        if (orderCreated && orderSchedule != null)
+        {
+            Check("exploratory previews are excluded from scheduled screening observations",
+                RawAccelSyncSettingsHistory.OrderScreeningRecords(orderTestRecords, orderTestGroup).Count == 0);
+
+            bool firstSlotMismatchRejected = false;
+            for (int slot = 0; slot < RawAccelSyncProfileOrder.SessionCount; slot++)
+            {
+                string condition = RawAccelSyncProfileOrder.ConditionAt(orderSchedule.OrderPattern, slot);
+                bool isBaseline = condition == "A";
+                var template = isBaseline ? orderBaselinePreview : orderCandidatePreview;
+                DateTimeOffset sessionTime = orderSchedule.CreatedUtc.AddSeconds((slot + 1) * 120);
+                var scheduledRun = template with
+                {
+                    RunId = "order-session-" + slot + "-" + Guid.NewGuid().ToString("N"),
+                    CreatedUtc = sessionTime,
+                    IsBaseline = isBaseline,
+                    IsHoldout = false,
+                    OrderScheduleId = orderSchedule.ScheduleId,
+                    OrderPairCandidateId = orderSchedule.CandidateId,
+                    OrderStage = RawAccelSyncProfileOrder.StageScreening,
+                    OrderSlotIndex = slot,
+                    OrderCondition = condition,
+                    OrderWarmupSeconds = orderSchedule.WarmupSeconds,
+                    OrderMinimumRestSeconds = orderSchedule.MinimumRestSeconds,
+                    OrderRestElapsedSeconds = slot == 0 ? 0 : orderSchedule.MinimumRestSeconds,
+                    OrderRestAcknowledged = true,
+                };
+
+                if (slot == 0)
+                {
+                    var wrongCondition = scheduledRun with { OrderCondition = "B" };
+                    firstSlotMismatchRejected = !RawAccelSyncSettingsHistory.TryCompleteProfileOrderSession(
+                        orderSchedule.ScheduleId, wrongCondition, sessionTime,
+                        out _, out _);
+                }
+
+                bool committed = RawAccelSyncSettingsHistory.TryCompleteProfileOrderSession(
+                    orderSchedule.ScheduleId, scheduledRun, sessionTime,
+                    out var updatedOrderSchedule, out string commitReason);
+                if (!committed || updatedOrderSchedule == null)
+                {
+                    Check("profile order session commits only in its exact next scheduled slot",
+                        false);
+                    break;
+                }
+                orderSchedule = updatedOrderSchedule;
+                orderTestRecords.Add(scheduledRun);
+            }
+
+            Check("profile order rejects a mismatched condition without advancing the slot",
+                firstSlotMismatchRejected);
+            Check("profile order commits all eight independent sessions and locks completed progress",
+                RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete(orderSchedule)
+                && orderSchedule.CompletedRunIds.Count == RawAccelSyncProfileOrder.SessionCount);
+            Check("screening uses only the eight committed sessions, not exploratory previews",
+                RawAccelSyncSettingsHistory.OrderScreeningRecords(orderTestRecords, orderTestGroup).Count
+                == RawAccelSyncProfileOrder.SessionCount);
+        }
+
         var holdoutBaselineMetrics = baselineMetrics with
         {
             FlickHits = 9,
