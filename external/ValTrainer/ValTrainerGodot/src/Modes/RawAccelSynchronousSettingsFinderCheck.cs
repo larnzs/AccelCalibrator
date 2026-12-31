@@ -562,6 +562,27 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 orderTestRecords, 0.05, 0.8, "synthetic test fixture", "synthetic test-only MDE rationale",
                 powerEndpointInputs.Take(5).ToArray(), out _, out _));
 
+        string orderStartedGroup = "power-plan-started-" + Guid.NewGuid().ToString("N");
+        var orderStartedBaseline = orderBaselinePreview with { ExperimentGroupId = orderStartedGroup };
+        var orderStartedCandidate = orderCandidatePreview with
+        {
+            ExperimentGroupId = orderStartedGroup,
+            OrderScheduleId = "already-started-order",
+        };
+        Check("power plan cannot be registered after a scheduled session has started",
+            !RawAccelSyncSettingsHistory.TrySavePowerPlan(
+                new[] { orderStartedBaseline, orderStartedCandidate },
+                0.05, 0.8, "synthetic test fixture", "synthetic test-only rationale",
+                powerEndpointInputs, out _, out _));
+        int? singleComparisonN = RawAccelSyncStatistics.RequiredSessionsPerCondition(
+            0.1, 0.25, 0.05, 0.8, simultaneousComparisons: 6);
+        int? expandedFamilyN = RawAccelSyncStatistics.RequiredSessionsPerCondition(
+            0.1, 0.25, 0.05, 0.8, simultaneousComparisons: 12);
+        Check("Bonferroni multiplicity accounts for the candidate × endpoint family",
+            singleComparisonN.HasValue && expandedFamilyN.HasValue && expandedFamilyN.Value >= singleComparisonN.Value
+            && RawAccelSyncPowerPlanning.FixedNStoppingRule.Contains("no interim efficacy looks", StringComparison.Ordinal)
+            && RawAccelSyncPowerPlanning.FixedNStoppingRule.Contains("invalid attempts do not count", StringComparison.Ordinal));
+
         bool powerPlanCreated = RawAccelSyncSettingsHistory.TrySavePowerPlan(
             orderTestRecords,
             familywiseAlpha: 0.05,
