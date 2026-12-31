@@ -2050,7 +2050,7 @@ The previous 18-Flick / 24-Micro target list balanced each factor marginally, bu
 - Official driver processing implementation: https://github.com/RawAccelOfficial/rawaccel/blob/master/common/rawaccel.hpp
 - Project formula notes: [RAWACCEL_FORMULAS.md](RAWACCEL_FORMULAS.md)
 - Project metrics inventory: [SENSITIVITY_ACCELERATION_METRICS_CATALOG.md](../SENSITIVITY_ACCELERATION_METRICS_CATALOG.md)
-- Existing Synchronous finder notes: [RAWACCEL_SYNCHRONOUS_SENS_FINDER.md](RAWACCEL_SYNCHRONOUS_SENS_FINDER.md)
+- Raw Accel Base Sens Finder notes (separate from this Synchronous Settings Finder): [RAWACCEL_SYNCHRONOUS_SENS_FINDER.md](RAWACCEL_SYNCHRONOUS_SENS_FINDER.md)
 - Pursuit-tracking temporal versus spatial error analysis: [Böttcher et al., TRACK (2023/2024)](https://link.springer.com/article/10.3758/s13428-023-02065-w)
 - Fitts effective target width and throughput: [York University / GoFitts throughput method](https://www.yorku.ca/mack/FittsLawSoftware/doc/Throughput.html)
 - Pointing-path accuracy measures (target re-entry, task-axis crossing, direction changes, movement variability / error / offset): [MacKenzie, Kauppinen & Silfverberg, CHI 2001](https://www.yorku.ca/mack/CHI01.htm)
