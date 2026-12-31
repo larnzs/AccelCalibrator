@@ -894,6 +894,7 @@ public static class RawAccelSyncTrialAnalyzer
                         {
                             var stableSegment = dwellSegments.FirstOrDefault(segment =>
                                 segment.Start >= entrySegment.Start
+                                && segment.Start + reacquisitionDwellSeconds.Value <= reversalTime + 2
                                 && segment.Duration >= reacquisitionDwellSeconds.Value);
                             if (stableSegment != null)
                                 stableReacquisition.Add(
