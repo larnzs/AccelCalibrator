@@ -767,21 +767,31 @@ public static class RawAccelSynchronousSettingsFinderCheck
             Check("inferential intervals become available only after the fixed-N order completes",
                 completedUncertainty.Count == 2
                 && completedUncertainty.All(x => x.IndependentSessions >= orderSchedule.TargetSessionsPerCondition));
-            Check("registered family-wise alpha and candidate × endpoint multiplicity reach every screening interval",
-                powerPlan != null && completedUncertainty.All(x =>
-                    x.FlickHitRate95 is { } flickCi
-                    && flickCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
-                    && Math.Abs(flickCi.FamilywiseAlpha - powerPlan.FamilywiseAlpha) < 1e-12
-                    && x.MicroHitRate95 is { } microCi
-                    && microCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
-                    && x.FlickOvershootRate95 is { } overCi
-                    && overCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
-                    && x.FlickUnderreachRate95 is { } underCi
-                    && underCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
-                    && x.MicroEndpointError95 is { } endpointCi
-                    && endpointCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
-                    && x.TrackingError95 is { } trackingCi
-                    && trackingCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses));
+            var candidatePowerIntervals = completedUncertainty.FirstOrDefault(x => x.CandidateId == "order-candidate");
+            var baselinePowerReference = completedUncertainty.FirstOrDefault(x => x.CandidateId == "order-baseline");
+            Check("registered family-wise alpha and candidate × endpoint multiplicity reach all six candidate screening intervals",
+                powerPlan != null && candidatePowerIntervals != null
+                && candidatePowerIntervals.FlickHitRate95 is { } flickCi
+                && flickCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
+                && Math.Abs(flickCi.FamilywiseAlpha - powerPlan.FamilywiseAlpha) < 1e-12
+                && candidatePowerIntervals.MicroHitRate95 is { } microCi
+                && microCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
+                && candidatePowerIntervals.FlickOvershootRate95 is { } overCi
+                && overCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
+                && candidatePowerIntervals.FlickUnderreachRate95 is { } underCi
+                && underCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
+                && candidatePowerIntervals.MicroEndpointError95 is { } endpointCi
+                && endpointCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses
+                && candidatePowerIntervals.TrackingError95 is { } trackingCi
+                && trackingCi.SimultaneousComparisons == powerPlan.SimultaneousHypotheses);
+            Check("shared baseline reference is not counted as a separate candidate × endpoint family",
+                baselinePowerReference != null
+                && baselinePowerReference.FlickHitRate95 == null
+                && baselinePowerReference.MicroHitRate95 == null
+                && baselinePowerReference.FlickOvershootRate95 == null
+                && baselinePowerReference.FlickUnderreachRate95 == null
+                && baselinePowerReference.MicroEndpointError95 == null
+                && baselinePowerReference.TrackingError95 == null);
             string scheduleIdentity = string.Join("|", orderTestGroup, "order-candidate", RawAccelSyncProfileOrder.StageScreening);
             string scheduleKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scheduleIdentity)));
             string schedulePath = Path.Combine(RawAccelSyncSettingsHistory.DirectoryPath, "profile-order-" + scheduleKey + ".json");
