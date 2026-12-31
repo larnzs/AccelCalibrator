@@ -1320,7 +1320,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         if (collectionStarted)
         {
             body.AddChild(Paragraph(L.T(
-                "This group already contains scheduled / holdout / factorial sessions without a valid acquisition policy. Criteria cannot be assigned retrospectively. Keep those results descriptive and start a new baseline group for 15.5-controlled comparisons."),
+                "This group already contains scheduled / holdout / factorial sessions without a valid acquisition policy. Those legacy sessions may be completed under their original protocol, but Micro / Tracking stable-acquisition fields will remain unavailable. Criteria cannot be assigned retrospectively; start a new baseline group for 15.5-controlled comparisons."),
                 UiTheme.Body, 13, UiTheme.Warn));
             return panel;
         }
