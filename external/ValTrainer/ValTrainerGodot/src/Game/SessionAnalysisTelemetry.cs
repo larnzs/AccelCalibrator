@@ -215,10 +215,6 @@ public sealed class SessionAnalysisTelemetry
             sample.ClearOriginalInput();
             sample.OriginalInputStatus = "settings_snapshot_unavailable";
         }
-        else if (sample.ExtraInformation == 0)
-        {
-            sample.OriginalInputStatus = "no_original_payload";
-        }
         else
         {
             RawAccelSettingsService.ExtraInfoResolution resolution =
@@ -236,7 +232,14 @@ public sealed class SessionAnalysisTelemetry
             if (!resolution.Resolved || !resolution.Enabled)
             {
                 sample.ExtraInformation = 0;
+                sample.OriginalDx = null;
+                sample.OriginalDy = null;
+                sample.OriginalInputTrusted = false;
                 sample.OriginalInputStatus = resolution.Status;
+            }
+            else if (sample.ExtraInformation == 0)
+            {
+                sample.OriginalInputStatus = "no_original_payload";
             }
             else
             {
