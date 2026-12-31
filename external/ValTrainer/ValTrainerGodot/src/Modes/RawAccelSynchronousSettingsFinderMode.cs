@@ -3184,7 +3184,8 @@ public static class RawAccelSyncSettingsHistory
                              return !name.StartsWith("profile-order-", StringComparison.Ordinal)
                                  && !name.StartsWith("holdout-noninferiority-", StringComparison.Ordinal)
                                   && !name.StartsWith("power-plan-", StringComparison.Ordinal)
-                                  && !name.StartsWith("task-priority-", StringComparison.Ordinal);
+                                  && !name.StartsWith("task-priority-", StringComparison.Ordinal)
+                                  && !name.StartsWith("acquisition-policy-", StringComparison.Ordinal);
                          })
                          .OrderByDescending(File.GetLastWriteTimeUtc).Take(Math.Clamp(maximumRuns, 1, 5000)))
             {
