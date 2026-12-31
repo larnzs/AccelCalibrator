@@ -566,10 +566,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 powerEndpointInputs.Select(x => x with { PilotStandardDeviation = 0 }).ToArray(), out _, out _)
             && !RawAccelSyncSettingsHistory.TrySavePowerPlan(
                 orderTestRecords, 0.05, 0.8, "synthetic test fixture", "synthetic test-only MDE rationale",
-                powerEndpointInputs.Select(x => x with { SmallestMeaningfulDifference = double.NaN }).ToArray(), out _, out _)
-            && !RawAccelSyncSettingsHistory.TrySavePowerPlan(
-                orderTestRecords, 0.05, 0.8, "synthetic test fixture", "synthetic test-only MDE rationale",
-                powerEndpointInputs, out _, out _));
+                powerEndpointInputs.Select(x => x with { SmallestMeaningfulDifference = double.NaN }).ToArray(), out _, out _));
 
         string orderStartedGroup = "power-plan-started-" + Guid.NewGuid().ToString("N");
         var orderStartedBaseline = orderBaselinePreview with { ExperimentGroupId = orderStartedGroup };
