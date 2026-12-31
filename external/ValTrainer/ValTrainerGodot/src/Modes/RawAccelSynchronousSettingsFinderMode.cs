@@ -3089,6 +3089,15 @@ public static class RawAccelSyncSettingsHistory
         var screeningSchedules = LoadProfileOrderSchedules(latestRecord.ExperimentGroupId)
             .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
         var powerPlan = LoadPowerPlan(latestRecord.ExperimentGroupId);
+        var taskPriorityPolicy = LoadTaskPriorityPolicy(latestRecord.ExperimentGroupId);
+        if (TaskPriorityPolicyFileExists(latestRecord.ExperimentGroupId) && taskPriorityPolicy == null)
+            return new("Task priority policy invalid", null, previousPareto,
+                new[] { "The persisted task-priority policy is invalid or was registered after screening began. Do not replace it or apply weights retrospectively; investigate the file or start a new baseline group." },
+                Array.Empty<string>(), "None");
+        if (taskPriorityPolicy != null && powerPlan == null)
+            return new("Task priority policy invalid", null, previousPareto,
+                new[] { "A task-priority policy exists without its valid registered power plan. The policy cannot be applied." },
+                Array.Empty<string>(), "None");
         var candidatePreviewRecords = screening.Where(x => !x.IsBaseline && x.Metrics.ValidBlocks > 0)
             .GroupBy(x => x.CandidateId, StringComparer.Ordinal)
             .Select(x => x.OrderBy(r => r.CreatedUtc).First()).ToArray();
@@ -3129,6 +3138,11 @@ public static class RawAccelSyncSettingsHistory
                 return new("Power plan profile family mismatch", null, previousPareto,
                     new[] { "The marked baseline or candidate preview profiles no longer match the immutable pre-registered power plan. Do not pool these sessions; start a new baseline group for a different comparison family." },
                     Array.Empty<string>(), "None");
+
+            if (taskPriorityPolicy == null && screeningSchedules.Length == 0 && candidatePreviewRecords.Length > 0)
+                return new("Task priority policy required", null, previousPareto,
+                    new[] { "Before creating the first screening order, open Synchronous History and register Balanced, Flick-priority or Tracking-priority weights plus a rationale. Priorities cannot be added after outcomes begin." },
+                    Array.Empty<string>(), "Low");
 
             if (screeningSchedules.Length != powerPlan.CandidateIds.Count)
                 return new("Power plan schedules required", null, previousPareto,
@@ -3217,6 +3231,23 @@ public static class RawAccelSyncSettingsHistory
 
         var screeningMetrics = AggregateCandidates(validScreening);
         var provisional = RawAccelSynchronousSettingsFinder.Recommend(screeningMetrics, holdoutConfirmed: false);
+        if (taskPriorityPolicy != null && powerPlan != null)
+        {
+            var baselineMetrics = screeningMetrics.FirstOrDefault(x =>
+                string.Equals(x.CandidateId, powerPlan.BaselineCandidateId, StringComparison.Ordinal));
+            provisional = RawAccelSyncTaskPriority.Apply(
+                provisional, screeningMetrics, baselineMetrics, powerPlan, taskPriorityPolicy);
+        }
+        else if (powerPlan != null && screeningSchedules.Length > 0)
+        {
+            provisional = provisional with
+            {
+                Reasons = provisional.Reasons.Concat(new[]
+                {
+                    "This fixed-N group began before task-priority policies were available. Its original Pareto-only decision is preserved; priorities cannot be registered retrospectively."
+                }).ToArray()
+            };
+        }
         if (provisional.CandidateId == null)
             return provisional with
             {
