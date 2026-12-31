@@ -485,7 +485,10 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && taskTracking.Geometry.FirstEntryToStableMs is > 0);
         Check("Tracking stable re-acquisition requires a real post-reversal exit and a complete dwell",
             taskTracking.MedianReacquisitionAfterReversalMs is > 0
-            && taskTracking.MedianStableReacquisitionAfterReversalMs is > taskTracking.MedianReacquisitionAfterReversalMs
+            && taskTracking.MedianStableReacquisitionAfterReversalMs.HasValue
+            && taskTracking.MedianReacquisitionAfterReversalMs.HasValue
+            && taskTracking.MedianStableReacquisitionAfterReversalMs.Value
+                > taskTracking.MedianReacquisitionAfterReversalMs.Value
             && taskTracking.StableReacquisitionCount > 0);
         var reacquisitionWithBriefEntry = new List<RawAccelSyncAimSample>();
         for (int i = 0; i <= 160; i++)
@@ -500,8 +503,10 @@ public static class RawAccelSynchronousSettingsFinderCheck
             reacquisitionWithBriefEntry, stableDwellSeconds: 0.05, reacquisitionDwellSeconds: 0.05);
         Check("Tracking can become stably reacquired on a later entry after an earlier brief re-entry",
             delayedStableReacquisition.MedianReacquisitionAfterReversalMs is > 0
-            && delayedStableReacquisition.MedianStableReacquisitionAfterReversalMs
-                is > delayedStableReacquisition.MedianReacquisitionAfterReversalMs
+            && delayedStableReacquisition.MedianStableReacquisitionAfterReversalMs.HasValue
+            && delayedStableReacquisition.MedianReacquisitionAfterReversalMs.HasValue
+            && delayedStableReacquisition.MedianStableReacquisitionAfterReversalMs.Value
+                > delayedStableReacquisition.MedianReacquisitionAfterReversalMs.Value
             && delayedStableReacquisition.StableReacquisitionCount > 0);
 
         // Section 10: uncertainty calculations use independent sessions, never the frames in one run.
