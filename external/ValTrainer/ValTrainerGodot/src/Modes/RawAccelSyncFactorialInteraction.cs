@@ -369,8 +369,6 @@ public static class RawAccelSyncFactorialInteraction
             return false;
         }
 
-        double BaselineFactor(RawAccelSyncFactor factor) => Get(
-            p.Axis == RawAccelSyncTuningAxis.X ? p.Cells[0].Profile.X : p.Cells[0].Profile.Y, factor);
         double[] expectedA = { p.FactorALevel0, p.FactorALevel1, p.FactorALevel0, p.FactorALevel1 };
         double[] expectedB = { p.FactorBLevel0, p.FactorBLevel0, p.FactorBLevel1, p.FactorBLevel1 };
         for (int i = 0; i < 4; i++)
