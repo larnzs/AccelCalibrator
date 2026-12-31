@@ -250,6 +250,7 @@ public static class RawAccelOriginalInputAnalyzer
             ConsentStatus = session.OriginalInputConsentStatus,
             ConsentSource = session.OriginalInputConsentSource,
             ConsentAtUtc = session.OriginalInputConsentAtUtc,
+            ConsentEvents = session.OriginalInputConsentEvents.ToList(),
             CandidatePackets = candidatePackets,
             TrustedPackets = trustedPackets,
             RejectedPackets = Math.Max(0, rejectedPackets),
@@ -576,6 +577,7 @@ public sealed class RawAccelOriginalInputSummary
     public string ConsentStatus { get; init; } = "not_consented";
     public string ConsentSource { get; init; } = "";
     public DateTimeOffset? ConsentAtUtc { get; init; }
+    public List<RawAccelOriginalInputConsentEvent> ConsentEvents { get; init; } = new();
     public int CandidatePackets { get; init; }
     public int TrustedPackets { get; init; }
     public int RejectedPackets { get; init; }
