@@ -2051,6 +2051,18 @@ public static class RawAccelSyncSettingsHistory
         }
 
         string groupId = groupRecords[0].ExperimentGroupId;
+        var powerPlan = LoadPowerPlan(groupId);
+        if (powerPlan == null || !RawAccelSyncPowerPlanning.Validate(powerPlan, groupId, out _))
+        {
+            reason = "Register the six-endpoint power analysis and fixed-N stopping plan before creating a counterbalanced order. The plan cannot be added after scheduled data collection.";
+            return false;
+        }
+        if (!powerPlan.CandidateIds.Contains(candidateId, StringComparer.Ordinal))
+        {
+            reason = "This candidate was not included in the immutable pre-registered comparison family. Start a new baseline group to add another candidate.";
+            return false;
+        }
+
         var baseline = groupRecords.Where(x => x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)
             .OrderBy(x => x.CreatedUtc).FirstOrDefault();
         var candidate = groupRecords.Where(x => !x.IsBaseline && !x.IsHoldout
@@ -2060,6 +2072,17 @@ public static class RawAccelSyncSettingsHistory
         if (baseline == null || candidate == null)
         {
             reason = "Complete a valid exploratory baseline and one valid exploratory run for this candidate before creating its schedule.";
+            return false;
+        }
+        int candidateIndex = Array.FindIndex(powerPlan.CandidateIds.ToArray(),
+            id => string.Equals(id, candidateId, StringComparison.Ordinal));
+        if (candidateIndex < 0
+            || !string.Equals(powerPlan.BaselineCandidateId, baseline.CandidateId, StringComparison.Ordinal)
+            || !string.Equals(powerPlan.BaselineProfileSignature, baseline.ProfileSignature, StringComparison.Ordinal)
+            || !string.Equals(powerPlan.CandidateProfileSignatures[candidateIndex], candidate.ProfileSignature, StringComparison.Ordinal)
+            || !string.Equals(powerPlan.ExperimentContextId, baseline.ExperimentContextId, StringComparison.Ordinal))
+        {
+            reason = "The selected baseline/candidate profile signatures no longer match the pre-registered power plan.";
             return false;
         }
         if (!SameExperimentContext(baseline, candidate, out string contextReason))
@@ -2108,8 +2131,10 @@ public static class RawAccelSyncSettingsHistory
             }
             var screeningSchedules = LoadProfileOrderSchedules(groupId)
                 .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
-            if (screeningSchedules.Length == 0
-                || screeningSchedules.Any(x => !IsProfileOrderScheduleComplete(x)))
+            if (screeningSchedules.Length != powerPlan.CandidateIds.Count
+                || screeningSchedules.Any(x => !IsProfileOrderScheduleComplete(x)
+                    || x.TargetSessionsPerCondition != powerPlan.PlannedSessionsPerCondition
+                    || !string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal)))
             {
                 reason = "All screening schedules in this group must be complete before creating the holdout schedule.";
                 return false;
@@ -2138,7 +2163,7 @@ public static class RawAccelSyncSettingsHistory
 
         int scheduleOrdinal = LoadProfileOrderSchedules().Count;
         var schedule = new RawAccelSyncProfileOrderSchedule(
-            1,
+            2,
             Guid.NewGuid().ToString("N"),
             groupId,
             baseline.ExperimentContextId,
@@ -2151,7 +2176,10 @@ public static class RawAccelSyncSettingsHistory
             warmupSeconds,
             minimumRestSeconds,
             DateTimeOffset.UtcNow,
-            Array.Empty<string>());
+            Array.Empty<string>(),
+            null,
+            powerPlan.PlannedSessionsPerCondition,
+            powerPlan.PlanId);
         if (!ValidateProfileOrderSchedule(schedule, out reason)) return false;
 
         string path = ProfileOrderSchedulePath(groupId, candidateId, stage);
@@ -2192,9 +2220,9 @@ public static class RawAccelSyncSettingsHistory
         if (!ValidateProfileOrderSchedule(schedule, out reason) || schedule == null) return false;
 
         int slot = schedule.CompletedRunIds.Count;
-        if (slot >= RawAccelSyncProfileOrder.SessionCount)
+        if (slot >= RawAccelSyncProfileOrder.TotalSessionCount(schedule))
         {
-            reason = "All eight profile-order slots are already committed.";
+            reason = $"All {RawAccelSyncProfileOrder.TotalSessionCount(schedule)} fixed-N profile-order slots are already committed.";
             return false;
         }
         string condition = RawAccelSyncProfileOrder.ConditionAt(schedule.OrderPattern, slot);
