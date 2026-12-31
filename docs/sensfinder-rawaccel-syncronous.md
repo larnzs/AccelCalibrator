@@ -379,9 +379,273 @@ A physical input-speed histogram would be extremely useful for seeing which part
 
 Therefore, the Finder must not label the current stream as physical hand speed or use it to claim that a player's real hand movements cluster at a particular pre-driver speed. Until a verified pre-driver stream is integrated, Gamma recommendations should be outcome-driven (overshoot, endpoint error, time, corrections, micro and tracking), with the imported profile used to identify the tested condition.
 
-## 6. First experiment: Gain A/B
+## 6. Smooth calibration — transition tails and perceived control
 
-### 6.1 Controlled variables
+### 6.1 What Smooth controls in Synchronous
+
+Smooth controls **the mathematical shape of the transition tails** as the Synchronous curve moves away from its anchor and approaches its low/high plateaus.
+
+It is not a time-based mouse filter. It does not average consecutive mouse packets, and Smooth = 1 does not mean that 100% of physical movement is damped.
+
+The official guide describes Smooth as controlling how quickly changes tail in and out. It recommends the default value 0.5 because this corresponds to the \(\tanh()\) function; Smooth = 0 produces immediate tailing and turns the S-like curve into a Z-like shape. [Official Raw Accel guide](https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md).
+
+Practical reading:
+
+- **Smooth = 0:** the curve has a hard, abrupt transition into and out of the low/high plateaus. The response can feel more direct or “raw” because the curve does not ease into the plateaus. It is still accelerated input; it is not Raw Input / acceleration-off.
+- **Smooth = 0.5:** the transition uses the \(\tanh\) shape. This is the official recommended default and a strong neutral baseline.
+- **Smooth = 1:** the tails are more extended. The curve approaches its plateaus more gradually over a wider speed interval. This can be perceived as a softer, less abrupt acceleration response, especially when movement speed changes around the transition.
+
+The user's practical observation — Smooth near 1 feels softer during tracking, while values near 0 feel more immediate and expose more small movement variation — is recorded as a valuable user-experience hypothesis. The mathematical qualification is that Smooth itself does not remove packet-level jitter. If the smoother feeling comes from suppressing packet fluctuations over time, that part belongs to Raw Accel's separate coalescing / half-life processing, particularly output smoothing.
+
+### 6.2 Exact formula and relationship with Gamma
+
+The Synchronous curve first maps input speed to normalized logarithmic space:
+
+\[
+q(v)=\frac{\gamma}{\ln(m)}\ln\left(\frac{v}{s}\right)
+\]
+
+Smooth determines the sharpness exponent:
+
+\[
+p=
+\begin{cases}
+16 & S=0\\
+0.5/S & S>0
+\end{cases}
+\]
+
+The activation shape applied to \(q\) is:
+
+\[
+A(q,S)=
+\begin{cases}
+\operatorname{clamp}(q,-1,1) & S=0\\
+\operatorname{sgn}(q)\left(\tanh(|q|^p)\right)^{1/p} & S>0
+\end{cases}
+\]
+
+The legacy Synchronous multiplier / Gain function is then:
+
+\[
+G(v)=\exp\left(\ln(m)\,A(q(v),S)\right)
+\]
+
+This formula makes the parameter relationship explicit:
+
+- **Gamma** scales how quickly the normalized log-speed coordinate \(q\) moves away from zero as speed moves away from Sync Speed.
+- **Smooth** determines how that normalized coordinate is bent into the transition shape and how it tails toward the plateaus.
+- **Motivity** still determines the asymptotic limits \(1/m\) and \(m\).
+- **Sync Speed** still determines the anchor at which the underlying Synchronous curve equals 1.
+
+Therefore Smooth and Gamma are coupled: changing either changes the observed transition, but in different mathematical ways. Gamma scales the log-speed distance; Smooth changes the nonlinear tail profile applied to that distance. A Gamma recommendation must be validated with the chosen Smooth, and a Smooth recommendation must be revalidated after a material Gamma change.
+
+For Smooth = 0.5, \(p=1\), giving the recommended \(\tanh(q)\) activation shape. For Smooth = 0, the code uses the hard linear clamp of \(q\). For Smooth = 1, \(p=0.5\), producing a different extended-tail profile:
+
+\[
+A(q,1)=\operatorname{sgn}(q)\left(\tanh(\sqrt{|q|})\right)^2
+\]
+
+The official implementation uses exactly \(p=16\) for Smooth = 0 and \(p=0.5/S\) otherwise. [Official implementation](https://github.com/RawAccelOfficial/rawaccel/blob/master/common/accel-synchronous.hpp).
+
+### 6.3 Gain ON changes what the player ultimately feels
+
+For this research phase, Gain remains **ON**. The curve \(G(v)\) above is the Gain function (the derivative of output velocity with respect to input velocity). The effective sensitivity is its running average:
+
+\[
+M(v)=\frac{1}{v}\int_0^v G(u)\,du,\qquad v>0
+\]
+
+So Smooth changes the Gain curve first, and the effective sensitivity seen in the output/input relationship is the integrated average of that curve.
+
+This matters because:
+
+- The Gain curve graph shows the instantaneous slope of output velocity versus input velocity.
+- The effective sensitivity graph shows output velocity divided by input velocity.
+- The two graphs are not interchangeable.
+- With Gain ON, the integrated sensitivity can soften or delay the apparent effect of changes visible in the Gain graph.
+- A curve that looks dramatically different in the Gain graph may produce a smaller difference in effective sensitivity over the speed region a player actually uses.
+
+### 6.4 Comparison graphs
+
+Illustrative fixed parameters:
+
+| Parameter | Value |
+|---|---:|
+| Gain | ON |
+| Motivity | 1.5 |
+| Gamma | 1.0 |
+| Sync Speed | 5 counts/ms |
+| Domain | 1 |
+| Range | 1 |
+| Smooth candidates | 0, 0.25, 0.5, 1 |
+
+The horizontal axis is input speed divided by Sync Speed on a logarithmic scale. These are mathematical comparisons, not an assertion that this Motivity, Gamma or Sync Speed is optimal for every player.
+
+**Graph A — Gain function**
+
+![Synchronous Gain function for different Smooth values](images/synchronous-smooth-gain-function.svg)
+
+The hard-transition Smooth = 0 curve reaches its plateaus first. As Smooth increases, the tails extend: for the same input-speed ratio near the transition, the curve stays closer to the central region for longer before approaching its asymptotes.
+
+**Graph B — effective sensitivity with Gain ON**
+
+![Effective sensitivity with Gain ON for different Smooth values](images/synchronous-smooth-effective-sensitivity.svg)
+
+This is the running-average sensitivity, not the raw Gain curve. Notice that Smooth = 1 has a more gradual rise in the high-speed region in this example. That may feel less abrupt on fast movements, but it may also reduce the high-speed output available at a given input speed.
+
+Selected values from the same numerical calculation:
+
+| Input speed / Sync Speed | Gain Smooth 0 | Gain Smooth 0.25 | Gain Smooth 0.5 | Gain Smooth 1 | Effective sens Smooth 0 | Effective sens Smooth 0.25 | Effective sens Smooth 0.5 | Effective sens Smooth 1 |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0.5× | 0.667 | 0.667 | 0.684 | 0.739 | 0.667 | 0.667 | 0.670 | 0.696 |
+| 1.0× | 1.000 | 1.000 | 1.000 | 1.000 | 0.722 | 0.726 | 0.736 | 0.768 |
+| 1.5× | 1.500 | 1.425 | 1.362 | 1.265 | 0.898 | 0.896 | 0.894 | 0.899 |
+| 2.0× | 1.500 | 1.498 | 1.462 | 1.353 | 1.049 | 1.041 | 1.026 | 1.003 |
+| 4.0× | 1.500 | 1.500 | 1.499 | 1.444 | 1.274 | 1.271 | 1.259 | 1.208 |
+
+Values are rounded to three decimals and use a numerical continuous integral for the Gain ON average. The live driver uses a finite lookup table, so small implementation-level differences are expected.
+
+### 6.5 What Smooth can change in aim
+
+The expected effects below are hypotheses to test, not universal outcomes.
+
+**Higher Smooth may help when:**
+
+- The player reports that acceleration feels abrupt as they transition from slow tracking to faster corrections.
+- Tracking becomes unstable specifically when hand speed crosses the active acceleration transition.
+- Fast target switches feel like they “kick” or change pace too suddenly, and a longer tail makes the acceleration change easier to anticipate.
+- The player prefers a more gradual speed-dependent response and accepts a slower approach to the high-speed plateau.
+
+**Higher Smooth may hurt when:**
+
+- Fast flicks become underpowered or take longer to reach the target.
+- The player needs the high-speed acceleration plateau but Smooth = 1 keeps the Gain function below that plateau for a larger speed interval.
+- Target-switch time increases or corrective movements increase because the output is no longer fast enough at the player's typical swipe speed.
+- The player perceives the response as too soft, vague, or less direct.
+
+**Lower Smooth may help when:**
+
+- The player values directness and wants the curve to reach its low/high plateaus quickly.
+- Fast movements need the configured high-speed Gain earlier.
+- A gradual tail feels too soft and produces repeated under-reaching.
+
+**Lower Smooth may hurt when:**
+
+- A hard transition feels abrupt as movement speed changes around the transition boundaries.
+- Small speed fluctuations close to a hard transition produce a noticeable change in acceleration response.
+- Fast target switches become harder to stop accurately, increasing overshoot depth, corrections or settling time.
+
+Important: Smooth = 0 is not equivalent to disabling acceleration or bypassing Raw Accel. It still applies the Synchronous multiplier and still uses the Motivity/Gamma/Sync Speed settings; it simply uses the hard-clamped activation shape.
+
+### 6.6 Distinguish curve Smooth from real temporal smoothing
+
+Raw Accel has separate packet coalescing / speed-processing controls. The official guide distinguishes three places where packets can be averaged:
+
+1. **Input-speed smoothing:** affects the speed estimate used to calculate acceleration. It changes the acceleration calculation but does not directly average final cursor output.
+2. **Sensitivity/scale smoothing:** smooths the scale or accelerated-sensitivity value used for acceleration. It affects how the acceleration amount changes, rather than directly filtering the final movement.
+3. **Output smoothing:** averages output movement itself. The guide identifies this as the setting that behaves like classic mouse smoothing; it can make the movement feel smoother but introduces a less direct connection and additional response delay.
+
+The driver's profile structure stores these separately as input-speed, scale, and output-speed smoothing half-life parameters. A half-life of zero disables the corresponding smoother in the current implementation.
+
+This gives the Finder two different questions:
+
+- **Curve-shape question:** does a different Smooth value make the speed-dependent acceleration profile easier to control?
+- **Temporal-filter question:** does packet averaging reduce unevenness or jitter, and what lag / loss of directness does it add?
+
+They must not be evaluated in the same experiment. To test the Synchronous Smooth curve, hold all three half-life settings unchanged. If they are zero, keep them zero. If the user's actual profile uses nonzero half-lives, preserve those values and record them. Later, test temporal smoothing as its own parameter family.
+
+The official guide explicitly states that only output smoothing feels like classic mouse smoothing; input and sensitivity smoothing affect only the acceleration calculation. [Raw Accel guide — Coalescion](https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md#coalescion). The current driver source separately initializes the three smoothers according to their half-life values. [Driver source](https://github.com/RawAccelOfficial/rawaccel/blob/master/common/rawaccel.hpp).
+
+### 6.7 Factors that must be considered before recommending Smooth
+
+Smooth is not an isolated “tracking smoothness” slider. Its result depends on the rest of the profile and the user's task mix:
+
+1. **Gamma:** changes how rapidly the curve moves through the activation function. Smooth and Gamma jointly determine transition shape.
+2. **Motivity:** determines the size of the available Gain range. A large range can make the same tail shape more consequential.
+3. **Sync Speed:** places the transition relative to the player's movement-speed distribution. If the anchor is wrong, Smooth may be tuned to compensate for a Sync Speed problem.
+4. **Gain:** Gain ON integrates the Gain curve into effective sensitivity; Smooth results under Gain ON cannot simply be copied to Gain OFF.
+5. **Domain and Range:** determine which input speeds are presented to the curve and how strongly the curve's deviation from 1 is applied.
+6. **Input mode / Lp norm / direction weights:** affect how two-dimensional movement becomes the speed value used by the curve.
+7. **Speed cap and half-life filters:** can truncate or smooth the signal before/after the curve. Keep these fixed in a Smooth experiment.
+8. **DPI and polling rate:** change the relationship between physical movement, counts, time and the curve's speed domain. Do not compare conditions with changed hardware normalization.
+9. **Playstyle and task distribution:** flick-heavy users may prioritize acquisition time and overshoot; tracking-heavy users may prioritize on-target time, error, jitter and lag; hybrid users need a balance.
+10. **Mousepad size and movement style:** available travel and arm/wrist movement patterns constrain the speeds and movement lengths the player can repeatedly produce.
+11. **Game-side telemetry quality:** current ValTrainer measurements are based on game-observed movement, potentially after driver transformation. They cannot certify the amount of physical hand jitter or the pre-driver packet noise.
+
+### 6.8 Recommendation strategy for the Finder
+
+The official baseline is **Smooth = 0.5**. The Finder should use it as the neutral starting point, not assume that 1 is best for tracking or that 0 is best for precision.
+
+**Stage A — isolate curve shape**
+
+- Keep Gain ON.
+- Fix game sensitivity at **3.1818181818**.
+- Fix Motivity, Gamma, Sync Speed, Domain, Range, Output DPI, input mode, Lp norm, XY ratios, Rotation, speed caps, DPI and polling rate.
+- Hold Input Speed, Scale and Output Half-life values unchanged across every candidate.
+- Compare a small Smooth bracket such as 0, 0.25, 0.5, 0.75 and 1, provided those values are accepted by the user's Raw Accel version/configuration.
+- Apply each candidate externally in Raw Accel; ValTrainer only records the profile snapshot and user confirmation.
+
+**Stage B — task-specific evaluation**
+
+- Tracking: on-target ratio, normalized tracking error, RMS deviation, jitter amplitude, lag, reversal frequency and reacquisition time.
+- Flick / target switch: overshoot frequency and depth, undershoot frequency and depth, initial movement time, confirmed hit time, correction count and settling time.
+- Micro-adjustment: hit rate, normalized endpoint error, micro overshoot/undershoot, target exits and fine-correction time.
+- Consistency: block-to-block spread and whether the result repeats across sessions.
+
+**Stage C — decide without conflating smoothing**
+
+- Prefer a higher Smooth candidate only when it improves tracking stability or reduces abrupt transition-related overshoot without unacceptable lag, under-reaching or slower acquisition.
+- Prefer a lower Smooth candidate only when its greater directness improves task outcomes without causing abrupt control changes, overshoot or additional corrections.
+- Do not use reduced screen jitter alone as proof that Smooth is filtering physical input noise.
+- If output jitter is the issue, run a separate temporal-smoothing experiment on the relevant half-life setting and explicitly measure the responsiveness / lag cost.
+- If two Smooth candidates are practically indistinguishable, retain 0.5 as the official baseline rather than claiming a false winner.
+
+### 6.9 Smooth-specific decision metrics
+
+**Tracking — primary for the user's stated Smooth use case**
+
+- On-target time ratio.
+- RMS and median tracking error, normalized by target size or target speed.
+- Jitter amplitude while the target is being followed.
+- Tracking lag / phase delay.
+- Reversal response and reacquisition time.
+- Unplanned target exits.
+
+**Flick and switching guardrails**
+
+- Overshoot / undershoot frequency and depth.
+- Initial movement time and confirmed acquisition time.
+- Post-flick correction count and settle time.
+- Hit rate, to prevent a visually smooth but inaccurate profile from winning.
+
+**Micro guardrails**
+
+- Fine-target hit rate.
+- Normalized endpoint error.
+- Micro-correction count and settle time.
+- Target exits during small corrections.
+
+**Interpretation note:** if the telemetry is post-driver, jitter metrics describe game-observed output jitter, not raw sensor jitter or exact physical hand tremor. Do not claim a raw-input jitter reduction without verified pre-driver telemetry.
+
+### 6.10 Interaction with the overall calibration chain
+
+The Synchronous parameters should be calibrated as a dependency chain, not as independent sliders:
+
+- **Gain:** first decide which output-velocity interpretation is being tested. This document's current working default is Gain ON.
+- **Sync Speed:** place the anchor in the useful movement-speed region.
+- **Motivity:** choose the low/high Gain envelope.
+- **Gamma:** choose how quickly the profile moves away from the anchor in log-speed space.
+- **Smooth:** choose how the curve tails into and out of that transition.
+- **Domain / Range and speed processing:** determine which movement signal reaches the curve and how strongly its deviation is applied.
+- **Temporal half-lives:** separately control packet/speed/scale/output averaging.
+
+This is a provisional order for research, not a claim that each parameter can be permanently finalized before the next. After changing Sync Speed, Motivity or Gamma, revalidate Smooth with a shorter confirmation test because its perceived effect depends on the transition region the player actually uses.
+
+
+## 7. First experiment: Gain A/B
+
+### 7.1 Controlled variables
 
 Use two externally configured profiles that differ only in Gain:
 
@@ -406,19 +670,19 @@ Keep all of the following identical:
 
 The user switches the profile in the Raw Accel interface. ValTrainer must not toggle the driver. Each captured session should include a settings snapshot and an explicit manual confirmation from the user.
 
-### 6.2 Trial ordering
+### 7.2 Trial ordering
 
 Avoid running all OFF trials first and all ON trials second. Use balanced, randomized or counterbalanced blocks (for example, ABBA / BAAB across repeated sessions) to reduce learning, fatigue and order effects.
 
 The experimental unit for uncertainty estimation should be the block/session, not every individual mouse sample treated as independent.
 
-### 6.3 Primary comparison
+### 7.3 Primary comparison
 
 The primary comparison should be **operational**: compare the two profiles with the same configured settings, including Output DPI. This answers the practical question: “Which profile works better when I switch only Gain?”
 
 A separate normalized curve-shape experiment may later compensate for global output scaling at a shared reference point. It must remain separate from the operational test because normalization changes the question being answered.
 
-## 7. Metrics for consistency and control
+## 8. Metrics for consistency and control
 
 No single metric should decide whether Gain is beneficial. Compare task-level outcomes and their stability across blocks.
 
@@ -463,7 +727,7 @@ For each task family, examine:
 
 The existing task scoring can provide a starting point, but the Gain experiment must preserve task-specific metrics alongside any combined score. A combined score must not hide a meaningful regression in micro-adjustment or tracking.
 
-## 8. Telemetry and interpretation limits
+## 9. Telemetry and interpretation limits
 
 Current Raw Accel session telemetry captures the movement observed by the game/ValTrainer path (for example, applied screen-relative movement). That movement may already have been transformed by the Raw Accel driver.
 
@@ -477,7 +741,7 @@ Therefore:
 
 The finder should clearly distinguish measured gameplay outcomes, imported configuration values, user-confirmed state, and any future verified pre-driver telemetry.
 
-## 9. Implementation constraints
+## 10. Implementation constraints
 
 The existing Raw Accel Sens Finder path currently resembles the ordinary Sens Finder and varies trial/game sensitivity. That behaviour is incompatible with this design.
 
@@ -505,18 +769,19 @@ Before relying on the evaluator for recommendations, compare the C# implementati
 
 Known areas requiring explicit validation include the zero-speed limit in Gain evaluation and the low-speed endpoint used by the curve graph. The offline evaluator must not show a discontinuity merely because it returns a placeholder value at zero.
 
-## 10. Open questions / next research steps
+## 11. Open questions / next research steps
 
 - Confirm whether the active profile uses **Whole / Combined** input or **By Component**. The correct vector-speed and axis evaluation path depends on this.
 - Confirm which driver-side setting the product should expose as the user's intended “Raw Accel sensitivity” control. Output DPI is a global output scaling stage, but that interpretation must be agreed before it becomes the candidate variable.
 - Define the exact minimum number of blocks/sessions and stopping rule for Gain A/B.
 - Decide how task-family trade-offs should affect the final recommendation.
-- After Gain is understood, investigate Motivity, Sync Speed and Smooth as separate dimensions. Gamma calibration is documented in Section 5. Keep XY ratio and Rotation as separate later experiments.
+- After the initial Gain comparison, continue the linked calibration research for Sync Speed, Motivity, Gamma and Smooth. Gamma is documented in Section 5 and Smooth in Section 6. Their recommendations must be revisited together after any major change to the anchor or gain envelope. Keep XY ratio and Rotation as separate later experiments.
 
-## 11. References
+## 12. References
 
 - Raw Accel official guide (Gamma, Sync Speed, Motivity, Smooth, Gain and input-speed model): https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md
-- Official Synchronous implementation (Gamma formula and Gain LUT): https://github.com/RawAccelOfficial/rawaccel/blob/master/common/accel-synchronous.hpp
+- Official Synchronous implementation (Gamma, Smooth formula and Gain LUT): https://github.com/RawAccelOfficial/rawaccel/blob/master/common/accel-synchronous.hpp
+- Official coalescing / packet-smoothing explanation: https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md#coalescion
 - Official default parameter structure (Gamma defaults to 1.0): https://github.com/RawAccelOfficial/rawaccel/blob/master/common/rawaccel-base.hpp
 - Official driver processing implementation: https://github.com/RawAccelOfficial/rawaccel/blob/master/common/rawaccel.hpp
 - Project formula notes: [RAWACCEL_FORMULAS.md](RAWACCEL_FORMULAS.md)
