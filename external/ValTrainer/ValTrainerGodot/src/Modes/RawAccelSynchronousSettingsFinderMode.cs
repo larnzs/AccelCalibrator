@@ -180,7 +180,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             yield return L.F($"TRIAL TYPE  {(orderSchedule != null ? $"{orderSchedule.Stage} · {(orderCondition == "A" ? "BASELINE A" : "CANDIDATE B")}" : repeatBaselineRun ? "BASELINE REPEAT" : baselineRun ? "BASELINE" : holdoutRun ? "HOLDOUT" : "CANDIDATE SCREENING")}");
         if (orderSchedule != null)
         {
-            yield return L.F($"ORDER  {orderSchedule.OrderPattern} · SESSION {Math.Min(orderSlotIndex + 1, RawAccelSyncProfileOrder.SessionCount)}/{RawAccelSyncProfileOrder.SessionCount}");
+            yield return L.F($"ORDER  {orderSchedule.OrderPattern} · SESSION {Math.Min(orderSlotIndex + 1, RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule))}/{RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule)}");
             if (phase == Phase.Warmup)
                 yield return L.F($"UNSCORED FAMILIARIZATION  {Math.Max(0, orderSchedule.WarmupSeconds - (Now - warmupStarted)):0} s");
             if (phase == Phase.ReadyToStart)
@@ -200,7 +200,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     public override string? Prompt => phase switch
     {
         Phase.AwaitConfirmation when orderSchedule != null =>
-            L.F($"Scheduled {orderSchedule.Stage} session {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.SessionCount}: condition {orderCondition} expects {(orderCondition == "A" ? "the exact baseline profile" : "the exact candidate profile")}. Load it in Raw Accel, verify it yourself, then press P. The driver is not programmatically verified."),
+            L.F($"Scheduled {orderSchedule.Stage} session {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule)}: condition {orderCondition} expects {(orderCondition == "A" ? "the exact baseline profile" : "the exact candidate profile")}. Load it in Raw Accel, verify it yourself, then press P. The driver is not programmatically verified."),
         Phase.AwaitConfirmation when requestedOrderScheduleId.Length > 0 =>
             L.N("The saved profile-order schedule could not be loaded. Return to Synchronous History."),
         Phase.AwaitConfirmation =>
@@ -822,7 +822,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             {
                 if (metrics.ValidBlocks <= 0)
                 {
-                    message = L.F($"Scheduled slot {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.SessionCount} was invalid. It remains due; repeat the same profile and slot after the required rest and familiarization.");
+                    message = L.F($"Scheduled slot {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule)} was invalid. It remains due; repeat the same profile and slot after the required rest and familiarization.");
                 }
                 else if (RawAccelSyncSettingsHistory.TryCompleteProfileOrderSession(
                              orderSchedule.ScheduleId, record, createdUtc,
@@ -830,9 +830,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 {
                     orderSchedule = updatedSchedule;
                     int completed = orderSchedule!.CompletedRunIds.Count;
-                    message = completed >= RawAccelSyncProfileOrder.SessionCount
-                        ? L.F($"{orderSchedule.Stage} counterbalanced schedule complete · {completed}/{RawAccelSyncProfileOrder.SessionCount} valid independent sessions.")
-                        : L.F($"Scheduled slot saved · {completed}/{RawAccelSyncProfileOrder.SessionCount}. Next condition: {RawAccelSyncProfileOrder.ConditionAt(orderSchedule.OrderPattern, completed)}.");
+                    message = completed >= RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule)
+                        ? L.F($"{orderSchedule.Stage} fixed-N schedule complete · {completed}/{RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule)} valid independent sessions.")
+                        : L.F($"Scheduled slot saved · {completed}/{RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule)}. Next condition: {RawAccelSyncProfileOrder.ConditionAt(orderSchedule.OrderPattern, completed)}.");
                 }
                 else
                 {
@@ -1012,7 +1012,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (orderSchedule != null)
         {
             yield return (L.N("Counterbalanced schedule"),
-                $"{orderSchedule.Stage} · {orderSchedule.OrderPattern} · session {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.SessionCount} · condition {orderCondition}");
+                $"{orderSchedule.Stage} · {orderSchedule.OrderPattern} · session {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule)} · condition {orderCondition}");
             yield return (L.N("Scheduled warm-up / minimum rest"),
                 $"{orderSchedule.WarmupSeconds:0.##} s / {orderSchedule.MinimumRestSeconds:0.##} s");
             if (orderRestAcknowledged)
@@ -1133,7 +1133,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             }
 
             orderSlotIndex = schedule.CompletedRunIds.Count;
-            if (orderSlotIndex >= RawAccelSyncProfileOrder.SessionCount)
+            if (orderSlotIndex >= RawAccelSyncProfileOrder.TotalSessionCount(schedule))
             {
                 phase = Phase.Blocked;
                 message = L.N("This profile-order schedule is complete. Create a new experiment group for another comparison.");
@@ -1147,7 +1147,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             {
                 string expectedLabel = orderCondition == "A" ? "BASELINE (A)" : "CANDIDATE (B)";
                 phase = Phase.Blocked;
-                message = L.F($"ORDER SLOT {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.SessionCount} EXPECTS {expectedLabel}. Current settings.json profile does not match. Change the profile externally, then launch this same next slot from Synchronous History. No trial was scored.");
+                message = L.F($"ORDER SLOT {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.TotalSessionCount(schedule)} EXPECTS {expectedLabel}. Current settings.json profile does not match. Change the profile externally, then launch this same next slot from Synchronous History. No trial was scored.");
                 return false;
             }
 
@@ -1204,6 +1204,15 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             experimentGroupId = baseline.ExperimentGroupId;
             var groupRecords = history.Where(x => string.Equals(x.ExperimentGroupId, experimentGroupId, StringComparison.Ordinal)).ToArray();
             var schedules = RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(experimentGroupId);
+            var registeredPowerPlan = RawAccelSyncSettingsHistory.LoadPowerPlan(experimentGroupId);
+
+            if (!holdoutRun && registeredPowerPlan != null
+                && !registeredPowerPlan.CandidateIds.Contains(candidateId, StringComparer.Ordinal))
+            {
+                phase = Phase.Blocked;
+                message = L.N("The registered study plan has locked its candidate comparison family. This profile was not pre-registered; start a new baseline group to test it.");
+                return false;
+            }
 
             if (holdoutRun)
             {
@@ -2643,7 +2652,7 @@ public static class RawAccelSyncSettingsHistory
             var incomplete = screeningSchedules.Where(x => !IsProfileOrderScheduleComplete(x)).ToArray();
             if (incomplete.Length > 0)
                 return new("Profile order schedule incomplete", null, previousPareto,
-                    incomplete.Select(x => $"{x.CandidateId}: {x.CompletedRunIds.Count}/{RawAccelSyncProfileOrder.SessionCount} sessions · {x.OrderPattern}")
+                    incomplete.Select(x => $"{x.CandidateId}: {x.CompletedRunIds.Count}/{RawAccelSyncProfileOrder.TotalSessionCount(x)} sessions · {x.OrderPattern}")
                         .Prepend("Candidate comparisons are withheld until every created counterbalanced screening schedule is complete.")
                         .ToArray(), Array.Empty<string>(), "Low");
 
@@ -2768,7 +2777,7 @@ public static class RawAccelSyncSettingsHistory
                     Array.Empty<string>(), "Low");
             if (!IsProfileOrderScheduleComplete(holdoutSchedule))
                 return new("Holdout order schedule incomplete", null, new[] { winner },
-                    new[] { $"Matched holdout order is {holdoutSchedule.CompletedRunIds.Count}/{RawAccelSyncProfileOrder.SessionCount} sessions ({holdoutSchedule.OrderPattern}). Complete all slots before review." },
+                    new[] { $"Matched holdout order is {holdoutSchedule.CompletedRunIds.Count}/{RawAccelSyncProfileOrder.TotalSessionCount(holdoutSchedule)} sessions ({holdoutSchedule.OrderPattern}). Complete all slots before review." },
                     Array.Empty<string>(), "Low");
 
             var committedIds = holdoutSchedule.CompletedRunIds.ToHashSet(StringComparer.Ordinal);
