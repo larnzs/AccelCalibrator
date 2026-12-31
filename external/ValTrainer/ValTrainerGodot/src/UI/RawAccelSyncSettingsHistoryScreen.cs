@@ -71,6 +71,14 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             var candidates = RawAccelSyncSettingsHistory.AggregateCandidates(groupRecords);
             var uncertaintyByCandidate = RawAccelSyncSettingsHistory.Uncertainty(groupRecords)
                 .ToDictionary(x => x.CandidateId, StringComparer.Ordinal);
+            var screeningSchedules = RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(group.Key)
+                .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
+            bool fixedNScreeningComplete = powerPlan != null
+                && screeningSchedules.Length == powerPlan.CandidateIds.Count
+                && screeningSchedules.All(x => RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete(x)
+                    && x.TargetSessionsPerCondition == powerPlan.PlannedSessionsPerCondition
+                    && string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal));
+            bool withholdScreeningOutcomes = usesCurrentProtocol && !fixedNScreeningComplete;
             string parameter = recommendation.Reasons.FirstOrDefault(x => x.StartsWith("Controlled parameter:", StringComparison.Ordinal))
                 ?? "Parameter not identified yet";
 
@@ -154,6 +162,16 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     $"{latest.MatchedPollTimeLock?.ToString() ?? "unknown"} · {latest.MatchedMinimumTimeMs?.ToString("0.###", Inv) ?? "—"}–{latest.MatchedMaximumTimeMs?.ToString("0.###", Inv) ?? "—"} ms", UiTheme.Text);
                 AddRow(rows, "Trial sequence seed",
                     latest.TrialSeed.ToString(Inv), UiTheme.Text);
+                if (withholdScreeningOutcomes)
+                {
+                    rows.AddChild(Paragraph(L.T(
+                        powerPlan == null
+                            ? "Screening outcome summaries are withheld until a valid power/stopping plan is registered for this current-protocol group."
+                            : "No interim efficacy look: screening metrics, confidence intervals and effect sizes are withheld until every pre-registered candidate reaches the fixed-N target.",
+                        UiTheme.Body, 13, UiTheme.Warn));
+                }
+                else
+                {
                 AddRow(rows, "Flick hit / overshoot / underreach",
                     $"{candidate.FlickHitRate?.ToString("P1", Inv) ?? "—"} / {candidate.FlickOvershootRate?.ToString("P1", Inv) ?? "—"} / {candidate.FlickUnderreachRate?.ToString("P1", Inv) ?? "—"}", UiTheme.Text);
                 AddRow(rows, "Flick first entry / movement onset",
@@ -214,6 +232,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 AddRow(rows, "Tracking spectrum quality",
                     latest.TrackingAnalysis?.SpectrumStatus ?? "Unavailable",
                     latest.TrackingAnalysis?.SpectrumValid == true ? UiTheme.Good : UiTheme.Dim);
+                }
                 AddRow(rows, "Raw input interpretation",
                     "Game-observed target-relative trajectory · not physical HID speed", UiTheme.Dim);
                 AddRow(rows, "Independent runs / valid samples",
@@ -362,8 +381,8 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             return input;
         }
 
-        var alphaInput = AddSingleField("Family-wise alpha", "Required · e.g. 0.05");
-        var powerInput = AddSingleField("Target statistical power", "Required · e.g. 0.80");
+        var alphaInput = AddSingleField("Family-wise alpha", "Required · from study design");
+        var powerInput = AddSingleField("Target statistical power", "Required · from study design");
         var sourceInput = AddSingleField("Pilot SD source / reference", "Required · session IDs, pilot or study");
         var rationaleInput = AddSingleField("Practical MDE rationale", "Required · why each change matters");
 
