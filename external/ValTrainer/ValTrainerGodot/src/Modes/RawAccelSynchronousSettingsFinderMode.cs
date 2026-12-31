@@ -2655,11 +2655,14 @@ public static class RawAccelSyncSettingsHistory
         bool hasCounterbalancedOrHoldoutData = screeningSchedules.Length > 0
             || groupRecords.Any(x => x.IsHoldout || !string.IsNullOrWhiteSpace(x.OrderScheduleId));
 
-        if (powerPlan == null && (candidatePreviewRecords.Length > 0 || hasCounterbalancedOrHoldoutData))
+        bool usesCurrentSessionSchema = groupRecords.Any(x => x.SchemaVersion >= 4);
+        bool requiresPowerPlan = usesCurrentSessionSchema || hasCounterbalancedOrHoldoutData;
+        if (powerPlan == null && requiresPowerPlan
+            && (candidatePreviewRecords.Length > 0 || hasCounterbalancedOrHoldoutData))
             return new("Power analysis required", null, previousPareto,
                 new[]
                 {
-                    "This experiment group has candidate previews or scheduled data but no pre-registered power/stopping plan. Candidate order cannot be made confirmatory retrospectively. Register the plan before scheduling, or start a new baseline group; existing sessions remain exploratory."
+                    "This experiment group has current-protocol candidate previews or scheduled data but no pre-registered power/stopping plan. Candidate order cannot be made confirmatory retrospectively. Register the plan before scheduling, or start a new baseline group; existing sessions remain exploratory."
                 }, Array.Empty<string>(), "Low");
 
         if (powerPlan != null)
