@@ -3192,7 +3192,7 @@ public static class RawAccelSyncSettingsHistory
                 {
                     using var stream = File.OpenRead(path);
                     var record = JsonSerializer.Deserialize<RawAccelSyncSettingsRunRecord>(stream);
-                    if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6, DriverProfileManuallyConfirmed: true })
+                    if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6 or 7, DriverProfileManuallyConfirmed: true })
                         result.Add(record);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
@@ -3225,7 +3225,7 @@ public static class RawAccelSyncSettingsHistory
                     {
                         using var stream = File.OpenRead(path);
                         var record = JsonSerializer.Deserialize<RawAccelSyncSettingsRunRecord>(stream, JsonOptions);
-                        if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6, DriverProfileManuallyConfirmed: true }
+                        if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6 or 7, DriverProfileManuallyConfirmed: true }
                             && string.Equals(record.RunId, runId, StringComparison.Ordinal))
                             result[runId] = record;
                     }
