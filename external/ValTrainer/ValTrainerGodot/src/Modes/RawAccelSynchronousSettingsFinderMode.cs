@@ -1244,7 +1244,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             TrackingStableReacquisitionMs: trackingAnalysis?.MedianStableReacquisitionAfterReversalMs,
             TrackingStableReacquisitionCount: stableTrackingReacquisitions,
             TrackingTargetExitCount: trackingGeometry?.TargetExitCount ?? 0,
-            TrackingTargetReentryCount: trackingGeometry?.TargetReentryCount ?? 0);
+            TrackingTargetReentryCount: trackingGeometry?.TargetReentryCount ?? 0,
+            TrackingStableAcquisitionCount: trackingGeometry?.StableAcquisitionTimeMs is not null ? 1 : 0,
+            TrackingTargetReversalCount: trackingAnalysis?.TargetReversalCount ?? 0);
     }
 
     static double Median(IReadOnlyList<double> values)
@@ -3306,7 +3308,19 @@ public static class RawAccelSyncSettingsHistory
                     MedianOf(x => x.TrackingReversalLeadMs),
                     MedianOf(x => x.TrackingReacquisitionMs),
                     MedianOf(x => x.FittsMeanThroughputBitsPerSecond),
-                    runs.Sum(x => x.FittsSequenceCount));
+                    runs.Sum(x => x.FittsSequenceCount),
+                    MedianOf(x => x.MedianMicroStableAcquisitionMs),
+                    runs.Sum(x => x.MicroStableAcquisitionCount),
+                    MedianOf(x => x.MicroFirstEntryToStableMs),
+                    MedianOf(x => x.TrackingFirstEntryMs),
+                    MedianOf(x => x.TrackingStableAcquisitionMs),
+                    MedianOf(x => x.TrackingFirstEntryToStableMs),
+                    MedianOf(x => x.TrackingStableReacquisitionMs),
+                    runs.Sum(x => x.TrackingStableReacquisitionCount),
+                    runs.Sum(x => x.TrackingTargetExitCount),
+                    runs.Sum(x => x.TrackingTargetReentryCount),
+                    runs.Sum(x => x.TrackingStableAcquisitionCount),
+                    runs.Sum(x => x.TrackingTargetReversalCount));
             })
             .ToArray();
     }
