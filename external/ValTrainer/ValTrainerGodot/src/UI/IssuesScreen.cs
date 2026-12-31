@@ -291,19 +291,24 @@ public partial class IssuesScreen : ScreenBase
             body.AddChild(Paragraph("CURRENT COACH CLASSIFICATION IS STILL LOADING · SAVED ISSUE HISTORY IS AVAILABLE BELOW",
                 UiTheme.Body, 12, UiTheme.Dim));
 
-        var toolbar = new HFlowContainer();
-        toolbar.AddThemeConstantOverride("h_separation", (int)(8 * k));
-        toolbar.AddThemeConstantOverride("v_separation", (int)(7 * k));
+        var toolbar = HBox(8 * k);
         toolbar.AddChild(TabButton("OVERVIEW", IssueTab.Overview));
         toolbar.AddChild(TabButton("SAMPLES", IssueTab.Samples));
         toolbar.AddChild(FilterButton("ALL", IssueFilter.All));
         toolbar.AddChild(FilterButton("ACTIVE", IssueFilter.Active));
         toolbar.AddChild(FilterButton("PAST", IssueFilter.Past));
+        toolbar.AddChild(Spacer(1, 0));
+        var refresh = Btn("REFRESH", VButton.Look.Ghost, RefreshHistory, 112, 38, 14);
+        refresh.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
+        toolbar.AddChild(refresh);
+        body.AddChild(toolbar);
+
+        var searchRow = HBox(8 * k);
         var input = new LineEdit
         {
             PlaceholderText = L.T("Search issue, drill, mode or evidence…"),
             Text = searchText,
-            CustomMinimumSize = new Vector2(280 * k, 36 * k),
+            CustomMinimumSize = new Vector2(0, 40 * k),
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             ClearButtonEnabled = true,
         };
@@ -313,9 +318,18 @@ public partial class IssuesScreen : ScreenBase
             sampleRowsLimit = IssueSamplePageSize;
             FillIssues(body);
         };
-        toolbar.AddChild(input);
-        toolbar.AddChild(Btn("REFRESH", VButton.Look.Ghost, RefreshHistory, 104, 36, 13));
-        body.AddChild(toolbar);
+        searchRow.AddChild(input);
+        searchRow.AddChild(Btn("CLEAR / SEARCH", VButton.Look.Secondary, () =>
+        {
+            if (input.Text.Length > 0)
+            {
+                input.Text = "";
+                searchText = "";
+                sampleRowsLimit = IssueSamplePageSize;
+                FillIssues(body);
+            }
+        }, 138, 38, 12));
+        body.AddChild(searchRow);
 
         var scroller = new ScrollContainer
         {
@@ -632,31 +646,39 @@ public partial class IssuesScreen : ScreenBase
             CustomMinimumSize = new Vector2(0, 2 * k),
             OnDraw = d => d.DrawRect(new Rect2(0, 0, d.Size.X, 2 * k), strip),
         });
-        var content = VBox(7 * k);
+        var content = VBox(11 * k);
         content.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         panel.AddChild(content);
+        // Keep a visual breathing-space after the panel title/divider and the severity marker.
+        content.AddChild(Spacer(0, 6 * k));
 
         if (diagnosis != null)
         {
-            content.AddChild(Lbl($"{CoachSkills.SeverityName(diagnosis.Severity)}  ·  {CoachSkills.Name(diagnosis.Skill)}  ·  {sampleCount:N0} SAMPLE(S)",
-                UiTheme.HudWide, 12, CoachSkills.SeverityColor(diagnosis.Severity)));
+            var meta = Paragraph($"{CoachSkills.SeverityName(diagnosis.Severity)}  ·  {CoachSkills.Name(diagnosis.Skill)}  ·  {sampleCount:N0} SAMPLE(S)",
+                UiTheme.HudWide, 13.5f, CoachSkills.SeverityColor(diagnosis.Severity));
+            meta.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            content.AddChild(meta);
             if (!string.IsNullOrWhiteSpace(diagnosis.Evidence))
-                content.AddChild(Paragraph(diagnosis.Evidence, UiTheme.Body, 15, UiTheme.Text));
+            {
+                var evidence = Paragraph(diagnosis.Evidence, UiTheme.Body, 15.5f, UiTheme.Text);
+                evidence.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+                content.AddChild(evidence);
+            }
         }
         else
         {
-            content.AddChild(Lbl("HISTORICAL · NOT FLAGGED BY THE CURRENT COACH PROFILE",
-                UiTheme.HudWide, 11, UiTheme.Faint));
+            content.AddChild(Paragraph("HISTORICAL · NOT FLAGGED BY THE CURRENT COACH PROFILE",
+                UiTheme.HudWide, 12, UiTheme.Faint));
             if (occurrences.Count > 0)
                 content.AddChild(Paragraph($"Last recorded: {occurrences[0].Run.When.ToLocalTime():yyyy-MM-dd HH:mm} · {occurrences[0].Moment.Label}",
-                    UiTheme.Body, 13, UiTheme.Dim));
+                    UiTheme.Body, 14, UiTheme.Dim));
         }
 
         string? why = !string.IsNullOrWhiteSpace(diagnosis?.Why) ? diagnosis!.Why : guidance?.Mechanism;
         if (!string.IsNullOrWhiteSpace(why))
         {
             content.AddChild(new SectionLabel { Text = "TECHNICAL EXPLANATION", K = k });
-            content.AddChild(Paragraph(why, UiTheme.Body, 14, UiTheme.Dim));
+            content.AddChild(Paragraph(why, UiTheme.Body, 15, UiTheme.Dim));
         }
 
         var fixes = diagnosis?.Fixes?.Where(x => !string.IsNullOrWhiteSpace(x)).ToArray();
@@ -665,25 +687,33 @@ public partial class IssuesScreen : ScreenBase
         {
             content.AddChild(new SectionLabel { Text = "HOW TO IMPROVE", K = k });
             foreach (string fix in fixes)
-                content.AddChild(Paragraph("• " + fix, UiTheme.Body, 14, UiTheme.Text));
+                content.AddChild(Paragraph("• " + fix, UiTheme.Body, 15, UiTheme.Text));
         }
 
         var drills = (diagnosis?.Drills ?? Array.Empty<string>())
             .Where(CoachData.HasDrill).Distinct().Take(3).ToList();
         if (drills.Count > 0)
         {
-            var drillRow = new HFlowContainer();
-            drillRow.AddThemeConstantOverride("h_separation", (int)(8 * k));
-            drillRow.AddThemeConstantOverride("v_separation", (int)(6 * k));
-            drillRow.AddChild(Lbl("PRACTISE", UiTheme.HudWide, 11, UiTheme.Dim));
+            var drillRow = HBox(8 * k);
+            var practise = Lbl("PRACTISE", UiTheme.HudWide, 12, UiTheme.Dim);
+            practise.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+            drillRow.AddChild(practise);
+            drillRow.AddChild(Spacer(1, 0));
+            var drillActions = new HFlowContainer();
+            drillActions.AddThemeConstantOverride("h_separation", (int)(8 * k));
+            drillActions.AddThemeConstantOverride("v_separation", (int)(6 * k));
+            drillActions.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
             foreach (string drill in drills)
-                drillRow.AddChild(Btn(L.Upper(CoachData.DrillName(drill)), VButton.Look.Secondary,
-                    () => CoachData.StartDrill(drill, CoachData.FocusFrom(diagnosis!)), 142, 36, 12));
+                drillActions.AddChild(Btn(L.Upper(CoachData.DrillName(drill)), VButton.Look.Secondary,
+                    () => CoachData.StartDrill(drill, CoachData.FocusFrom(diagnosis!)), 148, 38, 13));
+            drillRow.AddChild(drillActions);
             content.AddChild(drillRow);
         }
 
         var footer = HBox(8 * k);
-        footer.AddChild(Lbl($"{count} · {runs:N0} RUN(S)", UiTheme.Body, 12, UiTheme.Faint));
+        var footerMeta = Para($"{count} · {runs:N0} RUN(S)", UiTheme.Body, 13, UiTheme.Faint);
+        footerMeta.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        footer.AddChild(footerMeta);
         footer.AddChild(Spacer(1, 0));
         footer.AddChild(Btn("VIEW SAMPLES", VButton.Look.Secondary, () =>
         {
@@ -692,7 +722,7 @@ public partial class IssuesScreen : ScreenBase
             sampleRowsLimit = IssueSamplePageSize;
             RequestSampleMetrics();
             Rebuild();
-        }, 142, 36, 12));
+        }, 150, 38, 13));
         content.AddChild(footer);
         return panel;
     }
