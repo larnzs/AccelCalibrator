@@ -1274,7 +1274,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 LastCompletedUtc = interactionRecords[^1].CreatedUtc
             };
             var interactionAnalysis = RawAccelSyncFactorialInteraction.Analyze(
-                completeFactorialPlan, interactionRecords);
+                completeFactorialPlan, interactionRecords.Concat(new[] { factorialBaseline }).ToArray());
             Check("15.6 complete fixed-N data yields six endpoints, three adjusted contrasts per endpoint and Pareto cells",
                 interactionAnalysis != null && interactionAnalysis.Endpoints.Count == 6
                 && interactionAnalysis.Endpoints.All(x => x.FactorA != null && x.FactorB != null && x.Interaction != null)
