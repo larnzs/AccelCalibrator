@@ -2189,6 +2189,100 @@ public static class RawAccelSyncSettingsHistory
         }
     }
 
+    public static string AcquisitionPolicyFilePath(string experimentGroupId)
+    {
+        byte[] identity = Encoding.UTF8.GetBytes(experimentGroupId ?? "");
+        string key = Convert.ToHexString(SHA256.HashData(identity));
+        return Path.Combine(DirectoryPath, "acquisition-policy-" + key + ".json");
+    }
+
+    public static bool AcquisitionPolicyFileExists(string experimentGroupId) =>
+        !string.IsNullOrWhiteSpace(experimentGroupId)
+        && File.Exists(AcquisitionPolicyFilePath(experimentGroupId));
+
+    public static RawAccelSyncAcquisitionPolicy? LoadAcquisitionPolicy(string experimentGroupId)
+    {
+        if (string.IsNullOrWhiteSpace(experimentGroupId)) return null;
+        string path = AcquisitionPolicyFilePath(experimentGroupId);
+        try
+        {
+            if (!File.Exists(path)) return null;
+            using var stream = File.OpenRead(path);
+            var policy = JsonSerializer.Deserialize<RawAccelSyncAcquisitionPolicy>(stream, JsonOptions);
+            if (!RawAccelSyncAcquisitionPolicyValidation.Validate(policy, experimentGroupId, out _)) return null;
+            var schedules = LoadProfileOrderSchedules(experimentGroupId);
+            if (schedules.Any(x => policy!.RegisteredUtc >= x.CreatedUtc)) return null;
+            return policy;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Registers immutable task-specific dwell criteria after exploratory sessions and before any scheduled comparison.</summary>
+    public static bool TrySaveAcquisitionPolicy(
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
+        RawAccelSyncAcquisitionPolicy policy,
+        out string reason)
+    {
+        reason = "";
+        if (groupRecords == null || groupRecords.Count == 0
+            || groupRecords.Any(x => !string.Equals(x.ExperimentGroupId, groupRecords[0].ExperimentGroupId, StringComparison.Ordinal))
+            || string.IsNullOrWhiteSpace(groupRecords[0].ExperimentGroupId))
+        {
+            reason = "A single non-empty experiment group is required.";
+            return false;
+        }
+
+        string groupId = groupRecords[0].ExperimentGroupId;
+        string path = AcquisitionPolicyFilePath(groupId);
+        if (File.Exists(path))
+        {
+            reason = "An acquisition policy file already exists for this group. Its task dwell criteria are immutable.";
+            return false;
+        }
+        if (LoadProfileOrderSchedules(groupId).Count > 0
+            || groupRecords.Any(x => x.IsHoldout || !string.IsNullOrWhiteSpace(x.OrderScheduleId)
+                || !string.IsNullOrWhiteSpace(x.InteractionStudyId)))
+        {
+            reason = "Acquisition criteria must be registered before any counterbalanced or factorial session. Existing studies cannot be assigned thresholds retrospectively; start a fresh baseline group.";
+            return false;
+        }
+        var baseline = groupRecords.Where(x => x.IsBaseline && !x.IsHoldout
+                && x.Metrics.ValidBlocks > 0 && x.DriverProfileManuallyConfirmed)
+            .OrderBy(x => x.CreatedUtc).FirstOrDefault();
+        if (baseline == null)
+        {
+            reason = "A valid, manually confirmed baseline session is required before acquisition criteria can be registered.";
+            return false;
+        }
+        if (!RawAccelSyncAcquisitionPolicyValidation.Validate(policy, groupId, out reason)) return false;
+        DateTimeOffset latestSession = groupRecords.Max(x => x.CreatedUtc);
+        if (policy.RegisteredUtc < latestSession)
+        {
+            reason = "The acquisition policy must be registered after the exploratory sessions used to establish the baseline context.";
+            return false;
+        }
+
+        string? temporary = null;
+        try
+        {
+            Directory.CreateDirectory(DirectoryPath);
+            temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, System.IO.FileAccess.Write, FileShare.None))
+                JsonSerializer.Serialize(stream, policy, JsonOptions);
+            File.Move(temporary, path, overwrite: false);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            try { if (temporary != null && File.Exists(temporary)) File.Delete(temporary); } catch { }
+            reason = "Could not save the immutable acquisition policy: " + ex.Message;
+            return false;
+        }
+    }
+
     public static string TaskPriorityPolicyFilePath(string experimentGroupId)
     {
         byte[] identity = Encoding.UTF8.GetBytes(experimentGroupId ?? "");
@@ -2642,6 +2736,14 @@ public static class RawAccelSyncSettingsHistory
         if (powerPlan == null || !RawAccelSyncPowerPlanning.Validate(powerPlan, groupId, out _))
         {
             reason = "Register the six-endpoint power analysis and fixed-N stopping plan before creating a counterbalanced order. The plan cannot be added after scheduled data collection.";
+            return false;
+        }
+        var acquisitionPolicy = LoadAcquisitionPolicy(groupId);
+        if (acquisitionPolicy == null)
+        {
+            reason = AcquisitionPolicyFileExists(groupId)
+                ? "The stored acquisition policy is invalid or was registered after a schedule. Do not overwrite it; investigate the history or start a new baseline group."
+                : "Register the immutable 15.5 task-specific acquisition policy before creating any screening or holdout order schedule.";
             return false;
         }
         var existingScreeningSchedules = LoadProfileOrderSchedules(groupId)
