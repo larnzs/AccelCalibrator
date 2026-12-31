@@ -62,7 +62,8 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         {
             var groupRecords = group.OrderBy(x => x.CreatedUtc).ToArray();
             var baseline = groupRecords.FirstOrDefault(x => x.IsBaseline);
-            var recommendation = RawAccelSyncSettingsHistory.Recommendation(groupRecords);
+            var marginPolicy = RawAccelSyncSettingsHistory.LoadNonInferiorityMargins(group.Key);
+            var recommendation = RawAccelSyncSettingsHistory.Recommendation(groupRecords, marginPolicy);
             var candidates = RawAccelSyncSettingsHistory.AggregateCandidates(groupRecords);
             var uncertaintyByCandidate = RawAccelSyncSettingsHistory.Uncertainty(groupRecords)
                 .ToDictionary(x => x.CandidateId, StringComparer.Ordinal);
@@ -97,6 +98,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 summary.AddChild(Paragraph(L.T("· " + reason), UiTheme.Body, 13, UiTheme.Text));
             foreach (string tradeoff in recommendation.Tradeoffs)
                 summary.AddChild(Paragraph(L.T("TRADE-OFF · " + tradeoff), UiTheme.Body, 13, UiTheme.Dim));
+            stagePanel.AddChild(BuildNonInferiorityMarginsPanel(group.Key, groupRecords, marginPolicy, k));
             body.AddChild(stagePanel);
 
             foreach (var candidate in candidates.OrderByDescending(x => x.ValidBlocks))
@@ -238,6 +240,127 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 body.AddChild(card);
             }
         }
+    }
+
+
+    Control BuildNonInferiorityMarginsPanel(
+        string groupId,
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
+        RawAccelSyncNonInferiorityMargins? registered,
+        float k)
+    {
+        bool hasHoldout = groupRecords.Any(x => x.IsHoldout);
+        bool editable = registered == null && !hasHoldout;
+        var panel = new VPanel
+        {
+            Title = "PRE-REGISTER HOLDOUT NON-INFERIORITY MARGINS",
+            Caption = registered != null
+                ? "LOCKED · registered before holdout"
+                : hasHoldout
+                    ? "LOCKED · this group already contains holdout data"
+                    : "REQUIRED BEFORE THE FIRST H RUN · values are immutable once saved",
+            K = k,
+        };
+        var fields = new GridContainer
+        {
+            Columns = 2,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        panel.AddChild(fields);
+
+        LineEdit AddField(string label, double? value, string unit)
+        {
+            var row = new HBoxContainer
+            {
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                CustomMinimumSize = new Vector2(0, 42 * k),
+            };
+            var caption = new Label
+            {
+                Text = label + " · " + unit,
+                CustomMinimumSize = new Vector2(280 * k, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                AutowrapMode = TextServer.AutowrapMode.WordSmart,
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            };
+            var input = new LineEdit
+            {
+                Text = value?.ToString("0.###", Inv) ?? "",
+                PlaceholderText = "Required",
+                Editable = editable,
+                CustomMinimumSize = new Vector2(130 * k, 36 * k),
+                SizeFlagsHorizontal = SizeFlags.ShrinkEnd,
+            };
+            row.AddChild(caption);
+            row.AddChild(input);
+            fields.AddChild(row);
+            return input;
+        }
+
+        var flickHit = AddField("Flick hit-rate allowed drop", registered?.FlickHitRateDropPercentagePoints, "pp");
+        var microHit = AddField("Micro hit-rate allowed drop", registered?.MicroHitRateDropPercentagePoints, "pp");
+        var flickOver = AddField("Flick overshoot allowed increase", registered?.FlickOvershootIncreasePercentagePoints, "pp");
+        var flickUnder = AddField("Flick underreach allowed increase", registered?.FlickUnderreachIncreasePercentagePoints, "pp");
+        var microEndpoint = AddField("Micro endpoint-error allowed increase", registered?.MicroEndpointErrorIncreaseRadii, "R");
+        var trackingError = AddField("Tracking normalized-error allowed increase", registered?.TrackingNormalizedErrorIncreaseRadii, "R");
+
+        var note = new Label
+        {
+            Text = registered != null
+                ? $"Registered {registered.RegisteredUtc.ToLocalTime():yyyy-MM-dd HH:mm}. The policy cannot be edited after registration."
+                : hasHoldout
+                    ? "Margins cannot be added retrospectively after holdout results exist. Create a new baseline group and register margins before H."
+                    : "pp = absolute percentage points (for example, 2 means 2 pp). R = target radii. Choose practical tolerances before seeing holdout results; these are not confidence intervals or power targets.",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        panel.AddChild(note);
+
+        if (editable)
+        {
+            var actions = new HBoxContainer();
+            var save = new Button
+            {
+                Text = "SAVE AND LOCK SIX MARGINS",
+                CustomMinimumSize = new Vector2(260 * k, 44 * k),
+            };
+            var status = new Label
+            {
+                Text = "All six values are required. Rates use percentage points; error margins use R.",
+                AutowrapMode = TextServer.AutowrapMode.WordSmart,
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            };
+            save.Pressed += () =>
+            {
+                bool ReadMargin(LineEdit input, out double value) =>
+                    double.TryParse(input.Text, NumberStyles.Float, Inv, out value) && double.IsFinite(value);
+
+                if (!ReadMargin(flickHit, out double flickHitValue)
+                    || !ReadMargin(microHit, out double microHitValue)
+                    || !ReadMargin(flickOver, out double flickOverValue)
+                    || !ReadMargin(flickUnder, out double flickUnderValue)
+                    || !ReadMargin(microEndpoint, out double microEndpointValue)
+                    || !ReadMargin(trackingError, out double trackingErrorValue))
+                {
+                    status.Text = "Enter all six margins as finite numbers. No default is assumed.";
+                    return;
+                }
+
+                var policy = new RawAccelSyncNonInferiorityMargins(
+                    1, groupId, DateTimeOffset.UtcNow,
+                    flickHitValue, microHitValue, flickOverValue, flickUnderValue,
+                    microEndpointValue, trackingErrorValue);
+                if (RawAccelSyncSettingsHistory.TrySaveNonInferiorityMargins(groupRecords, policy, out string reason))
+                    Main.I.ShowRawAccelSyncSettingsHistory();
+                else
+                    status.Text = reason;
+            };
+            actions.AddChild(save);
+            actions.AddChild(status);
+            panel.AddChild(actions);
+        }
+
+        return panel;
     }
 
     void AddRow(VBoxContainer rows, string label, string value, Color tint)

@@ -463,6 +463,30 @@ public static class RawAccelSynchronousSettingsFinderCheck
             effect is { CohenD: > 0 } && difference is { CandidateMinusBaselineMean: > 0 }
             && difference.Lower95 > 0);
 
+        Check("non-inferiority accepts a small harmful point estimate when its full CI remains inside the registered margin",
+            RawAccelSyncNonInferiority.Evaluate(-0.08, -0.02, higherIsBetter: true, margin: 0.10)
+                == RawAccelSyncNonInferiorityDecision.NonInferior);
+        Check("non-inferiority rejects a CI wholly beyond the harmful margin",
+            RawAccelSyncNonInferiority.Evaluate(-0.13, -0.11, higherIsBetter: true, margin: 0.10)
+                == RawAccelSyncNonInferiorityDecision.Inferior
+            && RawAccelSyncNonInferiority.Evaluate(0.11, 0.13, higherIsBetter: false, margin: 0.10)
+                == RawAccelSyncNonInferiorityDecision.Inferior);
+        Check("non-inferiority remains inconclusive when the adjusted interval overlaps its margin boundary",
+            RawAccelSyncNonInferiority.Evaluate(-0.12, -0.08, higherIsBetter: true, margin: 0.10)
+                == RawAccelSyncNonInferiorityDecision.Inconclusive
+            && RawAccelSyncNonInferiority.Evaluate(0.08, 0.12, higherIsBetter: false, margin: 0.10)
+                == RawAccelSyncNonInferiorityDecision.Inconclusive);
+        Check("non-inferiority treats an interval touching the boundary as inconclusive",
+            RawAccelSyncNonInferiority.Evaluate(-0.10, -0.02, higherIsBetter: true, margin: 0.10)
+                == RawAccelSyncNonInferiorityDecision.Inconclusive);
+        Check("non-inferiority rejects invalid intervals and negative or non-finite margins",
+            RawAccelSyncNonInferiority.Evaluate(0.1, 0.0, higherIsBetter: true, margin: 0.1)
+                == RawAccelSyncNonInferiorityDecision.Invalid
+            && RawAccelSyncNonInferiority.Evaluate(0.0, 0.1, higherIsBetter: true, margin: double.NaN)
+                == RawAccelSyncNonInferiorityDecision.Invalid
+            && RawAccelSyncNonInferiority.Evaluate(0.0, 0.1, higherIsBetter: true, margin: -0.1)
+                == RawAccelSyncNonInferiorityDecision.Invalid);
+
         var recommendationState = CreateState(outputDpi: 1000, defaultDpi: 0);
         var recommendationPreflight = RawAccelSynchronousSettingsFinder.BuildPreflight(
             800, RawAccelSynchronousSettingsFinder.FixedGameSensitivity, recommendationState, "default");
@@ -542,11 +566,34 @@ public static class RawAccelSynchronousSettingsFinderCheck
             holdout: true, baseline: false, count: 3, DateTimeOffset.UtcNow.AddMinutes(-30));
         var successfulHistory = baselineRecords.Concat(winnerRecords)
             .Concat(baselineHoldoutRecords).Concat(winnerHoldoutRecords).ToArray();
-        var recommendation = RawAccelSyncSettingsHistory.Recommendation(successfulHistory);
-        Check("history requires one controlled parameter and matched baseline/winner holdout sessions",
-            recommendation.Status == "Holdout reviewed · uncertainty reported"
+        var testMargins = new RawAccelSyncNonInferiorityMargins(
+            1, "sync-speed-stage-1", DateTimeOffset.UtcNow.AddHours(-2),
+            FlickHitRateDropPercentagePoints: 1.0,
+            MicroHitRateDropPercentagePoints: 1.0,
+            FlickOvershootIncreasePercentagePoints: 1.0,
+            FlickUnderreachIncreasePercentagePoints: 1.0,
+            MicroEndpointErrorIncreaseRadii: 0.10,
+            TrackingNormalizedErrorIncreaseRadii: 0.10);
+        Check("non-inferiority margins validate only for their registered group and permitted units",
+            RawAccelSyncSettingsHistory.ValidateNonInferiorityMargins(testMargins, "sync-speed-stage-1", out _)
+            && !RawAccelSyncSettingsHistory.ValidateNonInferiorityMargins(
+                testMargins with { FlickHitRateDropPercentagePoints = -0.1 }, "sync-speed-stage-1", out _)
+            && !RawAccelSyncSettingsHistory.ValidateNonInferiorityMargins(
+                testMargins, "another-group", out _));
+
+        var recommendation = RawAccelSyncSettingsHistory.Recommendation(successfulHistory, testMargins);
+        Check("history requires one controlled parameter and matched holdout sessions that pass registered non-inferiority margins",
+            recommendation.Status == "Holdout reviewed · non-inferiority established"
             && recommendation.CandidateId == "winner"
-            && recommendation.Confidence.Contains("Exploratory", StringComparison.Ordinal));
+            && recommendation.Confidence.Contains("non-inferiority", StringComparison.OrdinalIgnoreCase));
+
+        var missingMarginGroup = "holdout-no-margin-" + Guid.NewGuid().ToString("N");
+        var missingMarginHistory = successfulHistory.Select(x => x with
+            { ExperimentGroupId = missingMarginGroup }).ToArray();
+        var missingMarginRecommendation = RawAccelSyncSettingsHistory.Recommendation(missingMarginHistory);
+        Check("holdout history with no margins registered before H cannot recommend a candidate",
+            missingMarginRecommendation.Status == "Holdout margins required"
+            && missingMarginRecommendation.CandidateId == null);
 
         var uncertainty = RawAccelSyncSettingsHistory.Uncertainty(
             baselineRecords.Concat(winnerRecords).ToArray());
@@ -583,7 +630,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
             count: 3, DateTimeOffset.UtcNow.AddMinutes(2));
         var failingHoldout = RawAccelSyncSettingsHistory.Recommendation(
             baselineRecords.Concat(winnerRecords).Concat(baselineHoldoutRecords)
-                .Concat(failingHoldoutRecords).ToArray());
+                .Concat(failingHoldoutRecords).ToArray(), testMargins);
         Check("matched holdout regression prevents a candidate recommendation",
             failingHoldout.Status == "Holdout regression detected" && failingHoldout.CandidateId == null);
 
@@ -631,7 +678,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
             DateTimeOffset.UtcNow.AddMinutes(3));
         var inconclusiveHoldout = RawAccelSyncSettingsHistory.Recommendation(
             baselineRecords.Concat(winnerRecords).Concat(baselineHoldoutRecords)
-                .Concat(unresolvedHoldoutRecords).ToArray());
+                .Concat(unresolvedHoldoutRecords).ToArray(), testMargins);
         Check("matched holdout with overlapping intervals is inconclusive and cannot recommend a winner",
             inconclusiveHoldout.Status == "Holdout inconclusive" && inconclusiveHoldout.CandidateId == null);
 

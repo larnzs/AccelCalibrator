@@ -926,6 +926,12 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                     message = L.N("This profile has no valid screening run in the selected baseline group. Run it as a candidate before a holdout.");
                     return false;
                 }
+                if (RawAccelSyncSettingsHistory.LoadNonInferiorityMargins(experimentGroupId) == null)
+                {
+                    phase = Phase.Blocked;
+                    message = L.N("Holdout is blocked until all six non-inferiority margins are pre-registered in Synchronous History. If this group already contains an unregistered holdout, start a new baseline group; margins cannot be added retroactively.");
+                    return false;
+                }
             }
             else
             {
@@ -1116,10 +1122,167 @@ public sealed record RawAccelSyncSettingsRunRecord(
     IReadOnlyList<RawAccelSyncStratumSummary>? StratumSummaries = null,
     int DroppedCaptureSamples = 0);
 
+public sealed record RawAccelSyncNonInferiorityMargins(
+    int SchemaVersion,
+    string ExperimentGroupId,
+    DateTimeOffset RegisteredUtc,
+    double FlickHitRateDropPercentagePoints,
+    double MicroHitRateDropPercentagePoints,
+    double FlickOvershootIncreasePercentagePoints,
+    double FlickUnderreachIncreasePercentagePoints,
+    double MicroEndpointErrorIncreaseRadii,
+    double TrackingNormalizedErrorIncreaseRadii);
+
+public enum RawAccelSyncNonInferiorityDecision
+{
+    NonInferior,
+    Inferior,
+    Inconclusive,
+    Invalid
+}
+
+public static class RawAccelSyncNonInferiority
+{
+    /// <summary>Evaluates an adjusted CI against a pre-registered one-sided NI boundary.</summary>
+    public static RawAccelSyncNonInferiorityDecision Evaluate(
+        double lower95, double upper95, bool higherIsBetter, double margin)
+    {
+        if (!double.IsFinite(lower95) || !double.IsFinite(upper95)
+            || lower95 > upper95 || !double.IsFinite(margin) || margin < 0)
+            return RawAccelSyncNonInferiorityDecision.Invalid;
+
+        double harmfulBoundary = higherIsBetter ? -margin : margin;
+        if (higherIsBetter)
+        {
+            if (upper95 < harmfulBoundary) return RawAccelSyncNonInferiorityDecision.Inferior;
+            if (lower95 > harmfulBoundary) return RawAccelSyncNonInferiorityDecision.NonInferior;
+        }
+        else
+        {
+            if (lower95 > harmfulBoundary) return RawAccelSyncNonInferiorityDecision.Inferior;
+            if (upper95 < harmfulBoundary) return RawAccelSyncNonInferiorityDecision.NonInferior;
+        }
+        // Equality with, or overlap of, the boundary is not enough to establish NI.
+        return RawAccelSyncNonInferiorityDecision.Inconclusive;
+    }
+}
+
 public static class RawAccelSyncSettingsHistory
 {
     static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     public static string DirectoryPath => Paths.DataSubDir("rawaccel/sync-settings-finder");
+
+    static string NonInferiorityPolicyPath(string experimentGroupId)
+    {
+        byte[] identity = System.Text.Encoding.UTF8.GetBytes(experimentGroupId);
+        string key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(identity));
+        return Path.Combine(DirectoryPath, "holdout-noninferiority-" + key + ".json");
+    }
+
+    public static bool ValidateNonInferiorityMargins(
+        RawAccelSyncNonInferiorityMargins? margins, string expectedExperimentGroupId, out string reason)
+    {
+        reason = "";
+        if (margins == null)
+        {
+            reason = "No pre-registered non-inferiority margins were supplied.";
+            return false;
+        }
+        if (margins.SchemaVersion != 1
+            || string.IsNullOrWhiteSpace(expectedExperimentGroupId)
+            || !string.Equals(margins.ExperimentGroupId, expectedExperimentGroupId, StringComparison.Ordinal))
+        {
+            reason = "The non-inferiority policy schema or experiment-group identity is invalid.";
+            return false;
+        }
+        if (margins.RegisteredUtc == default
+            || !double.IsFinite(margins.FlickHitRateDropPercentagePoints)
+            || !double.IsFinite(margins.MicroHitRateDropPercentagePoints)
+            || !double.IsFinite(margins.FlickOvershootIncreasePercentagePoints)
+            || !double.IsFinite(margins.FlickUnderreachIncreasePercentagePoints)
+            || !double.IsFinite(margins.MicroEndpointErrorIncreaseRadii)
+            || !double.IsFinite(margins.TrackingNormalizedErrorIncreaseRadii)
+            || margins.FlickHitRateDropPercentagePoints < 0 || margins.FlickHitRateDropPercentagePoints > 100
+            || margins.MicroHitRateDropPercentagePoints < 0 || margins.MicroHitRateDropPercentagePoints > 100
+            || margins.FlickOvershootIncreasePercentagePoints < 0 || margins.FlickOvershootIncreasePercentagePoints > 100
+            || margins.FlickUnderreachIncreasePercentagePoints < 0 || margins.FlickUnderreachIncreasePercentagePoints > 100
+            || margins.MicroEndpointErrorIncreaseRadii < 0
+            || margins.TrackingNormalizedErrorIncreaseRadii < 0)
+        {
+            reason = "All six margins must be finite and non-negative; rate margins must be within 0–100 percentage points.";
+            return false;
+        }
+        return true;
+    }
+
+    public static RawAccelSyncNonInferiorityMargins? LoadNonInferiorityMargins(string experimentGroupId)
+    {
+        if (string.IsNullOrWhiteSpace(experimentGroupId)) return null;
+        string path = NonInferiorityPolicyPath(experimentGroupId);
+        try
+        {
+            if (!File.Exists(path)) return null;
+            using var stream = File.OpenRead(path);
+            var margins = JsonSerializer.Deserialize<RawAccelSyncNonInferiorityMargins>(stream, JsonOptions);
+            return ValidateNonInferiorityMargins(margins, experimentGroupId, out _) ? margins : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Saves one immutable group policy before any holdout record exists.</summary>
+    public static bool TrySaveNonInferiorityMargins(
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
+        RawAccelSyncNonInferiorityMargins margins,
+        out string reason)
+    {
+        reason = "";
+        if (groupRecords == null || groupRecords.Count == 0)
+        {
+            reason = "No experiment group was supplied.";
+            return false;
+        }
+        string groupId = groupRecords[0].ExperimentGroupId;
+        if (string.IsNullOrWhiteSpace(groupId)
+            || groupRecords.Any(x => !string.Equals(x.ExperimentGroupId, groupId, StringComparison.Ordinal)))
+        {
+            reason = "The supplied records do not belong to one valid experiment group.";
+            return false;
+        }
+        if (groupRecords.Any(x => x.IsHoldout))
+        {
+            reason = "Margins cannot be registered or changed after a holdout session exists. Start a new baseline group.";
+            return false;
+        }
+        if (!ValidateNonInferiorityMargins(margins, groupId, out reason))
+            return false;
+
+        string path = NonInferiorityPolicyPath(groupId);
+        if (File.Exists(path))
+        {
+            reason = "This experiment group's margins are already registered and immutable.";
+            return false;
+        }
+
+        string? temporary = null;
+        try
+        {
+            Directory.CreateDirectory(DirectoryPath);
+            temporary = path + ".tmp";
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, System.IO.FileAccess.Write, FileShare.None))
+                JsonSerializer.Serialize(stream, margins, JsonOptions);
+            File.Move(temporary, path, overwrite: false);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            try { if (temporary != null && File.Exists(temporary)) File.Delete(temporary); } catch { }
+            reason = "Could not save the immutable non-inferiority policy: " + ex.Message;
+            return false;
+        }
+    }
 
     public static string? Save(RawAccelSyncSettingsRunRecord record)
     {
@@ -1283,7 +1446,9 @@ public static class RawAccelSyncSettingsHistory
         }).ToArray();
     }
 
-    public static RawAccelSyncRecommendation Recommendation(IReadOnlyList<RawAccelSyncSettingsRunRecord> records)
+    public static RawAccelSyncRecommendation Recommendation(
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> records,
+        RawAccelSyncNonInferiorityMargins? suppliedMargins = null)
     {
         if (records == null || records.Count == 0)
             return new("Insufficient data", null, Array.Empty<string>(),
@@ -1387,6 +1552,31 @@ public static class RawAccelSyncSettingsHistory
                 new[] { "The baseline remains on the Pareto frontier as the preferred non-regressing profile. No parameter change is recommended." },
                 Array.Empty<string>(), "Uncertainty intervals available");
 
+        var margins = suppliedMargins ?? LoadNonInferiorityMargins(latestRecord.ExperimentGroupId);
+        if (!ValidateNonInferiorityMargins(margins, latestRecord.ExperimentGroupId, out string marginError))
+        {
+            bool holdoutAlreadyExists = groupRecords.Any(x => x.IsHoldout);
+            return provisional with
+            {
+                Status = "Holdout margins required",
+                CandidateId = null,
+                Confidence = "Low",
+                Reasons = provisional.Reasons.Concat(new[]
+                {
+                    holdoutAlreadyExists
+                        ? marginError + " This group already has holdout data, so margins cannot be registered retroactively; start a fresh baseline group."
+                        : marginError + " Open Synchronous History and pre-register all six margins before pressing H."
+                }).ToArray()
+            };
+        }
+        var firstHoldoutUtc = groupRecords.Where(x => x.IsHoldout)
+            .Select(x => x.CreatedUtc).DefaultIfEmpty(DateTimeOffset.MaxValue).Min();
+        var registeredMargins = margins!;
+        if (firstHoldoutUtc != DateTimeOffset.MaxValue && registeredMargins.RegisteredUtc >= firstHoldoutUtc)
+            return new("Holdout policy registered too late", null, new[] { winner },
+                new[] { "The non-inferiority margins were registered after the first holdout session. They cannot be applied retrospectively; start a fresh baseline group and register margins before H." },
+                Array.Empty<string>(), "Low");
+
         var holdoutBase = groupRecords.Where(x => x.IsHoldout
             && x.Metrics.ValidBlocks > 0
             && string.Equals(x.CandidateId, baseline.CandidateId, StringComparison.Ordinal)
@@ -1423,20 +1613,27 @@ public static class RawAccelSyncSettingsHistory
                 new[] { "The matched holdout sessions could not be aggregated." },
                 Array.Empty<string>(), "Low");
 
-        var comparisons = new (string Name, double[] Baseline, double[] Candidate, bool HigherIsBetter)[]
+        var comparisons = new (string Name, double[] Baseline, double[] Candidate,
+            bool HigherIsBetter, double Margin)[]
         {
             ("Flick hit rate", holdoutBase.Select(x => x.Metrics.FlickHitRate ?? double.NaN).ToArray(),
-                holdoutCandidate.Select(x => x.Metrics.FlickHitRate ?? double.NaN).ToArray(), true),
+                holdoutCandidate.Select(x => x.Metrics.FlickHitRate ?? double.NaN).ToArray(),
+                true, registeredMargins.FlickHitRateDropPercentagePoints / 100.0),
             ("Micro hit rate", holdoutBase.Select(x => x.Metrics.MicroHitRate ?? double.NaN).ToArray(),
-                holdoutCandidate.Select(x => x.Metrics.MicroHitRate ?? double.NaN).ToArray(), true),
+                holdoutCandidate.Select(x => x.Metrics.MicroHitRate ?? double.NaN).ToArray(),
+                true, registeredMargins.MicroHitRateDropPercentagePoints / 100.0),
             ("Flick overshoot rate", holdoutBase.Select(x => x.Metrics.FlickOvershootRate ?? double.NaN).ToArray(),
-                holdoutCandidate.Select(x => x.Metrics.FlickOvershootRate ?? double.NaN).ToArray(), false),
+                holdoutCandidate.Select(x => x.Metrics.FlickOvershootRate ?? double.NaN).ToArray(),
+                false, registeredMargins.FlickOvershootIncreasePercentagePoints / 100.0),
             ("Flick underreach rate", holdoutBase.Select(x => x.Metrics.FlickUnderreachRate ?? double.NaN).ToArray(),
-                holdoutCandidate.Select(x => x.Metrics.FlickUnderreachRate ?? double.NaN).ToArray(), false),
+                holdoutCandidate.Select(x => x.Metrics.FlickUnderreachRate ?? double.NaN).ToArray(),
+                false, registeredMargins.FlickUnderreachIncreasePercentagePoints / 100.0),
             ("Micro endpoint error", holdoutBase.Select(x => x.Metrics.MedianMicroEndpointErrorRadii ?? double.NaN).ToArray(),
-                holdoutCandidate.Select(x => x.Metrics.MedianMicroEndpointErrorRadii ?? double.NaN).ToArray(), false),
+                holdoutCandidate.Select(x => x.Metrics.MedianMicroEndpointErrorRadii ?? double.NaN).ToArray(),
+                false, registeredMargins.MicroEndpointErrorIncreaseRadii),
             ("Tracking normalized error", holdoutBase.Select(x => x.Metrics.TrackingNormalizedErrorRms ?? double.NaN).ToArray(),
-                holdoutCandidate.Select(x => x.Metrics.TrackingNormalizedErrorRms ?? double.NaN).ToArray(), false),
+                holdoutCandidate.Select(x => x.Metrics.TrackingNormalizedErrorRms ?? double.NaN).ToArray(),
+                false, registeredMargins.TrackingNormalizedErrorIncreaseRadii),
         };
 
         var missing = comparisons.Where(x => x.Baseline.Count(double.IsFinite) < 3
@@ -1449,23 +1646,45 @@ public static class RawAccelSyncSettingsHistory
 
         var resolvedRegressions = new List<string>();
         var unresolved = new List<string>();
+        var nonInferiorGuardrails = new List<string>();
         foreach (var item in comparisons)
         {
             // Bonferroni-adjusted intervals keep the six predeclared guardrails at 95% family-wise coverage.
             var ci = RawAccelSyncStatistics.IndependentMeanDifferenceConfidenceInterval(
                 item.Baseline, item.Candidate, familywiseAlpha: 0.05, simultaneousComparisons: comparisons.Length);
-            var effect = RawAccelSyncStatistics.IndependentCohenD(item.Baseline, item.Candidate);
-            if (ci == null || effect == null)
+            if (ci == null)
             {
-                unresolved.Add(item.Name + ": simultaneous CI/effect size unavailable (often zero or insufficient session variance)");
+                unresolved.Add(item.Name + ": simultaneous session-level CI unavailable (insufficient sessions or zero observed variance)");
                 continue;
             }
-            bool regression = item.HigherIsBetter ? ci.Upper95 < 0 : ci.Lower95 > 0;
-            bool nonHarmfulEstablished = item.HigherIsBetter ? ci.Lower95 > 0 : ci.Upper95 < 0;
-            if (regression)
-                resolvedRegressions.Add($"{item.Name}: Bonferroni-adjusted candidate-minus-baseline 95% family-wise CI [{ci.Lower95:0.###}, {ci.Upper95:0.###}] indicates a resolved regression (Cohen's d={effect.CohenD:0.###}).");
-            else if (!nonHarmfulEstablished)
-                unresolved.Add(item.Name + $": adjusted 95% CI [{ci.Lower95:0.###}, {ci.Upper95:0.###}] does not establish non-inferiority.");
+
+            var effect = RawAccelSyncStatistics.IndependentCohenD(item.Baseline, item.Candidate);
+            var decision = RawAccelSyncNonInferiority.Evaluate(
+                ci.Lower95, ci.Upper95, item.HigherIsBetter, item.Margin);
+            string effectText = effect == null ? "Cohen's d unavailable" : $"Cohen's d={effect.CohenD:0.###}";
+            if (decision == RawAccelSyncNonInferiorityDecision.Inferior)
+            {
+                double boundary = item.HigherIsBetter ? -item.Margin : item.Margin;
+                resolvedRegressions.Add(
+                    $"{item.Name}: adjusted 95% family-wise CI [{ci.Lower95:0.###}, {ci.Upper95:0.###}] lies wholly beyond the harmful NI boundary {boundary:0.###} ({effectText}).");
+            }
+            else if (decision == RawAccelSyncNonInferiorityDecision.NonInferior)
+            {
+                bool pointEstimateWorse = item.HigherIsBetter
+                    ? ci.CandidateMinusBaselineMean < 0
+                    : ci.CandidateMinusBaselineMean > 0;
+                nonInferiorGuardrails.Add(
+                    $"{item.Name}: non-inferiority established against margin {item.Margin:0.###}; "
+                    + (pointEstimateWorse
+                        ? $"the point estimate is on the worse side but remains within the pre-registered margin (CI [{ci.Lower95:0.###}, {ci.Upper95:0.###}]; {effectText})."
+                        : $"the adjusted CI clears the NI boundary (CI [{ci.Lower95:0.###}, {ci.Upper95:0.###}]; {effectText})."));
+            }
+            else
+            {
+                double boundary = item.HigherIsBetter ? -item.Margin : item.Margin;
+                unresolved.Add(
+                    $"{item.Name}: adjusted 95% CI [{ci.Lower95:0.###}, {ci.Upper95:0.###}] overlaps the harmful NI boundary {boundary:0.###}; non-inferiority is not established.");
+            }
         }
 
         if (resolvedRegressions.Count > 0)
@@ -1489,18 +1708,21 @@ public static class RawAccelSyncSettingsHistory
             ? "Screening uncertainty summaries are unavailable."
             : $"Independent screening sessions: {uncertainty.IndependentSessions}; Flick hit-rate 95% CI: {Format(uncertainty.FlickHitRate95)}; Micro hit-rate 95% CI: {Format(uncertainty.MicroHitRate95)}; Tracking-error 95% CI: {Format(uncertainty.TrackingError95)}.";
         string holdoutText = unresolved.Count == 0
-            ? "The matched holdout did not show a regression whose 95% interval lay wholly in the harmful direction. This is not proof of equivalence or population-level improvement."
+            ? "All six adjusted intervals established non-inferiority against the margins registered before the first holdout. Non-inferiority is not equivalence and is not proof of population-level improvement."
             : "Some guardrail comparisons remain unresolved: " + string.Join("; ", unresolved);
         var reviewed = RawAccelSynchronousSettingsFinder.Recommend(screeningMetrics, holdoutConfirmed: true);
         return reviewed with
         {
-            Status = "Holdout reviewed · uncertainty reported",
-            Confidence = "Exploratory · not a population-level guarantee",
+            Status = "Holdout reviewed · non-inferiority established",
+            Confidence = "Exploratory · non-inferiority on registered guardrails",
             Reasons = reviewed.Reasons.Concat(new[]
             {
                 $"Controlled parameter: {testedParameter}.",
                 uncertaintyText,
                 holdoutText,
+                "Pre-registered non-inferiority margins:"
+            }).Concat(nonInferiorGuardrails).Concat(new[]
+            {
                 "The simultaneous intervals use independent sessions as observations and Bonferroni family-wise control across the six predeclared outcomes. Candidate-order counterbalancing and a pre-registered power/stopping plan remain necessary for stronger confirmatory claims."
             }).ToArray()
         };
