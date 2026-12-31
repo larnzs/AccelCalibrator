@@ -349,6 +349,18 @@ public static class RawAccelSynchronousSettingsFinderCheck
         Check("a missing-sample interval breaks continuous dwell instead of fabricating stable acquisition",
             gapDwell.TimestampGapCount > 0 && gapDwell.StableAcquisitionTimeMs == null
             && gapDwell.LongestOnTargetDwellMs is < 50);
+        var gapTransitionSamples = new[]
+        {
+            AimSample(24, 0.00, 3, 0), AimSample(24, 0.01, 3, 0), AimSample(24, 0.02, 3, 0),
+            AimSample(24, 0.20, 0, 0), AimSample(24, 0.21, 0, 0), AimSample(24, 0.22, 0, 0),
+            AimSample(24, 0.23, 3, 0), AimSample(24, 0.24, 3, 0),
+            AimSample(24, 0.25, 0, 0), AimSample(24, 0.26, 0, 0),
+        };
+        var gapTransitions = RawAccelSyncTrialAnalyzer.AnalyzeDiscrete(gapTransitionSamples, 0.05);
+        Check("target exits and re-entries are counted only across observed adjacent samples",
+            gapTransitions.TimestampGapCount > 0
+            && gapTransitions.TargetExitCount == 1
+            && gapTransitions.TargetReentryCount == 1);
         Check("signed along-axis overshoot and orthogonal cross-track error are not conflated",
             geometry.AlongAxisOvershootDepthRadii is > 0
             && geometry.CrossTrackMissRadii is > 0
@@ -475,6 +487,22 @@ public static class RawAccelSynchronousSettingsFinderCheck
             taskTracking.MedianReacquisitionAfterReversalMs is > 0
             && taskTracking.MedianStableReacquisitionAfterReversalMs is > taskTracking.MedianReacquisitionAfterReversalMs
             && taskTracking.StableReacquisitionCount > 0);
+        var reacquisitionWithBriefEntry = new List<RawAccelSyncAimSample>();
+        for (int i = 0; i <= 160; i++)
+        {
+            double time = i / 80.0;
+            double error = time < 0.35 || (time >= 0.375 && time < 0.4375) ? 0.30 : 0.02;
+            reacquisitionWithBriefEntry.Add(new RawAccelSyncAimSample(
+                25, "Tracking", time, error, 0, 0.14, 18, 1,
+                "medium", "single", "sinusoidal", "horizontal", i < 20 ? 1 : -1, 0, 0, 0));
+        }
+        var delayedStableReacquisition = RawAccelSyncTrialAnalyzer.AnalyzeTracking(
+            reacquisitionWithBriefEntry, stableDwellSeconds: 0.05, reacquisitionDwellSeconds: 0.05);
+        Check("Tracking can become stably reacquired on a later entry after an earlier brief re-entry",
+            delayedStableReacquisition.MedianReacquisitionAfterReversalMs is > 0
+            && delayedStableReacquisition.MedianStableReacquisitionAfterReversalMs
+                is > delayedStableReacquisition.MedianReacquisitionAfterReversalMs
+            && delayedStableReacquisition.StableReacquisitionCount > 0);
 
         // Section 10: uncertainty calculations use independent sessions, never the frames in one run.
         Check("95% confidence intervals are withheld below three independent sessions",
