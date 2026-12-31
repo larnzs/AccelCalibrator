@@ -902,7 +902,7 @@ public partial class ProfileScreen : ScreenBase
         panel.AddChild(Para("Counts, angles, rates and normalized errors have hover definitions. Full frame-by-frame values remain in the Replay report.",
             UiTheme.Body, 12.5f, UiTheme.Faint));
         var actionRow = HBox(8 * k);
-        actionRow.AddChild(Spacer(1, 0));
+        actionRow.AddChild(Expander());
         var replay = Btn("VIEW ALL METRICS IN REPLAY", VButton.Look.Secondary,
             () => OpenLatestMetricsReplay(latest.ReplayFile), 230, 36, 12);
         replay.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
@@ -1219,7 +1219,7 @@ public partial class ProfileScreen : ScreenBase
         note.TooltipText = "The active kernel-driver profile is not programmatically verified. Configured DPI / polling values are not hardware read-back, and game-observed mouse deltas are not guaranteed raw HID counts.";
         panel.AddChild(note);
         var footer = HBox(8 * k);
-        footer.AddChild(Spacer(1, 0));
+        footer.AddChild(Expander());
         var replay = Btn("OPEN THIS RUN IN REPLAY", VButton.Look.Secondary,
             () => OpenLatestMetricsReplay(latestRun.ReplayFile), 190, 36, 12);
         replay.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
