@@ -695,13 +695,13 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         var microResults = trialCaptures.Where(x => x.Task == "Micro").Select(x => x.Analysis).ToArray();
         double? overshootRate = flickResults.Length > 0
             ? (double)flickResults.Count(x => (x.AlongAxisOvershootDepthRadii ?? 0) > 0) / flickResults.Length : null;
-        double? overshootDepth = Median(flickResults.Select(x => x.AlongAxisOvershootDepthRadii ?? double.NaN));
+        double? overshootDepth = Median(flickResults.Select(x => x.AlongAxisOvershootDepthRadii ?? double.NaN).ToArray());
         double? underreachRate = flickResults.Length > 0
             ? (double)flickResults.Count(x => (x.UndershootDepthRadii ?? 0) > 0) / flickResults.Length : null;
-        double? underreachDepth = Median(flickResults.Select(x => x.UndershootDepthRadii ?? double.NaN));
-        double? endpoint = Median(microResults.Select(x => x.ClickNormalizedError ?? x.EndpointNormalizedError ?? double.NaN));
-        double? correction = Median(microResults.Select(x => (double)x.CorrectionCount));
-        double? efficiency = Median(microResults.Select(x => x.PathEfficiency ?? double.NaN));
+        double? underreachDepth = Median(flickResults.Select(x => x.UndershootDepthRadii ?? double.NaN).ToArray());
+        double? endpoint = Median(microResults.Select(x => x.ClickNormalizedError ?? x.EndpointNormalizedError ?? double.NaN).ToArray());
+        double? correction = Median(microResults.Select(x => (double)x.CorrectionCount).ToArray());
+        double? efficiency = Median(microResults.Select(x => x.PathEfficiency ?? double.NaN).ToArray());
         double? trackRms = trackingAnalysis?.Geometry.NormalizedErrorRms;
         double? jitterRms = trackingAnalysis?.JitterResidualRmsRadii;
         double? reversal = trackingAnalysis?.MedianReversalErrorAfterRadii;

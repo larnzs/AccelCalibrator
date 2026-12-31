@@ -337,7 +337,9 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && geometry.UndershootDepthRadii == 0);
         Check("path efficiency uses net displacement over the complete captured path",
             geometry.PathEfficiency is > 0 and <= 1
-            && geometry.AngularPathLengthDeg is > geometry.NetAngularDisplacementDeg);
+            && geometry.AngularPathLengthDeg is { } pathLength
+            && geometry.NetAngularDisplacementDeg is { } netDisplacement
+            && pathLength > netDisplacement);
         Check("movement onset, movement time, peak speed and braking are independently estimated",
             geometry.MovementOnsetLatencyMs is >= 0
             && geometry.MovementTimeToClickMs is > 0

@@ -280,7 +280,6 @@ public static class RawAccelSyncTrialAnalyzer
         var crossSpeeds = new double[n];
         var pathLength = 0.0;
         var crossTrackAbs = new List<double>(n);
-        var progressEfficiencyNumerator = 0.0;
         var turns = 0.0;
         var movementDirectionChanges = 0;
         var orthogonalDirectionChanges = 0;
@@ -338,8 +337,8 @@ public static class RawAccelSyncTrialAnalyzer
         double? stableAt = null;
         if (stableDwellSeconds is > 0)
         {
-            var stable = segments.FirstOrDefault(x => x.Duration >= stableDwellSeconds.Value);
-            if (stable != null) stableAt = stable.Start + stableDwellSeconds.Value;
+            var stableSegment = segments.FirstOrDefault(x => x.Duration >= stableDwellSeconds.Value);
+            if (stableSegment != null) stableAt = stableSegment.Start + stableDwellSeconds.Value;
         }
 
         double? firstCentre = InterpolatedSignCrossing(samples, along, positiveToNegative: true);
@@ -354,7 +353,7 @@ public static class RawAccelSyncTrialAnalyzer
         double endpointRadius = Math.Max(samples[^1].TargetRadiusDeg, 1e-9);
         // Underreach is an endpoint / pre-entry state, not the initial distance at stimulus.
         double maxUndershoot = Math.Max(0, (endpointAlong - endpointRadius) / endpointRadius);
-        double clickIndex = Array.FindLastIndex(samples.ToArray(), x => x.Clicked);
+        int clickIndex = Array.FindLastIndex(samples.ToArray(), x => x.Clicked);
         int endpointIndex = clickIndex >= 0 ? clickIndex : n - 1;
         double endpointNorm = radial[endpointIndex];
         double endpointEdge = edge[endpointIndex];
@@ -524,7 +523,7 @@ public static class RawAccelSyncTrialAnalyzer
                 if (dt > 0.05) gaps++;
             }
         }
-        medianDt = Median(dts);
+        medianDt = Median(dts) ?? 0;
         return result;
     }
 
@@ -668,7 +667,7 @@ public static class RawAccelSyncTrialAnalyzer
             intervals.Add(dt);
             maxGap = Math.Max(maxGap, dt);
         }
-        double cv = StandardDeviation(intervals) / Math.Max(Median(intervals), 1e-9);
+        double cv = StandardDeviation(intervals) / Math.Max(Median(intervals) ?? 0, 1e-9);
         if (maxGap > Math.Max(0.05, medianDt * 3) || cv > 0.25)
             return (false, "irregular timestamps or excessive gaps; spectrum withheld", sampleRate, null, null, Array.Empty<RawAccelSyncSpectrumBin>());
 
