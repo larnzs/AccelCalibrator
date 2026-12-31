@@ -922,7 +922,7 @@ For By Component mode, horizontal and vertical input speeds are evaluated separa
 
 ### 8.3 DPI relationship — the user's proportional scaling rule
 
-When **device DPI normalization is OFF** (the Raw Accel Advanced > Device DPI field is unset / zero), the same physical hand speed produces approximately proportional counts/ms at different mouse DPI values. Consequently, to preserve the same physical-speed anchor, Sync Speed should be scaled in the same proportion as the actual mouse DPI:
+When **device DPI normalization is OFF** (the resolved Raw Accel device/default Device DPI field is unset / zero), the same physical hand speed produces approximately proportional counts/ms at different mouse DPI values. The Finder should read the player's configured DPI from the game's Game Settings; the current code path uses Main.I.Settings.Dpi. It should not ask the user to enter the same DPI again. Consequently, to preserve the same physical-speed anchor, Sync Speed should be scaled in the same proportion as the actual mouse DPI:
 
 \[
 s_{target}=s_{reference}\times
@@ -1056,7 +1056,7 @@ Do not infer required Sync Speed from target screen distance alone. A nearby tar
 
 Sync Speed must be tuned while the following factors remain controlled:
 
-1. **Actual DPI and Device DPI normalization.** This determines the input-speed scale. Record the actual sensor DPI and whether the Raw Accel device DPI field is zero or set to the actual DPI.
+1. **Actual DPI and Device DPI normalization.** This determines the input-speed scale. Record the Game Settings DPI, its source/status, the resolved Raw Accel Device DPI setting, and whether normalization is active. The Game Settings DPI is a configured value in the current code path, not a hardware-probed sensor measurement.
 2. **Polling and time measurement.** Speed is counts divided by elapsed milliseconds. Keep polling configuration, constant-time setting, time clamps and driver timing stable. Do not scale Sync Speed directly by polling rate without evidence.
 3. **Domain weights.** Domain multiplies / stretches the speed presented to the curve. Domain = 2 makes the same input reach a given curve speed at half the raw count rate; Domain = 0.5 requires twice the raw count rate. Hold Domain fixed, preferably at 1 for the baseline experiment.
 4. **Whole / Combined versus By Component.** Whole typically uses the vector magnitude; By Component evaluates axes separately. The candidate Sync Speed has different practical meaning across these modes.
@@ -1076,12 +1076,12 @@ The Finder should search for a Sync Speed that balances flick, tracking and move
 
 **Stage A — normalize the search scale**
 
-- Read actual configured DPI and the Raw Accel per-device DPI normalization value.
+- Read the configured Game Settings DPI (the current mode source is Main.I.Settings.Dpi) and resolve the matched Raw Accel device's Device DPI normalization value, falling back to the Raw Accel default-device configuration only when that assignment is unambiguous.
 - If normalization is OFF, compute the candidate bracket from the user's 400-DPI reference:
   \[
   [s_{min},s_{max}]=[1,5]\times\frac{DPI}{400}
   \]
-- If normalization is ON, use the equivalent **1000-DPI-normalized bracket 2.5–12.5** derived from the 400-DPI reference and do not multiply it by physical DPI again.
+- If normalization is ON, use the equivalent **1000-DPI-normalized bracket 2.5–12.5** derived from the 400-DPI reference and do not multiply it by the Game Settings DPI again.
 - Verify Domain, input-speed smoothing, Whole/By Component and Lp norm before starting.
 
 **Stage B — coarse search**
@@ -1493,9 +1493,314 @@ Each candidate should produce a compact, inspectable report containing:
 - Any data-quality limitation or interaction that still needs confirmation.
 
 
-## 10. First experiment: Gain A/B
+## 10. Model-driven diagnosis and personalized recommendation engine
 
-### 10.1 Controlled variables
+### 10.1 The Finder must explain causes, not react to isolated symptoms
+
+The same visible failure can be produced by different parameter combinations. For example, an overshoot can result from an anchor that is too low, an excessive dynamic range, a steep transition, a global output scale, a directional mismatch, or an unstable correction strategy.
+
+Therefore, the Finder must not use rules such as “overshoot means lower Gamma” or “jitter means raise Smooth” as direct automatic actions. It should:
+
+1. Detect the exact task and target-relative failure pattern.
+2. Check whether the failure is repeatable and tied to a particular movement-speed / target-difficulty condition.
+3. Compare the observed response with the imported theoretical curve.
+4. List the plausible parameter causes and the evidence that supports or weakens each one.
+5. Run a controlled test changing only the parameter that can distinguish those causes.
+6. State the recommendation, confidence, trade-offs and unresolved alternatives.
+
+Every recommendation is a hypothesis supported by data, not an inference from a single miss.
+
+### 10.2 Three linked evidence layers
+
+The recommendation engine should combine three evidence layers, but never merge their meanings:
+
+**Layer A — theoretical driver model**
+
+- Imported Synchronous profile and device assignment snapshot.
+- Gain mode, Motivity, Gamma, Sync Speed, Smooth, Domain, Range, speed cap and half-lives.
+- Device DPI normalization and time / polling configuration.
+- Theoretical input-speed → output-velocity curve.
+- Effective sensitivity, actual Gain and local transition shape.
+
+**Layer B — measured gameplay response**
+
+- Crosshair-to-target error trajectory.
+- Target entry, dwell, edge exits, re-entry and stable acquisition.
+- Along-axis / cross-track endpoint error.
+- Overshoot / undershoot depth, corrections and path quality.
+- Tracking error, lag / lead, direction-reversal response and jitter.
+- Camera angular velocity / deceleration and target hit outcomes.
+
+**Layer C — experimental context and data trust**
+
+- Game Settings DPI and its source.
+- Resolved Raw Accel Device DPI normalization and matched device assignment.
+- Game sensitivity fixed at **3.1818181818**.
+- Input mode, Lp norm, Domain / Range, Output DPI and filter configuration.
+- Profile snapshot, manual confirmation, timing quality, sample gaps and dropped data.
+- Test order, task seed, block / session, warm-up state and user comfort / fatigue feedback.
+
+The theory explains what a profile should do; gameplay explains what the player achieved; experimental context tells us whether the comparison is valid.
+
+### 10.3 Model the full input-to-output response, not only sensitivity
+
+Raw Accel's guide distinguishes output velocity, sensitivity and Gain:
+
+\[
+F(v)=\text{output velocity},\qquad
+S(v)=\frac{F(v)}{v},\qquad
+G(v)=F'(v)
+\]
+
+The output-velocity curve is the direct mapping from input speed to output speed. Sensitivity is the output/input ratio, while Gain is the local slope of output velocity versus input velocity. These are related, but are not interchangeable. [Raw Accel guide — Measurements from Input Speed](https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md#measurements-from-input-speed).
+
+For the two Synchronous Gain modes, the evaluator must calculate them correctly:
+
+- **Gain ON:** the selected Synchronous function is the Gain function \(G(v)\). Output velocity is its integral (with the driver's reference / zero-speed handling), and effective sensitivity is the running average \(F(v)/v\).
+- **Gain OFF:** the selected Synchronous function is the legacy sensitivity function \(S(v)\). Output velocity is \(F(v)=vS(v)\), and the actual Gain is:
+  \[
+  G(v)=S(v)+v\frac{dS(v)}{dv}
+  \]
+  The legacy sensitivity curve must not be mislabeled as the actual Gain curve.
+
+The Finder should generate three aligned graphs for every candidate:
+
+1. Input speed versus output velocity.
+2. Input speed versus effective sensitivity.
+3. Input speed versus actual Gain / local response slope.
+
+This allows the recommendation engine to tell the difference between “the cursor output is globally too fast”, “small speed changes produce a large output change”, and “the curve reaches its upper response region too early”.
+
+A useful additional diagnostic is the dimensionless **response elasticity**:
+
+\[
+E(v)=\frac{d\ln F(v)}{d\ln v}
+=\frac{vF'(v)}{F(v)}
+=\frac{G(v)}{S(v)}
+\]
+
+It describes the percentage change in output velocity for a percentage change in input velocity. It helps compare response aggressiveness at different absolute scales. It is a theoretical curve descriptor, not a direct measure of the player's physical acceleration.
+
+Also derive local slope / curvature descriptors around the transition:
+
+- Maximum and median response elasticity over the player's relevant speed interval.
+- Speed location of the steepest change.
+- Width of the transition between chosen normalized response levels.
+- How early the curve approaches its lower / upper plateau.
+- Whether a speed cap truncates the region that the user would otherwise reach.
+
+Use these as candidate-explanation metrics, not as standalone optimization targets. A mathematically smoother or more gradual curve is not automatically better if it causes slow acquisition or under-reaching.
+
+### 10.4 Use the game's DPI value automatically, but preserve provenance
+
+The Finder should use the DPI value already stored by the game rather than asking the player to enter it again. In the current Raw Accel Sens Finder code path this value is read from Main.I.Settings.Dpi.
+
+There are two different DPI values in the experiment:
+
+| Value | Source | Meaning |
+|---|---|---|
+| Game Settings DPI | Game settings / current Main.I.Settings.Dpi path | Configured mouse DPI used for the initial candidate scale and report context |
+| Raw Accel Device DPI | Matched device entry in settings.json, or the applicable default-device configuration | If nonzero, Raw Accel normalizes input speed to its 1000-DPI reference domain |
+
+Important implementation detail: the current game's DPI setting is documented in telemetry as configured by the user and not independently hardware-probed. Use it automatically, but label its provenance accurately. Do not claim that the program queried the sensor's live CPI/DPI.
+
+The Raw Accel profile parser already reads both the default-device DPI field and each device's DPI field. The next implementation must resolve the applicable device entry consistently with the device-to-profile assignment. If the mapping is ambiguous, mark the normalization state unknown and do not silently apply a conversion.
+
+DPI handling rules:
+
+- If the matched Raw Accel Device DPI is zero / unset and the default configuration also resolves to no normalization, use the unnormalized counts/ms scale and scale the user's 400-DPI Sync Speed bracket in proportion to the Game Settings DPI.
+- If the matched device's normalization is active, convert the empirical 400-DPI reference bracket to the 1000-DPI-normalized domain once. Do not multiply it by Game Settings DPI a second time.
+- If the two DPI sources conflict or the device assignment is ambiguous, stop the automatic Sync Speed conversion and explain what is unknown.
+- If Game Settings DPI is zero / invalid, do not silently assume 800 DPI in the new Settings Finder. Mark the candidate bracket unavailable until the configured value is restored or explicitly confirmed.
+- Store GameDpi, GameDpiSource, RawAccelDeviceDpi, RawAccelDefaultDpi, DpiNormalizationState and ResolvedDeviceIdentity separately in the experiment header.
+
+This rule preserves the user's existing empirical mapping while preventing a double-normalization bug.
+
+### 10.5 Learn the player's movement-speed envelope when trustworthy input data exists
+
+Sync Speed is only meaningfully anchored when the Finder knows the speed range the player actually produces. The recommended future analysis is a per-task input-speed distribution:
+
+- P10 / P25 / P50 / P75 / P90 / P95 / P99 speed quantiles.
+- Separate distributions for Micro, steady Tracking, tracking reversals, initial Flick, braking and post-flick corrections.
+- Percentage of samples below, within and above the Synchronous transition region.
+- Percentage of movement time spent near the low plateau, central transition and high plateau.
+- Distribution of speed ratios \(v/s\), not only absolute speed.
+- Separate horizontal, vertical and diagonal distributions if the input model is By Component or anisotropic.
+
+A key feature is **curve exposure**: what percentage of a player's intentional movements falls into each part of the selected curve? This helps distinguish:
+
+- Sync Speed too low: ordinary tracking / medium movements are already exposed to the high side.
+- Sync Speed too high: most intentional movements remain on the low side and large sweeps must work harder to reach the desired output.
+- A poor Gamma / Smooth combination: the player's normal movement distribution is concentrated inside a transition that changes too sharply or too gradually.
+- Motivity too high: the same speed distribution traverses a very wide low/high response envelope.
+
+However, current game-side AppliedDx / AppliedDy values are post-driver or potentially post-driver. Their frame-rate-normalized magnitude is not a trusted physical input-speed distribution. Do not use it to claim a raw hand-speed percentile.
+
+The existing Raw Accel replay-validation path can conditionally compare a trusted original count pair from the driver's ExtraInformation channel with post-driver Raw Input. That is promising for offline physical-count reconstruction when its device matching, per-recording confirmation and timing assumptions pass. It is not yet a live pre-driver stream, and it does not prove exact USB report timing. Use the reconstructed distribution as a separately labelled, confidence-scored diagnostic only after validation; otherwise mark curve exposure unavailable.
+
+### 10.6 Parameter identifiability — prevent one setting from impersonating another
+
+Some settings can produce similar visible effects. The Finder must hold confounding variables constant and identify when a symptom cannot distinguish them.
+
+| Interaction / confounder | Why it matters | Required handling |
+|---|---|---|
+| Sync Speed × Domain | The curve sees Domain-weighted speed. With scalar Domain \(D\), the effective raw-speed anchor is approximately \(s/D\). | Keep Domain = 1 for the initial Sync Speed search, or normalize the candidate anchor through the exact configured Domain. |
+| Motivity × Gamma | Motivity changes both the low/high envelope and the \(\ln(m)\) denominator in the log-speed coordinate. | Do not interpret a Motivity change as only raising the ceiling; re-evaluate transition width. |
+| Gamma × Smooth | Gamma scales log-speed displacement; Smooth bends the activation / tail shape. | Compare them separately first, then run a small interaction check. |
+| Motivity × Range | Range scales the curve's deviation from unity: \(M_R=1+(M-1)R\). | Hold Range at 1 for the core Motivity experiment. Do not use high Range to imitate high Motivity. |
+| Gain × every curve parameter | Gain changes whether the Synchronous shape defines sensitivity or Gain, and therefore changes output velocity. | Calibrate under the chosen Gain mode; do not transfer parameter winners from the other mode without a new validation. |
+| Output DPI × curve scale | Output DPI is a global post-curve scale and can make the whole profile feel too fast / slow without changing its relative shape. | Keep Output DPI fixed during shape calibration. Diagnose global scale separately from transition shape. |
+| Game sensitivity × Output DPI | Both affect final camera response, but the project requires game sensitivity to stay fixed. | Keep Game Sens at exactly 3.1818181818; if global scale is later tested, do so via a separate driver-side experiment. |
+| Whole / Combined × By Component × Lp norm | Changes how two-dimensional counts become the speed supplied to the curve. | Freeze the mode and norm during all one-variable tests. |
+| X/Y and directional ratios | Can imitate a curve problem that occurs only in vertical, horizontal or one travel direction. | Run horizontal, vertical, diagonal and mirrored-direction checks; flag axis mismatch instead of changing Sync Speed. |
+| Half-life smoothing × Smooth | One changes time history; the other changes static curve shape. | Hold all half-lives fixed during Smooth tests; test them later as a distinct temporal-filter family. |
+| Polling / time model × Sync Speed | Alters the speed estimate's time base and sample quality. | Record constant-time setting and configured polling; never scale Sync Speed by polling rate without a verified driver-model reason. |
+
+A useful rule is to test global scale first, curve placement second, curve envelope third, and transition shape fourth. If the wrong layer is changed, the Finder may compensate one setting for another and produce a fragile profile.
+
+### 10.7 Symptom-to-cause diagnosis matrix
+
+These are diagnostic hypotheses. Each row requires a controlled follow-up before changing the recommended parameter.
+
+| Observed pattern | Plausible causes | Evidence that helps distinguish them |
+|---|---|---|
+| Overshoot mostly on fast, large Flicks; Micro remains accurate | Sync Speed too low; Motivity too high; Gamma too sharp; global output scale too high | Compare overshoot by validated input-speed band, peak output velocity, along-axis depth and correction count. |
+| Overshoot appears at many target amplitudes and movement speeds | Global output scale / Output DPI; game camera scale; motor-control issue | Compare normalized output response across tasks and directions; do not assume Sync Speed is responsible. |
+| Fast flick begins well but crosses far edge and needs several corrections | Excessive high-speed response; braking / correction issue; steep transition | Separate ballistic phase, first entry, far-edge crossing, braking onset and post-entry correction. |
+| Large targets are reached quickly but small targets become unstable | Dynamic range too wide; low-speed floor too low; excessive Motivity | Compare Micro normalized error, target-relative jitter, correction efficiency and the modeled low-speed response. |
+| Large / distant target switches consistently under-reach while Micro is strong | Sync Speed too high; Motivity too low; global scale too low | Compare first-entry time, along-axis undershoot and required camera travel across large amplitudes. |
+| Tracking is stable on straight segments but poor after target reversals | Output / scale half-life, response lag, or excessive movement inertia / correction | Measure direction-reversal response, lag / lead, overrun and recovery time. |
+| Tracking error oscillates around the target with repeated edge exits | Curve transition sensitivity, player correction loop, or time-smoothing mismatch | Compare jitter spectrum, target-relative error, correction rate and whether oscillation is speed-band dependent. |
+| Jitter rises only when hand speed crosses the transition | Gamma / Smooth / Sync Speed interaction | Compare modelled response elasticity over that movement-speed band and perform local controlled sweeps. |
+| Jitter is similar in Micro and Tracking and unrelated to transition speed | Player motor variation, sample timing, sensor / OS / game capture noise | Do not change Gamma by default; validate timestamps and capture quality, then compare the same player's baseline. |
+| Horizontal performance is good but vertical / diagonal is poor | By Component, Domain X/Y, X/Y curve, Y/X output ratio, camera pitch scale | Compare per-axis response and diagonal paths before changing global Synchronous parameters. |
+| Target hit rate is unchanged but re-entry, dwell and correction count worsen | Unstable acquisition hidden by hit/miss scoring | Use full target-relative trajectory and stable-acquisition metrics; do not treat hit rate as sufficient. |
+
+### 10.8 Recommended optimization sequence
+
+The Finder should use a coarse-to-fine, dependency-aware sequence:
+
+**Phase 0 — Validate the setup**
+
+- Resolve the game DPI and Raw Accel normalization fields.
+- Confirm the Synchronous profile snapshot and manual profile confirmation.
+- Confirm Game Sens = 3.1818181818, input mode, DPI, time / polling configuration and fixed profile fields.
+- Verify no hidden mismatch in profile assignment, Device DPI, Domain, Range, Output DPI, rotation, angle snapping or half-lives.
+- Capture a baseline session using the player's current profile before changing any candidate.
+
+**Phase 1 — Establish a safe reference profile**
+
+- Keep Gain ON as the current project default hypothesis.
+- Use conservative starting values for the initial sweep (the user's Motivity 1.25–1.5 bracket, Gamma 1.0 as baseline, Smooth 0.5 as the official baseline or Smooth 1.0 as the user's tracking-oriented comparison).
+- Keep Domain = 1 and Range = 1 for the first core experiments where compatible with the user's intended profile.
+- Do not assume these starting values are final recommendations; retain the user's current profile as the baseline comparator.
+
+**Phase 2 — Find the input-speed anchor**
+
+- Sweep Sync Speed using the game DPI and resolved Raw Accel normalization state.
+- Use the empirical 400-DPI bracket as the coarse search prior.
+- If trusted pre-driver / reconstructed input-speed distributions are available, refine candidate anchors around task-specific speed quantiles and curve-exposure bands.
+- Otherwise, choose through end-to-end task outcomes and explicitly lower the confidence of any physical-speed explanation.
+
+**Phase 3 — Tune dynamic range**
+
+- Compare Motivity 1.25 and 1.5 first.
+- Only test higher Motivity if the data shows repeatable large-sweep under-reaching with healthy Micro / Tracking guardrails.
+- Evaluate the lower and upper response limits and how much of the player's actual movement distribution traverses the envelope.
+
+**Phase 4 — Tune transition shape**
+
+- Compare Gamma candidates at fixed Motivity / Sync Speed / Smooth.
+- Compare Smooth candidates at fixed Gamma / Motivity / Sync Speed.
+- Treat Smooth = 1 as a serious tracking-oriented candidate based on the user's reported experience, but test acquisition speed and lag.
+- Revisit Gamma after Smooth and Smooth after Gamma because the response shape is coupled.
+
+**Phase 5 — Re-anchor and local interaction tests**
+
+- Run a short Sync Speed confirmation after Motivity, Gamma or Smooth changes.
+- Run small local factorial tests for Sync Speed × Motivity and Gamma × Smooth.
+- Add Motivity × Gamma only when earlier results show a meaningful interaction.
+- Keep XY ratio and Rotation outside this first calibration family.
+
+**Phase 6 — Independent confirmation**
+
+- Compare the full recommended profile with the original baseline in a later session.
+- Use unseen target seeds, target amplitudes and movement trajectories as a holdout set.
+- Ensure the gains generalize to horizontal, vertical, diagonal, near, medium and far conditions.
+- If the profile only wins on the calibration seed or one target-size stratum, do not call it an optimum.
+
+### 10.9 Candidate selection — performance, robustness and comfort
+
+Do not select the candidate with the highest single composite score automatically.
+
+Use the following stages:
+
+1. **Data-quality gate:** reject or mark inconclusive invalid profile, DPI mismatch, missing target frames, timestamp gaps, dropped samples or insufficient repetitions.
+2. **Safety / performance guardrails:** require acceptable hit rate, endpoint error, overshoot, Micro precision, Tracking stability and response lag.
+3. **Pareto comparison:** remove candidates dominated across all important objectives; preserve the trade-offs among remaining candidates.
+4. **Task-priority preference:** use the player's balanced / Flick-priority / Tracking-priority preference only among candidates that passed guardrails.
+5. **Robustness:** prefer a candidate that performs consistently across blocks, sessions, directions and target sizes over a fragile single-condition winner.
+6. **Comfort:** use perceived smoothness, control confidence, effort and fatigue as secondary evidence, never as a replacement for objective results.
+7. **No-change outcome:** if candidates are practically indistinguishable within uncertainty, recommend retaining the current baseline rather than inventing a winner.
+
+The Finder should report separate Flick, Micro and Tracking results even when it also presents an overall comparison.
+
+### 10.10 Statistical design and human adaptation
+
+A player learns the task and adapts to a new sensitivity profile. The measured difference can therefore include both profile effect and adaptation / order effect.
+
+- Use a short, consistent familiarization period for every candidate before scoring.
+- Balance candidate order across blocks and sessions.
+- Reuse matched target seeds and target trajectories between conditions.
+- Preserve rest breaks and avoid comparing a fresh candidate to a fatigued baseline.
+- Separate practice / warm-up samples from scored samples.
+- Use repeated blocks as the independent experimental units; do not treat every frame as an independent sample.
+- Report confidence intervals / standard errors, sample counts and practical effect size.
+- For a multi-candidate search, reserve an unseen holdout layout to reduce winner's-curse / selection bias.
+- Use a confirmation session on a different day when the apparent improvement is small or close to the measurement uncertainty.
+- Track interruptions, task timeouts, missed clicks and incomplete blocks rather than silently dropping them.
+
+The existing Sens Finder core uses randomized / counterbalanced blocks and block-level comparison. The new parameter Settings Finder should retain this principle while adapting the test protocol to externally changed Raw Accel profiles.
+
+### 10.11 Explain the recommendation in the player's language
+
+The final recommendation should describe the pattern, not merely show a number. Example explanation templates:
+
+- “Your large Flicks are faster at this setting, but far-edge overshoot and post-entry corrections also increase. The next test should raise Sync Speed slightly before reducing the whole acceleration range.”
+- “Your Micro error is stable, but Tracking loses the target after direction reversals. The data points to response lag / smoothing rather than a low-speed sensitivity problem.”
+- “Your current curve reaches the upper response region during ordinary Tracking. A higher Sync Speed is worth testing; the goal is to reserve the stronger response for deliberate fast movements.”
+- “The lower Motivity candidate improves endpoint consistency but increases large-sweep travel. These two candidates are a genuine speed–control trade-off, not one clearly winning everywhere.”
+- “The current session cannot identify a physical input-speed distribution because only game-observed post-driver movement is available. The recommendation is based on gameplay outcomes and has reduced confidence for the curve-exposure explanation.”
+
+Always include:
+
+- tested value and tested interval;
+- comparison with the current profile;
+- which task metrics improved / worsened;
+- explanation grounded in the target-relative data;
+- confidence and sample count;
+- what parameter was deliberately held fixed;
+- what interaction still needs confirmation.
+
+### 10.12 Additional ideas for later versions
+
+These are valuable extensions, but they should not block the first valid Settings Finder:
+
+1. **Player-specific speed envelope model:** build a per-task distribution of verified input speeds and estimate where the player's precision-to-fast-movement transition naturally occurs.
+2. **Bayesian / hierarchical candidate model:** pool evidence across repeated sessions while retaining player-specific effects and uncertainty. Do not pool users as if their mouse hardware, skill or movement technique were identical.
+3. **Change-point detection:** detect the movement-speed region where overshoot, correction rate or target-relative jitter begins to rise sharply. Use this as a clue for Sync Speed / Gamma / Smooth interactions, not as a direct causal proof.
+4. **Braking and stopping model:** estimate peak angular speed, time-to-peak, deceleration, stopping distance and overshoot as a function of target amplitude. This helps distinguish too much speed from poor braking control.
+5. **Directional consistency map:** compare left/right/up/down/diagonal responses to reveal a profile that is stable only in one direction.
+6. **Sensitivity adaptation / learning curve:** compare first and later blocks to estimate how quickly the player adapts to a candidate. A setting that initially feels unusual but stabilizes may differ from one that remains inconsistent.
+7. **Profile robustness score:** measure the worst meaningful task-stratum regression, not just the average improvement. A useful setting should not collapse on one essential aim task.
+8. **Counterfactual curve explorer:** for a measured or validated input-speed sample, show the theoretical output response each candidate would produce without applying it to live input. Clearly mark it as modelled / offline.
+9. **User preference memory:** retain the player's preferred balance between precision, smoothness, large-sweep speed and fatigue, but never allow preference to override severe objective regressions silently.
+10. **Automatic stopping rule:** stop refining when adjacent candidates' differences remain below practical significance across repeated blocks, or when data quality cannot support another conclusion.
+
+
+## 11. First experiment: Gain A/B
+
+### 11.1 Controlled variables
 
 Use two externally configured profiles that differ only in Gain:
 
@@ -1520,19 +1825,19 @@ Keep all of the following identical:
 
 The user switches the profile in the Raw Accel interface. ValTrainer must not toggle the driver. Each captured session should include a settings snapshot and an explicit manual confirmation from the user.
 
-### 10.2 Trial ordering
+### 11.2 Trial ordering
 
 Avoid running all OFF trials first and all ON trials second. Use balanced, randomized or counterbalanced blocks (for example, ABBA / BAAB across repeated sessions) to reduce learning, fatigue and order effects.
 
 The experimental unit for uncertainty estimation should be the block/session, not every individual mouse sample treated as independent.
 
-### 10.3 Primary comparison
+### 11.3 Primary comparison
 
 The primary comparison should be **operational**: compare the two profiles with the same configured settings, including Output DPI. This answers the practical question: “Which profile works better when I switch only Gain?”
 
 A separate normalized curve-shape experiment may later compensate for global output scaling at a shared reference point. It must remain separate from the operational test because normalization changes the question being answered.
 
-## 11. Metrics for consistency and control
+## 12. Metrics for consistency and control
 
 No single metric should decide whether Gain is beneficial. Compare task-level outcomes and their stability across blocks.
 
@@ -1577,7 +1882,7 @@ For each task family, examine:
 
 The existing task scoring can provide a starting point, but the Gain experiment must preserve task-specific metrics alongside any combined score. A combined score must not hide a meaningful regression in micro-adjustment or tracking.
 
-## 12. Telemetry and interpretation limits
+## 13. Telemetry and interpretation limits
 
 Current Raw Accel session telemetry captures the movement observed by the game/ValTrainer path (for example, applied screen-relative movement). That movement may already have been transformed by the Raw Accel driver.
 
@@ -1591,7 +1896,7 @@ Therefore:
 
 The finder should clearly distinguish measured gameplay outcomes, imported configuration values, user-confirmed state, and any future verified pre-driver telemetry.
 
-## 13. Implementation constraints
+## 14. Implementation constraints
 
 The existing Raw Accel Sens Finder path currently resembles the ordinary Sens Finder and varies trial/game sensitivity. That behaviour is incompatible with this design.
 
@@ -1619,18 +1924,20 @@ Before relying on the evaluator for recommendations, compare the C# implementati
 
 Known areas requiring explicit validation include the zero-speed limit in Gain evaluation and the low-speed endpoint used by the curve graph. The offline evaluator must not show a discontinuity merely because it returns a placeholder value at zero.
 
-## 14. Open questions / next research steps
+## 15. Open questions / next research steps
 
 - Confirm whether the active profile uses **Whole / Combined** input or **By Component**. The current Sync Speed reference graphs assume Whole / Combined, Euclidean norm 2, Domain 1 and no input-speed smoothing.
 - Confirm which driver-side setting the product should expose as the user's intended “Raw Accel sensitivity” control. Output DPI is a global output scaling stage, but that interpretation must be agreed before it becomes the candidate variable.
+- Ensure the new Settings Finder uses Game Settings DPI automatically, resolves Raw Accel Device / default DPI normalization without ambiguity, and does not inherit the current silent 800-DPI fallback.
 - Define the exact minimum number of blocks / sessions, minimum valid target samples and stopping rule for each parameter experiment.
 - Implement the target-relative geometry, stable-acquisition, path, correction and jitter analysis specified in Section 9 and connect those derived metrics to the dedicated Settings Finder candidate report.
+- Implement the model-driven diagnosis and response-curve descriptors in Section 10; keep output velocity, effective sensitivity and actual Gain as distinct quantities.
 - Define the task-specific guardrails and how task-family trade-offs affect the final recommendation. The individual Flick, Micro and Tracking results must remain visible even if a composite score is also shown.
 - Add controlled near / medium / far target-distance strata, multiple angular target sizes and holdout target layouts so the selected profile is not overfit to one target geometry.
 - Confirm how the separate Raw Accel replay-validation original-count channel can be safely exposed to offline analysis, while keeping its device-matching / confirmation limits and not treating it as live driver verification.
 - Run small interaction checks for Sync Speed × Motivity and Gamma × Smooth after the individual sweeps. XY ratio and Rotation remain separate later experiments.
 
-## 15. References
+## 16. References
 
 - Raw Accel official guide (Sync Speed anchor, input-speed calculation, DPI normalization, Motivity, Gamma, Smooth and Gain): https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md
 - Official Synchronous implementation (Gamma, Smooth formula and Gain LUT): https://github.com/RawAccelOfficial/rawaccel/blob/master/common/accel-synchronous.hpp
@@ -1642,3 +1949,4 @@ Known areas requiring explicit validation include the zero-speed limit in Gain e
 - Existing Synchronous finder notes: [RAWACCEL_SYNCHRONOUS_SENS_FINDER.md](RAWACCEL_SYNCHRONOUS_SENS_FINDER.md)
 - Pursuit-tracking temporal versus spatial error analysis: [Böttcher et al., TRACK (2023/2024)](https://link.springer.com/article/10.3758/s13428-023-02065-w)
 - Fitts effective target width and throughput: [York University / GoFitts throughput method](https://www.yorku.ca/mack/FittsLawSoftware/doc/Throughput.html)
+- Pointing-path accuracy measures (target re-entry, task-axis crossing, direction changes, movement variability / error / offset): [MacKenzie, Kauppinen & Silfverberg, CHI 2001](https://www.yorku.ca/mack/CHI01.htm)
