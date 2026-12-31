@@ -203,6 +203,124 @@ public static class NativeSessionAnalysisCheck
                     originalInputSummary.Devices[0].Tasks.Single().Task == "Flick"
                     && originalInputSummary.Devices[0].Tasks.Single().CurveExposure.Available
                     && originalInputSummary.Devices[0].Tasks.Single().CurveExposure.TransitionPercent > 0);
+
+                var pollLockedSnapshot = settingsSnapshot with
+                {
+                    Devices = new[]
+                    {
+                        settingsSnapshot.Devices.Single() with
+                        {
+                            PollTimeLock = true,
+                            MinimumTimeMs = 0.5,
+                            PollingRateHz = 1000,
+                        }
+                    },
+                };
+                var pollLockedSession = new SessionAnalysisTelemetry
+                {
+                    ModeKey = "rawaccel_sync_settings",
+                    ClockFrequencyHz = Stopwatch.Frequency,
+                    UsesStandardRunHistory = false,
+                };
+                pollLockedSession.SetRawAccelSettingsSnapshot(pollLockedSnapshot);
+                pollLockedSession.SetOriginalInputConsent(true, originalInputStart,
+                    DateTimeOffset.UtcNow, "synthetic poll-lock consent");
+                pollLockedSession.AddRawInputSample(new RawInputMouseSample
+                {
+                    Index = 0,
+                    MonotonicTimestampTicks = originalInputStart,
+                    DevicePath = rawInputPath,
+                    OriginalInputConsentActive = true,
+                });
+                pollLockedSession.AddRawInputSample(new RawInputMouseSample
+                {
+                    Index = 1,
+                    MonotonicTimestampTicks = originalInputSecond,
+                    DevicePath = rawInputPath,
+                    OriginalInputConsentActive = true,
+                    OriginalInputCandidateReceived = true,
+                    ExtraInformation = 0x00040003u,
+                });
+                var pollLockedSummary = RawAccelOriginalInputAnalyzer.Analyze(pollLockedSession);
+                Check("Poll Time Lock uses the persisted Raw Accel minimumTime, not a recomputed 1/polling-rate interval",
+                    pollLockedSummary.Devices.Single().Speed.Samples == 1
+                    && Math.Abs(pollLockedSummary.Devices.Single().Speed.P50.GetValueOrDefault() - 10.0) < 0.001
+                    && pollLockedSummary.TimingConfidence == "configured_poll_interval");
+
+                var normalizedSnapshot = settingsSnapshot with
+                {
+                    Devices = new[]
+                    {
+                        settingsSnapshot.Devices.Single() with
+                        {
+                            Dpi = 800,
+                            PollTimeLock = true,
+                            MinimumTimeMs = 0.5,
+                        }
+                    },
+                };
+                var normalizedSession = new SessionAnalysisTelemetry
+                {
+                    ModeKey = "rawaccel_sync_settings",
+                    ClockFrequencyHz = Stopwatch.Frequency,
+                    UsesStandardRunHistory = false,
+                };
+                normalizedSession.SetRawAccelSettingsSnapshot(normalizedSnapshot);
+                normalizedSession.SetOriginalInputConsent(true, originalInputStart,
+                    DateTimeOffset.UtcNow, "synthetic normalized-DPI consent");
+                normalizedSession.AddRawInputSample(new RawInputMouseSample
+                {
+                    Index = 0,
+                    MonotonicTimestampTicks = originalInputStart,
+                    DevicePath = rawInputPath,
+                    OriginalInputConsentActive = true,
+                });
+                normalizedSession.AddRawInputSample(new RawInputMouseSample
+                {
+                    Index = 1,
+                    MonotonicTimestampTicks = originalInputSecond,
+                    DevicePath = rawInputPath,
+                    OriginalInputConsentActive = true,
+                    OriginalInputCandidateReceived = true,
+                    ExtraInformation = 0x00040003u,
+                });
+                var normalizedSummary = RawAccelOriginalInputAnalyzer.Analyze(normalizedSession);
+                Check("Device-DPI normalization converts counts/ms into the Raw Accel inches/second curve domain",
+                    normalizedSummary.Devices.Single().Speed.Unit == "Raw Accel normalized inches/second"
+                    && Math.Abs(normalizedSummary.Devices.Single().Speed.P50.GetValueOrDefault() - 12.5) < 0.001
+                    && normalizedSummary.Devices.Single().CurveExposure.Available);
+
+                var nonMonotonicSession = new SessionAnalysisTelemetry
+                {
+                    ModeKey = "rawaccel_sync_settings",
+                    ClockFrequencyHz = Stopwatch.Frequency,
+                    UsesStandardRunHistory = false,
+                };
+                nonMonotonicSession.SetRawAccelSettingsSnapshot(settingsSnapshot);
+                nonMonotonicSession.SetOriginalInputConsent(true, originalInputStart,
+                    DateTimeOffset.UtcNow, "synthetic timestamp-integrity consent");
+                nonMonotonicSession.AddRawInputSample(new RawInputMouseSample
+                {
+                    Index = 0,
+                    MonotonicTimestampTicks = originalInputSecond,
+                    DevicePath = rawInputPath,
+                    OriginalInputConsentActive = true,
+                });
+                nonMonotonicSession.AddRawInputSample(new RawInputMouseSample
+                {
+                    Index = 1,
+                    MonotonicTimestampTicks = originalInputStart,
+                    DevicePath = rawInputPath,
+                    OriginalInputConsentActive = true,
+                    OriginalInputCandidateReceived = true,
+                    ExtraInformation = 0x00040003u,
+                });
+                var nonMonotonicSummary = RawAccelOriginalInputAnalyzer.Analyze(nonMonotonicSession);
+                Check("non-monotonic QPC timestamps are counted and their speed sample is rejected",
+                    nonMonotonicSummary.NonMonotonicTimestamps == 1
+                    && nonMonotonicSummary.InvalidIntervals == 1
+                    && nonMonotonicSummary.Devices.Single().Speed.Samples == 0);
+
                 var nativeOriginalInputReport = NativeSessionAnalyzer.Analyze(originalInputSession);
                 Check("Native Session report exposes Raw Accel Original Input without claiming USB/HID capture",
                     nativeOriginalInputReport.RawAccelOriginalInput.TrustedPackets == 1
@@ -215,7 +333,10 @@ public static class NativeSessionAnalysisCheck
                     && originalInputSession.RawInputEvents[1].OriginalDx == null
                     && originalInputSession.RawInputEvents[1].ExtraInformation == 0
                     && !originalInputSession.RawInputEvents[1].OriginalInputCandidateReceived
-                    && originalInputSession.RawInputEvents[1].OutputDx == 5);
+                    && originalInputSession.RawInputEvents[1].OutputDx == 5
+                    && originalInputSession.OriginalInputConsentEvents.Count == 2
+                    && originalInputSession.OriginalInputConsentEvents[0].Action == "granted"
+                    && originalInputSession.OriginalInputConsentEvents[1].Action == "revoked");
             }
             finally
             {
