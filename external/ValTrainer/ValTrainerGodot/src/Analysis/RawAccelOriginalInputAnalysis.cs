@@ -100,12 +100,15 @@ public static class RawAccelOriginalInputAnalyzer
             double? intervalMs = null;
             string timingSource = "unavailable";
 
-            if (sample.OriginalInputPollTimeLock == true
-                && sample.OriginalInputPollingRateHz is double fixedRate
-                && fixedRate > 0 && double.IsFinite(fixedRate))
+            if (sample.OriginalInputPollTimeLock == true)
             {
-                intervalMs = 1000.0 / fixedRate;
-                timingSource = "configured_poll_interval";
+                // Raw Accel's poll-time-lock path uses the persisted clamp minimum as its constant dt.
+                // PollingRateHz is metadata; deriving 1/rate here would discard the driver's saved value.
+                if (double.IsFinite(device.MinimumTimeMs) && device.MinimumTimeMs > 0)
+                {
+                    intervalMs = device.MinimumTimeMs;
+                    timingSource = "configured_poll_interval";
+                }
             }
             else if (hasPrevious)
             {
@@ -157,9 +160,6 @@ public static class RawAccelOriginalInputAnalyzer
             {
                 double minimum = device.MinimumTimeMs;
                 double maximum = device.MaximumTimeMs;
-                if (device.PollingRateHz is double pollingRate
-                    && pollingRate > 0 && double.IsFinite(pollingRate))
-                    minimum = 1000.0 / pollingRate;
 
                 if (!double.IsFinite(minimum) || !double.IsFinite(maximum)
                     || minimum <= 0 || maximum < minimum)
@@ -233,9 +233,12 @@ public static class RawAccelOriginalInputAnalyzer
         double timingValidity = trustedPackets > 0
             ? Math.Clamp((double)timingCount / trustedPackets, 0, 1)
             : 0;
+        bool hasEstimatedTiming = globalTimingSources.Contains("wm_input_interarrival_estimate")
+            || globalTimingSources.Contains("wm_input_interarrival_estimate_ns");
+        bool hasConfiguredTiming = globalTimingSources.Contains("configured_poll_interval");
         string timingConfidence = timingCount == 0 ? "unavailable"
-            : globalTimingSources.Contains("wm_input_interarrival_estimate")
-              || globalTimingSources.Contains("wm_input_interarrival_estimate_ns")
+            : hasEstimatedTiming && hasConfiguredTiming ? "mixed_configured_and_estimated"
+            : hasEstimatedTiming
                 ? timingValidity >= 0.9 ? "estimated_interarrival" : "low_estimated_interarrival"
                 : "configured_poll_interval";
 
@@ -402,6 +405,13 @@ public static class RawAccelOriginalInputAnalyzer
         {
             double rawX = Math.Abs(timed.Sample.OriginalDx ?? 0) / timed.DeltaMilliseconds;
             double rawY = Math.Abs(timed.Sample.OriginalDy ?? 0) / timed.DeltaMilliseconds;
+            // Raw Accel's input domain is counts/ms when Device DPI is zero, and normalized inches/second
+            // when Device DPI is nonzero. Curve exposure must use the exact same unit as the driver.
+            if (device.DeviceDpi is double configuredDpi && configuredDpi > 0)
+            {
+                rawX *= 1000.0 / configuredDpi;
+                rawY *= 1000.0 / configuredDpi;
+            }
             if (!double.IsFinite(rawX) || !double.IsFinite(rawY)) continue;
 
             if (combined)
