@@ -1160,6 +1160,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             .Select(x => x.Analysis).ToArray();
         double[] microStableTimes = microStable.Select(x => x.StableAcquisitionTimeMs)
             .Where(x => x.HasValue && double.IsFinite(x.Value)).Select(x => x!.Value).ToArray();
+        double[] microFirstEntryToStable = microStable.Select(x => x.FirstEntryToStableMs)
+            .Where(x => x.HasValue && double.IsFinite(x.Value)).Select(x => x!.Value).ToArray();
         var trackingGeometry = trackingAnalysis?.Geometry;
         int stableTrackingReacquisitions = trackingAnalysis?.StableReacquisitionCount ?? 0;
         flickStableAcquisitionTimes.Clear();
@@ -1237,7 +1239,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             FittsSequenceCount: fittsThroughput.Count,
             MedianMicroStableAcquisitionMs: microStableTimes.Length > 0 ? Median(microStableTimes) : null,
             MicroStableAcquisitionCount: microStableTimes.Length,
-            MicroFirstEntryToStableMs: Median(microStable.Select(x => x.FirstEntryToStableMs ?? double.NaN).ToArray()),
+            MicroFirstEntryToStableMs: microFirstEntryToStable.Length > 0 ? Median(microFirstEntryToStable) : null,
             TrackingFirstEntryMs: trackingGeometry?.FirstEntryTimeMs,
             TrackingStableAcquisitionMs: trackingGeometry?.StableAcquisitionTimeMs,
             TrackingFirstEntryToStableMs: trackingGeometry?.FirstEntryToStableMs,
@@ -1246,7 +1248,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             TrackingTargetExitCount: trackingGeometry?.TargetExitCount ?? 0,
             TrackingTargetReentryCount: trackingGeometry?.TargetReentryCount ?? 0,
             TrackingStableAcquisitionCount: trackingGeometry?.StableAcquisitionTimeMs is not null ? 1 : 0,
-            TrackingTargetReversalCount: trackingAnalysis?.TargetReversalCount ?? 0);
+            TrackingTargetReversalCount: trackingAnalysis?.TargetReversalCount ?? 0,
+            MicroAcquisitionCriteriaTrials: acquisitionPolicy != null ? microResults.Length : 0,
+            TrackingAcquisitionCriteriaSessions: acquisitionPolicy != null ? 1 : 0);
     }
 
     static double Median(IReadOnlyList<double> values)
@@ -3320,7 +3324,9 @@ public static class RawAccelSyncSettingsHistory
                     runs.Sum(x => x.TrackingTargetExitCount),
                     runs.Sum(x => x.TrackingTargetReentryCount),
                     runs.Sum(x => x.TrackingStableAcquisitionCount),
-                    runs.Sum(x => x.TrackingTargetReversalCount));
+                    runs.Sum(x => x.TrackingTargetReversalCount),
+                    runs.Sum(x => x.MicroAcquisitionCriteriaTrials),
+                    runs.Sum(x => x.TrackingAcquisitionCriteriaSessions));
             })
             .ToArray();
     }
