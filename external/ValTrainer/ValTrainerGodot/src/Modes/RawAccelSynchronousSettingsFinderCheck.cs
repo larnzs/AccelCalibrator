@@ -1096,6 +1096,213 @@ public static class RawAccelSynchronousSettingsFinderCheck
         Check("task-priority selection preserves no-unique-winner when MDE-normalized utilities tie",
             tiedTaskScores.CandidateId == null && tiedTaskScores.Status == "No unique winner");
 
+
+        // 15.6 · fixed-N 2×2 factorial interaction study.
+        var factorialState = CreateState(outputDpi: 1000, defaultDpi: 0);
+        var factorialProfile = RawAccelSyncProfile.FromSettingsProfile(factorialState.Profiles[0]);
+        var factorialPreflight = RawAccelSynchronousSettingsFinder.BuildPreflight(
+            800, RawAccelSynchronousSettingsFinder.FixedGameSensitivity, factorialState, "default");
+        var factorialBaseMetrics = new RawAccelSyncTaskMetrics(
+            "factorial-source", FlickTrials: 100, FlickHits: 60,
+            FlickOvershootRate: 0.20, FlickUnderreachRate: 0.18,
+            MicroTrials: 100, MicroHits: 65, MedianMicroEndpointErrorRadii: 0.80,
+            TrackingNormalizedErrorRms: 0.70, ValidBlocks: 1);
+        var rawFactorialBaseline = CreateRunRecord(
+            "factorial-source", factorialProfile, factorialBaseMetrics, factorialPreflight.Dpi,
+            DateTimeOffset.UtcNow.AddHours(-1), "factorial-source-group", isHoldout: false, isBaseline: true);
+        string factorialBaselineSignature =
+            RawAccelSynchronousSettingsFinderMode.BuildProfileSignature(rawFactorialBaseline, factorialProfile);
+        string factorialBaselineId =
+            RawAccelSynchronousSettingsFinderMode.BuildCandidateId(factorialBaselineSignature);
+        var factorialBaseline = rawFactorialBaseline with
+        {
+            CandidateId = factorialBaselineId,
+            ProfileSignature = factorialBaselineSignature,
+            Metrics = factorialBaseMetrics with { CandidateId = factorialBaselineId }
+        };
+        var factorialInputs = RawAccelSyncFactorialInteraction.Endpoints.Select(x =>
+            new RawAccelSyncPowerEndpointInput(
+                x.MetricKey,
+                x.Unit == "R" ? 0.02 : 1.0,
+                x.Unit == "R" ? 0.08 : 8.0)).ToArray();
+
+        Check("15.6 Sync Speed × Motivity registers a baseline-anchored 00/10/01/11 factorial family",
+            RawAccelSyncFactorialInteraction.TryCreate(
+                factorialBaseline, RawAccelSyncFactorPair.SyncSpeedMotivity, RawAccelSyncTuningAxis.X,
+                alternativeA: 6.0, alternativeB: 2.0, alpha: 0.05, power: 0.8,
+                inputs: factorialInputs, pilotSource: "deterministic regression fixture",
+                mdeRationale: "test-only MDEs expressed in each endpoint's registered unit",
+                warmupSeconds: 1, restSeconds: 1, out var factorialPlan, out _)
+            && factorialPlan != null
+            && RawAccelSyncFactorialInteraction.Validate(factorialPlan, out _)
+            && factorialPlan.Cells.Select(x => x.Code).SequenceEqual(new[] { "00", "10", "01", "11" })
+            && factorialPlan.Cells[0].CandidateId == factorialBaseline.CandidateId
+            && factorialPlan.Cells[0].ProfileSignature == factorialBaseline.ProfileSignature
+            && factorialPlan.Cells.Select(x => x.CandidateId).Distinct(StringComparer.Ordinal).Count() == 4);
+
+        if (factorialPlan != null)
+        {
+            Check("15.6 fixed-N planning uses the 18-hypothesis family and the √2 interaction variance inflation",
+                factorialPlan.SimultaneousHypotheses == 18
+                && factorialPlan.Endpoints.All(x =>
+                    x.RequiredSessionsPerCell == RawAccelSyncStatistics.RequiredSessionsPerCondition(
+                        x.PilotStandardDeviation * Math.Sqrt(2),
+                        x.SmallestMeaningfulDifference, factorialPlan.FamilywiseAlpha,
+                        factorialPlan.TargetPower, 18))
+                && factorialPlan.TargetSessionsPerCell == RawAccelSyncFactorialInteraction.RoundN(
+                    factorialPlan.MaximumRequiredSessionsPerCell));
+
+            bool mirroredBlocks = true;
+            for (int blockStart = 0; blockStart < factorialPlan.SessionOrder.Count; blockStart += 8)
+            {
+                int[] block = factorialPlan.SessionOrder.Skip(blockStart).Take(8).ToArray();
+                for (int cell = 0; cell < 4; cell++)
+                {
+                    int[] positions = block.Select((value, index) => (value, index))
+                        .Where(x => x.value == cell).Select(x => x.index + 1).ToArray();
+                    mirroredBlocks &= positions.Length == 2 && positions.Sum() == 9;
+                }
+            }
+            Check("15.6 every 8-session block contains two mirrored appearances of all four cells",
+                mirroredBlocks && factorialPlan.SessionOrder.Count == factorialPlan.TargetSessionsPerCell * 4);
+
+            Check("15.6 immutable plan rejects changed sample-size claims and reordered cell identities",
+                !RawAccelSyncFactorialInteraction.Validate(
+                    factorialPlan with { Endpoints = factorialPlan.Endpoints.Select((x, i) =>
+                        i == 0 ? x with { RequiredSessionsPerCell = x.RequiredSessionsPerCell + 1 } : x).ToArray() }, out _)
+                && !RawAccelSyncFactorialInteraction.Validate(
+                    factorialPlan with { Cells = factorialPlan.Cells.Reverse().ToArray() }, out _));
+
+            var tamperedCell = factorialPlan.Cells[1];
+            var tamperedProfile = tamperedCell.Profile with
+            {
+                X = tamperedCell.Profile.X with { Gamma = tamperedCell.Profile.X.Gamma + 0.25 },
+                Y = tamperedCell.Profile.Y with { Gamma = tamperedCell.Profile.Y.Gamma + 0.25 }
+            };
+            Check("15.6 validation rejects uncontrolled Gamma changes inside a Sync Speed × Motivity cell",
+                !RawAccelSyncFactorialInteraction.Validate(
+                    factorialPlan with
+                    {
+                        Cells = factorialPlan.Cells.Select((x, i) =>
+                            i == 1 ? x with { Profile = tamperedProfile } : x).ToArray()
+                    }, out _));
+
+            var nonNeutralProfile = factorialProfile with { DomainX = 1.25, RangeX = 1.2 };
+            var nonNeutralRaw = factorialBaseline with { Profile = nonNeutralProfile };
+            string nonNeutralSignature =
+                RawAccelSynchronousSettingsFinderMode.BuildProfileSignature(nonNeutralRaw, nonNeutralProfile);
+            nonNeutralRaw = nonNeutralRaw with
+            {
+                ProfileSignature = nonNeutralSignature,
+                CandidateId = RawAccelSynchronousSettingsFinderMode.BuildCandidateId(nonNeutralSignature),
+                Metrics = nonNeutralRaw.Metrics with
+                {
+                    CandidateId = RawAccelSynchronousSettingsFinderMode.BuildCandidateId(nonNeutralSignature)
+                }
+            };
+            Check("15.6 Sync Speed × Motivity refuses a non-neutral Domain/Range anchor",
+                !RawAccelSyncFactorialInteraction.TryCreate(
+                    nonNeutralRaw, RawAccelSyncFactorPair.SyncSpeedMotivity, RawAccelSyncTuningAxis.X,
+                    6, 2, 0.05, 0.8, factorialInputs, "fixture", "fixture MDE rationale",
+                    1, 1, out _, out _));
+
+            Check("15.6 Gamma × Smooth permits a separately registered interaction on a non-neutral but fixed Domain/Range context",
+                RawAccelSyncFactorialInteraction.TryCreate(
+                    nonNeutralRaw, RawAccelSyncFactorPair.GammaSmooth, RawAccelSyncTuningAxis.X,
+                    2.0, 0.7, 0.05, 0.8, factorialInputs, "fixture", "fixture MDE rationale",
+                    1, 1, out var gammaSmoothPlan, out _)
+                && gammaSmoothPlan != null
+                && RawAccelSyncFactorialInteraction.Validate(gammaSmoothPlan, out _));
+
+            var interactionRecords = new List<RawAccelSyncSettingsRunRecord>();
+            int[] cellReplicates = new int[4];
+            DateTimeOffset interactionStart = DateTimeOffset.UtcNow.AddMinutes(1);
+            for (int slot = 0; slot < factorialPlan.SessionOrder.Count; slot++)
+            {
+                int cellIndex = factorialPlan.SessionOrder[slot];
+                int replicate = cellReplicates[cellIndex]++;
+                bool factorAHigh = cellIndex is 1 or 3;
+                bool factorBHigh = cellIndex is 2 or 3;
+                int jitter = new[] { -1, 0, 1, 0 }[replicate % 4];
+                int flickHits = 55 + (factorAHigh ? 5 : 0) + (factorBHigh ? 7 : 0)
+                    + (factorAHigh && factorBHigh ? 14 : 0) + jitter;
+                int microHits = 60 + (factorAHigh ? 3 : 0) + (factorBHigh ? 4 : 0)
+                    + (factorAHigh && factorBHigh ? 15 : 0) + jitter;
+                double overshoot = 0.20 - (factorAHigh ? 0.02 : 0) - (factorBHigh ? 0.03 : 0)
+                    - (factorAHigh && factorBHigh ? 0.14 : 0) + jitter * 0.001;
+                double underreach = 0.18 - (factorAHigh ? 0.01 : 0) - (factorBHigh ? 0.02 : 0)
+                    - (factorAHigh && factorBHigh ? 0.12 : 0) + jitter * 0.001;
+                double endpointError = 0.80 - (factorAHigh ? 0.05 : 0) - (factorBHigh ? 0.04 : 0)
+                    - (factorAHigh && factorBHigh ? 0.20 : 0) + jitter * 0.001;
+                double trackingError = 0.70 - (factorAHigh ? 0.02 : 0) - (factorBHigh ? 0.03 : 0)
+                    - (factorAHigh && factorBHigh ? 0.15 : 0) + jitter * 0.001;
+                var cell = factorialPlan.Cells[cellIndex];
+                var metrics = new RawAccelSyncTaskMetrics(
+                    cell.CandidateId, FlickTrials: 100, FlickHits: flickHits,
+                    FlickOvershootRate: overshoot, FlickUnderreachRate: underreach,
+                    MicroTrials: 100, MicroHits: microHits,
+                    MedianMicroEndpointErrorRadii: endpointError,
+                    TrackingNormalizedErrorRms: trackingError, ValidBlocks: 1);
+                var record = CreateRunRecord(cell.CandidateId, cell.Profile, metrics,
+                    factorialPreflight.Dpi, interactionStart.AddMinutes(slot),
+                    factorialPlan.StudyId, isHoldout: false, isBaseline: cellIndex == 0);
+                interactionRecords.Add(record with
+                {
+                    SchemaVersion = 6,
+                    CandidateId = cell.CandidateId,
+                    ProfileSignature = cell.ProfileSignature,
+                    Metrics = metrics,
+                    ExperimentGroupId = factorialPlan.StudyId,
+                    ExperimentContextId = factorialPlan.ExperimentContextId,
+                    InteractionStudyId = factorialPlan.StudyId,
+                    InteractionConditionIndex = cellIndex,
+                    InteractionSlotIndex = slot,
+                    OrderScheduleId = factorialPlan.StudyId,
+                    OrderPairCandidateId = cell.CandidateId,
+                    OrderStage = "FactorialInteraction",
+                    OrderSlotIndex = slot,
+                    OrderCondition = cell.Code,
+                    OrderWarmupSeconds = factorialPlan.WarmupSeconds,
+                    OrderMinimumRestSeconds = factorialPlan.MinimumRestSeconds,
+                    OrderRestElapsedSeconds = slot == 0 ? 0 : factorialPlan.MinimumRestSeconds,
+                    OrderRestAcknowledged = true
+                });
+            }
+            var completeFactorialPlan = factorialPlan with
+            {
+                CompletedRunIds = interactionRecords.Select(x => x.RunId).ToArray(),
+                LastCompletedUtc = interactionRecords[^1].CreatedUtc
+            };
+            var interactionAnalysis = RawAccelSyncFactorialInteraction.Analyze(
+                completeFactorialPlan, interactionRecords.Concat(new[] { factorialBaseline }).ToArray());
+            Check("15.6 complete fixed-N data yields six endpoints, three adjusted contrasts per endpoint and Pareto cells",
+                interactionAnalysis != null && interactionAnalysis.Endpoints.Count == 6
+                && interactionAnalysis.Endpoints.All(x => x.FactorA != null && x.FactorB != null && x.Interaction != null)
+                && interactionAnalysis.ParetoCells.Count > 0
+                && interactionAnalysis.Status == "Meaningful interaction detected");
+
+            var ordinaryWithoutInteractions = RawAccelSyncSettingsHistory.Recommendation(Array.Empty<RawAccelSyncSettingsRunRecord>());
+            var ordinaryWithOnlyInteractions = RawAccelSyncSettingsHistory.Recommendation(interactionRecords);
+            Check("15.6 factorial sessions never contaminate the legacy single-parameter recommendation pipeline",
+                ordinaryWithOnlyInteractions.Status == ordinaryWithoutInteractions.Status
+                && ordinaryWithOnlyInteractions.CandidateId == ordinaryWithoutInteractions.CandidateId);
+        }
+
+        var syntheticContrastCells = new[]
+        {
+            new[] { 0.0, 0.01, -0.01, 0.0 },
+            new[] { 1.0, 1.01, 0.99, 1.0 },
+            new[] { 2.0, 2.01, 1.99, 2.0 },
+            new[] { 5.0, 5.01, 4.99, 5.0 }
+        };
+        var syntheticInteractionContrast = RawAccelSyncStatistics.LinearContrastConfidenceInterval(
+            syntheticContrastCells, new[] { 1.0, -1.0, -1.0, 1.0 }, 0.05, 18);
+        Check("15.6 Welch-Satterthwaite interaction contrast estimates the difference-in-differences",
+            syntheticInteractionContrast != null
+            && Math.Abs(syntheticInteractionContrast.Estimate - 2.0) < 1e-9
+            && syntheticInteractionContrast.LowerBound > 0
+            && syntheticInteractionContrast.SimultaneousComparisons == 18);
+
         Console.WriteLine(failures == 0
             ? "[rawaccel-sync-check] RESULT: PASS"
             : $"[rawaccel-sync-check] RESULT: FAIL ({failures})");

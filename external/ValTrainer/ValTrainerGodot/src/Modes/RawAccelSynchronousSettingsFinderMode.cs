@@ -49,6 +49,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     string message = "";
     string profileSignature = "";
     readonly string requestedOrderScheduleId;
+    readonly string requestedInteractionStudyId;
+    RawAccelSyncFactorialInteractionPlan? interactionPlan;
     RawAccelSyncProfileOrderSchedule? orderSchedule;
     int orderSlotIndex = -1;
     string orderCondition = "";
@@ -156,9 +158,13 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     string? savedRecordPath;
     string abortReason = "";
 
-    public RawAccelSynchronousSettingsFinderMode(string? orderScheduleId = null)
+    public RawAccelSynchronousSettingsFinderMode(
+        string? orderScheduleId = null, string? interactionStudyId = null)
     {
         requestedOrderScheduleId = orderScheduleId?.Trim() ?? "";
+        requestedInteractionStudyId = interactionStudyId?.Trim() ?? "";
+        if (requestedOrderScheduleId.Length > 0 && requestedInteractionStudyId.Length > 0)
+            throw new ArgumentException("Select one persisted experiment schedule type.");
     }
 
     public override string Key => "rawaccel_sync_settings_finder";
@@ -206,10 +212,14 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (phase == Phase.HumanRest)
             yield return L.F($"REST BREAK · {Math.Max(0, (DateTimeOffset.UtcNow - humanRestStartedUtc).TotalSeconds):0} s");
         if (phase == Phase.AwaitConfirmation)
-            yield return L.F($"TRIAL TYPE  {(orderSchedule != null ? $"{orderSchedule.Stage} · {(orderCondition == "A" ? "BASELINE A" : "CANDIDATE B")}" : repeatBaselineRun ? "BASELINE REPEAT" : baselineRun ? "BASELINE" : holdoutRun ? "HOLDOUT" : "CANDIDATE SCREENING")}");
+            yield return L.F($"TRIAL TYPE  {(interactionPlan != null ? $"FACTORIAL 2×2 · CELL {orderCondition}" : orderSchedule != null ? $"{orderSchedule.Stage} · {(orderCondition == "A" ? "BASELINE A" : "CANDIDATE B")}" : repeatBaselineRun ? "BASELINE REPEAT" : baselineRun ? "BASELINE" : holdoutRun ? "HOLDOUT" : "CANDIDATE SCREENING")}");
         if (orderSchedule != null)
         {
-            yield return L.F($"ORDER  {orderSchedule.OrderPattern} · SESSION {Math.Min(orderSlotIndex + 1, RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule))}/{RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule)}");
+            int orderTotal = interactionPlan != null
+                ? RawAccelSyncFactorialInteraction.TotalSessions(interactionPlan)
+                : RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule);
+            string orderLabel = interactionPlan != null ? $"2×2 FACTORIAL · CELL {orderCondition}" : orderSchedule.OrderPattern;
+            yield return L.F($"ORDER  {orderLabel} · SESSION {Math.Min(orderSlotIndex + 1, orderTotal)}/{orderTotal}");
             if (phase == Phase.Warmup)
                 yield return L.F($"UNSCORED FAMILIARIZATION  {Math.Max(0, orderSchedule.WarmupSeconds - (Now - warmupStarted)):0} s");
             if (phase == Phase.ReadyToStart)
@@ -228,6 +238,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
     public override string? Prompt => phase switch
     {
+        Phase.AwaitConfirmation when interactionPlan != null && orderSchedule != null =>
+            L.F($"Factorial interaction session {orderSlotIndex + 1}/{RawAccelSyncFactorialInteraction.TotalSessions(interactionPlan)} expects cell {orderCondition} ({RawAccelSyncFactorialInteraction.PairLabel(interactionPlan.FactorPair)}). Load that exact profile in Raw Accel, verify it yourself, then press P. The driver is not programmatically verified."),
+        Phase.AwaitConfirmation when requestedInteractionStudyId.Length > 0 =>
+            L.N("The saved factorial interaction study could not be loaded or is already complete. Return to Synchronous History."),
         Phase.AwaitConfirmation when orderSchedule != null =>
             L.F($"Scheduled {orderSchedule.Stage} session {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule)}: condition {orderCondition} expects {(orderCondition == "A" ? "the exact baseline profile" : "the exact candidate profile")}. Load it in Raw Accel, verify it yourself, then press P. The driver is not programmatically verified."),
         Phase.AwaitConfirmation when requestedOrderScheduleId.Length > 0 =>
@@ -292,13 +306,28 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             mousepadWidthCm, mousepadHeightCm, playstyle);
         target = G.SpawnTarget(0.14f);
         target.Visible = false;
-        orderSchedule = requestedOrderScheduleId.Length > 0
-            ? RawAccelSyncSettingsHistory.LoadProfileOrderScheduleById(requestedOrderScheduleId)
-            : null;
+        interactionPlan = requestedInteractionStudyId.Length > 0
+            ? RawAccelSyncFactorialInteraction.Load(requestedInteractionStudyId) : null;
+        if (interactionPlan != null && interactionPlan.CompletedRunIds.Count < RawAccelSyncFactorialInteraction.TotalSessions(interactionPlan))
+        {
+            orderSlotIndex = interactionPlan.CompletedRunIds.Count;
+            orderCondition = RawAccelSyncFactorialInteraction.ConditionCode(interactionPlan, orderSlotIndex);
+            orderSchedule = RawAccelSyncFactorialInteraction.CreateSessionProxy(interactionPlan, orderSlotIndex);
+        }
+        else
+        {
+            orderSchedule = requestedOrderScheduleId.Length > 0
+                ? RawAccelSyncSettingsHistory.LoadProfileOrderScheduleById(requestedOrderScheduleId)
+                : null;
+        }
         phase = Phase.AwaitConfirmation;
-        message = orderSchedule == null && requestedOrderScheduleId.Length > 0
-            ? L.N("The requested profile-order schedule is missing or invalid. Open Synchronous History.")
-            : L.N("Read-only profile loaded. No driver settings have been changed.");
+        message = requestedInteractionStudyId.Length > 0 && interactionPlan == null
+            ? L.N("The requested factorial interaction study is missing or invalid. Return to Synchronous History.")
+            : interactionPlan != null && interactionPlan.CompletedRunIds.Count >= RawAccelSyncFactorialInteraction.TotalSessions(interactionPlan)
+                ? L.N("The fixed-N factorial interaction study is complete. Review its contrasts in Synchronous History.")
+                : orderSchedule == null && requestedOrderScheduleId.Length > 0
+                    ? L.N("The requested profile-order schedule is missing or invalid. Open Synchronous History.")
+                    : L.N("Read-only profile loaded. No driver settings have been changed.");
         Event("rawaccel_sync_preflight_ready", sensorDpi, (float)(preflight.Dpi.SyncSpeedMinimum ?? 0));
     }
 
@@ -359,7 +388,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
         if (phase == Phase.AwaitConfirmation)
         {
-            if (requestedOrderScheduleId.Length == 0)
+            if (requestedOrderScheduleId.Length == 0 && requestedInteractionStudyId.Length == 0)
             {
                 if (baseline && !previousBaseline)
                 {
@@ -997,7 +1026,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (manuallyConfirmed && !profileChanged)
         {
             var record = new RawAccelSyncSettingsRunRecord(
-                5,
+                interactionPlan != null ? 6 : 5,
                 runId,
                 createdUtc,
                 candidateId,
@@ -1044,10 +1073,38 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 orderSchedule == null ? null : orderRestElapsedSeconds,
                 orderSchedule != null && orderRestAcknowledged,
                 humanFeedback.ToArray(),
-                G.RawAccelOriginalInputSummary);
+                G.RawAccelOriginalInputSummary,
+                interactionPlan?.StudyId ?? "",
+                interactionPlan == null ? -1 : orderSchedule == null ? -1 : orderSchedule.CandidateId == candidateId
+                    ? RawAccelSyncFactorialInteraction.ConditionAt(interactionPlan, orderSlotIndex) : -1,
+                interactionPlan == null ? -1 : orderSlotIndex);
             savedRecordPath = RawAccelSyncSettingsHistory.Save(record);
 
-            if (savedRecordPath != null && orderSchedule != null)
+            if (savedRecordPath != null && interactionPlan != null && orderSchedule != null)
+            {
+                if (metrics.ValidBlocks <= 0)
+                {
+                    message = L.F($"Factorial slot {orderSlotIndex + 1}/{RawAccelSyncFactorialInteraction.TotalSessions(interactionPlan)} was invalid. Cell {orderCondition} remains due; retry the same cell after rest and familiarization.");
+                }
+                else if (RawAccelSyncFactorialInteraction.TryComplete(
+                             interactionPlan.StudyId, record, createdUtc,
+                             out var updatedStudy, out string completionError))
+                {
+                    interactionPlan = updatedStudy;
+                    int completed = interactionPlan!.CompletedRunIds.Count;
+                    int total = RawAccelSyncFactorialInteraction.TotalSessions(interactionPlan);
+                    orderSchedule = RawAccelSyncFactorialInteraction.CreateSessionProxy(
+                        interactionPlan, Math.Min(orderSlotIndex, total - 1));
+                    message = completed >= total
+                        ? L.F($"Factorial 2×2 fixed-N complete · {completed}/{total} valid independent sessions. Review all 18 adjusted contrasts in Synchronous History.")
+                        : L.F($"Factorial cell {orderCondition} saved · {completed}/{total}. Next cell: {RawAccelSyncFactorialInteraction.ConditionCode(interactionPlan, completed)}.");
+                }
+                else
+                {
+                    message = L.F($"Run saved, but the factorial slot was not committed: {completionError}. The same cell remains due.");
+                }
+            }
+            else if (savedRecordPath != null && orderSchedule != null)
             {
                 if (metrics.ValidBlocks <= 0)
                 {
@@ -1240,8 +1297,13 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (experimentGroupId.Length > 0) yield return (L.N("Experiment group"), experimentGroupId);
         if (orderSchedule != null)
         {
+            int orderTotal = interactionPlan != null
+                ? RawAccelSyncFactorialInteraction.TotalSessions(interactionPlan)
+                : RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule);
             yield return (L.N("Counterbalanced schedule"),
-                $"{orderSchedule.Stage} · {orderSchedule.OrderPattern} · session {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule)} · condition {orderCondition}");
+                interactionPlan != null
+                    ? $"2×2 factorial · {RawAccelSyncFactorialInteraction.PairLabel(interactionPlan.FactorPair)} · session {orderSlotIndex + 1}/{orderTotal} · cell {orderCondition}"
+                    : $"{orderSchedule.Stage} · {orderSchedule.OrderPattern} · session {orderSlotIndex + 1}/{orderTotal} · condition {orderCondition}");
             yield return (L.N("Scheduled warm-up / minimum rest"),
                 $"{orderSchedule.WarmupSeconds:0.##} s / {orderSchedule.MinimumRestSeconds:0.##} s");
             if (orderRestAcknowledged)
@@ -1295,6 +1357,71 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     bool PrepareExperimentGroup()
     {
         var history = RawAccelSyncSettingsHistory.Load();
+
+        if (requestedInteractionStudyId.Length > 0)
+        {
+            var study = RawAccelSyncFactorialInteraction.Load(requestedInteractionStudyId);
+            string studyError = study == null ? "Study ID was not found." : "";
+            if (study == null || !RawAccelSyncFactorialInteraction.Validate(study, out studyError))
+            {
+                phase = Phase.Blocked;
+                message = L.F($"The factorial interaction study is unavailable or invalid: {studyError}");
+                return false;
+            }
+            int slot = study.CompletedRunIds.Count;
+            if (slot >= RawAccelSyncFactorialInteraction.TotalSessions(study))
+            {
+                phase = Phase.Blocked;
+                message = L.N("The factorial interaction fixed-N schedule is complete. Review it in Synchronous History.");
+                return false;
+            }
+
+            int condition = RawAccelSyncFactorialInteraction.ConditionAt(study, slot);
+            var cell = study.Cells[condition];
+            var source = RawAccelSyncSettingsHistory.LoadByRunIds(new[] { study.SourceBaselineRunId })
+                .FirstOrDefault(x => x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0
+                    && x.DriverProfileManuallyConfirmed
+                    && x.ExperimentGroupId == study.SourceExperimentGroupId
+                    && x.ExperimentContextId == study.ExperimentContextId
+                    && x.ProfileSignature == study.BaselineProfileSignature);
+            if (source == null)
+            {
+                phase = Phase.Blocked;
+                message = L.N("The original confirmed baseline record is missing or no longer matches this factorial plan.");
+                return false;
+            }
+            if (!RawAccelSyncFactorialInteraction.ValidateAgainstSource(study, source, out string sourceValidationError))
+            {
+                phase = Phase.Blocked;
+                message = L.F($"The source baseline or one of the persisted factorial cells failed identity validation: {sourceValidationError}. No session was scored.");
+                return false;
+            }
+            if (!string.Equals(experimentContextId, study.ExperimentContextId, StringComparison.Ordinal))
+            {
+                phase = Phase.Blocked;
+                message = L.N("The active mouse / DPI / polling / mousepad context differs from the pre-registered factorial study.");
+                return false;
+            }
+            if (!string.Equals(candidateId, cell.CandidateId, StringComparison.Ordinal)
+                || !string.Equals(profileSignature, cell.ProfileSignature, StringComparison.Ordinal))
+            {
+                phase = Phase.Blocked;
+                message = L.F($"ORDER SLOT {slot + 1}/{RawAccelSyncFactorialInteraction.TotalSessions(study)} EXPECTS CELL {cell.Code}. Load the exact pre-registered profile in Raw Accel; no trial was scored.");
+                return false;
+            }
+
+            interactionPlan = study;
+            experimentGroupId = study.StudyId;
+            baselineRun = condition == 0;
+            repeatBaselineRun = false;
+            holdoutRun = false;
+            orderSchedule = RawAccelSyncFactorialInteraction.CreateSessionProxy(study, slot);
+            orderSlotIndex = slot;
+            orderCondition = cell.Code;
+            orderRestElapsedSeconds = 0;
+            orderRestAcknowledged = false;
+            return true;
+        }
 
         if (requestedOrderScheduleId.Length > 0)
         {
@@ -1613,6 +1740,16 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         }
     }
 
+    internal static string BuildProfileSignature(RawAccelSyncSettingsRunRecord context, RawAccelSyncProfile candidate) =>
+        Signature(candidate, context.MouseSensorDpi, context.DpiResolution, context.PollingHzConfigured,
+            context.RawAccelDefaultPollingRateHz, context.RawAccelMatchedPollingRateHz,
+            context.DefaultConstantTimeInterval, context.DefaultPollTimeLock,
+            context.DefaultMinimumTimeMs, context.DefaultMaximumTimeMs,
+            context.MatchedPollTimeLock, context.MatchedMinimumTimeMs, context.MatchedMaximumTimeMs,
+            context.MousepadWidthCm, context.MousepadHeightCm, context.Playstyle);
+
+    internal static string BuildCandidateId(string signature) => CandidateId(signature);
+
     static string CandidateId(string signature)
     {
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(signature));
@@ -1681,7 +1818,10 @@ public sealed record RawAccelSyncSettingsRunRecord(
     double? OrderRestElapsedSeconds = null,
     bool OrderRestAcknowledged = false,
     IReadOnlyList<RawAccelSyncTaskExperience>? HumanFeedback = null,
-    RawAccelOriginalInputSummary? OriginalInput = null);
+    RawAccelOriginalInputSummary? OriginalInput = null,
+    string InteractionStudyId = "",
+    int InteractionConditionIndex = -1,
+    int InteractionSlotIndex = -1);
 
 public sealed record RawAccelSyncNonInferiorityMargins(
     int SchemaVersion,
@@ -2904,7 +3044,7 @@ public static class RawAccelSyncSettingsHistory
                 {
                     using var stream = File.OpenRead(path);
                     var record = JsonSerializer.Deserialize<RawAccelSyncSettingsRunRecord>(stream);
-                    if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5, DriverProfileManuallyConfirmed: true })
+                    if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6, DriverProfileManuallyConfirmed: true })
                         result.Add(record);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
@@ -2914,6 +3054,41 @@ public static class RawAccelSyncSettingsHistory
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Log.Error($"[rawaccel-sync-finder] history load failed: {ex.Message}");
+            return Array.Empty<RawAccelSyncSettingsRunRecord>();
+        }
+    }
+
+    public static IReadOnlyList<RawAccelSyncSettingsRunRecord> LoadByRunIds(IEnumerable<string> runIds)
+    {
+        if (runIds == null) return Array.Empty<RawAccelSyncSettingsRunRecord>();
+        try
+        {
+            if (!Directory.Exists(DirectoryPath)) return Array.Empty<RawAccelSyncSettingsRunRecord>();
+            var requested = runIds.Where(x => !string.IsNullOrWhiteSpace(x))
+                .Distinct(StringComparer.Ordinal).ToArray();
+            var result = new Dictionary<string, RawAccelSyncSettingsRunRecord>(StringComparer.Ordinal);
+            foreach (string runId in requested)
+            {
+                // Saved run IDs are GUIDs in N format; constrain the filename glob to avoid arbitrary paths.
+                if (!Guid.TryParseExact(runId, "N", out _)) continue;
+                foreach (string path in Directory.GetFiles(DirectoryPath, "*_" + runId + ".json"))
+                {
+                    try
+                    {
+                        using var stream = File.OpenRead(path);
+                        var record = JsonSerializer.Deserialize<RawAccelSyncSettingsRunRecord>(stream, JsonOptions);
+                        if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6, DriverProfileManuallyConfirmed: true }
+                            && string.Equals(record.RunId, runId, StringComparison.Ordinal))
+                            result[runId] = record;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+                }
+            }
+            return result.Values.OrderBy(x => x.CreatedUtc).ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Error($"[rawaccel-sync-finder] exact history lookup failed: {ex.Message}");
             return Array.Empty<RawAccelSyncSettingsRunRecord>();
         }
     }
@@ -2997,7 +3172,9 @@ public static class RawAccelSyncSettingsHistory
     public static IReadOnlyList<RawAccelSyncCandidateUncertainty> Uncertainty(
         IReadOnlyList<RawAccelSyncSettingsRunRecord> records)
     {
-        if (records == null || records.Count == 0) return Array.Empty<RawAccelSyncCandidateUncertainty>();
+        records = records?.Where(x => string.IsNullOrWhiteSpace(x.InteractionStudyId)).ToArray()
+            ?? Array.Empty<RawAccelSyncSettingsRunRecord>();
+        if (records.Count == 0) return Array.Empty<RawAccelSyncCandidateUncertainty>();
         var latest = records.Where(x => !string.IsNullOrWhiteSpace(x.ExperimentGroupId))
             .OrderByDescending(x => x.CreatedUtc).FirstOrDefault();
         if (latest == null) return Array.Empty<RawAccelSyncCandidateUncertainty>();
@@ -3068,7 +3245,9 @@ public static class RawAccelSyncSettingsHistory
         IReadOnlyList<RawAccelSyncSettingsRunRecord> records,
         RawAccelSyncNonInferiorityMargins? suppliedMargins = null)
     {
-        if (records == null || records.Count == 0)
+        records = records?.Where(x => string.IsNullOrWhiteSpace(x.InteractionStudyId)).ToArray()
+            ?? Array.Empty<RawAccelSyncSettingsRunRecord>();
+        if (records.Count == 0)
             return new("Insufficient data", null, Array.Empty<string>(),
                 new[] { "No saved Synchronous experiment sessions are available." }, Array.Empty<string>(), "None");
 

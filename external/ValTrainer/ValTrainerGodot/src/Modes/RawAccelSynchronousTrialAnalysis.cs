@@ -1030,6 +1030,16 @@ public sealed record RawAccelSyncMeanDifferenceInterval(
     public double ConfidenceLevel => 1.0 - FamilywiseAlpha;
 }
 
+public sealed record RawAccelSyncLinearContrastInterval(
+    IReadOnlyList<int> CellSessions,
+    double Estimate,
+    double StandardError,
+    double DegreesOfFreedom,
+    double LowerBound,
+    double UpperBound,
+    double FamilywiseAlpha,
+    int SimultaneousComparisons);
+
 public static class RawAccelSyncStatistics
 {
     static readonly double[] T975 = {
@@ -1122,6 +1132,63 @@ public static class RawAccelSyncStatistics
             / (smallestMeaningfulDifference * smallestMeaningfulDifference);
         if (!double.IsFinite(raw) || raw > 1_000_000) return null;
         return Math.Max(3, (int)Math.Ceiling(raw));
+    }
+
+    /// <summary>
+    /// Welch-Satterthwaite interval for a linear contrast of independent cell means.
+    /// The caller supplies one independent-session value array per cell and fixed contrast weights.
+    /// </summary>
+    public static RawAccelSyncLinearContrastInterval? LinearContrastConfidenceInterval(
+        IReadOnlyList<double[]> independentCellValues,
+        IReadOnlyList<double> weights,
+        double familywiseAlpha = 0.05,
+        int simultaneousComparisons = 1)
+    {
+        if (independentCellValues == null || weights == null
+            || independentCellValues.Count < 2 || independentCellValues.Count != weights.Count
+            || !double.IsFinite(familywiseAlpha) || familywiseAlpha <= 0 || familywiseAlpha >= 1
+            || simultaneousComparisons < 1
+            || weights.Any(x => !double.IsFinite(x)))
+            return null;
+
+        var values = independentCellValues.Select(x => (x ?? Array.Empty<double>())
+            .Where(double.IsFinite).ToArray()).ToArray();
+        if (values.Any(x => x.Length < 3)) return null;
+
+        double estimate = 0;
+        double variance = 0;
+        var varianceTerms = new double[values.Length];
+        var counts = new int[values.Length];
+        for (int i = 0; i < values.Length; i++)
+        {
+            int n = values[i].Length;
+            counts[i] = n;
+            double mean = values[i].Average();
+            double sampleVariance = values[i].Sum(x => (x - mean) * (x - mean)) / (n - 1);
+            double term = weights[i] * weights[i] * sampleVariance / n;
+            estimate += weights[i] * mean;
+            varianceTerms[i] = term;
+            variance += term;
+        }
+
+        double denominator = 0;
+        for (int i = 0; i < varianceTerms.Length; i++)
+            denominator += varianceTerms[i] * varianceTerms[i] / (counts[i] - 1);
+        if (!double.IsFinite(variance) || variance <= 1e-24
+            || !double.IsFinite(denominator) || denominator <= 0)
+            return null;
+
+        double degreesFreedom = variance * variance / denominator;
+        double standardError = Math.Sqrt(variance);
+        double tail = 1.0 - familywiseAlpha / (2.0 * simultaneousComparisons);
+        double critical = TCritical(degreesFreedom, tail);
+        if (!double.IsFinite(degreesFreedom) || degreesFreedom <= 0 || !double.IsFinite(critical))
+            return null;
+
+        return new RawAccelSyncLinearContrastInterval(
+            counts, estimate, standardError, degreesFreedom,
+            estimate - critical * standardError, estimate + critical * standardError,
+            familywiseAlpha, simultaneousComparisons);
     }
 
     static double TCritical(double degreesFreedom, double cumulativeProbability)

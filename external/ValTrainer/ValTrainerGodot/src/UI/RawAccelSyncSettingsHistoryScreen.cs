@@ -41,8 +41,15 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         header.AddChild(Btn("BACK", VButton.Look.Primary, Main.I.ShowMenu, 110, 46, 16));
         col.AddChild(header);
 
-        var records = RawAccelSyncSettingsHistory.Load();
-        if (records.Count == 0)
+        var factorialPlans = RawAccelSyncFactorialInteraction.LoadAll();
+        var factorialSourceRecords = RawAccelSyncSettingsHistory.LoadByRunIds(
+            factorialPlans.Select(x => x.SourceBaselineRunId));
+        var allRecords = RawAccelSyncSettingsHistory.Load()
+            .Concat(factorialSourceRecords)
+            .GroupBy(x => x.RunId, StringComparer.Ordinal)
+            .Select(x => x.First()).ToList();
+        var records = allRecords.Where(x => string.IsNullOrWhiteSpace(x.InteractionStudyId)).ToList();
+        if (records.Count == 0 && factorialPlans.Count == 0)
         {
             col.AddChild(Paragraph(L.T("No Synchronous experiments have been saved. Start by activating the intended Raw Accel profile externally, then press B in the Finder to create the baseline for a calibration stage."),
                 UiTheme.Body, 15, UiTheme.Dim));
@@ -376,7 +383,240 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 AddRow(rows, "Maximum response elasticity", curve.MaximumResponseElasticity?.ToString("0.###", Inv) ?? "—", UiTheme.Text);
                 body.AddChild(card);
             }
+
+            if (baseline != null && baseline.Metrics.ValidBlocks > 0 && baseline.DriverProfileManuallyConfirmed)
+                body.AddChild(BuildFactorialInteractionPanel(baseline, allRecords, k));
         }
+    }
+
+    Control BuildFactorialInteractionPanel(
+        RawAccelSyncSettingsRunRecord sourceBaseline,
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> allRecords,
+        float k)
+    {
+        var panel = new VPanel
+        {
+            Title = "15.6 · LOCAL 2×2 FACTORIAL INTERACTION",
+            Caption = "SYNC SPEED × MOTIVITY OR GAMMA × SMOOTH · FIXED-N · 18 ADJUSTED CONTRASTS",
+            K = k,
+        };
+        var body = VBox(7 * k);
+        panel.AddChild(body);
+        var plan = RawAccelSyncFactorialInteraction.LoadByBaseline(sourceBaseline.RunId);
+        if (plan != null)
+        {
+            int completed = plan.CompletedRunIds.Count;
+            int total = RawAccelSyncFactorialInteraction.TotalSessions(plan);
+            AddRow(body, "Interaction pair", RawAccelSyncFactorialInteraction.PairLabel(plan.FactorPair), UiTheme.Teal);
+            AddRow(body, "Registered levels",
+                $"A: {plan.FactorALevel0:0.####} → {plan.FactorALevel1:0.####} · B: {plan.FactorBLevel0:0.####} → {plan.FactorBLevel1:0.####}",
+                UiTheme.Text);
+            AddRow(body, "Fixed N",
+                $"{plan.TargetSessionsPerCell} independent sessions per cell · {total} total",
+                UiTheme.Text);
+            AddRow(body, "Progress", $"{completed}/{total} valid independent sessions",
+                completed == total ? UiTheme.Good : UiTheme.Warn);
+            AddRow(body, "Order", "Eight-session mirrored blocks · every cell twice per block · position-balanced",
+                UiTheme.Text);
+            AddRow(body, "Multiplicity", "6 endpoints × 3 contrasts = 18 family-wise hypotheses", UiTheme.Text);
+            if (completed < total)
+            {
+                int slot = completed;
+                int cellIndex = RawAccelSyncFactorialInteraction.ConditionAt(plan, slot);
+                var cell = plan.Cells[cellIndex];
+                var cellAxis = plan.Axis == RawAccelSyncTuningAxis.X ? cell.Profile.X : cell.Profile.Y;
+                AddRow(body, "Next cell", $"{cell.Code} · {slot + 1}/{total}", UiTheme.Teal);
+                AddRow(body, "Load this profile",
+                    $"Sync Speed {cellAxis.SyncSpeed:0.####} · Motivity {cellAxis.Motivity:0.####} · Gamma {cellAxis.Gamma:0.####} · Smooth {cellAxis.Smooth:0.####}",
+                    UiTheme.Text);
+                AddRow(body, "Warm-up / rest", $"{plan.WarmupSeconds:0.##} s / {plan.MinimumRestSeconds:0.##} s", UiTheme.Text);
+                var start = new Button
+                {
+                    Text = "START NEXT FACTORIAL SESSION",
+                    CustomMinimumSize = new Vector2(310 * k, 46 * k),
+                    SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                };
+                start.Pressed += () =>
+                    Main.I.StartMode(() => new RawAccelSynchronousSettingsFinderMode(interactionStudyId: plan.StudyId));
+                body.AddChild(start);
+            }
+            else
+            {
+                var factorialRunIds = new[] { plan.SourceBaselineRunId }.Concat(plan.CompletedRunIds);
+                var factorialRecords = RawAccelSyncSettingsHistory.LoadByRunIds(factorialRunIds);
+                var analysis = RawAccelSyncFactorialInteraction.Analyze(plan, factorialRecords);
+                if (analysis == null)
+                {
+                    body.AddChild(Paragraph(L.T("The fixed-N schedule is complete, but its committed session records could not be reconstructed. Do not infer a winner from partial data."),
+                        UiTheme.Body, 13, UiTheme.Warn));
+                }
+                else
+                {
+                    AddRow(body, "Interaction result", analysis.Status, UiTheme.Teal);
+                    AddRow(body, "Pareto cells", string.Join(", ", analysis.ParetoCells), UiTheme.Text);
+                    AddRow(body, "Unique Pareto cell", analysis.UniqueParetoCell ?? "No unique cell · preserve the trade-off", UiTheme.Text);
+                    if (analysis.SuggestedRefinementBaselineCell is { } refinementCell
+                        && analysis.SuggestedFactorAAlternative is { } nextA
+                        && analysis.SuggestedFactorBAlternative is { } nextB)
+                    {
+                        AddRow(body, "Coarse-to-fine starting point",
+                            $"New independent baseline: cell {refinementCell} · next A level: {nextA:0.####} · next B level: {nextB:0.####}",
+                            UiTheme.Teal);
+                        AddRow(body, "Refinement guard",
+                            "This is a proposal, not an automatic change. Load the selected Pareto profile manually, capture a new confirmed baseline in a new group, then register a fresh fixed-N 2×2 study with these narrower alternatives.",
+                            UiTheme.Dim);
+                    }
+                    foreach (var endpoint in analysis.Endpoints)
+                    {
+                        string F(RawAccelSyncFactorialContrast? x) => x == null
+                            ? "unavailable"
+                            : $"{x.Estimate:+0.###;-0.###;0} [{x.LowerBound:+0.###;-0.###;0}, {x.UpperBound:+0.###;-0.###;0}] · MDE {x.Mde:0.###}{(x.Meaningful ? " · resolved" : "")}";
+                        AddRow(body, $"{endpoint.DisplayName} · {endpoint.Unit}",
+                            $"A {F(endpoint.FactorA)} · B {F(endpoint.FactorB)} · A×B {F(endpoint.Interaction)}",
+                            UiTheme.Text);
+                    }
+                    body.AddChild(Paragraph(L.T(analysis.RefinementGuidance), UiTheme.Body, 13, UiTheme.Dim));
+                }
+            }
+            body.AddChild(Paragraph(L.T("Profiles are applied and verified manually in Raw Accel. The Finder only validates the loaded snapshot; it never writes settings.json or changes the active kernel driver."),
+                UiTheme.Body, 12, UiTheme.Dim));
+            return panel;
+        }
+
+        body.AddChild(Paragraph(L.T("Register a separate 2×2 study from this confirmed baseline. Cell 00 is the unchanged profile; 10 changes only factor A; 01 changes only factor B; 11 changes both. All values, pilot SDs, MDEs, timing and order are locked before the first session."),
+            UiTheme.Body, 13, UiTheme.Dim));
+
+        var pair = new OptionButton { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        pair.AddItem("Sync Speed × Motivity");
+        pair.AddItem("Gamma × Smooth");
+        body.AddChild(Paragraph(L.T("Factor pair"), UiTheme.Body, 12, UiTheme.Dim));
+        body.AddChild(pair);
+
+        var axis = new OptionButton { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        axis.AddItem("X curve");
+        axis.AddItem("Y curve");
+        axis.Selected = 0;
+        if (sourceBaseline.Profile.Combined)
+        {
+            axis.Selected = 0;
+            axis.Disabled = true;
+        }
+        body.AddChild(Paragraph(L.T(sourceBaseline.Profile.Combined
+            ? "Combined profile uses one shared curve; X is the only valid factor axis."
+            : "Test one By Component axis at a time."), UiTheme.Body, 12, UiTheme.Dim));
+        body.AddChild(axis);
+
+        LineEdit Field(string placeholder, string label)
+        {
+            var row = HBox(6 * k);
+            var caption = new Label { Text = label, CustomMinimumSize = new Vector2(215 * k, 0), VerticalAlignment = VerticalAlignment.Center };
+            var input = new LineEdit
+            {
+                PlaceholderText = placeholder,
+                CustomMinimumSize = new Vector2(150 * k, 36 * k),
+                SizeFlagsHorizontal = SizeFlags.ExpandFill
+            };
+            row.AddChild(caption);
+            row.AddChild(input);
+            body.AddChild(row);
+            return input;
+        }
+
+        var levelA = Field("Required · alternative value", "Factor A level 1");
+        var levelB = Field("Required · alternative value", "Factor B level 1");
+        var alpha = Field("Required · e.g. 0.05", "Family-wise alpha");
+        var power = Field("Required · e.g. 0.8", "Target power");
+        var warmup = Field("Required · seconds", "Unscored warm-up");
+        var rest = Field("Required · seconds", "Minimum rest between sessions");
+        var pilot = Field("Required · source / session IDs", "Pilot SD source");
+        var rationale = new TextEdit
+        {
+            PlaceholderText = "Required: explain the six practical MDEs and why the pilot SDs are applicable.",
+            CustomMinimumSize = new Vector2(0, 68 * k),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        body.AddChild(Paragraph(L.T("MDE rationale"), UiTheme.Body, 12, UiTheme.Dim));
+        body.AddChild(rationale);
+
+        var endpointGrid = new GridContainer { Columns = 3, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        endpointGrid.AddChild(new Label { Text = "Primary endpoint" });
+        endpointGrid.AddChild(new Label { Text = "Pilot SD" });
+        endpointGrid.AddChild(new Label { Text = "MDE" });
+        var endpointFields = new Dictionary<string, (LineEdit Sd, LineEdit Mde)>(StringComparer.Ordinal);
+        foreach (var endpoint in RawAccelSyncFactorialInteraction.Endpoints)
+        {
+            endpointGrid.AddChild(new Label
+            {
+                Text = $"{endpoint.DisplayName} ({endpoint.Unit})",
+                AutowrapMode = TextServer.AutowrapMode.WordSmart,
+                SizeFlagsHorizontal = SizeFlags.ExpandFill
+            });
+            var sd = new LineEdit { PlaceholderText = "Required", CustomMinimumSize = new Vector2(95 * k, 34 * k) };
+            var mde = new LineEdit { PlaceholderText = "Required", CustomMinimumSize = new Vector2(95 * k, 34 * k) };
+            endpointGrid.AddChild(sd);
+            endpointGrid.AddChild(mde);
+            endpointFields[endpoint.MetricKey] = (sd, mde);
+        }
+        body.AddChild(Paragraph(L.T("Pilot variability and smallest meaningful difference · no defaults"), UiTheme.Body, 12, UiTheme.Dim));
+        body.AddChild(endpointGrid);
+
+        var create = new Button
+        {
+            Text = "REGISTER IMMUTABLE 2×2 STUDY",
+            CustomMinimumSize = new Vector2(290 * k, 46 * k),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        var status = new Label
+        {
+            Text = "All six SD/MDE pairs, both factor levels, alpha, power and durations are required.",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        create.Pressed += () =>
+        {
+            bool Parse(LineEdit input, out double value) =>
+                double.TryParse(input.Text, NumberStyles.Float, Inv, out value) && double.IsFinite(value);
+            if (!Parse(levelA, out double a1) || !Parse(levelB, out double b1)
+                || !Parse(alpha, out double familyAlpha) || !Parse(power, out double targetPower)
+                || !Parse(warmup, out double warmupSeconds) || !Parse(rest, out double restSeconds)
+                || string.IsNullOrWhiteSpace(pilot.Text) || string.IsNullOrWhiteSpace(rationale.Text))
+            {
+                status.Text = "Enter finite numeric values and provide the pilot source and MDE rationale.";
+                return;
+            }
+            var endpointInputs = new List<RawAccelSyncPowerEndpointInput>();
+            foreach (var definition in RawAccelSyncFactorialInteraction.Endpoints)
+            {
+                var fields = endpointFields[definition.MetricKey];
+                if (!Parse(fields.Sd, out double sd) || !Parse(fields.Mde, out double mde))
+                {
+                    status.Text = $"Enter a finite positive pilot SD and MDE for {definition.DisplayName}.";
+                    return;
+                }
+                endpointInputs.Add(new(definition.MetricKey, sd, mde));
+            }
+
+            var selectedPair = pair.Selected == 0
+                ? RawAccelSyncFactorPair.SyncSpeedMotivity : RawAccelSyncFactorPair.GammaSmooth;
+            var selectedAxis = axis.Selected == 1 ? RawAccelSyncTuningAxis.Y : RawAccelSyncTuningAxis.X;
+            if (!RawAccelSyncFactorialInteraction.TryCreate(
+                    sourceBaseline, selectedPair, selectedAxis, a1, b1,
+                    familyAlpha, targetPower, endpointInputs, pilot.Text, rationale.Text,
+                    warmupSeconds, restSeconds, out var newPlan, out string reason))
+            {
+                status.Text = reason;
+                return;
+            }
+            if (!RawAccelSyncFactorialInteraction.TrySave(newPlan!, out reason))
+            {
+                status.Text = reason;
+                return;
+            }
+            Main.I.ShowRawAccelSyncSettingsHistory();
+        };
+        body.AddChild(create);
+        body.AddChild(status);
+        return panel;
     }
 
     Control BuildPowerPlanPanel(
