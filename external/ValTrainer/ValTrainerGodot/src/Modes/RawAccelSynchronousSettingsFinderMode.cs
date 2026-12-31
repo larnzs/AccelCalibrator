@@ -2648,6 +2648,52 @@ public static class RawAccelSyncSettingsHistory
 
         var screeningSchedules = LoadProfileOrderSchedules(latestRecord.ExperimentGroupId)
             .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
+        var powerPlan = LoadPowerPlan(latestRecord.ExperimentGroupId);
+        var candidatePreviewRecords = screening.Where(x => !x.IsBaseline && x.Metrics.ValidBlocks > 0)
+            .GroupBy(x => x.CandidateId, StringComparer.Ordinal)
+            .Select(x => x.OrderBy(r => r.CreatedUtc).First()).ToArray();
+        bool hasCounterbalancedOrHoldoutData = screeningSchedules.Length > 0
+            || groupRecords.Any(x => x.IsHoldout || !string.IsNullOrWhiteSpace(x.OrderScheduleId));
+
+        if (powerPlan == null && (candidatePreviewRecords.Length > 0 || hasCounterbalancedOrHoldoutData))
+            return new("Power analysis required", null, previousPareto,
+                new[]
+                {
+                    "This experiment group has candidate previews or scheduled data but no pre-registered power/stopping plan. Candidate order cannot be made confirmatory retrospectively. Register the plan before scheduling, or start a new baseline group; existing sessions remain exploratory."
+                }, Array.Empty<string>(), "Low");
+
+        if (powerPlan != null)
+        {
+            if (!RawAccelSyncPowerPlanning.Validate(powerPlan, latestRecord.ExperimentGroupId, out string powerPlanError))
+                return new("Power plan invalid", null, previousPareto,
+                    new[] { powerPlanError }, Array.Empty<string>(), "None");
+
+            var previewIds = candidatePreviewRecords.Select(x => x.CandidateId).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            var plannedIds = powerPlan.CandidateIds.OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            bool profilePlanMatches = string.Equals(powerPlan.ExperimentContextId, baseline.ExperimentContextId, StringComparison.Ordinal)
+                && string.Equals(powerPlan.BaselineCandidateId, baseline.CandidateId, StringComparison.Ordinal)
+                && string.Equals(powerPlan.BaselineProfileSignature, baseline.ProfileSignature, StringComparison.Ordinal)
+                && previewIds.SequenceEqual(plannedIds, StringComparer.Ordinal);
+            foreach (var candidateId in plannedIds)
+            {
+                int index = Array.FindIndex(powerPlan.CandidateIds.ToArray(),
+                    id => string.Equals(id, candidateId, StringComparison.Ordinal));
+                var preview = candidatePreviewRecords.FirstOrDefault(x => string.Equals(x.CandidateId, candidateId, StringComparison.Ordinal));
+                if (index < 0 || preview == null
+                    || !string.Equals(powerPlan.CandidateProfileSignatures[index], preview.ProfileSignature, StringComparison.Ordinal))
+                    profilePlanMatches = false;
+            }
+            if (!profilePlanMatches)
+                return new("Power plan profile family mismatch", null, previousPareto,
+                    new[] { "The marked baseline or candidate preview profiles no longer match the immutable pre-registered power plan. Do not pool these sessions; start a new baseline group for a different comparison family." },
+                    Array.Empty<string>(), "None");
+
+            if (screeningSchedules.Length != powerPlan.CandidateIds.Count)
+                return new("Power plan schedules required", null, previousPareto,
+                    new[] { $"The plan contains {powerPlan.CandidateIds.Count} candidate comparisons, but {screeningSchedules.Length} screening order(s) exist. Create one fixed-N order per pre-registered candidate." },
+                    Array.Empty<string>(), "Low");
+        }
+
         if (screeningSchedules.Length > 0)
         {
             var incomplete = screeningSchedules.Where(x => !IsProfileOrderScheduleComplete(x)).ToArray();
