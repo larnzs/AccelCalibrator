@@ -1720,8 +1720,9 @@ public static class RawAccelSyncSettingsHistory
                 $"Controlled parameter: {testedParameter}.",
                 uncertaintyText,
                 holdoutText,
-                "Pre-registered non-inferiority margins:",
-                ...nonInferiorGuardrails,
+                "Pre-registered non-inferiority margins:"
+            }).Concat(nonInferiorGuardrails).Concat(new[]
+            {
                 "The simultaneous intervals use independent sessions as observations and Bonferroni family-wise control across the six predeclared outcomes. Candidate-order counterbalancing and a pre-registered power/stopping plan remain necessary for stronger confirmatory claims."
             }).ToArray()
         };
