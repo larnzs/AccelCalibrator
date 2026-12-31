@@ -154,6 +154,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     int trackingSampleIndex;
 
     RawAccelSyncTaskMetrics? metrics;
+    RawAccelSyncAcquisitionPolicy? acquisitionPolicy;
     string candidateId = "";
     string? savedRecordPath;
     string abortReason = "";
@@ -862,8 +863,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
         bool clicked = !string.Equals(reason, "timeout", StringComparison.Ordinal);
         CaptureStaticAimSample(clicked, clicked ? hit : null);
-        var analysis = RawAccelSyncTrialAnalyzer.AnalyzeDiscrete(
-            currentTrialSamples, phase == Phase.Flick ? 0.08 : null);
+        double? stableDwellSeconds = phase == Phase.Flick
+            ? RawAccelSyncAcquisitionPolicyValidation.ExistingFlickStableDwellMs / 1000.0
+            : acquisitionPolicy?.MicroStableDwellMs / 1000.0;
+        var analysis = RawAccelSyncTrialAnalyzer.AnalyzeDiscrete(currentTrialSamples, stableDwellSeconds);
         string taskName = phase == Phase.Flick ? "Flick" : "Micro";
         trialCaptures.Add(new RawAccelSyncTrialCapture(
             taskName, targetId, hit, reason, currentTargetWorldDistance, angularRadius,
@@ -1016,7 +1019,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         }
         phase = Phase.Complete;
         target.Visible = false;
-        trackingAnalysis = RawAccelSyncTrialAnalyzer.AnalyzeTracking(trackingAimSamples);
+        trackingAnalysis = RawAccelSyncTrialAnalyzer.AnalyzeTracking(
+            trackingAimSamples,
+            acquisitionPolicy?.TrackingStableDwellMs / 1000.0,
+            acquisitionPolicy?.TrackingReacquisitionDwellMs / 1000.0);
         stratumSummaries = RawAccelSyncTrialAnalyzer.SummarizeStrata(trialCaptures);
         fittsThroughput = RawAccelSyncTrialAnalyzer.AnalyzeFittsSequences(trialCaptures);
         metrics = BuildMetrics();
@@ -1026,7 +1032,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (manuallyConfirmed && !profileChanged)
         {
             var record = new RawAccelSyncSettingsRunRecord(
-                interactionPlan != null ? 6 : 5,
+                acquisitionPolicy != null ? 7 : interactionPlan != null ? 6 : 5,
                 runId,
                 createdUtc,
                 candidateId,
@@ -1077,7 +1083,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 interactionPlan?.StudyId ?? "",
                 interactionPlan == null ? -1 : orderSchedule == null ? -1 : orderSchedule.CandidateId == candidateId
                     ? RawAccelSyncFactorialInteraction.ConditionAt(interactionPlan, orderSlotIndex) : -1,
-                interactionPlan == null ? -1 : orderSlotIndex);
+                interactionPlan == null ? -1 : orderSlotIndex,
+                acquisitionPolicy);
             savedRecordPath = RawAccelSyncSettingsHistory.Save(record);
 
             if (savedRecordPath != null && interactionPlan != null && orderSchedule != null)
@@ -1149,6 +1156,14 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             .Where(x => x.HasValue && double.IsFinite(x.Value))
             .Select(x => x!.Value).ToArray();
         double? medianStableAcquisition = stableTimes.Length > 0 ? Median(stableTimes) : null;
+        var microStable = trialCaptures.Where(x => x.Task == "Micro")
+            .Select(x => x.Analysis).ToArray();
+        double[] microStableTimes = microStable.Select(x => x.StableAcquisitionTimeMs)
+            .Where(x => x.HasValue && double.IsFinite(x.Value)).Select(x => x!.Value).ToArray();
+        double[] microFirstEntryToStable = microStable.Select(x => x.FirstEntryToStableMs)
+            .Where(x => x.HasValue && double.IsFinite(x.Value)).Select(x => x!.Value).ToArray();
+        var trackingGeometry = trackingAnalysis?.Geometry;
+        int stableTrackingReacquisitions = trackingAnalysis?.StableReacquisitionCount ?? 0;
         flickStableAcquisitionTimes.Clear();
         flickStableAcquisitionTimes.AddRange(stableTimes);
         var flickResults = trialCaptures.Where(x => x.Task == "Flick").Select(x => x.Analysis).ToArray();
@@ -1221,7 +1236,21 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             TrackingReacquisitionMs: trackingAnalysis?.MedianReacquisitionAfterReversalMs,
             FittsMeanThroughputBitsPerSecond: fittsThroughput.Count > 0
                 ? Median(fittsThroughput.Select(x => x.ThroughputBitsPerSecond).ToArray()) : null,
-            FittsSequenceCount: fittsThroughput.Count);
+            FittsSequenceCount: fittsThroughput.Count,
+            MedianMicroStableAcquisitionMs: microStableTimes.Length > 0 ? Median(microStableTimes) : null,
+            MicroStableAcquisitionCount: microStableTimes.Length,
+            MicroFirstEntryToStableMs: microFirstEntryToStable.Length > 0 ? Median(microFirstEntryToStable) : null,
+            TrackingFirstEntryMs: trackingGeometry?.FirstEntryTimeMs,
+            TrackingStableAcquisitionMs: trackingGeometry?.StableAcquisitionTimeMs,
+            TrackingFirstEntryToStableMs: trackingGeometry?.FirstEntryToStableMs,
+            TrackingStableReacquisitionMs: trackingAnalysis?.MedianStableReacquisitionAfterReversalMs,
+            TrackingStableReacquisitionCount: stableTrackingReacquisitions,
+            TrackingTargetExitCount: trackingGeometry?.TargetExitCount ?? 0,
+            TrackingTargetReentryCount: trackingGeometry?.TargetReentryCount ?? 0,
+            TrackingStableAcquisitionCount: trackingGeometry?.StableAcquisitionTimeMs is not null ? 1 : 0,
+            TrackingTargetReversalCount: trackingAnalysis?.TargetReversalCount ?? 0,
+            MicroAcquisitionCriteriaTrials: acquisitionPolicy != null ? microResults.Length : 0,
+            TrackingAcquisitionCriteriaSessions: acquisitionPolicy != null ? 1 : 0);
     }
 
     static double Median(IReadOnlyList<double> values)
@@ -1251,6 +1280,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             : holdoutRun ? L.N("Matched holdout · baseline or candidate") : L.N("Candidate screening"));
         if (preflight?.Dpi.Bracket is { } bracket)
             yield return (L.N("Sync Speed search bracket"), $"{bracket.Minimum:0.###} – {bracket.Maximum:0.###} · {bracket.Unit}");
+        yield return (L.N("Stable acquisition criteria"),
+            acquisitionPolicy == null
+                ? L.N("Flick 80 ms · Micro / Tracking criteria not registered")
+                : $"Flick {acquisitionPolicy.FlickStableDwellMs:0.###} ms · Micro {acquisitionPolicy.MicroStableDwellMs:0.###} ms · Tracking {acquisitionPolicy.TrackingStableDwellMs:0.###} ms · Tracking re-acquisition {acquisitionPolicy.TrackingReacquisitionDwellMs:0.###} ms");
         if (metrics != null)
         {
             yield return (L.N("Flick hit rate"), $"{metrics.FlickHitRate?.ToString("P1", Inv) ?? "—"} · {metrics.FlickTrials} trials");
@@ -1269,12 +1302,18 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             yield return (L.N("Micro normalized endpoint error"), metrics.MedianMicroEndpointErrorRadii?.ToString("0.000 R", Inv) ?? "—");
             yield return (L.N("Micro first entry / onset → entry"), $"{metrics.MicroFirstEntryTimeMs?.ToString("0.0 ms", Inv) ?? "—"} / {metrics.MicroMovementToFirstEntryMs?.ToString("0.0 ms", Inv) ?? "—"}");
             yield return (L.N("Micro entry → click / on-target dwell"), $"{metrics.MicroFirstEntryToClickMs?.ToString("0.0 ms", Inv) ?? "—"} / {metrics.MicroOnTargetDwellBeforeClickMs?.ToString("0.0 ms", Inv) ?? "—"}");
+            yield return (L.N("Micro stable acquisition median / rate"), $"{metrics.MedianMicroStableAcquisitionMs?.ToString("0.0 ms", Inv) ?? "—"} / {metrics.MicroStableAcquisitionRate?.ToString("P1", Inv) ?? "—"}");
+            yield return (L.N("Micro first entry → stable"), metrics.MicroFirstEntryToStableMs?.ToString("0.0 ms", Inv) ?? "—");
             yield return (L.N("Micro corrections / path efficiency"), $"{metrics.MicroCorrectionCount?.ToString("0.00", Inv) ?? "—"} / {metrics.MicroPathEfficiency?.ToString("P1", Inv) ?? "—"}");
             yield return (L.N("Tracking normalized error mean / P95"), $"{metrics.TrackingMeanNormalizedError?.ToString("0.000 R", Inv) ?? "—"} / {metrics.TrackingP95NormalizedError?.ToString("0.000 R", Inv) ?? "—"}");
             yield return (L.N("Tracking jitter RMS · game-observed target-relative"), $"{metrics.TrackingJitterRms?.ToString("0.000 R", Inv) ?? "—"} / {metrics.TrackingJitterRmsDegrees?.ToString("0.000°", Inv) ?? "—"}");
             yield return (L.N("Tracking jitter P95 / dominant frequency"), $"{metrics.TrackingJitterP95Radii?.ToString("0.000 R", Inv) ?? "—"} / {metrics.TrackingDominantJitterFrequencyHz?.ToString("0.00 Hz", Inv) ?? "—"}");
+            yield return (L.N("Tracking first entry / stable acquisition"), $"{metrics.TrackingFirstEntryMs?.ToString("0.0 ms", Inv) ?? "—"} / {metrics.TrackingStableAcquisitionMs?.ToString("0.0 ms", Inv) ?? "—"}");
+            yield return (L.N("Tracking first entry → stable / rate"), $"{metrics.TrackingFirstEntryToStableMs?.ToString("0.0 ms", Inv) ?? "—"} / {metrics.TrackingStableAcquisitionRate?.ToString("P1", Inv) ?? "—"}");
+            yield return (L.N("Tracking stable re-acquisition median / count"), $"{metrics.TrackingStableReacquisitionMs?.ToString("0.0 ms", Inv) ?? "—"} / {metrics.TrackingStableReacquisitionCount.ToString(Inv)}");
+            yield return (L.N("Tracking exits / re-entries / reversals"), $"{metrics.TrackingTargetExitCount.ToString(Inv)} / {metrics.TrackingTargetReentryCount.ToString(Inv)} / {metrics.TrackingTargetReversalCount.ToString(Inv)}");
             yield return (L.N("Tracking reversal lag / lead"), $"{metrics.TrackingReversalLagMs?.ToString("0.0 ms", Inv) ?? "—"} / {metrics.TrackingReversalLeadMs?.ToString("0.0 ms", Inv) ?? "—"}");
-            yield return (L.N("Tracking reacquisition after reversal"), metrics.TrackingReacquisitionMs?.ToString("0.0 ms", Inv) ?? "—");
+            yield return (L.N("Tracking first re-entry latency after reversal"), metrics.TrackingReacquisitionMs?.ToString("0.0 ms", Inv) ?? "—");
             yield return (L.N("Fitts sequence throughput"), metrics.FittsMeanThroughputBitsPerSecond?.ToString("0.00 bits/s", Inv) ?? "—");
             yield return (L.N("Fitts valid sequences"), metrics.FittsSequenceCount.ToString(Inv));
             RawAccelSyncCurveSummary? activeCurveSummary = profile is { } activeProfile
@@ -1358,6 +1397,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     {
         var history = RawAccelSyncSettingsHistory.Load();
 
+        acquisitionPolicy = null;
         if (requestedInteractionStudyId.Length > 0)
         {
             var study = RawAccelSyncFactorialInteraction.Load(requestedInteractionStudyId);
@@ -1389,6 +1429,35 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 phase = Phase.Blocked;
                 message = L.N("The original confirmed baseline record is missing or no longer matches this factorial plan.");
                 return false;
+            }
+            var persistedAcquisitionPolicy = RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(study.SourceExperimentGroupId);
+            if (study.SchemaVersion >= 2)
+            {
+                if (study.AcquisitionPolicy == null
+                    || !RawAccelSyncAcquisitionPolicyValidation.Validate(
+                        study.AcquisitionPolicy, study.SourceExperimentGroupId, out _)
+                    || study.AcquisitionPolicy.RegisteredUtc > study.RegisteredUtc
+                    || (RawAccelSyncSettingsHistory.AcquisitionPolicyFileExists(study.SourceExperimentGroupId)
+                        && persistedAcquisitionPolicy != study.AcquisitionPolicy)
+                    || (persistedAcquisitionPolicy != null && persistedAcquisitionPolicy != study.AcquisitionPolicy))
+                {
+                    phase = Phase.Blocked;
+                    message = L.N("This factorial study has a missing, invalid or mismatched immutable 15.5 acquisition-policy snapshot. No session was scored.");
+                    return false;
+                }
+                acquisitionPolicy = study.AcquisitionPolicy;
+            }
+            else
+            {
+                // Legacy factorial plans may finish without retroactively applying 15.5 thresholds.
+                if (study.AcquisitionPolicy != null
+                    || RawAccelSyncSettingsHistory.AcquisitionPolicyFileExists(study.SourceExperimentGroupId))
+                {
+                    phase = Phase.Blocked;
+                    message = L.N("This legacy factorial study cannot receive 15.5 criteria retroactively. Complete it without Micro/Tracking stable-acquisition fields, or create a new baseline group for a 15.5-controlled study.");
+                    return false;
+                }
+                acquisitionPolicy = null;
             }
             if (!RawAccelSyncFactorialInteraction.ValidateAgainstSource(study, source, out string sourceValidationError))
             {
@@ -1437,6 +1506,37 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             }
 
             experimentGroupId = schedule.ExperimentGroupId;
+            var persistedAcquisitionPolicy = RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(experimentGroupId);
+            if (schedule.SchemaVersion >= 3)
+            {
+                if (schedule.AcquisitionPolicy == null
+                    || !RawAccelSyncAcquisitionPolicyValidation.Validate(
+                        schedule.AcquisitionPolicy, experimentGroupId, out _)
+                    || schedule.AcquisitionPolicy.RegisteredUtc >= schedule.CreatedUtc
+                    || (RawAccelSyncSettingsHistory.AcquisitionPolicyFileExists(experimentGroupId)
+                        && persistedAcquisitionPolicy != schedule.AcquisitionPolicy)
+                    || (persistedAcquisitionPolicy != null
+                        && persistedAcquisitionPolicy != schedule.AcquisitionPolicy))
+                {
+                    phase = Phase.Blocked;
+                    message = L.N("This 15.5 order schedule has a missing, invalid or mismatched immutable acquisition-policy snapshot. No session was scored.");
+                    return false;
+                }
+                acquisitionPolicy = schedule.AcquisitionPolicy;
+            }
+            else
+            {
+                // Schema-1/2 schedules predate 15.5. They may be completed as legacy comparisons,
+                // but must not acquire a threshold retrospectively. Their Micro/Tracking stable fields stay unavailable.
+                if (schedule.AcquisitionPolicy != null
+                    || RawAccelSyncSettingsHistory.AcquisitionPolicyFileExists(experimentGroupId))
+                {
+                    phase = Phase.Blocked;
+                    message = L.N("This legacy order schedule cannot be assigned 15.5 criteria retroactively. Complete it without Micro/Tracking stable-acquisition fields, or start a new baseline group for a 15.5-controlled comparison.");
+                    return false;
+                }
+                acquisitionPolicy = null;
+            }
             var groupRecords = history.Where(x => string.Equals(x.ExperimentGroupId, experimentGroupId, StringComparison.Ordinal)).ToArray();
             var baseline = groupRecords.Where(x => x.IsBaseline && !x.IsHoldout
                     && string.Equals(x.CandidateId, schedule.BaselineCandidateId, StringComparison.Ordinal)
@@ -1637,6 +1737,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             }
         }
 
+        acquisitionPolicy ??= RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(experimentGroupId);
         trialSeed = SeedFor(experimentGroupId + (holdoutRun ? "|holdout" : "|screening"));
         trialRandom = new Random(trialSeed);
         flickConditions = BuildTrialConditions(FlickTargetCount, flick: true);
@@ -1821,7 +1922,8 @@ public sealed record RawAccelSyncSettingsRunRecord(
     RawAccelOriginalInputSummary? OriginalInput = null,
     string InteractionStudyId = "",
     int InteractionConditionIndex = -1,
-    int InteractionSlotIndex = -1);
+    int InteractionSlotIndex = -1,
+    RawAccelSyncAcquisitionPolicy? AcquisitionPolicy = null);
 
 public sealed record RawAccelSyncNonInferiorityMargins(
     int SchemaVersion,
@@ -2071,7 +2173,8 @@ public sealed record RawAccelSyncProfileOrderSchedule(
     IReadOnlyList<string> CompletedRunIds,
     DateTimeOffset? LastCompletedUtc = null,
     int TargetSessionsPerCondition = 4,
-    string PowerPlanId = "");
+    string PowerPlanId = "",
+    RawAccelSyncAcquisitionPolicy? AcquisitionPolicy = null);
 
 public static class RawAccelSyncSettingsHistory
 {
@@ -2146,6 +2249,101 @@ public static class RawAccelSyncSettingsHistory
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             return null;
+        }
+    }
+
+    public static string AcquisitionPolicyFilePath(string experimentGroupId)
+    {
+        byte[] identity = Encoding.UTF8.GetBytes(experimentGroupId ?? "");
+        string key = Convert.ToHexString(SHA256.HashData(identity));
+        return Path.Combine(DirectoryPath, "acquisition-policy-" + key + ".json");
+    }
+
+    public static bool AcquisitionPolicyFileExists(string experimentGroupId) =>
+        !string.IsNullOrWhiteSpace(experimentGroupId)
+        && File.Exists(AcquisitionPolicyFilePath(experimentGroupId));
+
+    public static RawAccelSyncAcquisitionPolicy? LoadAcquisitionPolicy(string experimentGroupId)
+    {
+        if (string.IsNullOrWhiteSpace(experimentGroupId)) return null;
+        string path = AcquisitionPolicyFilePath(experimentGroupId);
+        try
+        {
+            if (!File.Exists(path)) return null;
+            using var stream = File.OpenRead(path);
+            var policy = JsonSerializer.Deserialize<RawAccelSyncAcquisitionPolicy>(stream, JsonOptions);
+            if (!RawAccelSyncAcquisitionPolicyValidation.Validate(policy, experimentGroupId, out _)) return null;
+            var schedules = LoadProfileOrderSchedules(experimentGroupId);
+            if (schedules.Any(x => policy!.RegisteredUtc >= x.CreatedUtc)) return null;
+            return policy;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Registers immutable task-specific dwell criteria after exploratory sessions and before any scheduled comparison.</summary>
+    public static bool TrySaveAcquisitionPolicy(
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
+        RawAccelSyncAcquisitionPolicy policy,
+        out string reason)
+    {
+        reason = "";
+        if (groupRecords == null || groupRecords.Count == 0
+            || groupRecords.Any(x => !string.Equals(x.ExperimentGroupId, groupRecords[0].ExperimentGroupId, StringComparison.Ordinal))
+            || string.IsNullOrWhiteSpace(groupRecords[0].ExperimentGroupId))
+        {
+            reason = "A single non-empty experiment group is required.";
+            return false;
+        }
+
+        string groupId = groupRecords[0].ExperimentGroupId;
+        string path = AcquisitionPolicyFilePath(groupId);
+        if (File.Exists(path))
+        {
+            reason = "An acquisition policy file already exists for this group. Its task dwell criteria are immutable.";
+            return false;
+        }
+        if (LoadProfileOrderSchedules(groupId).Count > 0
+            || RawAccelSyncFactorialInteraction.HasStudyForSourceGroup(groupId)
+            || groupRecords.Any(x => x.IsHoldout || !string.IsNullOrWhiteSpace(x.OrderScheduleId)
+                || !string.IsNullOrWhiteSpace(x.InteractionStudyId)))
+        {
+            reason = "Acquisition criteria must be registered before any counterbalanced or factorial session. Existing studies cannot be assigned thresholds retrospectively; start a fresh baseline group.";
+            return false;
+        }
+        var baseline = groupRecords.Where(x => x.IsBaseline && !x.IsHoldout
+                && x.Metrics.ValidBlocks > 0 && x.DriverProfileManuallyConfirmed)
+            .OrderBy(x => x.CreatedUtc).FirstOrDefault();
+        if (baseline == null)
+        {
+            reason = "A valid, manually confirmed baseline session is required before acquisition criteria can be registered.";
+            return false;
+        }
+        if (!RawAccelSyncAcquisitionPolicyValidation.Validate(policy, groupId, out reason)) return false;
+        DateTimeOffset latestSession = groupRecords.Max(x => x.CreatedUtc);
+        if (policy.RegisteredUtc < latestSession)
+        {
+            reason = "The acquisition policy must be registered after the exploratory sessions used to establish the baseline context.";
+            return false;
+        }
+
+        string? temporary = null;
+        try
+        {
+            Directory.CreateDirectory(DirectoryPath);
+            temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, System.IO.FileAccess.Write, FileShare.None))
+                JsonSerializer.Serialize(stream, policy, JsonOptions);
+            File.Move(temporary, path, overwrite: false);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            try { if (temporary != null && File.Exists(temporary)) File.Delete(temporary); } catch { }
+            reason = "Could not save the immutable acquisition policy: " + ex.Message;
+            return false;
         }
     }
 
@@ -2509,11 +2707,16 @@ public static class RawAccelSyncSettingsHistory
             && (schedule.SchemaVersion == 1
                 ? schedule.TargetSessionsPerCondition == RawAccelSyncProfileOrder.SessionsPerConditionPerBlock
                     && string.IsNullOrWhiteSpace(schedule.PowerPlanId)
-                : schedule.SchemaVersion == 2
+                : schedule.SchemaVersion is 2 or 3
                     && schedule.TargetSessionsPerCondition >= RawAccelSyncProfileOrder.SessionsPerConditionPerBlock
                     && schedule.TargetSessionsPerCondition <= int.MaxValue / 2
                     && schedule.TargetSessionsPerCondition % RawAccelSyncProfileOrder.SessionsPerConditionPerBlock == 0
-                    && !string.IsNullOrWhiteSpace(schedule.PowerPlanId));
+                    && !string.IsNullOrWhiteSpace(schedule.PowerPlanId)
+                    && (schedule.SchemaVersion == 2
+                        ? schedule.AcquisitionPolicy == null
+                        : RawAccelSyncAcquisitionPolicyValidation.Validate(
+                            schedule.AcquisitionPolicy, schedule.ExperimentGroupId, out _)
+                            && schedule.AcquisitionPolicy!.RegisteredUtc < schedule.CreatedUtc));
         if (schedule == null
             || !scheduleSchemaValid
             || string.IsNullOrWhiteSpace(schedule.ScheduleId)
@@ -2539,7 +2742,7 @@ public static class RawAccelSyncSettingsHistory
             return false;
         }
 
-        if (schedule!.SchemaVersion == 2)
+        if (schedule!.SchemaVersion is 2 or 3)
         {
             var plan = LoadPowerPlan(schedule.ExperimentGroupId);
             int candidateIndex = plan == null
@@ -2602,6 +2805,14 @@ public static class RawAccelSyncSettingsHistory
         if (powerPlan == null || !RawAccelSyncPowerPlanning.Validate(powerPlan, groupId, out _))
         {
             reason = "Register the six-endpoint power analysis and fixed-N stopping plan before creating a counterbalanced order. The plan cannot be added after scheduled data collection.";
+            return false;
+        }
+        var acquisitionPolicy = LoadAcquisitionPolicy(groupId);
+        if (acquisitionPolicy == null)
+        {
+            reason = AcquisitionPolicyFileExists(groupId)
+                ? "The stored acquisition policy is invalid or was registered after a schedule. Do not overwrite it; investigate the history or start a new baseline group."
+                : "Register the immutable 15.5 task-specific acquisition policy before creating any screening or holdout order schedule.";
             return false;
         }
         var existingScreeningSchedules = LoadProfileOrderSchedules(groupId)
@@ -2739,7 +2950,7 @@ public static class RawAccelSyncSettingsHistory
 
         int scheduleOrdinal = LoadProfileOrderSchedules().Count;
         var schedule = new RawAccelSyncProfileOrderSchedule(
-            2,
+            3,
             Guid.NewGuid().ToString("N"),
             groupId,
             baseline.ExperimentContextId,
@@ -2755,7 +2966,8 @@ public static class RawAccelSyncSettingsHistory
             Array.Empty<string>(),
             null,
             powerPlan.PlannedSessionsPerCondition,
-            powerPlan.PlanId);
+            powerPlan.PlanId,
+            acquisitionPolicy);
         if (!ValidateProfileOrderSchedule(schedule, out reason)) return false;
 
         string path = ProfileOrderSchedulePath(groupId, candidateId, stage);
@@ -2805,7 +3017,13 @@ public static class RawAccelSyncSettingsHistory
         bool isBaselineCondition = condition == "A";
         string expectedCandidateId = isBaselineCondition ? schedule.BaselineCandidateId : schedule.CandidateId;
         string expectedSignature = isBaselineCondition ? schedule.BaselineProfileSignature : schedule.CandidateProfileSignature;
-        bool valid = run != null
+        bool acquisitionPolicyMatches = run != null && (schedule.SchemaVersion >= 3
+            ? schedule.AcquisitionPolicy != null && run.SchemaVersion >= 7
+                && run.AcquisitionPolicy == schedule.AcquisitionPolicy
+            : schedule.AcquisitionPolicy == null && run.AcquisitionPolicy == null
+                && run.SchemaVersion <= 6);
+        bool valid = acquisitionPolicyMatches
+            && run != null
             && run.DriverProfileManuallyConfirmed
             && run.Metrics.ValidBlocks > 0
             && (run.SchemaVersion < 5 || RawAccelSyncTaskExperienceValidation.Validate(run.HumanFeedback, out _))
@@ -3036,7 +3254,8 @@ public static class RawAccelSyncSettingsHistory
                              return !name.StartsWith("profile-order-", StringComparison.Ordinal)
                                  && !name.StartsWith("holdout-noninferiority-", StringComparison.Ordinal)
                                   && !name.StartsWith("power-plan-", StringComparison.Ordinal)
-                                  && !name.StartsWith("task-priority-", StringComparison.Ordinal);
+                                  && !name.StartsWith("task-priority-", StringComparison.Ordinal)
+                                  && !name.StartsWith("acquisition-policy-", StringComparison.Ordinal);
                          })
                          .OrderByDescending(File.GetLastWriteTimeUtc).Take(Math.Clamp(maximumRuns, 1, 5000)))
             {
@@ -3044,7 +3263,7 @@ public static class RawAccelSyncSettingsHistory
                 {
                     using var stream = File.OpenRead(path);
                     var record = JsonSerializer.Deserialize<RawAccelSyncSettingsRunRecord>(stream);
-                    if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6, DriverProfileManuallyConfirmed: true })
+                    if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6 or 7, DriverProfileManuallyConfirmed: true })
                         result.Add(record);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
@@ -3077,7 +3296,7 @@ public static class RawAccelSyncSettingsHistory
                     {
                         using var stream = File.OpenRead(path);
                         var record = JsonSerializer.Deserialize<RawAccelSyncSettingsRunRecord>(stream, JsonOptions);
-                        if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6, DriverProfileManuallyConfirmed: true }
+                        if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6 or 7, DriverProfileManuallyConfirmed: true }
                             && string.Equals(record.RunId, runId, StringComparison.Ordinal))
                             result[runId] = record;
                     }
@@ -3164,7 +3383,21 @@ public static class RawAccelSyncSettingsHistory
                     MedianOf(x => x.TrackingReversalLeadMs),
                     MedianOf(x => x.TrackingReacquisitionMs),
                     MedianOf(x => x.FittsMeanThroughputBitsPerSecond),
-                    runs.Sum(x => x.FittsSequenceCount));
+                    runs.Sum(x => x.FittsSequenceCount),
+                    MedianOf(x => x.MedianMicroStableAcquisitionMs),
+                    runs.Sum(x => x.MicroStableAcquisitionCount),
+                    MedianOf(x => x.MicroFirstEntryToStableMs),
+                    MedianOf(x => x.TrackingFirstEntryMs),
+                    MedianOf(x => x.TrackingStableAcquisitionMs),
+                    MedianOf(x => x.TrackingFirstEntryToStableMs),
+                    MedianOf(x => x.TrackingStableReacquisitionMs),
+                    runs.Sum(x => x.TrackingStableReacquisitionCount),
+                    runs.Sum(x => x.TrackingTargetExitCount),
+                    runs.Sum(x => x.TrackingTargetReentryCount),
+                    runs.Sum(x => x.TrackingStableAcquisitionCount),
+                    runs.Sum(x => x.TrackingTargetReversalCount),
+                    runs.Sum(x => x.MicroAcquisitionCriteriaTrials),
+                    runs.Sum(x => x.TrackingAcquisitionCriteriaSessions));
             })
             .ToArray();
     }

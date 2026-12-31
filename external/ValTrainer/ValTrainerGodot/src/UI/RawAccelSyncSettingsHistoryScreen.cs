@@ -123,6 +123,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 summary.AddChild(Paragraph(L.T("TRADE-OFF · " + tradeoff), UiTheme.Body, 13, UiTheme.Dim));
             stagePanel.AddChild(BuildPowerPlanPanel(group.Key, groupRecords, k));
             stagePanel.AddChild(BuildTaskPriorityPolicyPanel(group.Key, groupRecords, k));
+            stagePanel.AddChild(BuildAcquisitionPolicyPanel(group.Key, groupRecords, k));
             stagePanel.AddChild(BuildNonInferiorityMarginsPanel(group.Key, groupRecords, marginPolicy, k));
             body.AddChild(stagePanel);
 
@@ -206,6 +207,10 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     $"{candidate.MicroFirstEntryTimeMs?.ToString("0.0 ms", Inv) ?? "—"} / {candidate.MicroMovementToFirstEntryMs?.ToString("0.0 ms", Inv) ?? "—"}", UiTheme.Text);
                 AddRow(rows, "Micro entry → click / cross-track miss",
                     $"{candidate.MicroFirstEntryToClickMs?.ToString("0.0 ms", Inv) ?? "—"} / {candidate.MicroCrossTrackMissRadii?.ToString("0.000 R", Inv) ?? "—"}", UiTheme.Text);
+                AddRow(rows, "Micro stable acquisition / rate",
+                    $"{candidate.MedianMicroStableAcquisitionMs?.ToString("0.0 ms", Inv) ?? "—"} / {candidate.MicroStableAcquisitionRate?.ToString("P1", Inv) ?? "—"}", UiTheme.Text);
+                AddRow(rows, "Micro first entry → stable",
+                    candidate.MicroFirstEntryToStableMs?.ToString("0.0 ms", Inv) ?? "—", UiTheme.Text);
                 AddRow(rows, "Tracking mean / P95 normalized error",
                     $"{candidate.TrackingMeanNormalizedError?.ToString("0.000 R", Inv) ?? "—"} / {candidate.TrackingP95NormalizedError?.ToString("0.000 R", Inv) ?? "—"}", UiTheme.Text);
                 AddRow(rows, "Tracking error / jitter RMS",
@@ -216,7 +221,15 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     candidate.TrackingDominantJitterFrequencyHz?.ToString("0.00 Hz", Inv) ?? "Unavailable", UiTheme.Text);
                 AddRow(rows, "Tracking reversal lag / lead",
                     $"{candidate.TrackingReversalLagMs?.ToString("0.0 ms", Inv) ?? "—"} / {candidate.TrackingReversalLeadMs?.ToString("0.0 ms", Inv) ?? "—"}", UiTheme.Text);
-                AddRow(rows, "Tracking reacquisition / Fitts throughput",
+                AddRow(rows, "Tracking first entry / stable acquisition",
+                    $"{candidate.TrackingFirstEntryMs?.ToString("0.0 ms", Inv) ?? "—"} / {candidate.TrackingStableAcquisitionMs?.ToString("0.0 ms", Inv) ?? "—"}", UiTheme.Text);
+                AddRow(rows, "Tracking first entry → stable / stable rate",
+                    $"{candidate.TrackingFirstEntryToStableMs?.ToString("0.0 ms", Inv) ?? "—"} / {candidate.TrackingStableAcquisitionRate?.ToString("P1", Inv) ?? "—"}", UiTheme.Text);
+                AddRow(rows, "Tracking stable reacquisition / count",
+                    $"{candidate.TrackingStableReacquisitionMs?.ToString("0.0 ms", Inv) ?? "—"} / {candidate.TrackingStableReacquisitionCount.ToString(Inv)}", UiTheme.Text);
+                AddRow(rows, "Tracking exits / re-entries / reversals",
+                    $"{candidate.TrackingTargetExitCount.ToString(Inv)} / {candidate.TrackingTargetReentryCount.ToString(Inv)} / {candidate.TrackingTargetReversalCount.ToString(Inv)}", UiTheme.Text);
+                AddRow(rows, "Tracking first re-entry latency / Fitts throughput",
                     $"{candidate.TrackingReacquisitionMs?.ToString("0.0 ms", Inv) ?? "—"} / {candidate.FittsMeanThroughputBitsPerSecond?.ToString("0.00 bits/s", Inv) ?? "—"}", UiTheme.Text);
                 AddRow(rows, "Fitts valid sequence count",
                     candidate.FittsSequenceCount.ToString(Inv), UiTheme.Text);
@@ -1254,6 +1267,156 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             UiTheme.Body, 12, UiTheme.Dim));
         body.AddChild(Paragraph(L.T(RawAccelSyncTaskPriority.GuardrailPolicy),
             UiTheme.Body, 12, UiTheme.Warn));
+        return panel;
+    }
+
+    Control BuildAcquisitionPolicyPanel(
+        string groupId,
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
+        float k)
+    {
+        var panel = new VPanel
+        {
+            Title = "15.5 · PRE-REGISTER TASK-SPECIFIC STABLE ACQUISITION",
+            Caption = "FLICK 80 ms · MICRO / TRACKING PLAYER-DEFINED · IMMUTABLE BEFORE SCHEDULED SESSIONS",
+            K = k,
+        };
+        var body = VBox(6 * k);
+        panel.AddChild(body);
+
+        var policy = RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(groupId);
+        bool fileExists = RawAccelSyncSettingsHistory.AcquisitionPolicyFileExists(groupId);
+        var schedules = RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(groupId);
+        bool collectionStarted = schedules.Count > 0
+            || RawAccelSyncFactorialInteraction.HasStudyForSourceGroup(groupId)
+            || groupRecords.Any(x => x.IsHoldout || !string.IsNullOrWhiteSpace(x.OrderScheduleId)
+                || !string.IsNullOrWhiteSpace(x.InteractionStudyId));
+
+        body.AddChild(Paragraph(L.T(
+            "Stable acquisition is the first target entry followed by uninterrupted in-target dwell. First entry, first centre crossing, click, and post-reversal re-acquisition remain separate events. Flick keeps the prototype's existing 80 ms rule; choose Micro dwell, Tracking dwell, and post-exit Tracking re-acquisition dwell explicitly. There is no universal duration or silent default."),
+            UiTheme.Body, 12, UiTheme.Text));
+
+        if (policy != null)
+        {
+            AddRow(body, "Acquisition criteria", "REGISTERED / LOCKED", UiTheme.Good);
+            AddRow(body, "Flick stable dwell", $"{policy.FlickStableDwellMs:0.###} ms · existing rule", UiTheme.Text);
+            AddRow(body, "Micro stable dwell", $"{policy.MicroStableDwellMs:0.###} ms", UiTheme.Text);
+            AddRow(body, "Tracking stable dwell", $"{policy.TrackingStableDwellMs:0.###} ms", UiTheme.Text);
+            AddRow(body, "Tracking stable re-acquisition dwell", $"{policy.TrackingReacquisitionDwellMs:0.###} ms after a real exit", UiTheme.Text);
+            AddRow(body, "Player rationale", policy.Rationale, UiTheme.Text);
+            AddRow(body, "Registered", policy.RegisteredUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", Inv), UiTheme.Dim);
+            body.AddChild(Paragraph(L.T(
+                "These values are embedded in every new run record and reused by scheduled screening, holdout, and factorial sessions. They do not alter the six pre-registered primary power endpoints."),
+                UiTheme.Body, 12, UiTheme.Dim));
+            return panel;
+        }
+
+        if (fileExists)
+        {
+            body.AddChild(Paragraph(L.T(
+                "An acquisition-policy file exists but failed validation or was registered after a schedule. It cannot be overwritten. Preserve the history and investigate the file, or start a new baseline group."),
+                UiTheme.Body, 13, UiTheme.Warn));
+            return panel;
+        }
+        if (collectionStarted)
+        {
+            body.AddChild(Paragraph(L.T(
+                "This group already contains scheduled / holdout / factorial sessions without a valid acquisition policy. Those legacy sessions may be completed under their original protocol, but Micro / Tracking stable-acquisition fields will remain unavailable. Criteria cannot be assigned retrospectively; start a new baseline group for 15.5-controlled comparisons."),
+                UiTheme.Body, 13, UiTheme.Warn));
+            return panel;
+        }
+        var baseline = groupRecords.Where(x => x.IsBaseline && !x.IsHoldout
+                && x.Metrics.ValidBlocks > 0 && x.DriverProfileManuallyConfirmed)
+            .OrderBy(x => x.CreatedUtc).FirstOrDefault();
+        if (baseline == null)
+        {
+            body.AddChild(Paragraph(L.T(
+                "Complete a valid, manually confirmed baseline session first. Register the acquisition policy after exploratory baseline / preview sessions and before creating any counterbalanced order or factorial study."),
+                UiTheme.Body, 13, UiTheme.Dim));
+            return panel;
+        }
+
+        LineEdit AddDwellField(string label, string helper)
+        {
+            var row = new HBoxContainer
+            {
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                CustomMinimumSize = new Vector2(0, 42 * k),
+            };
+            row.AddChild(new Label
+            {
+                Text = label + " · ms",
+                CustomMinimumSize = new Vector2(280 * k, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                AutowrapMode = TextServer.AutowrapMode.WordSmart,
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            });
+            var input = new LineEdit
+            {
+                PlaceholderText = helper,
+                CustomMinimumSize = new Vector2(150 * k, 36 * k),
+                SizeFlagsHorizontal = SizeFlags.ShrinkEnd,
+            };
+            row.AddChild(input);
+            body.AddChild(row);
+            return input;
+        }
+
+        var microDwell = AddDwellField("Micro stable dwell", "Required · no default");
+        var trackingDwell = AddDwellField("Tracking stable dwell", "Required · no default");
+        var reacquisitionDwell = AddDwellField("Tracking re-acquisition dwell", "Required · no default");
+        var rationale = new LineEdit
+        {
+            PlaceholderText = "Required · rationale for these task-specific dwell criteria",
+            CustomMinimumSize = new Vector2(460 * k, 38 * k),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        body.AddChild(rationale);
+        body.AddChild(Paragraph(L.T(
+            "Enter finite values greater than 0 and no greater than the 20,000 ms Tracking task window. A timestamp gap greater than three local sample intervals breaks a continuous dwell; missing time is never counted as stable."),
+            UiTheme.Body, 12, UiTheme.Dim));
+
+        var save = new Button
+        {
+            Text = "SAVE AND LOCK ACQUISITION CRITERIA",
+            CustomMinimumSize = new Vector2(340 * k, 44 * k),
+        };
+        var status = new Label
+        {
+            Text = "Enter all three task-specific durations and the rationale. Flick remains fixed at 80 ms.",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        save.Pressed += () =>
+        {
+            if (!double.TryParse(microDwell.Text, NumberStyles.Float, Inv, out double microMs)
+                || !double.TryParse(trackingDwell.Text, NumberStyles.Float, Inv, out double trackingMs)
+                || !double.TryParse(reacquisitionDwell.Text, NumberStyles.Float, Inv, out double reacquisitionMs))
+            {
+                status.Text = "Enter all three dwell durations as finite numbers in milliseconds. No defaults are assumed.";
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(rationale.Text))
+            {
+                status.Text = "Enter the reason these thresholds represent stable control for each task.";
+                return;
+            }
+            var registered = new RawAccelSyncAcquisitionPolicy(
+                1, groupId, DateTimeOffset.UtcNow,
+                RawAccelSyncAcquisitionPolicyValidation.ExistingFlickStableDwellMs,
+                microMs, trackingMs, reacquisitionMs, rationale.Text.Trim());
+            if (!RawAccelSyncAcquisitionPolicyValidation.Validate(registered, groupId, out string validationReason))
+            {
+                status.Text = validationReason;
+                return;
+            }
+            if (RawAccelSyncSettingsHistory.TrySaveAcquisitionPolicy(groupRecords, registered, out string saveReason))
+                Main.I.ShowRawAccelSyncSettingsHistory();
+            else
+                status.Text = saveReason;
+        };
+        body.AddChild(save);
+        body.AddChild(status);
         return panel;
     }
 
