@@ -419,10 +419,10 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 int slot = completed;
                 int cellIndex = RawAccelSyncFactorialInteraction.ConditionAt(plan, slot);
                 var cell = plan.Cells[cellIndex];
-                var axis = plan.Axis == RawAccelSyncTuningAxis.X ? cell.Profile.X : cell.Profile.Y;
+                var cellAxis = plan.Axis == RawAccelSyncTuningAxis.X ? cell.Profile.X : cell.Profile.Y;
                 AddRow(body, "Next cell", $"{cell.Code} · {slot + 1}/{total}", UiTheme.Teal);
                 AddRow(body, "Load this profile",
-                    $"Sync Speed {axis.SyncSpeed:0.####} · Motivity {axis.Motivity:0.####} · Gamma {axis.Gamma:0.####} · Smooth {axis.Smooth:0.####}",
+                    $"Sync Speed {cellAxis.SyncSpeed:0.####} · Motivity {cellAxis.Motivity:0.####} · Gamma {cellAxis.Gamma:0.####} · Smooth {cellAxis.Smooth:0.####}",
                     UiTheme.Text);
                 AddRow(body, "Warm-up / rest", $"{plan.WarmupSeconds:0.##} s / {plan.MinimumRestSeconds:0.##} s", UiTheme.Text);
                 var start = new Button
