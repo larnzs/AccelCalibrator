@@ -30,6 +30,7 @@ public sealed class WindowsRawInputCapture : IDisposable
     uint rawInputBufferCapacity;
     bool attached;
     bool captureEnabled;
+    bool captureOriginalInput;
     bool disposed;
     long sessionStartTicks;
     int sampleIndex;
@@ -92,14 +93,19 @@ public sealed class WindowsRawInputCapture : IDisposable
     /// Enable recording for one session. The callback is only reached for relative mouse WM_INPUT
     /// packets while ValTrainer itself owns the foreground window.
     /// </summary>
-    public void SetCaptureEnabled(bool enabled, long currentSessionStartTicks = 0)
+    public void SetCaptureEnabled(
+        bool enabled,
+        long currentSessionStartTicks = 0,
+        bool includeOriginalInput = false)
     {
         if (!attached || disposed)
         {
             captureEnabled = false;
+            captureOriginalInput = false;
             return;
         }
 
+        captureOriginalInput = enabled && includeOriginalInput;
         if (enabled)
         {
             if (!captureEnabled || (currentSessionStartTicks > 0 && currentSessionStartTicks != sessionStartTicks))
@@ -200,7 +206,8 @@ public sealed class WindowsRawInputCapture : IDisposable
             DevicePath = devicePath,
             OutputDx = mouse.LastX,
             OutputDy = mouse.LastY,
-            ExtraInformation = mouse.ExtraInformation,
+            ExtraInformation = captureOriginalInput ? mouse.ExtraInformation : 0,
+            OriginalInputConsentActive = captureOriginalInput,
             ForegroundProcessId = Environment.ProcessId,
         });
     }
@@ -263,6 +270,7 @@ public sealed class WindowsRawInputCapture : IDisposable
         if (disposed) return;
         disposed = true;
         captureEnabled = false;
+        captureOriginalInput = false;
         if (attached && windowHandle != IntPtr.Zero)
         {
             try { RemoveWindowSubclass(windowHandle, subclassProcedure, subclassId); }
@@ -356,7 +364,43 @@ public sealed class RawInputMouseSample
     /// <summary>Post-driver RAWMOUSE lLastX/lLastY; may already include Raw Accel processing.</summary>
     public int OutputDx { get; init; }
     public int OutputDy { get; init; }
-    /// <summary>Raw RAWMOUSE.ulExtraInformation; device-specific and unverified until explicitly validated.</summary>
-    public uint ExtraInformation { get; init; }
+    /// <summary>Raw RAWMOUSE.ulExtraInformation; populated only after explicit per-recording opt-in.</summary>
+    public uint ExtraInformation { get; set; }
+    /// <summary>Whether the user opted in when this packet was captured; not driver-state verification.</summary>
+    public bool OriginalInputConsentActive { get; set; }
+    public int? OriginalDx { get; set; }
+    public int? OriginalDy { get; set; }
+    public bool OriginalInputTrusted { get; set; }
+    public string OriginalInputStatus { get; set; } = "not_consented";
+    public string? OriginalInputConfigSource { get; set; }
+    public string? OriginalInputDeviceId { get; set; }
+    public string? OriginalInputDeviceName { get; set; }
+    public string? OriginalInputProfileName { get; set; }
+    public double? OriginalInputDeviceDpi { get; set; }
+    public double? OriginalInputPollingRateHz { get; set; }
+    public bool? OriginalInputPollTimeLock { get; set; }
+    public double? OriginalInputMinimumTimeMs { get; set; }
+    public double? OriginalInputMaximumTimeMs { get; set; }
+    /// <summary>Best-effort game phase label at WM_INPUT receipt; not a packet-batch timestamp.</summary>
+    public string Task { get; set; } = "session";
     public int ForegroundProcessId { get; init; }
+
+    public void ClearOriginalInput()
+    {
+        ExtraInformation = 0;
+        OriginalInputConsentActive = false;
+        OriginalDx = null;
+        OriginalDy = null;
+        OriginalInputTrusted = false;
+        OriginalInputStatus = "consent_revoked";
+        OriginalInputConfigSource = null;
+        OriginalInputDeviceId = null;
+        OriginalInputDeviceName = null;
+        OriginalInputProfileName = null;
+        OriginalInputDeviceDpi = null;
+        OriginalInputPollingRateHz = null;
+        OriginalInputPollTimeLock = null;
+        OriginalInputMinimumTimeMs = null;
+        OriginalInputMaximumTimeMs = null;
+    }
 }
