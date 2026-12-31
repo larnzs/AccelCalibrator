@@ -3047,7 +3047,7 @@ public static class RawAccelSyncSettingsHistory
                 {
                     using var stream = File.OpenRead(path);
                     var record = JsonSerializer.Deserialize<RawAccelSyncSettingsRunRecord>(stream);
-                    if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5, DriverProfileManuallyConfirmed: true })
+                    if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6, DriverProfileManuallyConfirmed: true })
                         result.Add(record);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
@@ -3057,6 +3057,41 @@ public static class RawAccelSyncSettingsHistory
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Log.Error($"[rawaccel-sync-finder] history load failed: {ex.Message}");
+            return Array.Empty<RawAccelSyncSettingsRunRecord>();
+        }
+    }
+
+    public static IReadOnlyList<RawAccelSyncSettingsRunRecord> LoadByRunIds(IEnumerable<string> runIds)
+    {
+        if (runIds == null) return Array.Empty<RawAccelSyncSettingsRunRecord>();
+        try
+        {
+            if (!Directory.Exists(DirectoryPath)) return Array.Empty<RawAccelSyncSettingsRunRecord>();
+            var requested = runIds.Where(x => !string.IsNullOrWhiteSpace(x))
+                .Distinct(StringComparer.Ordinal).ToArray();
+            var result = new Dictionary<string, RawAccelSyncSettingsRunRecord>(StringComparer.Ordinal);
+            foreach (string runId in requested)
+            {
+                // Saved run IDs are GUIDs in N format; constrain the filename glob to avoid arbitrary paths.
+                if (!Guid.TryParseExact(runId, "N", out _)) continue;
+                foreach (string path in Directory.GetFiles(DirectoryPath, "*_" + runId + ".json"))
+                {
+                    try
+                    {
+                        using var stream = File.OpenRead(path);
+                        var record = JsonSerializer.Deserialize<RawAccelSyncSettingsRunRecord>(stream, JsonOptions);
+                        if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6, DriverProfileManuallyConfirmed: true }
+                            && string.Equals(record.RunId, runId, StringComparison.Ordinal))
+                            result[runId] = record;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+                }
+            }
+            return result.Values.OrderBy(x => x.CreatedUtc).ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Error($"[rawaccel-sync-finder] exact history lookup failed: {ex.Message}");
             return Array.Empty<RawAccelSyncSettingsRunRecord>();
         }
     }
