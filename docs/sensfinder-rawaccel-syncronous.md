@@ -395,7 +395,9 @@ Practical reading:
 - **Smooth = 0.5:** the transition uses the \(\tanh\) shape. This is the official recommended default and a strong neutral baseline.
 - **Smooth = 1:** the tails are more extended. The curve approaches its plateaus more gradually over a wider speed interval. This can be perceived as a softer, less abrupt acceleration response, especially when movement speed changes around the transition.
 
-The user's practical observation — Smooth near 1 feels softer during tracking, while values near 0 feel more immediate and expose more small movement variation — is recorded as a valuable user-experience hypothesis. The mathematical qualification is that Smooth itself does not remove packet-level jitter. If the smoother feeling comes from suppressing packet fluctuations over time, that part belongs to Raw Accel's separate coalescing / half-life processing, particularly output smoothing.
+The user's practical finding for this project is stronger: **Smooth = 1 produces a softer and more stable-feeling aim response, particularly during tracking, with less visible output jitter; values closer to 0 feel more immediate/raw and expose more movement variation.** Treat this as an important empirical preference and a strong candidate for tracking-oriented profiles, not as a universal population result.
+
+The mathematical qualification remains important: Smooth changes the speed-to-Gain curve shape, not the packet history. A smoother curve can reduce the amount by which the output response changes as movement speed fluctuates through the transition, which can reduce *curve-induced / game-observed* jitter. It does not, by itself, average irregular mouse packets or prove that physical sensor jitter has been removed. Raw Accel's separate coalescing / half-life processing handles packet averaging, particularly output smoothing.
 
 ### 6.2 Exact formula and relationship with Gamma
 
@@ -643,9 +645,255 @@ The Synchronous parameters should be calibrated as a dependency chain, not as in
 This is a provisional order for research, not a claim that each parameter can be permanently finalized before the next. After changing Sync Speed, Motivity or Gamma, revalidate Smooth with a shorter confirmation test because its perceived effect depends on the transition region the player actually uses.
 
 
-## 7. First experiment: Gain A/B
+## 7. Motivity calibration — dynamic range and control cost
 
-### 7.1 Controlled variables
+### 7.1 What Motivity controls
+
+Motivity \(m\) sets the lower and upper limits of the underlying Synchronous curve. The curve is proportionally symmetric around 1:
+
+\[
+G_{min}=\frac{1}{m},\qquad G_{max}=m
+\]
+
+For a normalized baseline sensitivity of 1:
+
+- The lower side divides the baseline by Motivity.
+- The upper side multiplies the baseline by Motivity.
+- Increasing Motivity expands both sides simultaneously; it does not simply raise the upper ceiling.
+
+The official Raw Accel guide describes Motivity as the amount of change, with the curve starting at \(1/m\) and ending at \(m\). The current official default profile structure also initializes Motivity to 1.5. [Synchronous guide](https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md) · [default parameters](https://github.com/RawAccelOfficial/rawaccel/blob/master/common/rawaccel-base.hpp).
+
+### 7.2 The range grows quickly
+
+The useful way to understand Motivity is to look at both endpoints and the total ratio between them:
+
+\[
+\text{Dynamic ratio}=\frac{G_{max}}{G_{min}}=m^2
+\]
+
+| Motivity | Lower limit \(1/m\) | Upper limit \(m\) | Upper / lower ratio |
+|---:|---:|---:|---:|
+| 1.00 | 1.000 | 1.000 | 1.00× |
+| 1.25 | 0.800 | 1.250 | 1.5625× |
+| 1.50 | 0.667 | 1.500 | 2.25× |
+| 1.75 | 0.571 | 1.750 | 3.0625× |
+| 2.00 | 0.500 | 2.000 | 4.00× |
+| 2.50 | 0.400 | 2.500 | 6.25× |
+
+This is why a seemingly small increase in Motivity can substantially widen the range the player has to control. Going from 1.5 to 2.0 does not merely add a little more top-end acceleration: the low side also falls from about 0.667 to 0.5, and the total upper-to-lower ratio increases from 2.25× to 4×.
+
+If the normalized baseline is the project's fixed game sensitivity convention (Source-equivalent 1, represented by in-game sensitivity **3.1818181818**), these are multipliers around that baseline. For example, Motivity 1.5 has asymptotic output scales of approximately \(3.181818\times0.667=2.1212\) and \(3.181818\times1.5=4.7727\), before any separate output scaling. The in-game sensitivity itself remains fixed; these are effective output scales, not changes to the game setting.
+
+### 7.3 Critical distinction: Gain ON versus the sensitivity curve
+
+The project currently treats **Gain = ON** as the working Synchronous default. In this mode, the legacy Synchronous curve \(G(v)\) is used as the Gain function, and Raw Accel integrates it to produce output velocity. The effective sensitivity is:
+
+\[
+M(v)=\frac{1}{v}\int_0^v G(u)\,du,\qquad v>0
+\]
+
+This has an important consequence:
+
+- Motivity still determines the low and high asymptotic limits of the Gain function: \(1/m\) and \(m\).
+- The effective sensitivity also approaches those same limits at sufficiently low and high speeds.
+- But at an intermediate speed — including Sync Speed itself — effective sensitivity is generally **not** equal to the Gain value at that speed.
+- Therefore, with Gain ON, do not tell the player that the instantaneous effective sensitivity at Sync Speed is automatically 1. The Gain curve equals 1 at the anchor; its running average generally does not.
+
+For the illustrative profile Gamma = 1, Smooth = 0.5, Domain = 1, Range = 1, the following effective sensitivities are calculated from a numerical integral of the official Synchronous function:
+
+| Motivity | Effective sensitivity at 0.5× Sync Speed | At Sync Speed | At 2× Sync Speed | At 4× Sync Speed |
+|---:|---:|---:|---:|---:|
+| 1.25 | 0.800 | 0.826 | 1.015 | 1.132 |
+| 1.50 | 0.670 | 0.736 | 1.026 | 1.259 |
+| 2.00 | 0.524 | 0.648 | 1.028 | 1.449 |
+| 2.50 | 0.450 | 0.607 | 1.024 | 1.569 |
+
+These values are not a universal player profile. They show why the Gain graph and the effective-sensitivity graph must both be considered. At 2× Sync Speed, these example profiles have similar effective sensitivity even though their instantaneous Gain values differ considerably; at lower and higher speed regions the differences are much larger.
+
+### 7.4 Gamma and Smooth also change the Motivity transition
+
+Motivity is not an isolated amplitude slider. It also appears inside the normalized logarithmic coordinate:
+
+\[
+q=\frac{\gamma}{\ln(m)}\ln\left(\frac{v}{s}\right)
+\]
+
+So changing \(m\) changes the curve's horizontal placement/width in speed space as well as its asymptotic limits.
+
+For the hard-transition case \(Smooth=0\), the speeds where the curve reaches its two limits are:
+
+\[
+v_{low}=s\,m^{-1/\gamma},
+\qquad
+v_{high}=s\,m^{1/\gamma}
+\]
+
+and the multiplicative width between them is:
+
+\[
+\frac{v_{high}}{v_{low}}=m^{2/\gamma}
+\]
+
+Thus, for a fixed Gamma, increasing Motivity also expands the speed-ratio interval between the lower and upper plateaus. For Smooth \(>0\), including the recommended Smooth \(=0.5\), the transitions are rounded and approach their asymptotes rather than reaching them at these exact finite boundaries.
+
+The interaction is therefore:
+
+- Motivity controls how far the curve can move from unity.
+- Gamma controls how strongly log-speed displacement drives the curve.
+- Smooth controls the mathematical tail shape of that transition.
+- Sync Speed decides where the transition is centered.
+
+Any Motivity recommendation must be tested with the current Gamma, Smooth and Sync Speed, then revisited if one of those settings changes materially.
+
+### 7.5 Motivity comparison graphs
+
+Fixed illustrative parameters:
+
+| Parameter | Value |
+|---|---:|
+| Gain | ON |
+| Gamma | 1.0 |
+| Smooth | 0.5 |
+| Sync Speed | 5 counts/ms |
+| Domain | 1 |
+| Range | 1 |
+| Motivity candidates | 1.25, 1.5, 2.0, 2.5 |
+
+The x-axis is input speed divided by Sync Speed on a logarithmic scale. The plotted curves use the official Synchronous formula and a numerical integration for Gain ON.
+
+**Graph A — Gain function**
+
+![Synchronous Gain function for different Motivity values](images/synchronous-motivity-gain-function.svg)
+
+This graph exposes the full Motivity envelope: higher values push the low-speed floor down and the high-speed ceiling up.
+
+**Graph B — effective sensitivity with Gain ON**
+
+![Effective sensitivity for different Motivity values with Gain ON](images/synchronous-motivity-effective-sensitivity.svg)
+
+This is closer to the output/input sensitivity ratio the player experiences. Its shape is the integrated average, not a direct copy of Graph A.
+
+### 7.6 Practical aim impact and the user's experience
+
+The user's practical starting range is **Motivity 1.25–1.5**. They report that this gives enough acceleration depth without making the low/high range too difficult to control. They also report that much higher Motivity can make distant target control substantially harder because the lower sensitivity becomes very low, while the upper side becomes very high.
+
+Their reported close-target / rapid-adjustment problems at high Motivity include:
+
+- sudden, jumpy movement;
+- stronger visible jitter during small, fast corrections;
+- difficulty maintaining precise control;
+- a sense that the mouse has to keep adapting to a much wider sensitivity range;
+- a stronger acceleration response through the middle of the curve, especially when movement speed changes quickly.
+
+This is valuable user-experience evidence and should guide the initial search bracket. It is not a population-wide proof that high Motivity is bad for every user.
+
+A mathematical qualification: high Motivity does not necessarily make the local slope at the exact Sync Speed anchor steeper. For Smooth = 0.5, the local log-log slope of the Gain function at that anchor is Gamma. Motivity expands the asymptotic range and changes how the transition is distributed in log-speed space. The perceived jumpiness can arise from the larger difference between low- and high-speed response, the player's movement crossing more of that range, and the interaction with Gamma, Smooth, Domain and filters.
+
+Also, **screen-space target distance is not the same thing as mouse input speed**. A target close to the crosshair can still require a very fast hand movement; a far target can be reached with a slow movement. A Finder must measure the player's actual task outcome and movement-speed conditions rather than infer which part of the curve was used from target distance alone.
+
+### 7.7 When to prefer lower or higher Motivity
+
+**Lower Motivity may be preferable when:**
+
+- overshoot depth or frequency increases on fast target switches;
+- flicks become fast but less repeatable;
+- close-range micro-adjustment produces excessive corrections or unstable endpoints;
+- tracking jitter / target exits increase when the player's hand speed varies around the transition;
+- low-speed sensitivity becomes too low to make predictable fine movements;
+- block-to-block variation grows, indicating that the wider speed-dependent range is difficult to reproduce consistently.
+
+**Higher Motivity may be worth testing when:**
+
+- large target switches repeatedly under-reach or require excessive physical travel;
+- high-speed acquisition is slow while endpoint accuracy and micro-control remain stable;
+- the player's results show that the existing upper range is insufficient;
+- the player can control the added low-speed reduction without losing micro-adjustment precision.
+
+Do not raise Motivity just because a faster maximum movement is possible. It must improve target acquisition without causing an unacceptable cost in lower-speed control.
+
+### 7.8 Factors the Finder must consider before recommending Motivity
+
+1. **The baseline sensitivity and Output DPI.** Motivity multiplies the curve response. With the game sensitivity fixed, compare the normalized multiplier and the actual output scale; do not accidentally change the in-game sensitivity to compensate during this experiment.
+2. **Gain mode.** Gain ON changes the meaning of the plotted function. Compare Gain function and effective sensitivity separately. Do not reuse a Motivity result from Gain OFF without validation.
+3. **Sync Speed.** It determines where the response is centered. If typical movements are mostly above or below the anchor, the user may experience mostly one side of the range.
+4. **Gamma.** Motivity appears in the denominator of the log-speed coordinate, so changing it changes the speed region over which the transition occurs.
+5. **Smooth.** The tail shape changes how progressively the larger low/high range is reached. Smooth = 1 is the user's current preferred candidate for a softer tracking response; preserve it during the Motivity comparison.
+6. **Domain.** It scales the speed presented to the curve. If Domain changes, the same physical movement can be evaluated at a different curve speed.
+7. **Range.** Range scales the curve's deviation from 1. In the official Whole-mode formula, a directional range weight \(R\) modifies a curve multiplier \(M\) as \(1+(M-1)R\). Range = 1 preserves the curve; Range = 0.5 halves the deviation from 1. Keep Range fixed while testing Motivity.
+8. **Whole / Combined versus By Component and Lp norm.** These determine how two-dimensional movement is converted to the speed signal. A change here can alter which part of the curve is engaged.
+9. **Speed cap and temporal half-lives.** Caps can prevent parts of the curve from being reached; Input/Scale/Output smoothing can change the response. Hold them fixed.
+10. **DPI and polling rate.** Keep hardware and normalization stable because input speed is measured in counts per unit time.
+11. **Playstyle, task mix and movement technique.** Arm, wrist and hybrid styles may produce different speed distributions and available travel. Treat these as context, then let task results decide.
+12. **Mousepad size and movement envelope.** Ensure the test's large sweeps and fine adjustments are physically repeatable within the user's available pad area.
+13. **Task difficulty and target geometry.** Preserve the same target size, distance, direction and timing across candidates. Analyze flick, micro and tracking separately so one task family cannot conceal a serious regression in another.
+14. **Telemetry provenance.** Current game-observed movement may already be driver-transformed. Do not claim exact physical hand-speed distributions or raw hand jitter unless verified pre-driver telemetry is available.
+
+### 7.9 Recommendation strategy
+
+The current working starting bracket is:
+
+- **1.25:** conservative candidate for keeping the dynamic range smaller and protecting fine control.
+- **1.5:** moderate candidate and the official default Motivity value.
+- Higher values should be explored only when the measured results show a genuine need for more high-speed output and the lower-speed control metrics remain healthy.
+
+Recommended staged process:
+
+**Stage A — baseline comparison**
+
+- Keep Gain ON and in-game sensitivity fixed at **3.1818181818**.
+- Keep Gamma, Smooth, Sync Speed, Domain, Range, Output DPI, input mode, Lp norm, XY ratio, Rotation, speed caps, half-lives, DPI and polling rate fixed.
+- Compare Motivity 1.25 and 1.5 using the same task seeds and balanced/counterbalanced blocks.
+- Record the complete imported profile snapshot and require manual user confirmation for each externally changed profile.
+
+**Stage B — decide whether more or less range is needed**
+
+- If 1.5 increases overshoot, correction count, micro error or tracking instability relative to 1.25, prefer the smaller range unless it causes unacceptable under-reaching.
+- If 1.25 repeatedly under-reaches on large, fast target switches while micro and tracking remain strong, 1.5 is justified. Only then consider a higher candidate.
+- If both candidates are difficult to control, do not jump to changing multiple parameters. Check whether Sync Speed, Gamma, Domain or Range places too much of the user's movement in the wrong region; then run a separate controlled test.
+- If both are statistically and practically similar, prefer 1.25 as the more conservative dynamic range only if it does not harm acquisition time; otherwise retain the current/user baseline.
+
+**Stage C — iterative validation**
+
+Motivity is not finalized once. Re-test it briefly after meaningful changes to Sync Speed, Gamma, Smooth, Domain or Range. The parameters form a dependency system, not a one-way sequence.
+
+### 7.10 Motivity-specific outcome metrics
+
+**Flick / target switch**
+
+- Hit rate and confirmed acquisition time.
+- First endpoint error, before correction.
+- Overshoot and undershoot frequency and normalized depth.
+- Number, size and duration of corrective movements.
+- Settle time.
+
+**Micro-adjustment / close-target control**
+
+- Fine-target hit rate.
+- Normalized endpoint error.
+- Micro overshoot/undershoot frequency.
+- Correction count and movement variance.
+- Target exits and settle time.
+- Performance under both slow fine movements and fast small corrections.
+
+**Tracking**
+
+- On-target time ratio.
+- RMS / median tracking error.
+- Game-observed output jitter amplitude.
+- Reversal and correction frequency.
+- Lag and reacquisition time.
+
+**Consistency**
+
+- Per-block medians and spreads.
+- Between-block variance.
+- Repeatability across sessions.
+- Whether improvements in fast acquisition create a measurable loss in micro or tracking.
+
+
+## 8. First experiment: Gain A/B
+
+### 8.1 Controlled variables
 
 Use two externally configured profiles that differ only in Gain:
 
@@ -670,19 +918,19 @@ Keep all of the following identical:
 
 The user switches the profile in the Raw Accel interface. ValTrainer must not toggle the driver. Each captured session should include a settings snapshot and an explicit manual confirmation from the user.
 
-### 7.2 Trial ordering
+### 8.2 Trial ordering
 
 Avoid running all OFF trials first and all ON trials second. Use balanced, randomized or counterbalanced blocks (for example, ABBA / BAAB across repeated sessions) to reduce learning, fatigue and order effects.
 
 The experimental unit for uncertainty estimation should be the block/session, not every individual mouse sample treated as independent.
 
-### 7.3 Primary comparison
+### 8.3 Primary comparison
 
 The primary comparison should be **operational**: compare the two profiles with the same configured settings, including Output DPI. This answers the practical question: “Which profile works better when I switch only Gain?”
 
 A separate normalized curve-shape experiment may later compensate for global output scaling at a shared reference point. It must remain separate from the operational test because normalization changes the question being answered.
 
-## 8. Metrics for consistency and control
+## 9. Metrics for consistency and control
 
 No single metric should decide whether Gain is beneficial. Compare task-level outcomes and their stability across blocks.
 
@@ -727,7 +975,7 @@ For each task family, examine:
 
 The existing task scoring can provide a starting point, but the Gain experiment must preserve task-specific metrics alongside any combined score. A combined score must not hide a meaningful regression in micro-adjustment or tracking.
 
-## 9. Telemetry and interpretation limits
+## 10. Telemetry and interpretation limits
 
 Current Raw Accel session telemetry captures the movement observed by the game/ValTrainer path (for example, applied screen-relative movement). That movement may already have been transformed by the Raw Accel driver.
 
@@ -741,7 +989,7 @@ Therefore:
 
 The finder should clearly distinguish measured gameplay outcomes, imported configuration values, user-confirmed state, and any future verified pre-driver telemetry.
 
-## 10. Implementation constraints
+## 11. Implementation constraints
 
 The existing Raw Accel Sens Finder path currently resembles the ordinary Sens Finder and varies trial/game sensitivity. That behaviour is incompatible with this design.
 
@@ -769,7 +1017,7 @@ Before relying on the evaluator for recommendations, compare the C# implementati
 
 Known areas requiring explicit validation include the zero-speed limit in Gain evaluation and the low-speed endpoint used by the curve graph. The offline evaluator must not show a discontinuity merely because it returns a placeholder value at zero.
 
-## 11. Open questions / next research steps
+## 12. Open questions / next research steps
 
 - Confirm whether the active profile uses **Whole / Combined** input or **By Component**. The correct vector-speed and axis evaluation path depends on this.
 - Confirm which driver-side setting the product should expose as the user's intended “Raw Accel sensitivity” control. Output DPI is a global output scaling stage, but that interpretation must be agreed before it becomes the candidate variable.
@@ -777,9 +1025,9 @@ Known areas requiring explicit validation include the zero-speed limit in Gain e
 - Decide how task-family trade-offs should affect the final recommendation.
 - After the initial Gain comparison, continue the linked calibration research for Sync Speed, Motivity, Gamma and Smooth. Gamma is documented in Section 5 and Smooth in Section 6. Their recommendations must be revisited together after any major change to the anchor or gain envelope. Keep XY ratio and Rotation as separate later experiments.
 
-## 12. References
+## 13. References
 
-- Raw Accel official guide (Gamma, Sync Speed, Motivity, Smooth, Gain and input-speed model): https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md
+- Raw Accel official guide (Synchronous Motivity bounds, Gamma, Smooth, Gain, Range and input-speed model): https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md
 - Official Synchronous implementation (Gamma, Smooth formula and Gain LUT): https://github.com/RawAccelOfficial/rawaccel/blob/master/common/accel-synchronous.hpp
 - Official coalescing / packet-smoothing explanation: https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md#coalescion
 - Official default parameter structure (Gamma defaults to 1.0): https://github.com/RawAccelOfficial/rawaccel/blob/master/common/rawaccel-base.hpp
