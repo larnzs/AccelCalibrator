@@ -421,6 +421,9 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         var summaries = RawAccelSyncCrossFactorDesign.Analyze(candidateRecords, familywiseAlpha);
         int independentSessions = candidateRecords
             .Where(x => !x.IsHoldout && x.Metrics.ValidBlocks > 0
+                && !string.IsNullOrWhiteSpace(x.OrderScheduleId)
+                && string.Equals(x.OrderStage, RawAccelSyncProfileOrder.StageScreening, StringComparison.Ordinal)
+                && string.IsNullOrWhiteSpace(x.InteractionStudyId)
                 && string.Equals(x.TargetDesignId, RawAccelSyncCrossFactorDesign.DesignId, StringComparison.Ordinal))
             .Select(x => x.RunId).Distinct(StringComparer.Ordinal).Count();
         AddRow(body, "Design validation",
@@ -459,7 +462,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         }
 
         body.AddChild(Paragraph(L.T(
-            "Each row estimates the RMS of the two-factor interaction residuals after subtracting both marginal main effects, calculated separately within each independent session. Confidence intervals use the registered family-wise alpha with Bonferroni adjustment over the six pairwise factor families for each task/metric. These are exploratory diagnostics: no interaction MDE/power plan is registered here, so an interval is not a pass/fail or proof of a practically meaningful effect. Trials and frames are not counted as independent n. Three- and four-factor interactions are not estimated; Tracking remains a separate continuous task."),
+            "Each row estimates the RMS of the two-factor interaction residuals after subtracting both marginal main effects, calculated separately within each independent session. The interval is across independent scheduled-screening session-level RMS summaries, with Bonferroni adjustment over the six pairwise factor families for each task/metric. It is not a confidence interval for each model coefficient. These are exploratory diagnostics: no interaction MDE/power plan is registered here, so an interval is not a pass/fail or proof of a practically meaningful effect. Preview runs, holdout runs, trials and frames are not counted as independent n. Three- and four-factor interactions are not estimated; Tracking remains a separate continuous task."),
             UiTheme.Body, 11, UiTheme.Dim));
         return panel;
     }
