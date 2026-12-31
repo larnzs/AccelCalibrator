@@ -319,16 +319,6 @@ public partial class IssuesScreen : ScreenBase
             FillIssues(body);
         };
         searchRow.AddChild(input);
-        searchRow.AddChild(Btn("CLEAR / SEARCH", VButton.Look.Secondary, () =>
-        {
-            if (input.Text.Length > 0)
-            {
-                input.Text = "";
-                searchText = "";
-                sampleRowsLimit = IssueSamplePageSize;
-                FillIssues(body);
-            }
-        }, 138, 38, 12));
         body.AddChild(searchRow);
 
         var scroller = new ScrollContainer
