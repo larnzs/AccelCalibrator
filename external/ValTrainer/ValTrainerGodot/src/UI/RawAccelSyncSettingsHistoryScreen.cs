@@ -172,7 +172,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                         powerPlan == null
                             ? "Screening outcome summaries are withheld until a valid power/stopping plan is registered for this current-protocol group."
                             : "No interim efficacy look: screening metrics, confidence intervals and effect sizes are withheld until every pre-registered candidate reaches the fixed-N target.",
-                        UiTheme.Body, 13, UiTheme.Warn));
+                        UiTheme.Body, 13, UiTheme.Warn)));
                 }
                 else
                 {
