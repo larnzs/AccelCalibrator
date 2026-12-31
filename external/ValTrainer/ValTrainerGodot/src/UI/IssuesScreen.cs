@@ -292,11 +292,15 @@ public partial class IssuesScreen : ScreenBase
                 UiTheme.Body, 12, UiTheme.Dim));
 
         var toolbar = HBox(8 * k);
-        toolbar.AddChild(TabButton("OVERVIEW", IssueTab.Overview));
-        toolbar.AddChild(TabButton("SAMPLES", IssueTab.Samples));
-        toolbar.AddChild(FilterButton("ALL", IssueFilter.All));
-        toolbar.AddChild(FilterButton("ACTIVE", IssueFilter.Active));
-        toolbar.AddChild(FilterButton("PAST", IssueFilter.Past));
+        var filters = new HFlowContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        filters.AddThemeConstantOverride("h_separation", (int)(7 * k));
+        filters.AddThemeConstantOverride("v_separation", (int)(6 * k));
+        filters.AddChild(TabButton("OVERVIEW", IssueTab.Overview));
+        filters.AddChild(TabButton("SAMPLES", IssueTab.Samples));
+        filters.AddChild(FilterButton("ALL", IssueFilter.All));
+        filters.AddChild(FilterButton("ACTIVE", IssueFilter.Active));
+        filters.AddChild(FilterButton("PAST", IssueFilter.Past));
+        toolbar.AddChild(filters);
         toolbar.AddChild(Expander());
         var refresh = Btn("REFRESH", VButton.Look.Ghost, RefreshHistory, 112, 38, 14);
         refresh.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
