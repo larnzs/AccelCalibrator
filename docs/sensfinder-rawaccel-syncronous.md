@@ -52,17 +52,17 @@ The distinction matters: **Gain ON changes the curve's interpretation and integr
 
 Let:
 
-- $v$ = effective input speed supplied to the Synchronous curve after the relevant input-speed and Domain processing;
-- $s$ = Sync Speed;
-- $m$ = Motivity;
-- $\gamma$ = Gamma;
-- $S$ = Smooth;
-- (M_L$v$) = legacy Synchronous sensitivity multiplier.
+- \(v\) = effective input speed supplied to the Synchronous curve after the relevant input-speed and Domain processing;
+- \(s\) = Sync Speed;
+- \(m\) = Motivity;
+- \(\gamma\) = Gamma;
+- \(S\) = Smooth;
+- \(M_L(v)\) = legacy Synchronous sensitivity multiplier.
 
 Define:
 
 \[
-q=\frac{\gamma}{\ln$m$}\ln\left(\frac{v}{s}\right)
+q=\frac{\gamma}{\ln(m)}\ln\left(\frac{v}{s}\right)
 \]
 
 For the hard transition case:
@@ -78,17 +78,17 @@ p=
 The legacy multiplier is:
 
 \[
-M_L$v$=
+M_L(v)=
 \begin{cases}
 m^{\operatorname{clamp}(q,-1,1)} & p\geq16\\
-m^{\operatorname{sgn}$q$\left(\tanh(|q|^p)\right)^{1/p}} & p<16
+m^{\operatorname{sgn}(q)\left(\tanh(|q|^p)\right)^{1/p}} & p<16
 \end{cases}
 \]
 
-At the reference speed (v=s), (q=0), so:
+At the reference speed \(v=s\), \(q=0\), so:
 
 \[
-M_L$s$=1
+M_L(s)=1
 \]
 
 For the hard-clamped case, the transition boundaries are:
@@ -104,7 +104,7 @@ These expressions are useful for understanding where the multiplier reaches its 
 
 | Parameter | Role in the model | Experimental handling |
 |---|---|---|
-| Motivity | Sets the low/high multiplier limits, approximately (1/m) and $m$ before Range | Hold fixed in Gain A/B |
+| Motivity | Sets the low/high multiplier limits, approximately \(1/m\) and \(m\) before Range | Hold fixed in Gain A/B |
 | Gamma | Controls the transition width / rate of change around Sync Speed | The variable in the Gamma experiment; hold fixed in Gain A/B |
 | Sync Speed | Reference speed where the legacy multiplier equals 1 | Hold fixed in Gain A/B |
 | Smooth | Controls the shape/tailing of the mathematical curve | Hold fixed in Gain A/B |
@@ -114,6 +114,7 @@ These expressions are useful for understanding where the multiplier reaches its 
 
 Smooth is a curve-shape parameter. It must not be conflated with the driver's temporal Input, Scale, or Output Half-life settings, which are history-dependent smoothing controls.
 
+
 ## 4. Gain OFF versus Gain ON
 
 ### 4.1 Gain OFF — legacy sensitivity interpretation
@@ -121,7 +122,7 @@ Smooth is a curve-shape parameter. It must not be conflated with the driver's te
 When Gain is disabled, the legacy Synchronous function is used directly as the sensitivity multiplier:
 
 \[
-M_{off}$v$=M_L$v$
+M_{off}(v)=M_L(v)
 \]
 
 The output velocity is proportional to input velocity multiplied by this speed-dependent multiplier. If the multiplier rises steeply in a particular speed band, the resulting movement can feel like a sudden acceleration jump.
@@ -133,10 +134,10 @@ The curve remains bounded by its configured limits; “infinite sensitivity” i
 When Gain is enabled, the legacy curve is treated as a gain function. Its integral determines output velocity, and the effective sensitivity is the average of the legacy curve from zero up to the current speed:
 
 \[
-M_{on}$v$=\frac{1}{v}\int_0^v M_L(u)\,du, \qquad v>0
+M_{on}(v)=\frac{1}{v}\int_0^v M_L(u)\,du, \qquad v>0
 \]
 
-At (v=s), this average generally does not equal 1, even though the legacy curve itself equals 1 at $s$. This is a key reason Gain ON and Gain OFF should not be described as identical curves with a small smoothing adjustment.
+At \(v=s\), this average generally does not equal 1, even though the legacy curve itself equals 1 at \(s\). This is a key reason Gain ON and Gain OFF should not be described as identical curves with a small smoothing adjustment.
 
 At zero speed, the implementation should use the appropriate limiting value rather than divide by zero. The live driver implementation approximates this through its lookup table; the offline evaluator should be validated against that implementation.
 
@@ -510,12 +511,13 @@ Known areas requiring explicit validation include the zero-speed limit in Gain e
 - Confirm which driver-side setting the product should expose as the user's intended “Raw Accel sensitivity” control. Output DPI is a global output scaling stage, but that interpretation must be agreed before it becomes the candidate variable.
 - Define the exact minimum number of blocks/sessions and stopping rule for Gain A/B.
 - Decide how task-family trade-offs should affect the final recommendation.
-- After Gain is understood, investigate Motivity, Sync Speed and Smooth as separate dimensions. Gamma calibration is documented in Section 5. Keep XY ratio and Rotation as separate later experiments. Keep XY ratio and Rotation as separate later experiments.
+- After Gain is understood, investigate Motivity, Sync Speed and Smooth as separate dimensions. Gamma calibration is documented in Section 5. Keep XY ratio and Rotation as separate later experiments.
 
 ## 11. References
 
 - Raw Accel official guide (Gamma, Sync Speed, Motivity, Smooth, Gain and input-speed model): https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md
 - Official Synchronous implementation (Gamma formula and Gain LUT): https://github.com/RawAccelOfficial/rawaccel/blob/master/common/accel-synchronous.hpp
+- Official default parameter structure (Gamma defaults to 1.0): https://github.com/RawAccelOfficial/rawaccel/blob/master/common/rawaccel-base.hpp
 - Official driver processing implementation: https://github.com/RawAccelOfficial/rawaccel/blob/master/common/rawaccel.hpp
 - Project formula notes: [RAWACCEL_FORMULAS.md](RAWACCEL_FORMULAS.md)
 - Project metrics inventory: [SENSITIVITY_ACCELERATION_METRICS_CATALOG.md](../SENSITIVITY_ACCELERATION_METRICS_CATALOG.md)
