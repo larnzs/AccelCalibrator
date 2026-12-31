@@ -1172,10 +1172,13 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 return false;
             }
             experimentGroupId = baselineRepeat.ExperimentGroupId;
-            if (RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(experimentGroupId).Count > 0)
+            var baselineGroupRecords = history.Where(x =>
+                string.Equals(x.ExperimentGroupId, experimentGroupId, StringComparison.Ordinal)).ToArray();
+            if (RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(experimentGroupId).Count > 0
+                || baselineGroupRecords.Any(x => x.SchemaVersion >= 4))
             {
                 phase = Phase.Blocked;
-                message = L.N("This group uses persisted counterbalanced schedules. Start the next slot from Synchronous History instead of using R.");
+                message = L.N("R is reserved for legacy unscheduled groups. New experiments use the persisted counterbalanced schedule from Synchronous History; do not add manual baseline repeats.");
                 return false;
             }
             baselineRun = true;
