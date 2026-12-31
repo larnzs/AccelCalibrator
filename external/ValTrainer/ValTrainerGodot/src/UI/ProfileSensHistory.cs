@@ -511,11 +511,37 @@ public partial class ProfileScreen
                     AddMetric(summaryGrid, "BLOCKS / STAGES", $"{candidate.Blocks} / {candidate.Stages}", UiTheme.Text);
                     AddMetric(summaryGrid, "SCORE ± STANDARD ERROR",
                         $"{candidate.MeanBlockScore:+0.000;-0.000;0.000} ± {candidate.BlockScoreStandardError:0.000}", UiTheme.Text);
+                    AddMetric(summaryGrid, "FLICK HIT RATE", HitRate(candidate.FlickHits, candidate.FlickTrials, candidate.FlickHitRatePercent), UiTheme.Text);
+                    AddMetric(summaryGrid, "MICRO HIT RATE", HitRate(candidate.MicroHits, candidate.MicroTrials, candidate.MicroHitRatePercent), UiTheme.Text);
+                    AddMetric(summaryGrid, "TRACKING ON TARGET",
+                        Number(candidate.TrackingOnTargetPercent, "0") + (candidate.TrackingOnTargetPercent.HasValue ? "%" : ""), UiTheme.Good);
+
+                    var detailToggle = new VButton
+                    {
+                        Label = "＋  SHOW DETAILED FLICK / MICRO / TRACKING METRICS",
+                        Kind = VButton.Look.Ghost,
+                        K = k,
+                        FontPx = 12.5f,
+                        Align = HorizontalAlignment.Left,
+                        CustomMinimumSize = new Vector2(0, 34 * k),
+                        SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                    };
+                    var detailContainer = VBox(6 * k);
+                    detailContainer.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+                    detailContainer.Visible = false;
+                    detailToggle.Pressed += () =>
+                    {
+                        detailContainer.Visible = !detailContainer.Visible;
+                        detailToggle.Label = (detailContainer.Visible ? "−  HIDE" : "＋  SHOW") +
+                            " DETAILED FLICK / MICRO / TRACKING METRICS";
+                    };
+                    candidateBody.AddChild(detailToggle);
+                    candidateBody.AddChild(detailContainer);
 
                     var detailGroups = new GridContainer { Columns = detailColumns, SizeFlagsHorizontal = SizeFlags.ExpandFill };
                     detailGroups.AddThemeConstantOverride("h_separation", (int)(12 * k));
                     detailGroups.AddThemeConstantOverride("v_separation", (int)(10 * k));
-                    candidateBody.AddChild(detailGroups);
+                    detailContainer.AddChild(detailGroups);
 
                     VBoxContainer DetailGroup(string title)
                     {
@@ -576,21 +602,22 @@ public partial class ProfileScreen
                         : "—", UiTheme.Text);
                 }
 
-                var candidateActions = new HFlowContainer();
-                candidateActions.AddThemeConstantOverride("h_separation", (int)(8 * k));
-                candidateActions.AddThemeConstantOverride("v_separation", (int)(6 * k));
+                var candidateActions = HBox(8 * k);
+                candidateActions.AddChild(Spacer(1, 0));
                 if (HasReplayCached(report))
                 {
                     var replayButton = Btn("OPEN REPLAY", VButton.Look.Secondary,
-                        () => OpenTestReplay(report, candidate), 142, 36, 13);
+                        () => OpenTestReplay(report, candidate), 150, 38, 13);
                     replayButton.TooltipText = candidate?.ReplayStartTimeSeconds is { } replayStart && double.IsFinite(replayStart)
                         ? L.F($"Open this candidate's replay at {replayStart:0.00}s")
                         : L.T("Open this test's saved replay timeline; the 3D world is included when available.");
+                    replayButton.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
                     candidateActions.AddChild(replayButton);
                 }
                 else
                 {
-                    var unavailable = Lbl("NO REPLAY AVAILABLE", UiTheme.Body, 11, UiTheme.Dim);
+                    var unavailable = Lbl("NO REPLAY AVAILABLE", UiTheme.Body, 12, UiTheme.Dim);
+                    unavailable.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
                     candidateActions.AddChild(unavailable);
                 }
                 candidateBody.AddChild(candidateActions);
