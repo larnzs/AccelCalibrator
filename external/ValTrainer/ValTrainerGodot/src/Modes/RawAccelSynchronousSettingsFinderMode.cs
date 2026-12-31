@@ -309,6 +309,12 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         bool baseline = Input.IsKeyPressed(Godot.Key.B);
         bool repeatBaseline = Input.IsKeyPressed(Godot.Key.R);
 
+        if (phase is Phase.HumanFeedback or Phase.HumanRest)
+        {
+            UpdateHumanFeedback();
+            return;
+        }
+
         if (phase == Phase.Warmup)
         {
             if (orderSchedule == null)
@@ -399,6 +405,14 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         previousBaseline = baseline;
         previousRepeatBaseline = repeatBaseline;
 
+        bool interruptionDown = Input.IsKeyPressed(Godot.Key.I);
+        if (interruptionDown && !taskInterruptionKeyDown && (phase is Phase.Flick or Phase.Micro or Phase.Tracking))
+        {
+            currentTaskInterrupted = true;
+            Event("rawaccel_sync_task_interrupted", phase.ToString());
+        }
+        taskInterruptionKeyDown = interruptionDown;
+
         if (phase is Phase.Flick or Phase.Micro)
         {
             SampleStaticTarget();
@@ -411,10 +425,181 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         {
             UpdateTracking(dt);
             if (Now - trackingStartTime >= TrackingDuration)
-                CompleteRun();
+                BeginHumanFeedback("Tracking");
         }
     }
 
+    string HumanFeedbackPrompt()
+    {
+        if (humanFeedbackRatingIndex >= HumanFeedbackLabels.Length)
+            return L.N("Ratings complete. Press P to continue, or R to take a rest break first. Press I once to mark an interruption.");
+        string label = HumanFeedbackLabels[humanFeedbackRatingIndex];
+        string scale = humanFeedbackRatingIndex <= 2
+            ? "1 = very poor / low, 7 = excellent / high"
+            : "1 = very low, 7 = very high";
+        return L.F($"Rate {label} for the {humanFeedbackTask} block: press 1–7 ({scale}). Press I once if this block was interrupted.");
+    }
+
+    static bool HumanRatingKeyDown(int rating) => rating switch
+    {
+        1 => Input.IsKeyPressed(Godot.Key.Key1),
+        2 => Input.IsKeyPressed(Godot.Key.Key2),
+        3 => Input.IsKeyPressed(Godot.Key.Key3),
+        4 => Input.IsKeyPressed(Godot.Key.Key4),
+        5 => Input.IsKeyPressed(Godot.Key.Key5),
+        6 => Input.IsKeyPressed(Godot.Key.Key6),
+        7 => Input.IsKeyPressed(Godot.Key.Key7),
+        _ => false,
+    };
+
+    void BeginHumanFeedback(string task)
+    {
+        target.Visible = false;
+        humanFeedbackTask = task;
+        humanFeedbackRatingIndex = 0;
+        Array.Clear(humanFeedbackRatings);
+        Array.Clear(previousHumanRatingKeys);
+        humanFeedbackKeysArmed = false;
+        previousHumanContinue = false;
+        previousHumanRest = false;
+        previousHumanInterruption = false;
+        humanFeedbackInterrupted = currentTaskInterrupted;
+        humanFeedbackCapturedUtc = default;
+        humanRestStartedUtc = default;
+        phase = Phase.HumanFeedback;
+        message = L.F($"The {task} scored block is complete. Enter five brief 1–7 player ratings.");
+        Event("rawaccel_sync_human_feedback_started", task);
+    }
+
+    void UpdateHumanFeedback()
+    {
+        bool continueDown = Input.IsKeyPressed(Godot.Key.P);
+        bool restDown = Input.IsKeyPressed(Godot.Key.R);
+        bool interruptionDown = Input.IsKeyPressed(Godot.Key.I);
+        bool[] ratingDown = new bool[8];
+        bool allReleased = !continueDown && !restDown && !interruptionDown;
+        for (int rating = 1; rating <= 7; rating++)
+        {
+            ratingDown[rating] = HumanRatingKeyDown(rating);
+            allReleased &= !ratingDown[rating];
+        }
+
+        if (!humanFeedbackKeysArmed)
+        {
+            if (allReleased) humanFeedbackKeysArmed = true;
+            Array.Copy(ratingDown, previousHumanRatingKeys, ratingDown.Length);
+            previousHumanContinue = continueDown;
+            previousHumanRest = restDown;
+            previousHumanInterruption = interruptionDown;
+            return;
+        }
+
+        bool continuePressed = continueDown && !previousHumanContinue;
+        bool restPressed = restDown && !previousHumanRest;
+        bool interruptionPressed = interruptionDown && !previousHumanInterruption;
+        if (interruptionPressed)
+        {
+            humanFeedbackInterrupted = true;
+            currentTaskInterrupted = true;
+            message = L.N("Interruption marked for this task block.");
+        }
+
+        if (phase == Phase.HumanRest)
+        {
+            if (continuePressed)
+            {
+                double restSeconds = Math.Max(0, (DateTimeOffset.UtcNow - humanRestStartedUtc).TotalSeconds);
+                CompleteHumanFeedback(restSeconds);
+                return;
+            }
+        }
+        else if (humanFeedbackRatingIndex < HumanFeedbackLabels.Length)
+        {
+            for (int rating = 1; rating <= 7; rating++)
+            {
+                if (ratingDown[rating] && !previousHumanRatingKeys[rating])
+                {
+                    humanFeedbackRatings[humanFeedbackRatingIndex] = rating;
+                    humanFeedbackRatingIndex++;
+                    if (humanFeedbackRatingIndex == HumanFeedbackLabels.Length)
+                        humanFeedbackCapturedUtc = DateTimeOffset.UtcNow;
+                    message = humanFeedbackRatingIndex < HumanFeedbackLabels.Length
+                        ? L.F($"Recorded rating {humanFeedbackRatingIndex}/5. Next: {HumanFeedbackLabels[humanFeedbackRatingIndex]}.")
+                        : L.N("All five player ratings are recorded. Press P to continue, or R to take a rest break.");
+                    break;
+                }
+            }
+        }
+        else if (restPressed)
+        {
+            humanRestStartedUtc = DateTimeOffset.UtcNow;
+            phase = Phase.HumanRest;
+            message = L.N("Rest break started. Press P when ready to continue; the elapsed time will be saved.");
+        }
+        else if (continuePressed)
+        {
+            CompleteHumanFeedback(0);
+            return;
+        }
+
+        Array.Copy(ratingDown, previousHumanRatingKeys, ratingDown.Length);
+        previousHumanContinue = continueDown;
+        previousHumanRest = restDown;
+        previousHumanInterruption = interruptionDown;
+    }
+
+    void CompleteHumanFeedback(double restDurationSeconds)
+    {
+        if (humanFeedbackRatingIndex != HumanFeedbackLabels.Length
+            || humanFeedbackCapturedUtc == default
+            || !double.IsFinite(restDurationSeconds) || restDurationSeconds < 0)
+        {
+            phase = Phase.Blocked;
+            message = L.N("Player feedback is incomplete or invalid. This run cannot be saved as a completed session.");
+            return;
+        }
+
+        humanFeedback.Add(new RawAccelSyncTaskExperience(
+            humanFeedbackTask,
+            humanFeedbackCapturedUtc,
+            humanFeedbackRatings[0],
+            humanFeedbackRatings[1],
+            humanFeedbackRatings[2],
+            humanFeedbackRatings[3],
+            humanFeedbackRatings[4],
+            humanFeedbackInterrupted,
+            restDurationSeconds));
+        Event("rawaccel_sync_human_feedback_completed", humanFeedbackTask,
+            humanFeedbackRatings[0], humanFeedbackRatings[1], humanFeedbackRatings[2],
+            humanFeedbackRatings[3], humanFeedbackRatings[4], humanFeedbackInterrupted ? 1 : 0,
+            (float)restDurationSeconds);
+
+        string completedTask = humanFeedbackTask;
+        humanFeedbackTask = "";
+        if (completedTask == "Flick")
+        {
+            phase = Phase.Micro;
+            attempts = 0;
+            phaseStarted = Now;
+            currentTaskInterrupted = false;
+            Event("rawaccel_sync_stage_start", 1);
+            SpawnTrial();
+        }
+        else if (completedTask == "Micro")
+        {
+            currentTaskInterrupted = false;
+            StartTracking();
+        }
+        else if (completedTask == "Tracking")
+        {
+            CompleteRun();
+        }
+        else
+        {
+            phase = Phase.Blocked;
+            message = L.N("Unknown human-feedback task. This run cannot continue.");
+        }
+    }
     void StartScheduledWarmup()
     {
         if (orderSchedule == null)
@@ -457,6 +642,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     void StartScoredTrials()
     {
         manuallyConfirmed = true;
+        currentTaskInterrupted = false;
+        taskInterruptionKeyDown = false;
+        humanFeedback.Clear();
         phase = Phase.Flick;
         phaseStarted = Now;
         attempts = 0;
@@ -509,14 +697,12 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     {
         if (phase == Phase.Flick && attempts >= FlickTargetCount)
         {
-            phase = Phase.Micro;
-            attempts = 0;
-            phaseStarted = Now;
-            Event("rawaccel_sync_stage_start", 1);
+            BeginHumanFeedback("Flick");
+            return;
         }
         if (phase == Phase.Micro && attempts >= MicroTargetCount)
         {
-            StartTracking();
+            BeginHumanFeedback("Micro");
             return;
         }
 
@@ -721,6 +907,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         trackingAnalysis = null;
         previousTrackingError = Vector2.Zero;
         previousTrackingPreviousError = Vector2.Zero;
+        currentTaskInterrupted = false;
         Event("rawaccel_sync_stage_start", 2);
         Event("rawaccel_sync_tracking_start", targetId, trackingTargetDistance);
     }
