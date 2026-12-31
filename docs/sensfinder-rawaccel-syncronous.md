@@ -1138,9 +1138,364 @@ After selecting a provisional Sync Speed, perform a shorter confirmation sweep a
 A candidate must not be selected merely because it reaches the target fastest. The objective is a repeatable balance of fast acquisition, controllable stopping, stable tracking, micro precision and sustainable physical movement.
 
 
-## 9. First experiment: Gain A/B
+## 9. Target-relative crosshair analysis — the primary evidence layer
 
-### 9.1 Controlled variables
+### 9.1 Why crosshair-to-target geometry must be central
+
+A settings recommendation should not be based only on whether a player hit a target or how quickly they clicked. The most informative evidence is the **entire crosshair trajectory relative to the intended target**:
+
+- Where was the crosshair when the target appeared?
+- How far was it from the target centre at every moment?
+- Did the crosshair approach the target from the intended direction?
+- Did it stop short, enter the target, pass through the centre, overshoot the far edge, or move sideways past it?
+- How long did it remain inside the target?
+- Did it settle near the centre or repeatedly bounce around the edge?
+- During tracking, did the crosshair follow the target smoothly, lag behind it, anticipate it, or oscillate around it?
+- Did a corrective movement reduce the error or make it worse?
+
+A hit/miss result collapses all of this into one bit. Two configurations can have the same hit rate but very different control quality: one may acquire the target cleanly and stay centred; the other may cross the target several times, make multiple corrections, and only hit by chance.
+
+The primary analysis signal should therefore be the timestamped target-relative angular error vector, not only the final score.
+
+### 9.2 Target-relative coordinates already captured by the project
+
+The dedicated Raw Accel Sens Finder currently records the following per-frame fields while Flick, Micro and Tracking targets are active:
+
+| Existing field | Current meaning |
+|---|---|
+| T | Session-relative sample time |
+| Task, StageIndex, BlockIndex | Task and experiment context |
+| TargetId | Active target identity |
+| FocusYaw, FocusPitch | Signed target-centre angular offset relative to the view direction |
+| TargetErrorDeg | Angular distance from current view direction to target centre |
+| FocusRadiusDeg | Target's angular radius from the player's current position |
+| OnTarget | Whether the current view ray intersects the active target in the dedicated finder |
+| AppliedDx, AppliedDy | Godot-applied ScreenRelative movement; potentially already transformed by Raw Accel |
+| RealFrameDeltaSeconds | Wall-clock frame interval |
+| AppliedDeltaMagnitude, AppliedDeltaMagnitudePerSecond | Observed game-side movement magnitude and rate |
+| Clicked | Whether a click was recorded on the sample |
+
+The capture path calculates target-relative yaw/pitch, target angular radius and angular error on each active sample. These fields are already written into the Raw Accel .ratt.json sidecar. Generic GameSession telemetry also contains equivalent focus, radius, error and on-target observations.
+
+This means the project already has a useful foundation: **the raw target-relative geometry does not need to be invented or reconstructed from a final hit result**. The remaining work is to derive additional per-trial and per-block metrics from these time series and wire them into the dedicated Settings Finder score.
+
+Relevant implementation: RawAccelSensFinderMode.CaptureAimFrame() and RawAccelTelemetry.RawAccelAppliedSample. See also [Session Analysis Telemetry](SESSION_ANALYSIS_TELEMETRY.md) and the [Metrics Catalog, sections 3, 5 and 9](../SENSITIVITY_ACCELERATION_METRICS_CATALOG.md).
+
+### 9.3 Distance to centre, distance to edge, and normalized error
+
+For each target-relative sample, use:
+
+- \(E(t)\): angular distance from crosshair to target centre, in degrees. Prefer the exact TargetErrorDeg / angular separation for the radial value.
+- \(r(t)\): target angular radius, in degrees, from FocusRadiusDeg.
+- \(\rho(t)\): normalized centre error, measured in target radii.
+
+\[
+\rho(t)=\frac{E(t)}{r(t)}
+\]
+
+Interpretation:
+
+| Normalized error | Meaning |
+|---:|---|
+| \(\rho=0\) | Crosshair exactly at target centre |
+| \(0<\rho<1\) | Crosshair inside the target's angular radius |
+| \(\rho=1\) | Crosshair at the angular edge |
+| \(\rho>1\) | Crosshair outside the target's angular radius |
+
+Also calculate the signed angular edge margin:
+
+\[
+M_{edge}(t)=r(t)-E(t)
+\]
+
+Positive margin means the crosshair is inside the angular boundary; negative margin means it is outside. Keep the actual OnTarget ray / hitbox result as a separate ground-truth field because a spherical angular approximation and a real collider can differ at edges or with non-circular targets.
+
+For every trial and tracking window, derive:
+
+- minimum, median, mean, RMS and P95 normalized error;
+- minimum distance to centre and minimum distance to edge;
+- percentage of samples inside the target;
+- time spent inside and outside;
+- centre-biased versus edge-biased placement;
+- normalized error at first entry, first stable acquisition and click;
+- final residual error at trial end;
+- radial error distribution, not only its average.
+
+The normalized form makes target comparisons fairer when target radius or world distance changes. A 0.5-degree error is not equally serious for a large target and a tiny target.
+
+### 9.4 Signed direction: undershoot, overshoot and side error
+
+Radial distance alone cannot tell whether an endpoint is short, long, high, low or sideways. For each discrete flick / micro trial, construct a local target-space basis:
+
+- \(\mathbf{a}\): the unit approach axis from the initial crosshair direction toward the target centre;
+- \(\mathbf{e}(t)\): the target-centre residual vector from the current crosshair in the local angular plane;
+- \(e_{\parallel}(t)=\mathbf{e}(t)\cdot\mathbf{a}\): signed along-axis residual;
+- \(e_{\perp}(t)\): the perpendicular / cross-track residual.
+
+Use one documented sign convention throughout: positive along-axis residual means the crosshair is still short of the target centre; negative residual means it has passed the centre. The perpendicular component measures how far it missed to the side of the intended movement axis.
+
+From these values, derive:
+
+- undershoot depth before reaching the near edge;
+- centre-crossing time;
+- far-edge overshoot depth after passing the target;
+- perpendicular miss distance;
+- direction of the final error;
+- whether a correction moved toward or away from the target centre;
+- number of repeated crossings through the target centre line.
+
+An overshoot should not be inferred merely because the endpoint is outside the target. A cross-track miss can be outside the target without ever passing beyond its far edge. Classify **along-axis overshoot** and **cross-track miss** separately.
+
+For a click, preserve both the two-dimensional click residual and its along-/cross-axis projections. The current Micro trial already stores normalized click error and basic overshot / undershot / exit information; the continuous trajectory can make those classifications more precise. Flick trials already store per-frame aim samples, but their result currently focuses on movement time, hit and misses rather than a full signed endpoint / overshoot summary.
+
+### 9.5 Acquisition is a sequence, not one timestamp
+
+Do not treat first contact with the target as equivalent to controlled acquisition. Derive separate timestamps:
+
+1. **Stimulus time:** target becomes available.
+2. **Movement onset:** first validated intentional camera movement, using a stable threshold / hysteresis rather than a single noisy frame.
+3. **First target entry:** crosshair first intersects the target.
+4. **First centre crossing:** trajectory passes the target-centre plane along the approach axis.
+5. **Stable acquisition:** first entry followed by continuous in-target dwell for a task-defined duration without leaving.
+6. **Click / confirmation:** the shot or selection is registered.
+7. **Final / timeout state:** end of the trial.
+
+Useful measures:
+
+- onset latency, separately from movement time;
+- time from onset to first entry;
+- time from onset to stable acquisition;
+- time from first entry to click;
+- time from first entry to stable acquisition;
+- total on-target dwell before click;
+- longest uninterrupted dwell;
+- number of exits and re-entries;
+- time spent outside after the first entry;
+- click error and edge margin at the actual click.
+
+Use a task-configured stable-dwell threshold. Do not impose one universal duration on Flick, Micro and Tracking. This prevents a fast but unstable pass-through from being scored the same as a controlled acquisition.
+
+### 9.6 Path quality and correction efficiency
+
+For every discrete movement, derive the crosshair path from the initial view direction to the target:
+
+- **Path length:** sum of consecutive angular displacements.
+- **Direct displacement:** angular distance from the initial crosshair position to the target centre.
+- **Path efficiency:** direct displacement divided by actual path length, bounded to 0–1 when computed over the same interval.
+- **Cross-track deviation:** accumulated perpendicular distance from the ideal start-to-target axis.
+- **Curvature:** how much the path bends relative to the direct route.
+- **Direction reversals:** meaningful reversals of movement direction, excluding tiny sample noise.
+- **Correction count:** distinct post-onset movement corrections after the initial ballistic movement.
+- **Correction efficiency:** change in normalized target error before versus after each correction.
+- **Braking point:** when angular speed begins a sustained decline before target entry.
+- **Peak angular speed and time-to-peak.**
+- **Post-peak deceleration time and stopping distance.**
+
+A useful correction is one that reduces target-relative error. A movement that increases error or crosses the target centre and leaves through the far side should be counted as an ineffective / overcorrecting action, not simply as additional movement.
+
+Use robust filtering and minimum movement thresholds for path segmentation. Tiny sign changes caused by frame quantization or noise must not inflate correction counts.
+
+### 9.7 Tracking quality: position, lag, response to reversals and stability
+
+For moving-target tracking, analyze the crosshair relative to the target at every sample. At minimum, report:
+
+- on-target time percentage;
+- normalized radial error median / RMS / P95;
+- edge-margin distribution;
+- continuous in-target dwell and exit/reacquisition counts;
+- lag behind the target;
+- lead / anticipation relative to target direction;
+- error immediately before and after each target direction reversal;
+- time to reverse the crosshair response after the target changes direction;
+- overshoot / overrun after a target reversal;
+- correction frequency and correction amplitude.
+
+Do not rely on a single temporal RMSE as the entire tracking score. Research on pursuit tracking has shown that the interpretation of simultaneous cursor-target RMSE can be ambiguous in some task designs; spatial/event-aligned tracking error can add useful information when target and cursor direction changes are not matched. The study introducing TRACK compares temporal and spatial tracking error and reports improved precision for its spatial metric in its tested paradigm. Our two-dimensional camera-control task differs, so retain simultaneous target-relative error as a primary measure but add direction-change-aligned analysis rather than blindly replacing one with the other. See [Böttcher et al., TRACK (2023/2024)](https://link.springer.com/article/10.3758/s13428-023-02065-w).
+
+### 9.8 Jitter analysis — distinguish aim wobble from input noise
+
+“Jitter” must be separated into three different signals:
+
+1. **Target-relative aim jitter:** rapid fluctuations of the crosshair-to-target error vector during tracking or stable acquisition. This is directly relevant to whether the player can hold the target.
+2. **Game-observed output jitter:** rapid fluctuations in camera / crosshair movement observed by ValTrainer. This includes the combined effects of player corrections, driver transformation, game sampling and frame timing.
+3. **Raw device / pre-driver input jitter:** physical device counts before Raw Accel. This is not currently guaranteed by the live Raw Accel Sens Finder telemetry and must never be inferred from AppliedDx / AppliedDy.
+
+For the first two, calculate a low-frequency trend and a high-frequency residual from timestamped samples. Report:
+
+- high-frequency residual RMS in degrees;
+- high-frequency residual RMS normalized by target radius;
+- P95 residual amplitude;
+- frequency-domain power by validated bands;
+- dominant oscillation frequency when sample quality supports it;
+- direction reversal / correction rate;
+- jitter while inside the target versus outside the target;
+- jitter during steady tracking versus after target direction changes.
+
+Do not use raw frame-to-frame differences as the only jitter measure. Frame timing varies, and differentiation amplifies quantization and noise. For spectral metrics, resample to a uniform time grid or use a method designed for irregular samples; verify Nyquist limits, timestamp gaps and dropped-sample counts. The analysis band must be chosen from the actual valid sample rate and validated on captured sessions, not hard-coded from a guessed mouse polling frequency.
+
+The most important tracking jitter value for settings selection should be **target-relative error jitter**: the high-frequency variation of e(t), not merely the absolute camera motion. This measures whether the crosshair is wobbling around the target or holding a stable offset.
+
+A reduction in game-observed jitter does not prove that the sensor or physical hand jitter was reduced. It may mean the curve produces a steadier output for the same movement, or that the player's corrections changed.
+
+### 9.9 Target size, angular size, world distance and task difficulty
+
+Keep these dimensions separate:
+
+- **World distance:** physical game-space distance from the player/camera to the target, if available.
+- **Angular target radius:** apparent target radius from the player's viewpoint.
+- **Target amplitude:** angular distance from starting crosshair to target centre.
+- **Target size / collider dimensions:** actual target geometry.
+- **Movement speed:** the measured camera/crosshair response during the task; not physical hand speed.
+
+Create near / medium / far target-range strata, but preserve angular target radius and amplitude as separate variables. A far target often appears smaller, but distance and angular size are not interchangeable. A small nearby target can be harder than a large distant one.
+
+For each parameter candidate, report results by:
+
+- near / medium / far world-distance group;
+- small / medium / large angular target radius;
+- short / medium / long target amplitude;
+- horizontal, vertical and diagonal approach direction;
+- flick, micro and tracking task family.
+
+The existing generic Run Analysis catalog already describes short / medium / long target-range breakdowns and separate crosshair-placement, flick and tracking metrics. The dedicated Raw Accel Settings Finder needs equivalent stratification in its own per-candidate report. Do not allow an aggregate score to hide a profile that works only on one target distance or one direction.
+
+### 9.10 Fitts throughput and effective target width
+
+The current finder already has a Fitts-style difficulty term based on nominal target amplitude and radius, and its Micro score also penalizes click error. Keep these metrics, but add a sequence-level effective-throughput analysis for repeated, comparable target conditions:
+
+\[
+ID_e=\log_2\left(\frac{A_e}{W_e}+1\right),
+\qquad
+TP=\frac{ID_e}{MT}
+\]
+
+where \(A_e\) is effective movement amplitude, \(W_e\) is effective target width derived from the distribution of actual selection coordinates projected onto the task axis, and \(MT\) is movement time.
+
+This is more informative than calculating throughput from the nominal target width alone because it accounts for the user's real endpoint spread. The established GoFitts / MacKenzie implementation describes calculating \(W_e=4.133\,SD_x\), \(ID_e\), \(A_e\) and throughput over a sequence of trials, not from a single trial. See [York University — Throughput calculation](https://www.yorku.ca/mack/FittsLawSoftware/doc/Throughput.html).
+
+Do not replace raw hit rate or overshoot metrics with throughput. Report throughput alongside error distribution and completion rate so a candidate cannot appear better merely by trading accuracy for speed.
+
+### 9.11 Which target-relative metrics exist today, and what is still missing?
+
+| Analysis | Existing project data / logic | Remaining work for the dedicated Settings Finder |
+|---|---|---|
+| Crosshair-to-centre distance | Per-frame FocusYaw, FocusPitch, TargetErrorDeg | Derive normalized error distribution and error-versus-time profile per target / candidate |
+| Distance to target edge | Target angular radius and TargetErrorDeg | Derive signed edge margin and centre / edge occupancy |
+| Inside / outside target | Per-frame OnTarget; actual ray test in dedicated mode | Derive dwell, exits, re-entries and stable acquisition episodes |
+| Flick timing / hit | Target amplitude, radius, onset-derived movement time, hit, misses | Add signed endpoint residual, first-entry, stable acquisition, overshoot depth and correction trajectory |
+| Micro precision | Click error in target radii, settle, misses, overshoot flag, exits | Add continuous along-axis / cross-track path, overshoot depth and correction efficiency |
+| Tracking | Per-frame error and on-target samples; on-target windows and block summaries | Add normalized error distribution, target-reversal response, lag/lead and dedicated jitter spectrum |
+| Jitter | Generic run-analysis catalog contains tracking jitter metrics | Verify the generic metric path for Raw Accel trials and wire valid target-relative jitter metrics into the Raw Accel Settings Finder |
+| Near / medium / far | Generic Run Analysis catalog defines range breakdowns | Add controlled world-distance strata to the dedicated Finder tasks and candidate report |
+| Movement path | Applied game-side DX/DY, timestamps and view/target angles | Derive camera angular velocity, path efficiency, braking and corrections; keep post-driver caveat |
+| Physical input speed | Separate replay-validation workflow can conditionally compare trusted original ExtraInformation pairs with post-driver Raw Input | Not yet an independently verified pre-driver input stream in the live Sens Finder path; integrate only with strict device mapping / trust checks |
+| Statistics | Repeated blocks, task-specific outcomes, balanced condition order and block-level uncertainty | Add a multi-objective candidate report, practical-effect thresholds and cross-session confirmation |
+
+Important current-code distinction: the Raw Accel Sens Finder presently uses a Base Sens comparison path and sets G.TrialSens from the block candidate. This is not yet the independent Synchronous Settings Finder described in this document. The presence of target-relative telemetry does not mean the dedicated mode already optimizes Gain, Sync Speed, Motivity, Gamma or Smooth.
+
+### 9.12 Recommended decision model — do not let one score hide a failure
+
+Use a layered decision process:
+
+**Layer 1 — data-quality gates**
+
+Reject or mark inconclusive any block with:
+
+- wrong or unconfirmed Raw Accel profile;
+- missing / mismatched target IDs;
+- invalid timestamps or excessive frame gaps;
+- dropped samples that compromise the metric;
+- insufficient trials for a target-distance / size stratum;
+- changed DPI, Device DPI normalization, game sensitivity, input mode or other supposedly fixed variables.
+
+**Layer 2 — task-specific guardrails**
+
+Before comparing total scores, verify that the candidate does not introduce an unacceptable regression in:
+
+- hit rate;
+- normalized endpoint error;
+- overshoot / undershoot depth;
+- stable-acquisition time;
+- micro correction count;
+- tracking on-target time;
+- target-relative jitter;
+- tracking lag and reversal response;
+- physical movement distance / fatigue.
+
+The acceptable regression threshold should be defined relative to the player's baseline and measurement uncertainty, not invented as a universal percentage.
+
+**Layer 3 — multi-objective comparison**
+
+Keep separate outcome dimensions for Flick, Micro and Tracking. Show the candidate's trade-off profile instead of hiding everything in one scalar. Identify the Pareto-efficient candidates: a candidate is dominated when another candidate is at least as good on every important objective and strictly better on at least one.
+
+Then use the user's selected task priorities (balanced / flick priority / tracking priority) only to choose among candidates that pass guardrails. Always show the individual metrics and the reason for the recommendation.
+
+**Layer 4 — repeatability**
+
+- Compare repeated blocks, not every frame as an independent experiment.
+- Balance candidate order (ABBA / BAAB or a comparable randomized design).
+- Reuse matched target seeds, amplitudes, radii and target trajectories between conditions.
+- Repeat the best candidate against the current baseline in a later confirmation session.
+- Prefer a stable candidate whose performance repeats over a one-block outlier.
+- If two candidates are practically indistinguishable within uncertainty, retain the simpler / more conservative candidate rather than claiming a false optimum.
+
+### 9.13 Additional recommendations for a stronger Settings Finder
+
+1. **Use the target-relative error vector as the common measurement layer.** Flick, Micro and Tracking should all feed the same geometry, normalization, dwell and correction-analysis utilities. This avoids three task implementations using subtly different definitions of overshoot or error.
+2. **Separate first-pass movement from correction phase.** Report ballistic movement time, first-entry time, correction time, total acquisition time and final click accuracy independently. This reveals whether a setting is fast initially but costly to stabilize.
+3. **Use speed–accuracy curves, not just a single condition.** For every candidate, compare performance at multiple target amplitudes and target sizes. A profile that performs well only on large targets is not a universally good profile.
+4. **Add a small factorial interaction check after the one-parameter sweeps.** The parameters are coupled. After finding provisional values, run a limited \(2\times2\) local comparison for the most important pairs:
+   - Sync Speed × Motivity (anchor placement × dynamic range);
+   - Gamma × Smooth (transition rate × tail shape);
+   - optionally Motivity × Gamma if the earlier results show strong coupling.
+   Do not run a huge exhaustive grid. The purpose is to discover interactions that a one-factor-at-a-time search can miss.
+5. **Use coarse-to-fine adaptive search.** Screen a wide but small candidate bracket, discard clearly dominated regions, then refine around the best stable region. Stop when differences are smaller than practical significance or measurement uncertainty.
+6. **Track user comfort as a secondary signal.** After each block, collect a brief rating for perceived control, smoothness, confidence, effort and fatigue. Keep it separate from the objective score; use it to break ties or flag a profile that is objectively fast but unpleasant to sustain.
+7. **Measure endpoint distribution, not just its mean.** Record bias, spread, skew and tails. A configuration may have a good mean error but a wide or asymmetric endpoint distribution. Effective target width / throughput provides a principled way to incorporate this variability.
+8. **Keep a baseline anchor session.** Every recommended profile should be compared with the user's current confirmed profile under the same task protocol. Store all candidates and confidence, not only the final number.
+9. **Do not overfit to one target layout.** Reserve a different target seed / layout or a later session as a holdout validation set. A candidate should generalize beyond the exact target sequence used to choose it.
+10. **Keep physical-input claims separate from gameplay outcomes.** Use trusted pre-driver telemetry only when the existing replay-validation trust conditions are satisfied. Otherwise report what the player/camera did, not what the physical mouse supposedly did.
+
+### 9.14 Proposed end-to-end analysis output for each candidate
+
+Each candidate should produce a compact, inspectable report containing:
+
+**Profile identity and capture quality**
+- Imported profile snapshot, Gain state, Synchronous parameters and input mode.
+- Actual configured DPI, Device DPI normalization, polling configuration and game sensitivity.
+- Manual profile confirmation, sample counts, dropped-sample counts and timestamp quality.
+
+**Crosshair control**
+- Median / P95 / RMS normalized centre error.
+- Median / P95 edge margin.
+- On-target percentage, stable dwell and exits / re-entries.
+- First-entry and stable-acquisition time.
+- Click / endpoint error and along-axis / cross-track bias.
+- Overshoot / undershoot frequency and normalized depth.
+- Correction count, correction efficiency, path efficiency and settle time.
+
+**Tracking**
+- Normalized tracking error, on-target time, jitter residual RMS / spectral power.
+- Lag / lead, direction-reversal response and reacquisition time.
+- Results stratified by target movement speed and reversal events.
+
+**Performance and effort**
+- Effective Fitts throughput per comparable target sequence.
+- Flick / Micro / Tracking results separately.
+- Physical mouse travel when it is measured from a trustworthy source; otherwise label game-observed camera displacement.
+- Subjective smoothness, control confidence and fatigue as secondary user feedback.
+
+**Recommendation**
+- Suggested parameter value and tested interval.
+- Comparison with current baseline.
+- Task-specific improvements and regressions.
+- Confidence / uncertainty and repeatability.
+- Any data-quality limitation or interaction that still needs confirmation.
+
+
+## 10. First experiment: Gain A/B
+
+### 10.1 Controlled variables
 
 Use two externally configured profiles that differ only in Gain:
 
@@ -1165,19 +1520,19 @@ Keep all of the following identical:
 
 The user switches the profile in the Raw Accel interface. ValTrainer must not toggle the driver. Each captured session should include a settings snapshot and an explicit manual confirmation from the user.
 
-### 9.2 Trial ordering
+### 10.2 Trial ordering
 
 Avoid running all OFF trials first and all ON trials second. Use balanced, randomized or counterbalanced blocks (for example, ABBA / BAAB across repeated sessions) to reduce learning, fatigue and order effects.
 
 The experimental unit for uncertainty estimation should be the block/session, not every individual mouse sample treated as independent.
 
-### 9.3 Primary comparison
+### 10.3 Primary comparison
 
 The primary comparison should be **operational**: compare the two profiles with the same configured settings, including Output DPI. This answers the practical question: “Which profile works better when I switch only Gain?”
 
 A separate normalized curve-shape experiment may later compensate for global output scaling at a shared reference point. It must remain separate from the operational test because normalization changes the question being answered.
 
-## 10. Metrics for consistency and control
+## 11. Metrics for consistency and control
 
 No single metric should decide whether Gain is beneficial. Compare task-level outcomes and their stability across blocks.
 
@@ -1222,7 +1577,7 @@ For each task family, examine:
 
 The existing task scoring can provide a starting point, but the Gain experiment must preserve task-specific metrics alongside any combined score. A combined score must not hide a meaningful regression in micro-adjustment or tracking.
 
-## 11. Telemetry and interpretation limits
+## 12. Telemetry and interpretation limits
 
 Current Raw Accel session telemetry captures the movement observed by the game/ValTrainer path (for example, applied screen-relative movement). That movement may already have been transformed by the Raw Accel driver.
 
@@ -1236,7 +1591,7 @@ Therefore:
 
 The finder should clearly distinguish measured gameplay outcomes, imported configuration values, user-confirmed state, and any future verified pre-driver telemetry.
 
-## 12. Implementation constraints
+## 13. Implementation constraints
 
 The existing Raw Accel Sens Finder path currently resembles the ordinary Sens Finder and varies trial/game sensitivity. That behaviour is incompatible with this design.
 
@@ -1264,15 +1619,17 @@ Before relying on the evaluator for recommendations, compare the C# implementati
 
 Known areas requiring explicit validation include the zero-speed limit in Gain evaluation and the low-speed endpoint used by the curve graph. The offline evaluator must not show a discontinuity merely because it returns a placeholder value at zero.
 
-## 13. Open questions / next research steps
+## 14. Open questions / next research steps
 
 - Confirm whether the active profile uses **Whole / Combined** input or **By Component**. The Sync Speed chapter's graphs and example bracket assume Whole / Combined, Euclidean norm 2, Domain 1, and no input-speed smoothing.
 - Confirm which driver-side setting the product should expose as the user's intended “Raw Accel sensitivity” control. Output DPI is a global output scaling stage, but that interpretation must be agreed before it becomes the candidate variable.
 - Define the exact minimum number of blocks/sessions and stopping rule for Gain A/B.
+- Implement the target-relative geometry / stable-acquisition / jitter analysis specified in Section 9 and connect those derived metrics to the candidate report.
 - Decide how task-family trade-offs should affect the final recommendation.
-- The initial 400-DPI / no-normalization Sync Speed bracket is 1–5 from the user's empirical tests; validate the proportional mapping on each device before treating it as a starting bracket. Gamma is documented in Section 5 and Smooth in Section 6. Their recommendations must be revisited together after any major change to the anchor or gain envelope. Keep XY ratio and Rotation as separate later experiments.
+- The initial 400-DPI / no-normalization Sync Speed bracket is 1–5 from the user's empirical tests; validate the proportional mapping on each device before treating it as a starting bracket.
+- Add controlled near / medium / far target-distance strata and holdout target layouts so the selected profile is not overfit to one target geometry. Gamma is documented in Section 5 and Smooth in Section 6. Their recommendations must be revisited together after any major change to the anchor or gain envelope. Keep XY ratio and Rotation as separate later experiments.
 
-## 14. References
+## 15. References
 
 - Raw Accel official guide (Sync Speed anchor, input-speed calculation, DPI normalization, Motivity, Gamma, Smooth and Gain): https://github.com/RawAccelOfficial/rawaccel/blob/master/doc/Guide.md
 - Official Synchronous implementation (Gamma, Smooth formula and Gain LUT): https://github.com/RawAccelOfficial/rawaccel/blob/master/common/accel-synchronous.hpp
