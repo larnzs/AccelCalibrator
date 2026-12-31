@@ -135,6 +135,17 @@ public static class NativeSessionAnalysisCheck
             var motivityComparison = RawAccelSyncTuningCore.Compare(motivityXStage, tuningObservations);
             var motivityStageResult = RawAccelSyncTuningCore.ToResult(
                 motivityXStage, tuningObservations, motivityComparison);
+            var tuningTelemetry = new RawAccelSessionTelemetry();
+            tuningTelemetry.SyncTuningStages.Add(motivityStageResult);
+            using var tuningTelemetryJson = JsonDocument.Parse(JsonSerializer.Serialize(tuningTelemetry));
+            var tuningStageJson = tuningTelemetryJson.RootElement.GetProperty("SyncTuningStages")[0];
+            var tuningBlockJson = tuningStageJson.GetProperty("Blocks")[0];
+            Check("Synchronous tuning stage and per-block profile snapshots round-trip into Raw Accel telemetry",
+                tuningTelemetry.ToInfo().SyncTuningStageCount == 1
+                && tuningStageJson.GetProperty("Blocks").GetArrayLength() == 4
+                && tuningBlockJson.GetProperty("Snapshot").GetProperty("ActualProfileSnapshot")
+                    .GetProperty("MotivityX").GetDouble()
+                    == tuningBlockJson.GetProperty("Snapshot").GetProperty("ExpectedValue").GetDouble());
             Check("Motivity tuning requires matching manually-confirmed per-block snapshots and compares block means",
                 tuningObservations.All(x => x.Snapshot.SettingsSnapshotMatchesCandidate
                     && x.Snapshot.ProfileManuallyConfirmed
