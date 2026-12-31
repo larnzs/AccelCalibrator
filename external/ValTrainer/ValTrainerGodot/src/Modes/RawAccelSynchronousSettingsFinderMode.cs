@@ -1995,6 +1995,126 @@ public static class RawAccelSyncSettingsHistory
         }
     }
 
+    public static string TaskPriorityPolicyFilePath(string experimentGroupId)
+    {
+        byte[] identity = Encoding.UTF8.GetBytes(experimentGroupId ?? "");
+        string key = Convert.ToHexString(SHA256.HashData(identity));
+        return Path.Combine(DirectoryPath, "task-priority-" + key + ".json");
+    }
+
+    public static bool TaskPriorityPolicyFileExists(string experimentGroupId) =>
+        !string.IsNullOrWhiteSpace(experimentGroupId)
+        && File.Exists(TaskPriorityPolicyFilePath(experimentGroupId));
+
+    public static RawAccelSyncTaskPriorityPolicy? LoadTaskPriorityPolicy(string experimentGroupId)
+    {
+        if (string.IsNullOrWhiteSpace(experimentGroupId)) return null;
+        string path = TaskPriorityPolicyFilePath(experimentGroupId);
+        try
+        {
+            if (!File.Exists(path)) return null;
+            using var stream = File.OpenRead(path);
+            var policy = JsonSerializer.Deserialize<RawAccelSyncTaskPriorityPolicy>(stream, JsonOptions);
+            var plan = LoadPowerPlan(experimentGroupId);
+            var schedules = LoadProfileOrderSchedules(experimentGroupId);
+            return RawAccelSyncTaskPriority.Validate(policy, experimentGroupId, out _)
+                && plan != null
+                && policy!.RegisteredUtc >= plan.RegisteredUtc
+                && (schedules.Count == 0 || policy.RegisteredUtc < schedules.Min(x => x.CreatedUtc))
+                ? policy : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Registers immutable player task priorities after power planning and before any order schedule.</summary>
+    public static bool TrySaveTaskPriorityPolicy(
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
+        RawAccelSyncTaskPriorityPolicy policy,
+        out string reason)
+    {
+        reason = "";
+        if (groupRecords == null || groupRecords.Count == 0
+            || groupRecords.Any(x => !string.Equals(x.ExperimentGroupId, groupRecords[0].ExperimentGroupId, StringComparison.Ordinal))
+            || string.IsNullOrWhiteSpace(groupRecords[0].ExperimentGroupId))
+        {
+            reason = "A single non-empty experiment group is required.";
+            return false;
+        }
+
+        string groupId = groupRecords[0].ExperimentGroupId;
+        string path = TaskPriorityPolicyFilePath(groupId);
+        if (File.Exists(path))
+        {
+            reason = "A task-priority policy file already exists for this group. It is immutable and cannot be replaced.";
+            return false;
+        }
+
+        var plan = LoadPowerPlan(groupId);
+        if (plan == null || !RawAccelSyncPowerPlanning.Validate(plan, groupId, out _))
+        {
+            reason = "Register a valid six-endpoint power and fixed-N stopping plan before task priorities.";
+            return false;
+        }
+        if (LoadProfileOrderSchedules(groupId).Count > 0
+            || groupRecords.Any(x => x.IsHoldout || !string.IsNullOrWhiteSpace(x.OrderScheduleId)))
+        {
+            reason = "Task priorities must be registered before the first counterbalanced order or holdout session. They cannot be added retrospectively.";
+            return false;
+        }
+        if (!RawAccelSyncTaskPriority.Validate(policy, groupId, out reason))
+            return false;
+        if (policy.RegisteredUtc < plan.RegisteredUtc)
+        {
+            reason = "The task-priority policy timestamp must follow the registered power plan.";
+            return false;
+        }
+
+        var baseline = groupRecords.Where(x => x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)
+            .OrderBy(x => x.CreatedUtc).FirstOrDefault();
+        var previews = groupRecords.Where(x => !x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)
+            .GroupBy(x => x.CandidateId, StringComparer.Ordinal)
+            .Select(x => x.OrderBy(r => r.CreatedUtc).First()).ToArray();
+        var previewIds = previews.Select(x => x.CandidateId).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        var plannedIds = plan.CandidateIds.OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        bool familyMatches = baseline != null
+            && string.Equals(baseline.CandidateId, plan.BaselineCandidateId, StringComparison.Ordinal)
+            && string.Equals(baseline.ProfileSignature, plan.BaselineProfileSignature, StringComparison.Ordinal)
+            && string.Equals(baseline.ExperimentContextId, plan.ExperimentContextId, StringComparison.Ordinal)
+            && previewIds.SequenceEqual(plannedIds, StringComparer.Ordinal);
+        foreach (var preview in previews)
+        {
+            int index = Array.FindIndex(plan.CandidateIds.ToArray(), id =>
+                string.Equals(id, preview.CandidateId, StringComparison.Ordinal));
+            if (index < 0 || !string.Equals(plan.CandidateProfileSignatures[index], preview.ProfileSignature, StringComparison.Ordinal))
+                familyMatches = false;
+        }
+        if (!familyMatches)
+        {
+            reason = "The baseline and complete candidate preview family must still match the immutable power plan before task priorities can be saved.";
+            return false;
+        }
+
+        string? temporary = null;
+        try
+        {
+            Directory.CreateDirectory(DirectoryPath);
+            temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, System.IO.FileAccess.Write, FileShare.None))
+                JsonSerializer.Serialize(stream, policy, JsonOptions);
+            File.Move(temporary, path, overwrite: false);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            try { if (temporary != null && File.Exists(temporary)) File.Delete(temporary); } catch { }
+            reason = "Could not save the immutable task-priority policy: " + ex.Message;
+            return false;
+        }
+    }
+
     public static bool TrySavePowerPlan(
         IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
         double familywiseAlpha,
