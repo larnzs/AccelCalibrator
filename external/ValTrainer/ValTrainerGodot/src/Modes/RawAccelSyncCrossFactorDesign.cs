@@ -373,6 +373,9 @@ public static class RawAccelSyncCrossFactorDesign
         var validRuns = records
             .Where(x => !x.IsHoldout
                 && x.Metrics.ValidBlocks > 0
+                && !string.IsNullOrWhiteSpace(x.OrderScheduleId)
+                && string.Equals(x.OrderStage, RawAccelSyncProfileOrder.StageScreening, StringComparison.Ordinal)
+                && string.IsNullOrWhiteSpace(x.InteractionStudyId)
                 && string.Equals(x.TargetDesignId, DesignId, StringComparison.Ordinal)
                 && ValidateRun(x.TrialCaptures, x.TargetDesignId).IsValid)
             .GroupBy(x => x.RunId, StringComparer.Ordinal)
