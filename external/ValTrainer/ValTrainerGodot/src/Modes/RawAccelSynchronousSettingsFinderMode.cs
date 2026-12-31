@@ -3046,9 +3046,12 @@ public static class RawAccelSyncSettingsHistory
 
         var uncertainty = Uncertainty(validScreening)
             .FirstOrDefault(x => x.CandidateId == winner);
+        string intervalFamilyLabel = powerPlan != null
+            ? "Bonferroni family-wise screening intervals"
+            : "Nominal legacy 95% screening intervals";
         string uncertaintyText = uncertainty == null
             ? "Screening uncertainty summaries are unavailable."
-            : $"Independent screening sessions: {uncertainty.IndependentSessions}; Bonferroni family-wise screening intervals: Flick hit rate {Format(uncertainty.FlickHitRate95)}, Micro hit rate {Format(uncertainty.MicroHitRate95)}, Flick overshoot {Format(uncertainty.FlickOvershootRate95)}, Flick underreach {Format(uncertainty.FlickUnderreachRate95)}, Micro endpoint error {Format(uncertainty.MicroEndpointError95)}, Tracking error {Format(uncertainty.TrackingError95)}.";
+            : $"Independent screening sessions: {uncertainty.IndependentSessions}; {intervalFamilyLabel}: Flick hit rate {Format(uncertainty.FlickHitRate95)}, Micro hit rate {Format(uncertainty.MicroHitRate95)}, Flick overshoot {Format(uncertainty.FlickOvershootRate95)}, Flick underreach {Format(uncertainty.FlickUnderreachRate95)}, Micro endpoint error {Format(uncertainty.MicroEndpointError95)}, Tracking error {Format(uncertainty.TrackingError95)}.";
         string holdoutText = unresolved.Count == 0
             ? "All six adjusted intervals established non-inferiority against the margins registered before the first holdout. Non-inferiority is not equivalence and is not proof of population-level improvement."
             : "Some guardrail comparisons remain unresolved: " + string.Join("; ", unresolved);
@@ -3065,7 +3068,9 @@ public static class RawAccelSyncSettingsHistory
                 "Pre-registered non-inferiority margins:"
             }).Concat(nonInferiorGuardrails).Concat(new[]
             {
-                "The simultaneous intervals use independent sessions as observations and Bonferroni family-wise control across the six predeclared outcomes. The persisted ABBA/BAAB order balances a linear position trend but cannot remove all carryover, adaptation, fatigue or day effects; a pre-registered power/stopping plan remains necessary for stronger confirmatory claims."
+                powerPlan != null
+                    ? "The registered fixed-N plan sets the pilot-SD/MDE assumptions, family-wise alpha and no-interim-look rule. Screening intervals and matched holdout contrasts are based on independent session-level observations; the two-sample normal approximation is a planning aid, not proof of achieved power or a repeated-measures model. ABBA/BAAB balances a linear position trend but cannot remove all carryover, adaptation, fatigue or day effects."
+                    : "This legacy group has no pre-registered power/stopping plan. Its holdout intervals use nominal family-wise 95% control across six outcomes; treat the result as exploratory. ABBA/BAAB balances a linear position trend but cannot remove all carryover, adaptation, fatigue or day effects.";
             }).ToArray()
         };
     }
