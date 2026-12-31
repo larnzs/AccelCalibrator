@@ -665,6 +665,20 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && RawAccelSyncProfileOrder.ConditionAt(roundTripSchedule.OrderPattern, 8) == "A"
             && RawAccelSyncProfileOrder.ConditionAt(roundTripSchedule.OrderPattern, 15) == "B");
 
+        var orderPriorityPolicy = new RawAccelSyncTaskPriorityPolicy(
+            1, orderTestGroup, DateTimeOffset.UtcNow.AddSeconds(1), RawAccelSyncTaskPriority.Balanced,
+            100.0 / 3.0, 100.0 / 3.0, 100.0 / 3.0,
+            "Synthetic deterministic regression fixture for immutable task-priority registration.");
+        bool orderPrioritySaved = RawAccelSyncSettingsHistory.TrySaveTaskPriorityPolicy(
+            orderTestRecords, orderPriorityPolicy, out string orderPriorityReason);
+        bool orderPriorityCannotBeReplaced = !RawAccelSyncSettingsHistory.TrySaveTaskPriorityPolicy(
+            orderTestRecords,
+            orderPriorityPolicy with { RegisteredUtc = orderPriorityPolicy.RegisteredUtc.AddSeconds(1), Rationale = "Attempted replacement." },
+            out _);
+        Check("task-priority policy is persisted immutably after the power plan and before screening schedules",
+            orderPrioritySaved && orderPriorityCannotBeReplaced
+            && RawAccelSyncSettingsHistory.LoadTaskPriorityPolicy(orderTestGroup) == orderPriorityPolicy);
+
         bool orderCreated = RawAccelSyncSettingsHistory.TryCreateProfileOrderSchedule(
             orderTestRecords, "order-candidate", RawAccelSyncProfileOrder.StageScreening,
             warmupSeconds: 5, minimumRestSeconds: 30,
