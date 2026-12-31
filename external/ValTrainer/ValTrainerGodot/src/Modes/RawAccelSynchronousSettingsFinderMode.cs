@@ -900,8 +900,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             PlannedSizeStratum = completedCondition?.SizeStratum ?? "",
             PlannedAmplitudeStratum = completedCondition?.AmplitudeStratum ?? "",
             PlannedDirectionStratum = completedCondition?.DirectionStratum ?? "",
-            PlannedAmplitudeMinimumDeg = completedCondition?.AmplitudeMinimum ?? double.NaN,
-            PlannedAmplitudeMaximumDeg = completedCondition?.AmplitudeMaximum ?? double.NaN,
+            PlannedAmplitudeMinimumDeg = completedCondition?.AmplitudeMinimum,
+            PlannedAmplitudeMaximumDeg = completedCondition?.AmplitudeMaximum,
         });
         Vector2 endpointError = AimPlusMath.CrossMinus(G.View, target.Position);
         double normalizedEndpoint = analysis.ClickNormalizedError ?? analysis.EndpointNormalizedError ?? double.NaN;
