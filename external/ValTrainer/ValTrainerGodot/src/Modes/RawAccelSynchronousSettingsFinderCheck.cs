@@ -1076,7 +1076,8 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && flickWeightedResult.ParetoCandidateIds.OrderBy(x => x, StringComparer.Ordinal)
                 .SequenceEqual(priorityFrontier.Select(x => x.CandidateId).OrderBy(x => x, StringComparer.Ordinal)));
         var tiedTaskScores = RawAccelSyncTaskPriority.Apply(
-            noUniqueObjectiveWinner, new[] { priorityBaseline, flickCandidate, flickCandidate with { CandidateId = "same-performance" } },
+            noUniqueObjectiveWinner,
+            new[] { flickCandidate, flickCandidate with { CandidateId = "tracking-candidate" } },
             priorityBaseline, priorityPlan, balancedPriorityPolicy);
         Check("task-priority selection preserves no-unique-winner when MDE-normalized utilities tie",
             tiedTaskScores.CandidateId == null && tiedTaskScores.Status == "No unique winner");
