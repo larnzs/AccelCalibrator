@@ -111,7 +111,12 @@ public sealed record RawAccelSyncDiagnosis(
     string Pattern,
     IReadOnlyList<string> PlausibleCauses,
     string DiscriminatingNextTest,
-    string Confidence);
+    string Confidence)
+{
+    public string TheoreticalEvidence { get; init; } = "Not supplied.";
+    public string GameplayEvidence { get; init; } = "Not supplied.";
+    public string ContextEvidence { get; init; } = "Not supplied.";
+}
 
 public sealed record RawAccelSyncTaskMetrics(
     string CandidateId,
@@ -135,7 +140,33 @@ public sealed record RawAccelSyncTaskMetrics(
     int ValidBlocks = 0,
     int DroppedSamples = 0,
     double? MedianFlickStableAcquisitionMs = null,
-    int FlickStableAcquisitionCount = 0)
+    int FlickStableAcquisitionCount = 0,
+    double? FlickFirstEntryTimeMs = null,
+    double? FlickMovementOnsetLatencyMs = null,
+    double? FlickMovementToFirstEntryMs = null,
+    double? FlickFirstEntryToClickMs = null,
+    double? FlickOnTargetDwellBeforeClickMs = null,
+    double? FlickMeanNormalizedError = null,
+    double? FlickP95NormalizedError = null,
+    double? FlickMeanCrossTrackErrorDeg = null,
+    double? MicroFirstEntryTimeMs = null,
+    double? MicroMovementOnsetLatencyMs = null,
+    double? MicroMovementToFirstEntryMs = null,
+    double? MicroFirstEntryToClickMs = null,
+    double? MicroOnTargetDwellBeforeClickMs = null,
+    double? MicroMeanNormalizedError = null,
+    double? MicroP95NormalizedError = null,
+    double? MicroCrossTrackMissRadii = null,
+    double? TrackingMeanNormalizedError = null,
+    double? TrackingP95NormalizedError = null,
+    double? TrackingJitterRmsDegrees = null,
+    double? TrackingJitterP95Radii = null,
+    double? TrackingDominantJitterFrequencyHz = null,
+    double? TrackingReversalLagMs = null,
+    double? TrackingReversalLeadMs = null,
+    double? TrackingReacquisitionMs = null,
+    double? FittsMeanThroughputBitsPerSecond = null,
+    int FittsSequenceCount = 0)
 {
     public double? FlickStableAcquisitionRate => FlickTrials > 0
         ? (double)FlickStableAcquisitionCount / FlickTrials : null;
@@ -708,6 +739,42 @@ public static class RawAccelSynchronousSettingsFinder
                 "Repeat the baseline or continue with a controlled Sync Speed comparison. Prefer no change over a weakly supported recommendation.",
                 "Low"));
         return results;
+    }
+
+    /// <summary>
+    /// Three-layer explanation: theoretical driver curve, observed target-relative gameplay, and experiment
+    /// context / telemetry limits. No physical input-speed inference is made without a verified pre-driver source.
+    /// </summary>
+    public static IReadOnlyList<RawAccelSyncDiagnosis> Diagnose(
+        RawAccelSyncTaskMetrics metrics,
+        RawAccelSyncProfile? profile,
+        RawAccelSynchronousPreflight? preflight,
+        RawAccelSyncCurveSummary? curveSummary)
+    {
+        var baseDiagnoses = Diagnose(metrics);
+        string theoretical = profile == null
+            ? "Theoretical curve unavailable because no immutable Synchronous profile snapshot was supplied."
+            : $"Active curve model: Gain {(profile.X.Gain ? "ON" : "OFF")}; Motivity={profile.X.Motivity:0.###}; Gamma={profile.X.Gamma:0.###}; Sync Speed={profile.X.SyncSpeed:0.###}; Smooth={profile.X.Smooth:0.###}; Domain X/Y={profile.DomainX:0.###}/{profile.DomainY:0.###}; Range X/Y={profile.RangeX:0.###}/{profile.RangeY:0.###}; Output DPI={profile.OutputDpi:0.###}. "
+              + (curveSummary == null ? "Transition summary unavailable."
+                  : $"10–90% transition={curveSummary.TransitionStartSpeed?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}–{curveSummary.TransitionEndSpeed?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}; steepest change={curveSummary.SteepestTransitionSpeed?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}; peak elasticity={curveSummary.MaximumResponseElasticity?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}.")
+              + " This is a static model descriptor, not a measured hand-speed distribution.";
+        string gameplay =
+            $"Flick: hit={metrics.FlickHitRate?.ToString("P1", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, overshoot={metrics.FlickOvershootRate?.ToString("P1", System.Globalization.CultureInfo.InvariantCulture) ?? "—"} ({metrics.MedianFlickOvershootRadii?.ToString("0.000 R", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}), underreach={metrics.FlickUnderreachRate?.ToString("P1", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, first-entry={metrics.FlickFirstEntryTimeMs?.ToString("0.0 ms", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, stable dwell={metrics.MedianFlickStableAcquisitionMs?.ToString("0.0 ms", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}. "
+            + $"Micro: hit={metrics.MicroHitRate?.ToString("P1", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, endpoint={metrics.MedianMicroEndpointErrorRadii?.ToString("0.000 R", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, corrections={metrics.MicroCorrectionCount?.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}. "
+            + $"Tracking: normalized RMS={metrics.TrackingNormalizedErrorRms?.ToString("0.000 R", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, target-relative jitter={metrics.TrackingJitterRms?.ToString("0.000 R", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}, reversal lag={metrics.TrackingReversalLagMs?.ToString("0.0 ms", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}.";
+        string context = preflight == null
+            ? "Experimental context preflight was unavailable."
+            : $"DPI normalization={preflight.Dpi.Normalization}; resolved device={preflight.Dpi.DeviceIdentity}; resolution={preflight.Dpi.Status}; output DPI standard={preflight.OutputDpiIsStandard}; temporal smoothing={profile?.HasStatefulSmoothing.ToString() ?? "unknown"}; preflight={(preflight.CanRun ? "passed" : "blocked")}. "
+              + "No verified live pre-driver mouse-count stream is attached; game-side target-relative trajectories cannot establish physical hand speed or raw sensor jitter. "
+              + (preflight.Warnings.Count > 0 ? "Warnings: " + string.Join("; ", preflight.Warnings) : "No preflight warnings.");
+        return baseDiagnoses.Select(d => d with
+        {
+            TheoreticalEvidence = theoretical,
+            GameplayEvidence = gameplay,
+            ContextEvidence = context,
+            DiscriminatingNextTest = d.DiscriminatingNextTest
+                + " Keep all untested settings and the target-seed context fixed; compare independent sessions before attributing causality."
+        }).ToArray();
     }
 
     public static bool OnlyOneControlledParameterChanged(

@@ -975,19 +975,31 @@ This catalog intentionally leaves placement and interpretation decisions open fo
 
 No new optimizer behaviour is specified by this file. It is a shared inventory for deciding those questions before implementation.
 
-## 15. Raw Accel Synchronous Finder implementation coverage (prototype)
+## 15. Raw Accel Synchronous Finder implementation coverage (prototype, 2026-12-31)
 
-This catalogue remains the shared metric inventory; the dedicated Synchronous Finder currently implements only a constrained subset. The exact boundary is documented in [the Synchronous Finder implementation status](docs/sensfinder-rawaccel-syncronous.md#14-current-implementation-status-and-constraints-2026-12-31).
+This remains a constrained implementation of the Synchronous Settings Finder design. The authoritative mathematical definitions and experiment decisions remain in [the Synchronous textbook](docs/sensfinder-rawaccel-syncronous.md). A value is not a measured metric merely because its field exists; unavailable data must stay null / unavailable and its source must remain explicit.
 
-Implemented by the current prototype:
+Implemented and captured in schema-3 Synchronous run history:
 
-- Read-only profile snapshot, explicitly confirmed Mouse Sensor DPI (no 800-DPI default fallback), and Raw Accel Device DPI resolution.
-- Raw Accel device/default polling rate, constant-time mode, minimum-time and maximum-time clamp context.
-- Fixed Game Sensitivity, official Gain LUT sensitivity and LUT-derivative Gain, supported-profile preflight and Domain-scaled Sync Speed bracket.
-- Baseline-grouped one-parameter screening, deterministic matched screening layouts, distinct seeded holdout, and task-level Flick / Micro / Tracking outcome metrics.
-- Flick spawn-to-click median and an 80 ms in-target stable-acquisition dwell median plus successful count/rate; these are separate measurements.
-- One-valid-session quality gate, dropped-frame-gap count, Pareto frontier and explicit holdout regression guardrails.
+- **Discrete target-relative trials:** time-stamped crosshair-minus-target yaw/pitch error, angular target radius, world distance, click state and collider-hit state, target amplitude, direction and marginal strata. Raw trial samples are retained with the derived analysis.
+- **Target geometry:** normalized angular error, angular edge margin, on-target ratio/dwell, entry/exit/re-entry, centre crossing, onset/entry/click timing, along-axis overshoot, endpoint underreach, cross-track miss, path length / net displacement / efficiency, correction and direction-change counts, movement variability/error/offset, peak angular speed, braking and stopping distance.
+- **Acquisition:** Flick spawn-to-click; separate first entry, movement onset, first entry to click, dwell and stable acquisition. The current stable-acquisition threshold is 80 ms for Flick only; Micro / Tracking stable dwell remains unavailable pending task-specific rules.
+- **Task design / strata:** deterministic balanced marginal target distance, angular size, amplitude and eight-direction categories for Flick/Micro; per-dimension marginal summaries. This is not a full factorial design.
+- **Tracking:** timestamped yaw/pitch target-relative error and velocity, target reversal error, yaw/pitch reversal count, crosshair response lag/lead, reacquisition, normalized error mean/RMS/P95, and a game-observed high-frequency residual RMS/P95.
+- **Spectrum:** one-sided FFT of scalar target-relative residual magnitude, returned only when sampling regularity and minimum duration/sample-count gates pass. It is not physical hand jitter and does not infer hardware / physiological frequency bands.
+- **Fitts:** sequence-level throughput by task and angular-size condition only, requiring at least five successful comparable selections; effective width uses the SD of signed terminal crosshair error projected onto the approach axis relative to target centre (without adding initial amplitude), with effective amplitude, effective index of difficulty and movement time.
+- **Statistics:** independent-session t interval, Welch candidate-minus-baseline interval and independent Cohen's (d), each withheld until at least three valid sessions exist in both relevant conditions. The six predeclared holdout guardrails use Bonferroni-adjusted 95% family-wise intervals; any unresolved interval (including one crossing the harmful direction) blocks a candidate recommendation. Three is a reporting floor, not statistical power. A normal-approximation planning helper requires explicit pilot SD, smallest meaningful difference, family-wise alpha, target power and comparison count; it does not choose these values for the user.
+- **Experimental recommendation:** independent baseline and candidate screening sessions, matched baseline/winner holdouts, regression checks based on whether a 95% interval lies wholly in the harmful direction, and a clear distinction between “no resolved regression” and equivalence.
+- **Three-layer diagnosis:** theoretical curve/profile, measured gameplay outcomes, and experiment context / telemetry limitations with one-variable follow-up hypotheses.
 
-Not available as measured values yet: verified pre-driver physical hand speed, raw HID velocity quantiles, tracking lag, spectral jitter, Fitts throughput, task-general stable acquisition, comfort/fatigue, randomized/counterbalanced candidate order, confidence intervals and effect sizes. These fields must remain unavailable or explicitly proxy-labelled; they must not be inferred from post-driver game movement.
+Still unavailable / not implemented:
 
-The current target-relative Tracking Jitter is a second-difference residual of the game-observed error vector. It is an end-to-end proxy, not physical hand jitter. Flick stable acquisition is defined by the prototype's 80 ms dwell and must not be generalized to other task families without validation.
+- Verified live pre-driver raw-HID input speed, physical hand-speed quantiles, curve-exposure percentages or sensor-level jitter.
+- Automatic profile-order randomization/counterbalancing across ABBA/BAAB sessions, warm-up and fatigue/rest scheduling.
+- User-approved smallest meaningful effect, pilot-derived variance, alpha/power and a pre-registered stopping / confirmation protocol. A sample-size planning helper exists, but no numerical sample size is authoritative until those values are approved.
+- Persisted candidate-profile order counterbalancing (ABBA/BAAB or equivalent), warm-up / familiarization and rest/fatigue scheduling.
+- Comfort, effort, confidence and fatigue self-report.
+- Full target-distance × angular-size × amplitude × direction factorial cells and task-general stable-acquisition thresholds.
+- Full By Component / unequal-axis calibration and Sync Speed × Motivity / Gamma × Smooth interaction sweeps.
+
+**Interpretation limit:** all target-relative trajectories and Tracking jitter residuals are observed inside the game after the external driver may have transformed input. They cannot be relabelled as physical mouse motion or pre-driver HID data. A green deterministic checker validates implementation; it does not prove population-level aim improvement.

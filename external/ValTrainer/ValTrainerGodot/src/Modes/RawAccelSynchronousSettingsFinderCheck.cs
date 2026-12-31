@@ -307,84 +307,343 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && frontier.Any(x => x.CandidateId == "B")
             && frontier.All(x => x.CandidateId != "C"));
 
+        // Section 9: deterministic target-relative geometry and sequence-level analysis.
+        var discrete = new[]
+        {
+            AimSample(0, 0.00, 3.0, 0.00),
+            AimSample(0, 0.10, 1.5, 0.00),
+            AimSample(0, 0.20, 0.0, 0.00),
+            AimSample(0, 0.30, -0.5, 0.05),
+            AimSample(0, 0.40, -0.8, 0.05),
+            AimSample(0, 0.50, -1.5, 0.10),
+            AimSample(0, 0.60, 0.5, 0.10),
+            AimSample(0, 0.70, 0.2, 0.10, clicked: true, colliderHit: true),
+        };
+        var geometry = RawAccelSyncTrialAnalyzer.AnalyzeDiscrete(discrete, 0.08);
+        Check("discrete trial capture derives normalized error and angular edge margin",
+            geometry.NormalizedErrorRms is > 0 && geometry.EdgeMarginMinimumDeg is < 0);
+        Check("target entry, centre crossing, exit and re-entry are distinct geometric events",
+            geometry.FirstEntryTimeMs is > 0
+            && geometry.FirstCentreCrossingTimeMs is > 0
+            && geometry.TargetExitCount == 1
+            && geometry.TargetReentryCount == 1);
+        Check("stable acquisition requires the declared 80 ms dwell and click dwell is measured separately",
+            geometry.StableAcquisitionTimeMs is > 0
+            && geometry.FirstEntryToClickMs is > 0
+            && geometry.OnTargetDwellBeforeClickMs is > 0);
+        Check("signed along-axis overshoot and orthogonal cross-track error are not conflated",
+            geometry.AlongAxisOvershootDepthRadii is > 0
+            && geometry.CrossTrackMissRadii is > 0
+            && geometry.UndershootDepthRadii == 0);
+        Check("path efficiency uses net displacement over the complete captured path",
+            geometry.PathEfficiency is > 0 and <= 1
+            && geometry.AngularPathLengthDeg is > geometry.NetAngularDisplacementDeg);
+        Check("movement onset, movement time, peak speed and braking are independently estimated",
+            geometry.MovementOnsetLatencyMs is >= 0
+            && geometry.MovementTimeToClickMs is > 0
+            && geometry.PeakAngularSpeedDegPerSec is > 0);
+
+        RawAccelSyncAimSample SelectionSample(int id, double time, double yaw, double pitch,
+            double initialAmplitude, bool clicked = false) =>
+            new(id, "Flick", time, yaw, pitch, 1.0, 18, initialAmplitude,
+                "medium", "small", "short", "Horizontal Right", Clicked: clicked);
+        var selectionNear = RawAccelSyncTrialAnalyzer.AnalyzeDiscrete(new[]
+        {
+            SelectionSample(10, 0, 3.0, 0, 3.0),
+            SelectionSample(10, 0.1, 0.2, 0.1, 3.0, clicked: true),
+        }, null);
+        var selectionFar = RawAccelSyncTrialAnalyzer.AnalyzeDiscrete(new[]
+        {
+            SelectionSample(11, 0, 5.0, 0, 5.0),
+            SelectionSample(11, 0.1, 0.2, 0.1, 5.0, clicked: true),
+        }, null);
+        Check("Fitts selection coordinate is the signed endpoint residual, independent of initial amplitude",
+            selectionNear.ClickSelectionCoordinateDeg is { } nearX
+            && selectionFar.ClickSelectionCoordinateDeg is { } farX
+            && Math.Abs(nearX - farX) < 1e-9
+            && Math.Abs(Math.Abs(nearX) - 0.2) < 1e-9);
+
+        var fittsCaptures = new List<RawAccelSyncTrialCapture>();
+        for (int i = 0; i < 5; i++)
+        {
+            var selected = new RawAccelSyncTrialAnalysis
+            {
+                ClickSelectionCoordinateDeg = new[] { 0.7, 0.9, 1.0, 1.1, 1.3 }[i],
+                MovementTimeToClickMs = 250 + i * 5,
+            };
+            fittsCaptures.Add(new RawAccelSyncTrialCapture(
+                "Flick", i, true, "hit", 20, 0.4, 4.0,
+                "medium", "small", "medium", "Horizontal Right", selected,
+                Array.Empty<RawAccelSyncAimSample>()));
+        }
+        var insufficientFitts = RawAccelSyncTrialAnalyzer.AnalyzeFittsSequences(fittsCaptures.Take(4).ToArray());
+        var fitts = RawAccelSyncTrialAnalyzer.AnalyzeFittsSequences(fittsCaptures);
+        Check("Fitts throughput is withheld below five successful comparable selections",
+            insufficientFitts.Count == 0);
+        Check("Fitts throughput is sequence-level and includes effective width, effective ID and movement time",
+            fitts.Count == 1 && fitts[0].SuccessfulSelections == 5
+            && fitts[0].EffectiveTargetWidthDeg > 0
+            && fitts[0].EffectiveIndexOfDifficultyBits > 0
+            && fitts[0].ThroughputBitsPerSecond > 0);
+        var strata = RawAccelSyncTrialAnalyzer.SummarizeStrata(fittsCaptures);
+        Check("stratum reporting distinguishes task, angular size, distance, amplitude and direction margins",
+            strata.Any(x => x.SummaryDimension == "overall")
+            && strata.Any(x => x.SummaryDimension == "angular size")
+            && strata.Any(x => x.SummaryDimension == "distance")
+            && strata.Any(x => x.SummaryDimension == "amplitude")
+            && strata.Any(x => x.SummaryDimension == "direction"));
+
+        // Tracking: 256 samples at 60 Hz, with a known 50 ms delayed camera pursuit and high-frequency residual.
+        var trackingSamples = new List<RawAccelSyncAimSample>();
+        for (int i = 0; i < 256; i++)
+        {
+            double t = i / 60.0;
+            double targetPhase = Math.PI * t;
+            double delayedPhase = Math.PI * (t - 0.05);
+            double targetYaw = 4 * Math.Sin(targetPhase);
+            double targetPitch = 2.2 * Math.Sin(targetPhase * 0.63);
+            double targetYawVelocity = 4 * Math.PI * Math.Cos(targetPhase);
+            double targetPitchVelocity = 2.2 * Math.PI * 0.63 * Math.Cos(targetPhase * 0.63);
+            double viewYaw = 4 * Math.Sin(delayedPhase);
+            double viewPitch = 2.2 * Math.Sin(delayedPhase * 0.63);
+            double errorYaw = viewYaw - targetYaw + 0.18 * Math.Sin(2 * Math.PI * 5 * t);
+            double errorPitch = viewPitch - targetPitch + 0.12 * Math.Sin(2 * Math.PI * 4 * t);
+            trackingSamples.Add(new RawAccelSyncAimSample(
+                1, "Tracking", t, errorYaw, errorPitch, 1.0, 18, 4,
+                "medium", "single", "periodic", "sinusoidal",
+                targetYawVelocity, targetPitchVelocity, viewYaw, viewPitch));
+        }
+        var tracking = RawAccelSyncTrialAnalyzer.AnalyzeTracking(trackingSamples);
+        Check("tracking spectrum is produced only for sufficiently long, uniformly timed samples",
+            tracking.SpectrumValid
+            && tracking.SpectralSampleRateHz is > 50 and < 70
+            && tracking.Spectrum.Count >= 64
+            && tracking.TotalSpectralPower is > 0);
+        Check("tracking reports target-reversal error, response lag and reacquisition separately",
+            tracking.TargetReversalCount >= 4
+            && tracking.MedianReversalErrorBeforeRadii.HasValue
+            && tracking.MedianReversalErrorAfterRadii.HasValue
+            && tracking.MedianCrosshairResponseLagMs.HasValue
+            && tracking.MedianReacquisitionAfterReversalMs.HasValue);
+        Check("tracking high-frequency jitter is a timestamped target-relative residual, not a physical HID claim",
+            tracking.JitterResidualRmsRadii is > 0
+            && tracking.JitterResidualP95Radii is > 0);
+        var irregularTracking = trackingSamples.Select((x, i) => x with
+            { TimeSeconds = i / 60.0 + (i % 2 == 0 ? 0 : 0.006) }).ToArray();
+        var irregularSpectrum = RawAccelSyncTrialAnalyzer.AnalyzeTracking(irregularTracking);
+        Check("irregular sample timing withholds frequency-domain jitter analysis",
+            !irregularSpectrum.SpectrumValid
+            && irregularSpectrum.SpectrumStatus.Contains("irregular", StringComparison.OrdinalIgnoreCase));
+
+        // Section 10: uncertainty calculations use independent sessions, never the frames in one run.
+        Check("95% confidence intervals are withheld below three independent sessions",
+            RawAccelSyncStatistics.MeanConfidenceInterval(new[] { 0.4, 0.5 }) == null);
+        Check("zero-variance session samples do not fabricate a zero-width confidence interval",
+            RawAccelSyncStatistics.MeanConfidenceInterval(new[] { 0.5, 0.5, 0.5 }) == null
+            && RawAccelSyncStatistics.IndependentMeanDifferenceConfidenceInterval(
+                new[] { 0.5, 0.5, 0.5 }, new[] { 0.7, 0.7, 0.7 }) == null);
+        var ci = RawAccelSyncStatistics.MeanConfidenceInterval(new[] { 0.4, 0.5, 0.6 });
+        Check("95% t confidence interval is calculated from three independent sessions",
+            ci is { IndependentSessions: 3 } && ci.Lower95 < ci.Mean && ci.Upper95 > ci.Mean);
+        var largeN = RawAccelSyncStatistics.MeanConfidenceInterval(
+            Enumerable.Range(0, 31).Select(x => (double)x));
+        Check("Student-t critical value remains above 1.96 at 30 degrees of freedom",
+            largeN is not null
+            && (largeN.Upper95 - largeN.Mean) / largeN.StandardError > 2.0);
+        Check("independent effect size is withheld unless both baseline and candidate have three sessions",
+            RawAccelSyncStatistics.IndependentCohenD(new[] { 1.0, 2.0 }, new[] { 2.0, 3.0, 4.0 }) == null);
+        var effect = RawAccelSyncStatistics.IndependentCohenD(
+            new[] { 1.0, 1.1, 0.9 }, new[] { 2.0, 2.1, 1.9 });
+        var difference = RawAccelSyncStatistics.IndependentMeanDifferenceConfidenceInterval(
+            new[] { 1.0, 1.1, 0.9 }, new[] { 2.0, 2.1, 1.9 });
+        Check("independent Cohen's d and Welch difference interval use session-level observations",
+            effect is { CohenD: > 0 } && difference is { CandidateMinusBaselineMean: > 0 }
+            && difference.Lower95 > 0);
+
         var recommendationState = CreateState(outputDpi: 1000, defaultDpi: 0);
         var recommendationPreflight = RawAccelSynchronousSettingsFinder.BuildPreflight(
             800, RawAccelSynchronousSettingsFinder.FixedGameSensitivity, recommendationState, "default");
         var baselineProfile = RawAccelSyncProfile.FromSettingsProfile(CreateProfile(1000, 0, syncSpeed: 5));
         var winningProfile = RawAccelSyncProfile.FromSettingsProfile(CreateProfile(1000, 0, syncSpeed: 6));
         var baselineMetrics = new RawAccelSyncTaskMetrics(
-            "baseline", FlickTrials: 20, FlickHits: 10, MedianFlickSpawnToClickMs: 400,
+            "baseline", FlickTrials: 18, FlickHits: 9, MedianFlickSpawnToClickMs: 400,
             FlickOvershootRate: 0.35, MedianFlickOvershootRadii: 0.35,
             FlickUnderreachRate: 0.20, MedianFlickUnderreachRadii: 0.25,
-            MicroTrials: 20, MicroHits: 10, MedianMicroEndpointErrorRadii: 0.80,
+            MicroTrials: 24, MicroHits: 12, MedianMicroEndpointErrorRadii: 0.80,
             MicroCorrectionCount: 4, MicroPathEfficiency: 0.40,
             TrackingNormalizedErrorRms: 0.80, TrackingJitterRms: 0.50,
-            TrackingReversalError: 0.70, ValidBlocks: 4);
+            TrackingReversalError: 0.70, ValidBlocks: 1);
         var winningMetrics = new RawAccelSyncTaskMetrics(
-            "winner", FlickTrials: 20, FlickHits: 18, MedianFlickSpawnToClickMs: 300,
+            "winner", FlickTrials: 18, FlickHits: 17, MedianFlickSpawnToClickMs: 300,
             FlickOvershootRate: 0.10, MedianFlickOvershootRadii: 0.20,
             FlickUnderreachRate: 0.02, MedianFlickUnderreachRadii: 0.05,
-            MicroTrials: 20, MicroHits: 18, MedianMicroEndpointErrorRadii: 0.20,
+            MicroTrials: 24, MicroHits: 22, MedianMicroEndpointErrorRadii: 0.20,
             MicroCorrectionCount: 1, MicroPathEfficiency: 0.85,
             TrackingNormalizedErrorRms: 0.25, TrackingJitterRms: 0.10,
-            TrackingReversalError: 0.20, ValidBlocks: 4);
+            TrackingReversalError: 0.20, ValidBlocks: 1);
+        var holdoutBaselineMetrics = baselineMetrics with
+        {
+            FlickHits = 9,
+            FlickOvershootRate = 0.34,
+            FlickUnderreachRate = 0.19,
+            MicroHits = 12,
+            MedianMicroEndpointErrorRadii = 0.79,
+            TrackingNormalizedErrorRms = 0.79,
+        };
         var holdoutMetrics = winningMetrics with
         {
-            FlickHits = 17,
+            FlickHits = 16,
             MedianFlickSpawnToClickMs = 310,
             FlickOvershootRate = 0.11,
-            MicroHits = 17,
+            MicroHits = 21,
             MedianMicroEndpointErrorRadii = 0.22,
             MicroPathEfficiency = 0.83,
             TrackingNormalizedErrorRms = 0.27,
             TrackingJitterRms = 0.11,
             TrackingReversalError = 0.22,
         };
-        var baselineRecord = CreateRunRecord("baseline", baselineProfile, baselineMetrics,
-            recommendationPreflight.Dpi, DateTimeOffset.UtcNow.AddMinutes(-3), "sync-speed-stage-1", false, true);
-        var winnerRecord = CreateRunRecord("winner", winningProfile, winningMetrics,
-            recommendationPreflight.Dpi, DateTimeOffset.UtcNow.AddMinutes(-2), "sync-speed-stage-1", false, false);
-        var holdoutRecord = CreateRunRecord("winner", winningProfile, holdoutMetrics,
-            recommendationPreflight.Dpi, DateTimeOffset.UtcNow.AddMinutes(-1), "sync-speed-stage-1", true, false);
-        var recommendation = RawAccelSyncSettingsHistory.Recommendation(
-            new[] { baselineRecord, winnerRecord, holdoutRecord });
-        Check("history requires one controlled parameter and accepts a passing independent holdout",
-            recommendation.Status == "Holdout-confirmed candidate"
-            && recommendation.CandidateId == "winner"
-            && recommendation.Confidence == "Medium");
 
-        var badContextRecord = CreateRunRecord("bad-context", winningProfile, winningMetrics,
-            recommendationPreflight.Dpi, DateTimeOffset.UtcNow, "sync-speed-stage-1", false, false) with { MouseSensorDpi = 1600 };
-        var contextGuard = RawAccelSyncSettingsHistory.Recommendation(new[] { baselineRecord, badContextRecord });
+        RawAccelSyncTaskMetrics SessionMetrics(RawAccelSyncTaskMetrics metrics, string id, int index)
+        {
+            int offset = index - 1;
+            return metrics with
+            {
+                CandidateId = id,
+                FlickHits = Math.Clamp(metrics.FlickHits + offset, 0, metrics.FlickTrials),
+                FlickOvershootRate = metrics.FlickOvershootRate is { } over
+                    ? Math.Clamp(over + offset * 0.005, 0, 1) : null,
+                FlickUnderreachRate = metrics.FlickUnderreachRate is { } under
+                    ? Math.Clamp(under + offset * 0.005, 0, 1) : null,
+                MedianMicroEndpointErrorRadii = metrics.MedianMicroEndpointErrorRadii is { } endpoint
+                    ? Math.Max(0, endpoint + offset * 0.01) : null,
+                MicroHits = Math.Clamp(metrics.MicroHits + offset, 0, metrics.MicroTrials),
+                TrackingNormalizedErrorRms = metrics.TrackingNormalizedErrorRms is { } tracking
+                    ? Math.Max(0, tracking + offset * 0.01) : null,
+            };
+        }
+
+        RawAccelSyncSettingsRunRecord[] MakeSessions(
+            string id, RawAccelSyncProfile profile, RawAccelSyncTaskMetrics metrics,
+            bool holdout, bool baseline, int count, DateTimeOffset firstTime) =>
+            Enumerable.Range(0, count).Select(i => CreateRunRecord(
+                id, profile, SessionMetrics(metrics, id, i), recommendationPreflight.Dpi,
+                firstTime.AddMinutes(i), "sync-speed-stage-1", holdout, baseline)).ToArray();
+
+        var baselineRecords = MakeSessions("baseline", baselineProfile, baselineMetrics,
+            holdout: false, baseline: true, count: 3, DateTimeOffset.UtcNow.AddMinutes(-60));
+        var winnerRecords = MakeSessions("winner", winningProfile, winningMetrics,
+            holdout: false, baseline: false, count: 3, DateTimeOffset.UtcNow.AddMinutes(-50));
+        var baselineHoldoutRecords = MakeSessions("baseline", baselineProfile, holdoutBaselineMetrics,
+            holdout: true, baseline: true, count: 3, DateTimeOffset.UtcNow.AddMinutes(-40));
+        var winnerHoldoutRecords = MakeSessions("winner", winningProfile, holdoutMetrics,
+            holdout: true, baseline: false, count: 3, DateTimeOffset.UtcNow.AddMinutes(-30));
+        var successfulHistory = baselineRecords.Concat(winnerRecords)
+            .Concat(baselineHoldoutRecords).Concat(winnerHoldoutRecords).ToArray();
+        var recommendation = RawAccelSyncSettingsHistory.Recommendation(successfulHistory);
+        Check("history requires one controlled parameter and matched baseline/winner holdout sessions",
+            recommendation.Status == "Holdout reviewed · uncertainty reported"
+            && recommendation.CandidateId == "winner"
+            && recommendation.Confidence.Contains("Exploratory", StringComparison.Ordinal));
+
+        var uncertainty = RawAccelSyncSettingsHistory.Uncertainty(
+            baselineRecords.Concat(winnerRecords).ToArray());
+        Check("screening uncertainty summary contains three independent sessions and baseline-relative effect size",
+            uncertainty.First(x => x.CandidateId == "winner").IndependentSessions == 3
+            && uncertainty.First(x => x.CandidateId == "winner").FlickHitRate95 != null
+            && uncertainty.First(x => x.CandidateId == "winner").FlickHitRateEffectVsBaseline is { CohenD: > 0 });
+
+        var badContextRecords = MakeSessions("bad-context", winningProfile, winningMetrics,
+            holdout: false, baseline: false, count: 3, DateTimeOffset.UtcNow)
+            .Select(x => x with { MouseSensorDpi = 1600 }).ToArray();
+        var contextGuard = RawAccelSyncSettingsHistory.Recommendation(
+            baselineRecords.Concat(badContextRecords).ToArray());
         Check("candidate history blocks comparisons when Mouse Sensor DPI changes",
             contextGuard.Status == "Confounded experiment context");
-        var timingDriftRecord = CreateRunRecord("bad-time-context", winningProfile, winningMetrics,
-            recommendationPreflight.Dpi, DateTimeOffset.UtcNow, "sync-speed-stage-1", false, false)
-            with { DefaultMinimumTimeMs = 0.125 };
+
+        var timingDriftRecords = MakeSessions("bad-time-context", winningProfile, winningMetrics,
+            holdout: false, baseline: false, count: 3, DateTimeOffset.UtcNow)
+            .Select(x => x with { DefaultMinimumTimeMs = 0.125 }).ToArray();
         var timingContextGuard = RawAccelSyncSettingsHistory.Recommendation(
-            new[] { baselineRecord, timingDriftRecord });
+            baselineRecords.Concat(timingDriftRecords).ToArray());
         Check("candidate history rejects changed Raw Accel timing clamps",
             timingContextGuard.Status == "Confounded experiment context");
+        var sameCandidateContextDrift = winnerRecords.Select((x, i) => i == 2
+            ? x with { MatchedMaximumTimeMs = 50.0 }
+            : x).ToArray();
+        var repeatedContextGuard = RawAccelSyncSettingsHistory.Recommendation(
+            baselineRecords.Concat(sameCandidateContextDrift).ToArray());
+        Check("every repeated session is checked for device time-context drift, not only the first run",
+            repeatedContextGuard.Status == "Confounded experiment context");
 
-        var failingHoldoutRecord = CreateRunRecord("winner", winningProfile,
-            holdoutMetrics with { FlickHits = 5 }, recommendationPreflight.Dpi,
-            DateTimeOffset.UtcNow, "sync-speed-stage-1", true, false);
+        var failingHoldoutRecords = MakeSessions("winner", winningProfile,
+            holdoutMetrics with { FlickHits = 2 }, holdout: true, baseline: false,
+            count: 3, DateTimeOffset.UtcNow.AddMinutes(2));
         var failingHoldout = RawAccelSyncSettingsHistory.Recommendation(
-            new[] { baselineRecord, winnerRecord, failingHoldoutRecord });
-        Check("holdout regression prevents a candidate recommendation",
-            failingHoldout.Status == "Holdout failed" && failingHoldout.CandidateId == null);
-        var nextStageBaseline = CreateRunRecord("winner", winningProfile, winningMetrics,
-            recommendationPreflight.Dpi, DateTimeOffset.UtcNow.AddMinutes(1), "motivity-stage-2", false, true);
+            baselineRecords.Concat(winnerRecords).Concat(baselineHoldoutRecords)
+                .Concat(failingHoldoutRecords).ToArray());
+        Check("matched holdout regression prevents a candidate recommendation",
+            failingHoldout.Status == "Holdout regression detected" && failingHoldout.CandidateId == null);
+
+        var baselineOnlyNextStage = MakeSessions("winner", winningProfile, winningMetrics,
+            holdout: false, baseline: true, count: 3, DateTimeOffset.UtcNow.AddMinutes(100))
+            .Select(x => x with { ExperimentGroupId = "motivity-stage-2", ExperimentContextId = "test-context-motivity-stage-2" })
+            .ToArray();
         var nextStage = RawAccelSyncSettingsHistory.Recommendation(
-            new[] { baselineRecord, winnerRecord, holdoutRecord, nextStageBaseline });
+            successfulHistory.Concat(baselineOnlyNextStage).ToArray());
         Check("new baseline separates later parameter experiments",
             nextStage.Status == "Baseline required" && nextStage.ParetoCandidateIds.Contains("winner"));
+
+        var insufficientBaseline = baselineRecords.Take(2).Concat(winnerRecords)
+            .Concat(baselineHoldoutRecords).Concat(winnerHoldoutRecords).ToArray();
+        Check("recommendation withholds uncertainty-based selection when fewer than three baseline sessions exist",
+            RawAccelSyncSettingsHistory.Recommendation(insufficientBaseline).Status == "More baseline sessions required");
+
+        Check("power planning rejects missing or invalid preregistered inputs",
+            RawAccelSyncStatistics.RequiredSessionsPerCondition(0, 0.1, 0.05, 0.8) == null
+            && RawAccelSyncStatistics.RequiredSessionsPerCondition(0.2, 0.1, 0.05, 0.5) == null);
+        var plannedSessions = RawAccelSyncStatistics.RequiredSessionsPerCondition(
+            pilotStandardDeviation: 0.2,
+            smallestMeaningfulDifference: 0.1,
+            familywiseAlpha: 0.05,
+            targetPower: 0.8,
+            simultaneousComparisons: 6);
+        Check("power planning returns a balanced per-condition sample count when all design inputs are supplied",
+            plannedSessions is >= 3 and < 1000);
+
+        var alreadyInsideAtReversal = Enumerable.Range(0, 161).Select(i =>
+        {
+            double time = i / 80.0;
+            double yaw = 0.02 * Math.Sin(2 * Math.PI * 1.0 * time);
+            double targetVelocity = 2 * Math.PI * Math.Cos(2 * Math.PI * time);
+            return new RawAccelSyncAimSample(99, "Tracking", time, yaw, 0, 0.14, 18, 1,
+                "medium", "single", "sinusoidal", "horizontal", targetVelocity, 0,
+                -yaw, 0);
+        }).ToArray();
+        var reacquisitionCheck = RawAccelSyncTrialAnalyzer.AnalyzeTracking(alreadyInsideAtReversal);
+        Check("tracking reacquisition is not recorded as zero when target-relative error never exits the target",
+            reacquisitionCheck.MedianReacquisitionAfterReversalMs == null);
+
+        var unresolvedHoldoutRecords = MakeSessions("winner", winningProfile,
+            holdoutBaselineMetrics, holdout: true, baseline: false, count: 3,
+            DateTimeOffset.UtcNow.AddMinutes(3));
+        var inconclusiveHoldout = RawAccelSyncSettingsHistory.Recommendation(
+            baselineRecords.Concat(winnerRecords).Concat(baselineHoldoutRecords)
+                .Concat(unresolvedHoldoutRecords).ToArray());
+        Check("matched holdout with overlapping intervals is inconclusive and cannot recommend a winner",
+            inconclusiveHoldout.Status == "Holdout inconclusive" && inconclusiveHoldout.CandidateId == null);
 
         Console.WriteLine(failures == 0
             ? "[rawaccel-sync-check] RESULT: PASS"
             : $"[rawaccel-sync-check] RESULT: FAIL ({failures})");
         return failures;
     }
+
+    static RawAccelSyncAimSample AimSample(
+        int targetId, double time, double yawError, double pitchError,
+        bool clicked = false, bool? colliderHit = null) =>
+        new(targetId, "Flick", time, yawError, pitchError, 1.0,
+            18, 3, "medium", "medium", "short", "Horizontal Right",
+            Clicked: clicked, ColliderHit: colliderHit);
 
     static RawAccelSyncSettingsRunRecord CreateRunRecord(
         string candidateId,
@@ -396,7 +655,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
         bool isHoldout,
         bool isBaseline) =>
         new(
-            2,
+            3,
             Guid.NewGuid().ToString("N"),
             created,
             candidateId,
