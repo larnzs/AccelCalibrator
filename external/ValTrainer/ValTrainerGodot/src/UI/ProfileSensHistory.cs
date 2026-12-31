@@ -603,7 +603,7 @@ public partial class ProfileScreen
                 }
 
                 var candidateActions = HBox(8 * k);
-                candidateActions.AddChild(Spacer(1, 0));
+                candidateActions.AddChild(Expander());
                 if (HasReplayCached(report))
                 {
                     var replayButton = Btn("OPEN REPLAY", VButton.Look.Secondary,
