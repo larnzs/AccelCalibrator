@@ -12,8 +12,8 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
     static string FormatInterval(RawAccelSyncConfidenceInterval? value) =>
-        value == null ? "Unavailable · fewer than 3 independent sessions"
-            : $"[{value.Lower95:0.###}, {value.Upper95:0.###}] · n={value.IndependentSessions}";
+        value == null ? "Unavailable · fewer than 3 independent sessions or zero variance"
+            : $"[{value.LowerBound:0.###}, {value.UpperBound:0.###}] · family-wise {(value.ConfidenceLevel):P1} · m={value.SimultaneousComparisons} · n={value.IndependentSessions}";
 
     static string FormatEffect(RawAccelSyncIndependentEffectSize? value) =>
         value == null ? "Unavailable · fewer than 3 sessions in both conditions"
@@ -240,9 +240,12 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
 
                 if (uncertaintyByCandidate.TryGetValue(candidate.CandidateId, out var uncertainty))
                 {
-                    AddRow(rows, "Flick hit rate · 95% CI", FormatInterval(uncertainty.FlickHitRate95), UiTheme.Text);
-                    AddRow(rows, "Micro hit rate · 95% CI", FormatInterval(uncertainty.MicroHitRate95), UiTheme.Text);
-                    AddRow(rows, "Tracking error · 95% CI", FormatInterval(uncertainty.TrackingError95), UiTheme.Text);
+                    AddRow(rows, "Flick hit rate · family-wise interval", FormatInterval(uncertainty.FlickHitRate95), UiTheme.Text);
+                    AddRow(rows, "Micro hit rate · family-wise interval", FormatInterval(uncertainty.MicroHitRate95), UiTheme.Text);
+                    AddRow(rows, "Flick overshoot · family-wise interval", FormatInterval(uncertainty.FlickOvershootRate95), UiTheme.Text);
+                    AddRow(rows, "Flick underreach · family-wise interval", FormatInterval(uncertainty.FlickUnderreachRate95), UiTheme.Text);
+                    AddRow(rows, "Micro endpoint error · family-wise interval", FormatInterval(uncertainty.MicroEndpointError95), UiTheme.Text);
+                    AddRow(rows, "Tracking error · family-wise interval", FormatInterval(uncertainty.TrackingError95), UiTheme.Text);
                     AddRow(rows, "Flick hit effect vs baseline", FormatEffect(uncertainty.FlickHitRateEffectVsBaseline), UiTheme.Text);
                     AddRow(rows, "Micro hit effect vs baseline", FormatEffect(uncertainty.MicroHitRateEffectVsBaseline), UiTheme.Text);
                     AddRow(rows, "Tracking error effect vs baseline", FormatEffect(uncertainty.TrackingErrorEffectVsBaseline), UiTheme.Text);
