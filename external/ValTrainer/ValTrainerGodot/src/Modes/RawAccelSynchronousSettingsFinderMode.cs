@@ -2657,13 +2657,12 @@ public static class RawAccelSyncSettingsHistory
         var candidatePreviewRecords = screening.Where(x => !x.IsBaseline && x.Metrics.ValidBlocks > 0)
             .GroupBy(x => x.CandidateId, StringComparer.Ordinal)
             .Select(x => x.OrderBy(r => r.CreatedUtc).First()).ToArray();
-        bool hasCounterbalancedOrHoldoutData = screeningSchedules.Length > 0
-            || groupRecords.Any(x => x.IsHoldout || !string.IsNullOrWhiteSpace(x.OrderScheduleId));
-
+        bool hasCurrentOrderData = screeningSchedules.Any(x => x.SchemaVersion >= 2)
+            || groupRecords.Any(x => !string.IsNullOrWhiteSpace(x.OrderScheduleId));
         bool usesCurrentSessionSchema = groupRecords.Any(x => x.SchemaVersion >= 4);
-        bool requiresPowerPlan = usesCurrentSessionSchema || hasCounterbalancedOrHoldoutData;
+        bool requiresPowerPlan = usesCurrentSessionSchema || hasCurrentOrderData;
         if (powerPlan == null && requiresPowerPlan
-            && (candidatePreviewRecords.Length > 0 || hasCounterbalancedOrHoldoutData))
+            && (candidatePreviewRecords.Length > 0 || hasCurrentOrderData))
             return new("Power analysis required", null, previousPareto,
                 new[]
                 {
