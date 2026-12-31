@@ -73,6 +73,21 @@ public static class RawAccelSyncCrossFactorDesign
     static readonly string[] SizeNames = { "small", "medium", "large" };
     static readonly string[] AmplitudeNames = { "short", "medium", "long" };
 
+    // Eight selected order-3 Latin squares. Every distance × size slice is a Latin square,
+    // while the chosen set gives a full-rank 68-column model containing the intercept,
+    // all four main effects and all six two-factor interactions.
+    static readonly int[][][] LatinSquaresByDirection =
+    {
+        new[] { new[] { 0, 1, 2 }, new[] { 1, 2, 0 }, new[] { 2, 0, 1 } },
+        new[] { new[] { 0, 2, 1 }, new[] { 2, 1, 0 }, new[] { 1, 0, 2 } },
+        new[] { new[] { 1, 0, 2 }, new[] { 0, 2, 1 }, new[] { 2, 1, 0 } },
+        new[] { new[] { 1, 2, 0 }, new[] { 2, 0, 1 }, new[] { 0, 1, 2 } },
+        new[] { new[] { 2, 0, 1 }, new[] { 0, 1, 2 }, new[] { 1, 2, 0 } },
+        new[] { new[] { 2, 1, 0 }, new[] { 1, 0, 2 }, new[] { 0, 2, 1 } },
+        new[] { new[] { 1, 0, 2 }, new[] { 2, 1, 0 }, new[] { 0, 2, 1 } },
+        new[] { new[] { 2, 1, 0 }, new[] { 0, 2, 1 }, new[] { 1, 0, 2 } },
+    };
+
     static readonly PairDefinition[] Pairs =
     {
         new("Distance", "Angular size", 3, 3),
@@ -110,14 +125,14 @@ public static class RawAccelSyncCrossFactorDesign
         var rows = new List<Condition>(RowsPerTask);
         int row = 0;
 
-        // D, S and R span all combinations. A is assigned by a cyclic Latin rule:
-        // A = (D + S + (R mod 3)) mod 3. This makes each of the six two-factor
-        // cross-products exactly balanced while keeping the run to 72 rather than 216 rows.
+        // D, S and R span all combinations. A is taken from one Latin square per
+        // direction. The eight selected squares keep every pairwise cross-product balanced
+        // and make the complete two-factor model identifiable (rank 68 of 68).
         for (int distance = 0; distance < 3; distance++)
         for (int size = 0; size < 3; size++)
         for (int direction = 0; direction < 8; direction++)
         {
-            int amplitude = (distance + size + direction % 3) % 3;
+            int amplitude = LatinSquaresByDirection[direction][distance][size];
             double directionMaximum = flick
                 ? direction switch
                 {
@@ -191,7 +206,81 @@ public static class RawAccelSyncCrossFactorDesign
             }
         }
 
+        if (!HasFullPairwiseModelRank(rows))
+        {
+            reason = "The complete main-effect + six two-factor model is aliased (rank below 68).";
+            return false;
+        }
+
         return true;
+    }
+
+    static bool HasFullPairwiseModelRank(IReadOnlyList<Condition> rows)
+    {
+        const int columns = 68;
+        var matrix = new double[RowsPerTask, columns];
+        string[] factors = { "Distance", "Angular size", "Amplitude", "Direction" };
+        int[] levelsByFactor = { 3, 3, 3, 8 };
+
+        for (int r = 0; r < rows.Count; r++)
+        {
+            int column = 0;
+            matrix[r, column++] = 1.0;
+            foreach (string factor in factors)
+            {
+                int level = Level(rows[r], factor);
+                for (int candidate = 1; candidate < levelsByFactor[Array.IndexOf(factors, factor)]; candidate++)
+                    matrix[r, column++] = level == candidate ? 1.0 : 0.0;
+            }
+
+            for (int a = 0; a < factors.Length; a++)
+            for (int b = a + 1; b < factors.Length; b++)
+            {
+                int levelA = Level(rows[r], factors[a]);
+                int levelB = Level(rows[r], factors[b]);
+                for (int candidateA = 1; candidateA < levelsByFactor[a]; candidateA++)
+                for (int candidateB = 1; candidateB < levelsByFactor[b]; candidateB++)
+                    matrix[r, column++] = levelA == candidateA && levelB == candidateB ? 1.0 : 0.0;
+            }
+
+            if (column != columns) return false;
+        }
+
+        int rank = 0;
+        const double tolerance = 1e-9;
+        for (int column = 0; column < columns && rank < RowsPerTask; column++)
+        {
+            int pivot = rank;
+            double maximum = Math.Abs(matrix[pivot, column]);
+            for (int row = rank + 1; row < RowsPerTask; row++)
+            {
+                double value = Math.Abs(matrix[row, column]);
+                if (value > maximum)
+                {
+                    maximum = value;
+                    pivot = row;
+                }
+            }
+            if (maximum <= tolerance) continue;
+
+            if (pivot != rank)
+            {
+                for (int c = column; c < columns; c++)
+                    (matrix[rank, c], matrix[pivot, c]) = (matrix[pivot, c], matrix[rank, c]);
+            }
+
+            double divisor = matrix[rank, column];
+            for (int c = column; c < columns; c++) matrix[rank, c] /= divisor;
+            for (int row = rank + 1; row < RowsPerTask; row++)
+            {
+                double factor = matrix[row, column];
+                if (Math.Abs(factor) <= tolerance) continue;
+                for (int c = column; c < columns; c++)
+                    matrix[row, c] -= factor * matrix[rank, c];
+            }
+            rank++;
+        }
+        return rank == columns;
     }
 
     public static ValidationResult ValidateRun(
