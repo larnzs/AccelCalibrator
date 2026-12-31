@@ -666,7 +666,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && RawAccelSyncProfileOrder.ConditionAt(roundTripSchedule.OrderPattern, 15) == "B");
 
         var orderPriorityPolicy = new RawAccelSyncTaskPriorityPolicy(
-            1, orderTestGroup, DateTimeOffset.UtcNow.AddSeconds(1), RawAccelSyncTaskPriority.Balanced,
+            1, orderTestGroup, DateTimeOffset.UtcNow, RawAccelSyncTaskPriority.Balanced,
             100.0 / 3.0, 100.0 / 3.0, 100.0 / 3.0,
             "Synthetic deterministic regression fixture for immutable task-priority registration.");
         bool orderPrioritySaved = RawAccelSyncSettingsHistory.TrySaveTaskPriorityPolicy(
