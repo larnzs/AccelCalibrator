@@ -867,7 +867,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 firstTime.AddMinutes(i), "sync-speed-stage-1", holdout, baseline)).ToArray();
 
         var baselineRecords = MakeSessions("baseline", baselineProfile, baselineMetrics,
-            holdout: false, baseline: true, count: 3, DateTimeOffset.UtcNow.AddMinutes(-60));
+            isHoldout: false, isBaseline: true, count: 3, DateTimeOffset.UtcNow.AddMinutes(-60));
         var winnerRecords = MakeSessions("winner", winningProfile, winningMetrics,
             holdout: false, baseline: false, count: 3, DateTimeOffset.UtcNow.AddMinutes(-50));
         var baselineHoldoutRecords = MakeSessions("baseline", baselineProfile, holdoutBaselineMetrics,
@@ -945,7 +945,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
             failingHoldout.Status == "Holdout regression detected" && failingHoldout.CandidateId == null);
 
         var baselineOnlyNextStage = MakeSessions("winner", winningProfile, winningMetrics,
-            holdout: false, baseline: true, count: 3, DateTimeOffset.UtcNow.AddMinutes(100))
+            isHoldout: false, isBaseline: true, count: 3, DateTimeOffset.UtcNow.AddMinutes(100))
             .Select(x => x with { ExperimentGroupId = "motivity-stage-2", ExperimentContextId = "test-context-motivity-stage-2" })
             .ToArray();
         var nextStage = RawAccelSyncSettingsHistory.Recommendation(
@@ -1109,7 +1109,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
             TrackingNormalizedErrorRms: 0.70, ValidBlocks: 1);
         var rawFactorialBaseline = CreateRunRecord(
             "factorial-source", factorialProfile, factorialBaseMetrics, factorialPreflight.Dpi,
-            DateTimeOffset.UtcNow.AddHours(-1), "factorial-source-group", holdout: false, baseline: true);
+            DateTimeOffset.UtcNow.AddHours(-1), "factorial-source-group", isHoldout: false, isBaseline: true);
         string factorialBaselineSignature =
             RawAccelSynchronousSettingsFinderMode.BuildProfileSignature(rawFactorialBaseline, factorialProfile);
         string factorialBaselineId =
@@ -1241,7 +1241,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
                     TrackingNormalizedErrorRms: trackingError, ValidBlocks: 1);
                 var record = CreateRunRecord(cell.CandidateId, cell.Profile, metrics,
                     factorialPreflight.Dpi, interactionStart.AddMinutes(slot),
-                    factorialPlan.StudyId, holdout: false, baseline: cellIndex == 0);
+                    factorialPlan.StudyId, isHoldout: false, isBaseline: cellIndex == 0);
                 interactionRecords.Add(record with
                 {
                     CandidateId = cell.CandidateId,
