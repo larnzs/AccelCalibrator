@@ -41,10 +41,10 @@ public partial class SessionAnalysisScreen : ScreenBase
         var reports = NativeSessionAnalyzer.LoadRecent(20);
         if (reports.Count == 0)
         {
-            body.AddChild(Para("NO NATIVE SESSION REPORTS YET", UiTheme.Display, 24, UiTheme.Text));
-            body.AddChild(Para("Complete a saved training session. Its Native analysis report will appear here automatically.",
+            body.AddChild(WrapText("NO NATIVE SESSION REPORTS YET", UiTheme.Display, 24, UiTheme.Text));
+            body.AddChild(WrapText("Complete a saved training session. Its Native analysis report will appear here automatically.",
                 UiTheme.Body, 15, UiTheme.Dim));
-            body.AddChild(Para("Reports use post-driver Raw Input, game-applied mouse events, camera response, target-focus frames and shots.",
+            body.AddChild(WrapText("Reports use post-driver Raw Input, game-applied mouse events, camera response, target-focus frames and shots.",
                 UiTheme.Body, 13, UiTheme.Faint));
             return;
         }
@@ -275,14 +275,22 @@ public partial class SessionAnalysisScreen : ScreenBase
         picker.PopupCenteredRatio(0.72f);
     }
 
+    Label WrapText(string text, Font font, float fontSize, Color tint)
+    {
+        var label = Lbl(text, font, fontSize, tint);
+        label.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        label.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        return label;
+    }
+
     void AddSummary(GridContainer parent, string label, string value, Color tint)
     {
         float k = K;
         var tile = VBox(2 * k);
         tile.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        var caption = Para(label, UiTheme.HudWide, 10.5f, UiTheme.Dim);
+        var caption = WrapText(label, UiTheme.HudWide, 10.5f, UiTheme.Dim);
         caption.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        var number = Para(value, UiTheme.Display, 15, tint);
+        var number = WrapText(value, UiTheme.Display, 15, tint);
         number.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         tile.AddChild(caption);
         tile.AddChild(number);
@@ -327,9 +335,9 @@ public partial class SessionAnalysisScreen : ScreenBase
         float k = K;
         var row = VBox(2 * k);
         row.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        var caption = Para(label, UiTheme.HudWide, 10.5f, UiTheme.Dim);
+        var caption = WrapText(label, UiTheme.HudWide, 10.5f, UiTheme.Dim);
         caption.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        var result = Para(value, UiTheme.Body, 13.5f, UiTheme.Text);
+        var result = WrapText(value, UiTheme.Body, 13.5f, UiTheme.Text);
         result.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         row.AddChild(caption);
         row.AddChild(result);
@@ -339,7 +347,7 @@ public partial class SessionAnalysisScreen : ScreenBase
     void AddNote(VBoxContainer parent, string note)
     {
         if (string.IsNullOrWhiteSpace(note)) return;
-        var label = Para(note, UiTheme.Body, 12, UiTheme.Dim);
+        var label = WrapText(note, UiTheme.Body, 12, UiTheme.Dim);
         label.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         parent.AddChild(label);
     }
