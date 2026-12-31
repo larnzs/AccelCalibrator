@@ -448,6 +448,17 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     AddRow(body, "Interaction result", analysis.Status, UiTheme.Teal);
                     AddRow(body, "Pareto cells", string.Join(", ", analysis.ParetoCells), UiTheme.Text);
                     AddRow(body, "Unique Pareto cell", analysis.UniqueParetoCell ?? "No unique cell · preserve the trade-off", UiTheme.Text);
+                    if (analysis.SuggestedRefinementBaselineCell is { } refinementCell
+                        && analysis.SuggestedFactorAAlternative is { } nextA
+                        && analysis.SuggestedFactorBAlternative is { } nextB)
+                    {
+                        AddRow(body, "Coarse-to-fine starting point",
+                            $"New independent baseline: cell {refinementCell} · next A level: {nextA:0.####} · next B level: {nextB:0.####}",
+                            UiTheme.Teal);
+                        AddRow(body, "Refinement guard",
+                            "This is a proposal, not an automatic change. Load the selected Pareto profile manually, capture a new confirmed baseline in a new group, then register a fresh fixed-N 2×2 study with these narrower alternatives.",
+                            UiTheme.Dim);
+                    }
                     foreach (var endpoint in analysis.Endpoints)
                     {
                         string F(RawAccelSyncFactorialContrast? x) => x == null
