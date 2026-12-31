@@ -1280,6 +1280,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             : holdoutRun ? L.N("Matched holdout · baseline or candidate") : L.N("Candidate screening"));
         if (preflight?.Dpi.Bracket is { } bracket)
             yield return (L.N("Sync Speed search bracket"), $"{bracket.Minimum:0.###} – {bracket.Maximum:0.###} · {bracket.Unit}");
+        yield return (L.N("Stable acquisition criteria"),
+            acquisitionPolicy == null
+                ? L.N("Flick 80 ms · Micro / Tracking criteria not registered")
+                : $"Flick {acquisitionPolicy.FlickStableDwellMs:0.###} ms · Micro {acquisitionPolicy.MicroStableDwellMs:0.###} ms · Tracking {acquisitionPolicy.TrackingStableDwellMs:0.###} ms · Tracking re-acquisition {acquisitionPolicy.TrackingReacquisitionDwellMs:0.###} ms");
         if (metrics != null)
         {
             yield return (L.N("Flick hit rate"), $"{metrics.FlickHitRate?.ToString("P1", Inv) ?? "—"} · {metrics.FlickTrials} trials");
@@ -1298,12 +1302,18 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             yield return (L.N("Micro normalized endpoint error"), metrics.MedianMicroEndpointErrorRadii?.ToString("0.000 R", Inv) ?? "—");
             yield return (L.N("Micro first entry / onset → entry"), $"{metrics.MicroFirstEntryTimeMs?.ToString("0.0 ms", Inv) ?? "—"} / {metrics.MicroMovementToFirstEntryMs?.ToString("0.0 ms", Inv) ?? "—"}");
             yield return (L.N("Micro entry → click / on-target dwell"), $"{metrics.MicroFirstEntryToClickMs?.ToString("0.0 ms", Inv) ?? "—"} / {metrics.MicroOnTargetDwellBeforeClickMs?.ToString("0.0 ms", Inv) ?? "—"}");
+            yield return (L.N("Micro stable acquisition median / rate"), $"{metrics.MedianMicroStableAcquisitionMs?.ToString("0.0 ms", Inv) ?? "—"} / {metrics.MicroStableAcquisitionRate?.ToString("P1", Inv) ?? "—"}");
+            yield return (L.N("Micro first entry → stable"), metrics.MicroFirstEntryToStableMs?.ToString("0.0 ms", Inv) ?? "—");
             yield return (L.N("Micro corrections / path efficiency"), $"{metrics.MicroCorrectionCount?.ToString("0.00", Inv) ?? "—"} / {metrics.MicroPathEfficiency?.ToString("P1", Inv) ?? "—"}");
             yield return (L.N("Tracking normalized error mean / P95"), $"{metrics.TrackingMeanNormalizedError?.ToString("0.000 R", Inv) ?? "—"} / {metrics.TrackingP95NormalizedError?.ToString("0.000 R", Inv) ?? "—"}");
             yield return (L.N("Tracking jitter RMS · game-observed target-relative"), $"{metrics.TrackingJitterRms?.ToString("0.000 R", Inv) ?? "—"} / {metrics.TrackingJitterRmsDegrees?.ToString("0.000°", Inv) ?? "—"}");
             yield return (L.N("Tracking jitter P95 / dominant frequency"), $"{metrics.TrackingJitterP95Radii?.ToString("0.000 R", Inv) ?? "—"} / {metrics.TrackingDominantJitterFrequencyHz?.ToString("0.00 Hz", Inv) ?? "—"}");
+            yield return (L.N("Tracking first entry / stable acquisition"), $"{metrics.TrackingFirstEntryMs?.ToString("0.0 ms", Inv) ?? "—"} / {metrics.TrackingStableAcquisitionMs?.ToString("0.0 ms", Inv) ?? "—"}");
+            yield return (L.N("Tracking first entry → stable / rate"), $"{metrics.TrackingFirstEntryToStableMs?.ToString("0.0 ms", Inv) ?? "—"} / {metrics.TrackingStableAcquisitionRate?.ToString("P1", Inv) ?? "—"}");
+            yield return (L.N("Tracking stable re-acquisition median / count"), $"{metrics.TrackingStableReacquisitionMs?.ToString("0.0 ms", Inv) ?? "—"} / {metrics.TrackingStableReacquisitionCount.ToString(Inv)}");
+            yield return (L.N("Tracking exits / re-entries / reversals"), $"{metrics.TrackingTargetExitCount.ToString(Inv)} / {metrics.TrackingTargetReentryCount.ToString(Inv)} / {metrics.TrackingTargetReversalCount.ToString(Inv)}");
             yield return (L.N("Tracking reversal lag / lead"), $"{metrics.TrackingReversalLagMs?.ToString("0.0 ms", Inv) ?? "—"} / {metrics.TrackingReversalLeadMs?.ToString("0.0 ms", Inv) ?? "—"}");
-            yield return (L.N("Tracking reacquisition after reversal"), metrics.TrackingReacquisitionMs?.ToString("0.0 ms", Inv) ?? "—");
+            yield return (L.N("Tracking first re-entry latency after reversal"), metrics.TrackingReacquisitionMs?.ToString("0.0 ms", Inv) ?? "—");
             yield return (L.N("Fitts sequence throughput"), metrics.FittsMeanThroughputBitsPerSecond?.ToString("0.00 bits/s", Inv) ?? "—");
             yield return (L.N("Fitts valid sequences"), metrics.FittsSequenceCount.ToString(Inv));
             RawAccelSyncCurveSummary? activeCurveSummary = profile is { } activeProfile
