@@ -303,6 +303,7 @@ public static class NativeSessionAnalysisCheck
                         settingsSnapshot.Devices.Single() with
                         {
                             Dpi = 800,
+                            PollingRateHz = 2000,
                             PollTimeLock = true,
                             MinimumTimeMs = 0.5,
                         }
