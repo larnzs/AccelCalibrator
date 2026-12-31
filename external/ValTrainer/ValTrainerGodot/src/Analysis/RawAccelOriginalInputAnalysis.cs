@@ -96,6 +96,7 @@ public static class RawAccelOriginalInputAnalyzer
             long ticks = sample.MonotonicTimestampTicks;
             long ns = sample.MonotonicTimestampNs;
             bool hasPrevious = previousTicks.TryGetValue(key, out long previousTick);
+            bool hasPreviousNs = previousNs.TryGetValue(key, out long previousTimestampNs);
             double? intervalMs = null;
             string timingSource = "unavailable";
 
@@ -109,30 +110,30 @@ public static class RawAccelOriginalInputAnalyzer
                     timingSource = "configured_poll_interval";
                 }
             }
-            else if (hasPrevious)
+            else
             {
                 double frequency = session.ClockFrequencyHz;
-                if (ticks > 0 && previousTick > 0 && frequency > 0)
+                if (hasPrevious && ticks > 0 && previousTick > 0 && frequency > 0)
                 {
                     intervalMs = (ticks - previousTick) * 1000.0 / frequency;
                     timingSource = "wm_input_interarrival_estimate";
                 }
-                else if (ns > 0 && previousNs.TryGetValue(key, out long previousTimestampNs))
+                else if (hasPreviousNs && ns > 0 && previousTimestampNs > 0)
                 {
                     intervalMs = (ns - previousTimestampNs) / 1_000_000.0;
                     timingSource = "wm_input_interarrival_estimate_ns";
                 }
             }
 
-            if (ticks > 0)
+            bool timestampRegressed = ticks > 0 && hasPrevious && ticks <= previousTick;
+            if (!timestampRegressed && ticks <= 0 && ns > 0 && hasPreviousNs)
+                timestampRegressed = ns <= previousTimestampNs;
+            if (timestampRegressed)
             {
-                if (hasPrevious && ticks <= previousTick)
-                {
-                    nonMonotonic++;
-                    device.NonMonotonicTimestamps++;
-                }
-                previousTicks[key] = ticks;
+                nonMonotonic++;
+                device.NonMonotonicTimestamps++;
             }
+            if (ticks > 0) previousTicks[key] = ticks;
             if (ns > 0) previousNs[key] = ns;
 
             if (!sample.OriginalInputTrusted || sample.OriginalDx is not { } originalX
@@ -407,9 +408,12 @@ public static class RawAccelOriginalInputAnalyzer
             && !syncProfile.Y.Mode.Equals("synchronous", StringComparison.OrdinalIgnoreCase))
             return EmptyCurveExposure("Neither By Component axis is Synchronous.");
 
-        int low = 0, transition = 0, high = 0, evaluated = 0;
-        int horizontalLow = 0, horizontalTransition = 0, horizontalHigh = 0;
-        int verticalLow = 0, verticalTransition = 0, verticalHigh = 0;
+        double lowMs = 0, transitionMs = 0, highMs = 0;
+        int evaluated = 0;
+        double horizontalLowMs = 0, horizontalTransitionMs = 0, horizontalHighMs = 0;
+        int horizontalEvaluated = 0;
+        double verticalLowMs = 0, verticalTransitionMs = 0, verticalHighMs = 0;
+        int verticalEvaluated = 0;
 
         foreach (TimedSample timed in samples)
         {
@@ -432,7 +436,8 @@ public static class RawAccelOriginalInputAnalyzer
                 {
                     var result = RawAccelSynchronousSettingsFinder.EvaluateCurve(
                         syncProfile.X, speed, rangeWeight);
-                    AddBand(result.TransitionProgress, ref low, ref transition, ref high);
+                    AddBand(result.TransitionProgress, timed.DeltaMilliseconds,
+                        ref lowMs, ref transitionMs, ref highMs);
                     evaluated++;
                 }
                 catch (Exception) { }
@@ -446,8 +451,9 @@ public static class RawAccelOriginalInputAnalyzer
                     {
                         var result = RawAccelSynchronousSettingsFinder.EvaluateCurve(
                             syncProfile.X, speed, syncProfile.RangeX);
-                        AddBand(result.TransitionProgress, ref horizontalLow,
-                            ref horizontalTransition, ref horizontalHigh);
+                        AddBand(result.TransitionProgress, timed.DeltaMilliseconds,
+                            ref horizontalLowMs, ref horizontalTransitionMs, ref horizontalHighMs);
+                        horizontalEvaluated++;
                         evaluated++;
                     }
                     catch (Exception) { }
@@ -459,8 +465,9 @@ public static class RawAccelOriginalInputAnalyzer
                     {
                         var result = RawAccelSynchronousSettingsFinder.EvaluateCurve(
                             syncProfile.Y, speed, syncProfile.RangeY);
-                        AddBand(result.TransitionProgress, ref verticalLow,
-                            ref verticalTransition, ref verticalHigh);
+                        AddBand(result.TransitionProgress, timed.DeltaMilliseconds,
+                            ref verticalLowMs, ref verticalTransitionMs, ref verticalHighMs);
+                        verticalEvaluated++;
                         evaluated++;
                     }
                     catch (Exception) { }
@@ -472,25 +479,35 @@ public static class RawAccelOriginalInputAnalyzer
             return EmptyCurveExposure("No samples could be evaluated against the configured Synchronous axis.");
 
         if (combined)
-            return ExposureFromCounts("Whole/Combined", evaluated, low, transition, high,
-                "Driver-faithful static curve input speed after cap/Domain/Lp and directional Range interpolation.");
+            return ExposureFromMilliseconds("Whole/Combined", evaluated,
+                lowMs, transitionMs, highMs,
+                "Driver-faithful static curve input speed after cap/Domain/Lp and directional Range interpolation.",
+                "Time-weighted by valid per-sample dt; Auto mode remains an inter-arrival estimate.");
 
-        int axisEvaluated = horizontalLow + horizontalTransition + horizontalHigh
-            + verticalLow + verticalTransition + verticalHigh;
+        int axisEvaluated = horizontalEvaluated + verticalEvaluated;
+        double totalExposureMs = horizontalLowMs + horizontalTransitionMs + horizontalHighMs
+            + verticalLowMs + verticalTransitionMs + verticalHighMs;
         return new RawAccelOriginalInputCurveExposure
         {
-            Available = axisEvaluated > 0,
+            Available = axisEvaluated > 0 && totalExposureMs > 0,
             Mode = "By Component",
             EvaluatedAxisSamples = axisEvaluated,
-            LowPlateauPercent = Percent(horizontalLow + verticalLow, axisEvaluated),
-            TransitionPercent = Percent(horizontalTransition + verticalTransition, axisEvaluated),
-            HighPlateauPercent = Percent(horizontalHigh + verticalHigh, axisEvaluated),
-            Horizontal = ExposureFromCounts("X", horizontalLow + horizontalTransition + horizontalHigh,
-                horizontalLow, horizontalTransition, horizontalHigh,
-                "X component speed; X Domain and X Range."),
-            Vertical = ExposureFromCounts("Y", verticalLow + verticalTransition + verticalHigh,
-                verticalLow, verticalTransition, verticalHigh,
-                "Y component speed; Y Domain and Y Range."),
+            ExposureMilliseconds = totalExposureMs,
+            LowPlateauMilliseconds = horizontalLowMs + verticalLowMs,
+            TransitionMilliseconds = horizontalTransitionMs + verticalTransitionMs,
+            HighPlateauMilliseconds = horizontalHighMs + verticalHighMs,
+            LowPlateauPercent = Percent(horizontalLowMs + verticalLowMs, totalExposureMs),
+            TransitionPercent = Percent(horizontalTransitionMs + verticalTransitionMs, totalExposureMs),
+            HighPlateauPercent = Percent(horizontalHighMs + verticalHighMs, totalExposureMs),
+            ExposureWeighting = "Time-weighted per evaluated Synchronous axis; Auto mode remains an inter-arrival estimate.",
+            Horizontal = ExposureFromMilliseconds("X", horizontalEvaluated,
+                horizontalLowMs, horizontalTransitionMs, horizontalHighMs,
+                "X component speed; X Domain and X Range.",
+                "Time-weighted by valid per-sample dt."),
+            Vertical = ExposureFromMilliseconds("Y", verticalEvaluated,
+                verticalLowMs, verticalTransitionMs, verticalHighMs,
+                "Y component speed; Y Domain and Y Range.",
+                "Time-weighted by valid per-sample dt."),
             ThresholdDefinition = "Low: effective sensitivity transition progress < 10%; Transition: 10–90%; High: > 90%.",
             Status = "Computed independently for the Synchronous components that are configured."
         };
@@ -531,27 +548,45 @@ public static class RawAccelOriginalInputAnalyzer
         return speed * (vertical ? profile.DomainY : profile.DomainX);
     }
 
-    static void AddBand(double progress, ref int low, ref int transition, ref int high)
+    static void AddBand(
+        double progress,
+        double elapsedMilliseconds,
+        ref double lowMilliseconds,
+        ref double transitionMilliseconds,
+        ref double highMilliseconds)
     {
-        if (progress < 0.10) low++;
-        else if (progress > 0.90) high++;
-        else transition++;
+        if (!double.IsFinite(elapsedMilliseconds) || elapsedMilliseconds <= 0) return;
+        if (progress < 0.10) lowMilliseconds += elapsedMilliseconds;
+        else if (progress > 0.90) highMilliseconds += elapsedMilliseconds;
+        else transitionMilliseconds += elapsedMilliseconds;
     }
 
-    static RawAccelOriginalInputCurveExposure ExposureFromCounts(
-        string mode, int total, int low, int transition, int high, string status) => new()
+    static RawAccelOriginalInputCurveExposure ExposureFromMilliseconds(
+        string mode,
+        int evaluatedSamples,
+        double lowMilliseconds,
+        double transitionMilliseconds,
+        double highMilliseconds,
+        string status,
+        string weighting) => new()
     {
-        Available = total > 0,
+        Available = evaluatedSamples > 0 && lowMilliseconds + transitionMilliseconds + highMilliseconds > 0,
         Mode = mode,
-        EvaluatedAxisSamples = total,
-        LowPlateauPercent = Percent(low, total),
-        TransitionPercent = Percent(transition, total),
-        HighPlateauPercent = Percent(high, total),
+        EvaluatedAxisSamples = evaluatedSamples,
+        ExposureMilliseconds = lowMilliseconds + transitionMilliseconds + highMilliseconds,
+        LowPlateauMilliseconds = lowMilliseconds,
+        TransitionMilliseconds = transitionMilliseconds,
+        HighPlateauMilliseconds = highMilliseconds,
+        LowPlateauPercent = Percent(lowMilliseconds, lowMilliseconds + transitionMilliseconds + highMilliseconds),
+        TransitionPercent = Percent(transitionMilliseconds, lowMilliseconds + transitionMilliseconds + highMilliseconds),
+        HighPlateauPercent = Percent(highMilliseconds, lowMilliseconds + transitionMilliseconds + highMilliseconds),
+        ExposureWeighting = weighting,
         ThresholdDefinition = "Low: effective sensitivity transition progress < 10%; Transition: 10–90%; High: > 90%.",
         Status = status
     };
 
-    static double? Percent(int count, int total) => total > 0 ? count * 100.0 / total : null;
+    static double? Percent(double value, double total) =>
+        total > 0 ? value * 100.0 / total : null;
 
     static double? Percentile(double[] sorted, double percentile)
     {
@@ -658,6 +693,11 @@ public sealed class RawAccelOriginalInputCurveExposure
     public bool Available { get; init; }
     public string Mode { get; init; } = "";
     public int EvaluatedAxisSamples { get; init; }
+    public double ExposureMilliseconds { get; init; }
+    public double LowPlateauMilliseconds { get; init; }
+    public double TransitionMilliseconds { get; init; }
+    public double HighPlateauMilliseconds { get; init; }
+    public string ExposureWeighting { get; init; } = "unavailable";
     public double? LowPlateauPercent { get; init; }
     public double? TransitionPercent { get; init; }
     public double? HighPlateauPercent { get; init; }
