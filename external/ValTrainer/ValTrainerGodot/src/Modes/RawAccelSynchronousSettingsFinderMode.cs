@@ -1576,6 +1576,8 @@ public static class RawAccelSyncPowerPlanning
             || plan.CandidateProfileSignatures == null
             || plan.CandidateProfileSignatures.Count != plan.CandidateIds.Count
             || plan.CandidateProfileSignatures.Any(string.IsNullOrWhiteSpace)
+            || plan.CandidateProfileSignatures.Distinct(StringComparer.Ordinal).Count() != plan.CandidateProfileSignatures.Count
+            || plan.CandidateProfileSignatures.Contains(plan.BaselineProfileSignature, StringComparer.Ordinal)
             || plan.CandidateIds.Contains(plan.BaselineCandidateId, StringComparer.Ordinal)
             || plan.RegisteredUtc == default
             || !double.IsFinite(plan.FamilywiseAlpha) || plan.FamilywiseAlpha <= 0 || plan.FamilywiseAlpha >= 0.5
