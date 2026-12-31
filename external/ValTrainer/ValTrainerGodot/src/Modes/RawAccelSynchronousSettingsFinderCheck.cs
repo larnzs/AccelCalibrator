@@ -603,13 +603,58 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && RawAccelSyncProfileOrder.ConditionAt(roundTripSchedule.OrderPattern, 8) == "A"
             && RawAccelSyncProfileOrder.ConditionAt(roundTripSchedule.OrderPattern, 15) == "B");
 
-                bool orderCreated = RawAccelSyncSettingsHistory.TryCreateProfileOrderSchedule(
+                var testPowerInputs = RawAccelSyncPowerPlanning.EndpointDefinitions
+            .Select(x => new RawAccelSyncPowerEndpointInput(x.MetricKey, 0.1, 0.25))
+            .ToArray();
+        Check("power plan rounds sample counts only to complete balanced A/B blocks",
+            RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(3) == 4
+            && RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(4) == 4
+            && RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(5) == 8
+            && RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(9) == 12
+            && RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(0) == null);
+        Check("power plan rejects incomplete six-endpoint input and missing pilot/MDE values",
+            !RawAccelSyncSettingsHistory.TrySavePowerPlan(
+                orderTestRecords, 0.05, 0.8, "synthetic test fixture", "synthetic MDE rationale",
+                testPowerInputs.Take(5).ToArray(), out _, out _)
+            && !RawAccelSyncSettingsHistory.TrySavePowerPlan(
+                orderTestRecords, 0.05, 0.8, "synthetic test fixture", "synthetic MDE rationale",
+                testPowerInputs.Select(x => x with { PilotStandardDeviation = 0 }).ToArray(), out _, out _));
+
+        bool powerPlanCreated = RawAccelSyncSettingsHistory.TrySavePowerPlan(
+            orderTestRecords,
+            familywiseAlpha: 0.05,
+            targetPower: 0.8,
+            pilotDataSource: "synthetic deterministic regression fixture (not a production default)",
+            mdeRationale: "synthetic values used only to test persistence and fixed-N enforcement",
+            endpointInputs: testPowerInputs,
+            out var testPowerPlan,
+            out string planError);
+        Check("power plan persists all six endpoints and freezes candidate multiplicity before scheduling",
+            powerPlanCreated && testPowerPlan != null
+            && RawAccelSyncSettingsHistory.LoadPowerPlan(orderTestGroup)?.PlanId == testPowerPlan!.PlanId
+            && testPowerPlan.CandidateIds.SequenceEqual(new[] { "order-candidate" }, StringComparer.Ordinal)
+            && testPowerPlan.SimultaneousHypotheses == 6
+            && testPowerPlan.Endpoints.Count == 6
+            && testPowerPlan.PlannedSessionsPerCondition == 4
+            && testPowerPlan.MaximumRequiredSessionsPerCondition <= testPowerPlan.PlannedSessionsPerCondition
+            && RawAccelSyncPowerPlanning.Validate(testPowerPlan, orderTestGroup, out _));
+        Check("registered power plan cannot be silently overwritten or expanded",
+            !RawAccelSyncSettingsHistory.TrySavePowerPlan(
+                orderTestRecords.Concat(new[] { orderCandidatePreview with { CandidateId = "late-candidate" } }).ToArray(),
+                0.05, 0.8, "synthetic test fixture", "late candidate must not be appended",
+                testPowerInputs, out _, out _));
+
+        bool orderCreated = RawAccelSyncSettingsHistory.TryCreateProfileOrderSchedule(
             orderTestRecords, "order-candidate", RawAccelSyncProfileOrder.StageScreening,
             warmupSeconds: 5, minimumRestSeconds: 30,
             out var orderSchedule, out string orderCreateReason);
         Check("profile order schedule is persisted from a one-parameter baseline/candidate pair",
             orderCreated && orderSchedule != null
-            && RawAccelSyncSettingsHistory.LoadProfileOrderScheduleById(orderSchedule!.ScheduleId) != null);
+            && RawAccelSyncSettingsHistory.LoadProfileOrderScheduleById(orderSchedule!.ScheduleId) != null
+            && orderSchedule.SchemaVersion == 2
+            && orderSchedule.TargetSessionsPerCondition == testPowerPlan?.PlannedSessionsPerCondition
+            && orderSchedule.PowerPlanId == testPowerPlan?.PlanId
+            && RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule) == 8);
         if (orderCreated && orderSchedule != null)
         {
             Check("exploratory previews are excluded from scheduled screening observations",
@@ -682,16 +727,18 @@ public static class RawAccelSynchronousSettingsFinderCheck
 
             Check("profile order rejects a mismatched condition without advancing the slot",
                 firstSlotMismatchRejected);
-            Check("profile order commits all eight independent sessions and locks completed progress",
+            Check("profile order commits the pre-registered fixed-N sessions and locks completed progress",
                 RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete(orderSchedule)
-                && orderSchedule.CompletedRunIds.Count == RawAccelSyncProfileOrder.SessionCount);
-            Check("screening uses only the eight committed sessions, not exploratory previews",
+                && orderSchedule.CompletedRunIds.Count == RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule));
+            Check("screening uses only the fixed-N committed sessions, not exploratory previews",
                 RawAccelSyncSettingsHistory.OrderScreeningRecords(orderTestRecords, orderTestGroup).Count
-                == RawAccelSyncProfileOrder.SessionCount);
+                == RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule));
             string scheduleIdentity = string.Join("|", orderTestGroup, "order-candidate", RawAccelSyncProfileOrder.StageScreening);
             string scheduleKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scheduleIdentity)));
             string schedulePath = Path.Combine(RawAccelSyncSettingsHistory.DirectoryPath, "profile-order-" + scheduleKey + ".json");
             if (File.Exists(schedulePath)) File.Delete(schedulePath);
+            string powerPlanPath = RawAccelSyncSettingsHistory.PowerPlanFilePath(orderTestGroup);
+            if (File.Exists(powerPlanPath)) File.Delete(powerPlanPath);
             string powerPlanPath = RawAccelSyncSettingsHistory.PowerPlanFilePath(orderTestGroup);
             if (File.Exists(powerPlanPath)) File.Delete(powerPlanPath);
         }
