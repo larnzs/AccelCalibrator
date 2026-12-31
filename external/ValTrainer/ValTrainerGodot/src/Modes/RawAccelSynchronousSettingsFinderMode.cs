@@ -1088,7 +1088,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
             string contextReason = "";
             bool contextMatches = baseline != null && candidate != null
-                && SameExperimentContext(baseline, candidate, out contextReason);
+                && RawAccelSyncSettingsHistory.SameExperimentContext(baseline, candidate, out contextReason);
             if (baseline == null || candidate == null
                 || !contextMatches
                 || !string.Equals(schedule.ExperimentContextId, experimentContextId, StringComparison.Ordinal)
@@ -2499,7 +2499,7 @@ public static class RawAccelSyncSettingsHistory
         ci is null ? "unavailable (<3 independent sessions)" :
         $"[{ci.Lower95:0.###}, {ci.Upper95:0.###}] (n={ci.IndependentSessions})";
 
-    static bool SameExperimentContext(
+    public static bool SameExperimentContext(
         RawAccelSyncSettingsRunRecord baseline,
         RawAccelSyncSettingsRunRecord candidate,
         out string reason)
