@@ -1510,6 +1510,7 @@ public sealed record RawAccelSyncPowerPlan(
     string BaselineCandidateId,
     string BaselineProfileSignature,
     IReadOnlyList<string> CandidateIds,
+    IReadOnlyList<string> CandidateProfileSignatures,
     DateTimeOffset RegisteredUtc,
     double FamilywiseAlpha,
     double TargetPower,
@@ -1563,6 +1564,9 @@ public static class RawAccelSyncPowerPlanning
             || plan.CandidateIds == null || plan.CandidateIds.Count == 0
             || plan.CandidateIds.Any(string.IsNullOrWhiteSpace)
             || plan.CandidateIds.Distinct(StringComparer.Ordinal).Count() != plan.CandidateIds.Count
+            || plan.CandidateProfileSignatures == null
+            || plan.CandidateProfileSignatures.Count != plan.CandidateIds.Count
+            || plan.CandidateProfileSignatures.Any(string.IsNullOrWhiteSpace)
             || plan.CandidateIds.Contains(plan.BaselineCandidateId, StringComparer.Ordinal)
             || plan.RegisteredUtc == default
             || !double.IsFinite(plan.FamilywiseAlpha) || plan.FamilywiseAlpha <= 0 || plan.FamilywiseAlpha >= 0.5
