@@ -127,6 +127,7 @@ public sealed record RawAccelSyncTrackingAnalysis
     public double? MedianCrosshairResponseLagMs { get; init; }
     public double? MedianCrosshairResponseLeadMs { get; init; }
     public double? MedianReacquisitionAfterReversalMs { get; init; }
+    public double? MedianStableReacquisitionAfterReversalMs { get; init; }
     public double JitterTrendWindowSeconds { get; init; }
 }
 
@@ -202,9 +203,16 @@ public static class RawAccelSyncTrialAnalyzer
 
     public static RawAccelSyncTrackingAnalysis AnalyzeTracking(
         IReadOnlyList<RawAccelSyncAimSample> samples,
+        double trendWindowSeconds = InitialJitterTrendWindowSeconds) =>
+        AnalyzeTracking(samples, stableDwellSeconds: null, reacquisitionDwellSeconds: null, trendWindowSeconds);
+
+    public static RawAccelSyncTrackingAnalysis AnalyzeTracking(
+        IReadOnlyList<RawAccelSyncAimSample> samples,
+        double? stableDwellSeconds,
+        double? reacquisitionDwellSeconds,
         double trendWindowSeconds = InitialJitterTrendWindowSeconds)
     {
-        var geometry = AnalyzeGeometry(samples, stableDwellSeconds: null);
+        var geometry = AnalyzeGeometry(samples, stableDwellSeconds);
         var ordered = Clean(samples, out int gaps, out double medianDt);
         if (ordered.Count < 120 || gaps > 3 || medianDt <= 0)
         {
@@ -228,7 +236,7 @@ public static class RawAccelSyncTrialAnalyzer
         var jitterP95Radii = Percentile(normalizedResiduals, 0.95);
 
         var spectrum = ComputeSpectrum(ordered, residuals, medianDt);
-        var reversal = AnalyzeReversals(ordered);
+        var reversal = AnalyzeReversals(ordered, reacquisitionDwellSeconds, medianDt);
 
         return new RawAccelSyncTrackingAnalysis
         {
@@ -249,7 +257,8 @@ public static class RawAccelSyncTrialAnalyzer
             MedianReversalOverrunRadii = Median(reversal.Overrun),
             MedianCrosshairResponseLagMs = Median(reversal.LagMs.Where(x => x >= 0).ToArray()),
             MedianCrosshairResponseLeadMs = Median(reversal.LagMs.Where(x => x < 0).Select(Math.Abs).ToArray()),
-            MedianReacquisitionAfterReversalMs = Median(reversal.ReacquisitionMs),
+            MedianReacquisitionAfterReversalMs = Median(reversal.ReacquisitionEntryMs),
+            MedianStableReacquisitionAfterReversalMs = Median(reversal.StableReacquisitionMs),
             JitterTrendWindowSeconds = trendWindowSeconds,
         };
     }
@@ -320,7 +329,7 @@ public static class RawAccelSyncTrialAnalyzer
         double onsetThreshold = EstimateOnsetThreshold(angularSpeeds);
         int onsetIndex = FindMovementOnset(angularSpeeds, onsetThreshold);
         double? onset = onsetIndex >= 0 ? samples[onsetIndex].TimeSeconds : null;
-        var segments = BuildDwellSegments(samples, inside);
+        var segments = BuildDwellSegments(samples, inside, medianDt);
         double totalDwell = segments.Sum(x => x.Duration);
         double longestDwell = segments.Count == 0 ? 0 : segments.Max(x => x.Duration);
         int entries = 0;
@@ -335,7 +344,7 @@ public static class RawAccelSyncTrialAnalyzer
         int reentries = inside[0] ? entries : Math.Max(0, entries - 1);
         double? firstEntry = segments.Count > 0 ? segments[0].Start : null;
         double? stableAt = null;
-        if (stableDwellSeconds is > 0)
+        if (stableDwellSeconds is > 0 && double.IsFinite(stableDwellSeconds.Value))
         {
             var stableSegment = segments.FirstOrDefault(x => x.Duration >= stableDwellSeconds.Value);
             if (stableSegment != null) stableAt = stableSegment.Start + stableDwellSeconds.Value;
@@ -528,19 +537,34 @@ public static class RawAccelSyncTrialAnalyzer
     }
 
     static List<DwellSegment> BuildDwellSegments(
-        IReadOnlyList<RawAccelSyncAimSample> samples, IReadOnlyList<bool> inside)
+        IReadOnlyList<RawAccelSyncAimSample> samples,
+        IReadOnlyList<bool> inside,
+        double medianDt)
     {
         var result = new List<DwellSegment>();
+        if (samples.Count == 0 || samples.Count != inside.Count) return result;
+        double maximumContinuousGap = medianDt > 0 && double.IsFinite(medianDt)
+            ? medianDt * 3.0 : 0;
         double? start = inside[0] ? samples[0].TimeSeconds : null;
         for (int i = 1; i < samples.Count; i++)
         {
             bool wasInside = inside[i - 1], isInside = inside[i];
+            double dt = samples[i].TimeSeconds - samples[i - 1].TimeSeconds;
+            // A missing observation breaks continuous dwell. Do not interpolate through an interval
+            // that is materially longer than the local sampling cadence.
+            if (maximumContinuousGap > 0 && dt > maximumContinuousGap)
+            {
+                if (wasInside && start is { } gapStart)
+                    result.Add(new DwellSegment(gapStart, samples[i - 1].TimeSeconds));
+                start = isInside ? samples[i].TimeSeconds : null;
+                continue;
+            }
             if (wasInside == isInside) continue;
             double n0 = samples[i - 1].NormalizedError;
             double n1 = samples[i].NormalizedError;
             double fraction = Math.Abs(n1 - n0) > 1e-9 ? Math.Clamp((1 - n0) / (n1 - n0), 0, 1) : 0.5;
             double crossing = samples[i - 1].TimeSeconds
-                + (samples[i].TimeSeconds - samples[i - 1].TimeSeconds) * fraction;
+                + dt * fraction;
             if (!wasInside && isInside) start = crossing;
             else if (wasInside && !isInside && start is { } begin)
             {
@@ -562,8 +586,9 @@ public static class RawAccelSyncTrialAnalyzer
         if (clipped.Count == 0) return 0;
         if (clipped[^1].TimeSeconds < until)
             clipped.Add(clipped[^1] with { TimeSeconds = until });
-        var flags = clipped.Select(x => x.AngularOnTarget).ToArray();
-        return BuildDwellSegments(clipped, flags).Sum(x => x.Duration);
+        var clean = Clean(clipped, out _, out double medianDt);
+        var flags = clean.Select(x => x.AngularOnTarget).ToArray();
+        return clean.Count >= 2 ? BuildDwellSegments(clean, flags, medianDt).Sum(x => x.Duration) : 0;
     }
 
     static System.Numerics.Vector2 ApproachAxis(RawAccelSyncAimSample first)
@@ -762,13 +787,20 @@ public static class RawAccelSyncTrialAnalyzer
     }
 
     static (int Count, List<double> Before, List<double> After, List<double> Overrun,
-        List<double> LagMs, List<double> ReacquisitionMs) AnalyzeReversals(IReadOnlyList<RawAccelSyncAimSample> samples)
+        List<double> LagMs, List<double> ReacquisitionEntryMs, List<double> StableReacquisitionMs)
+        AnalyzeReversals(
+            IReadOnlyList<RawAccelSyncAimSample> samples,
+            double? reacquisitionDwellSeconds,
+            double medianDt)
     {
         var before = new List<double>();
         var after = new List<double>();
         var overrun = new List<double>();
         var lag = new List<double>();
-        var reacquisition = new List<double>();
+        var reacquisitionEntry = new List<double>();
+        var stableReacquisition = new List<double>();
+        var dwellSegments = BuildDwellSegments(samples,
+            samples.Select(x => x.AngularOnTarget).ToArray(), medianDt);
         int count = 0;
 
         // Treat yaw and pitch as separate reversal channels. This keeps a vertical reversal visible even
@@ -780,7 +812,7 @@ public static class RawAccelSyncTrialAnalyzer
             x => x.TargetPitchVelocityDegPerSecond,
             x => x.ViewPitchDeg);
 
-        return (count, before, after, overrun, lag, reacquisition);
+        return (count, before, after, overrun, lag, reacquisitionEntry, stableReacquisition);
 
         void AnalyzeAxis(
             Func<RawAccelSyncAimSample, double> targetVelocity,
@@ -819,8 +851,8 @@ public static class RawAccelSyncTrialAnalyzer
                         maxAfter = Math.Max(maxAfter, samples[j].NormalizedError);
                     overrun.Add(maxAfter);
 
-                    // Reacquisition is meaningful only after the crosshair has actually left the target
-                    // following this reversal. Being on-target at the reversal is not a zero-ms reacquisition.
+                    // Reacquisition is meaningful only after an actual post-reversal exit. Being
+                    // on-target at the reversal is not a zero-ms reacquisition event.
                     bool exitedAfterReversal = !samples[i].AngularOnTarget;
                     for (int j = i + 1; j < samples.Count && samples[j].TimeSeconds <= reversalTime + 2; j++)
                     {
@@ -829,11 +861,20 @@ public static class RawAccelSyncTrialAnalyzer
                             exitedAfterReversal = true;
                             continue;
                         }
-                        if (exitedAfterReversal)
+                        if (!exitedAfterReversal) continue;
+                        var entrySegment = dwellSegments.FirstOrDefault(segment =>
+                            segment.Start >= reversalTime && segment.Start <= samples[j].TimeSeconds + medianDt * 0.01
+                            && segment.Duration > 0);
+                        if (entrySegment == null) continue;
+                        reacquisitionEntry.Add((entrySegment.Start - reversalTime) * 1000);
+                        if (reacquisitionDwellSeconds is > 0
+                            && double.IsFinite(reacquisitionDwellSeconds.Value)
+                            && entrySegment.Duration >= reacquisitionDwellSeconds.Value)
                         {
-                            reacquisition.Add((samples[j].TimeSeconds - reversalTime) * 1000);
-                            break;
+                            stableReacquisition.Add(
+                                (entrySegment.Start + reacquisitionDwellSeconds.Value - reversalTime) * 1000);
                         }
+                        break;
                     }
 
                     int responseIndex = -1;
