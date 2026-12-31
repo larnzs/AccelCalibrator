@@ -697,7 +697,7 @@ public sealed class RawAccelOriginalInputTaskSummary
     public RawAccelOriginalInputCurveExposure CurveExposure { get; init; } = new();
 }
 
-public sealed class RawAccelOriginalInputSpeedDistribution
+public sealed record RawAccelOriginalInputSpeedDistribution
 {
     public bool Available { get; init; }
     public int Samples { get; init; }
