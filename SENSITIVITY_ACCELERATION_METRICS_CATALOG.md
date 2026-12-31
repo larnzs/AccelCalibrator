@@ -423,6 +423,76 @@ These are **new experiment dimensions**, not existing results:
 
 A valid tuning result needs randomized / balanced trial order, recorded profile snapshots per block, repeated samples, uncertainty, and the same replay-backed scoring for every condition. A theoretical curve alone is not proof of improved player performance.
 
+
+## 7.4 Target-relative analysis fields for the Synchronous Settings Finder
+
+These fields extend the existing per-frame target-relative data into candidate-level evidence. They are **not all implemented in the Raw Accel Settings Finder score yet**. A value marked [DERIVED] can be computed from existing samples, but still needs an analyzer and validation. [PLANNED] means the test protocol or capture schema must be extended.
+
+### Target geometry and acquisition
+
+| Proposed field | Status | Intended meaning |
+|---|---|---|
+| Normalized Crosshair Error | [DERIVED] | Target-centre angular error divided by current angular target radius. |
+| Target Edge Margin | [DERIVED] | Target angular radius minus centre error; positive inside the angular boundary. |
+| Centre / Edge Occupancy | [DERIVED] | Distribution of samples by normalized radial distance from target centre. |
+| Along-axis Residual | [DERIVED] | Signed target-relative error projected onto the initial start-to-target approach axis. |
+| Cross-track Residual | [DERIVED] | Target-relative error perpendicular to the approach axis. |
+| First Target Entry Time | [DERIVED] | First timestamp at which the view ray enters the active target. |
+| First Centre Crossing Time | [DERIVED] | First crossing of the target-centre plane along the approach axis. |
+| Stable Acquisition Time | [DERIVED] | First entry followed by a task-defined uninterrupted in-target dwell. |
+| On-target Dwell / Longest Dwell | [DERIVED] | Total and longest continuous time inside the target. |
+| Exit / Re-entry Count | [DERIVED] | Number of target boundary exits and reacquisitions during one attempt. |
+| Click / Endpoint Residual Vector | [DERIVED] | Two-dimensional angular error at click / task termination. |
+| Final Edge Margin | [DERIVED] | Signed distance from the target boundary at click / termination. |
+
+### Movement path and correction quality
+
+| Proposed field | Status | Intended meaning |
+|---|---|---|
+| Along-axis Overshoot Depth | [DERIVED] | Amount the crosshair passes beyond the far edge along the target approach axis. |
+| Undershoot Depth | [DERIVED] | Remaining along-axis distance before the near edge. |
+| Cross-track Miss Distance | [DERIVED] | Perpendicular miss distance independent of along-axis overshoot. |
+| Centre Crossing Count | [DERIVED] | Number of meaningful crossings through the target-centre plane. |
+| Angular Path Length | [DERIVED] | Cumulative camera / crosshair angular travel over a trial. |
+| Path Efficiency | [DERIVED] | Net angular displacement divided by cumulative path length over the same interval. |
+| Cross-track Path Deviation | [DERIVED] | Accumulated deviation from the direct target approach axis. |
+| Peak Angular Speed / Time-to-Peak | [DERIVED] | Maximum camera angular velocity and its time from movement onset. |
+| Braking Onset / Stopping Distance | [DERIVED] | Sustained deceleration start and angular distance travelled before stopping. |
+| Correction Count / Correction Efficiency | [DERIVED] | Distinct post-initial movements and whether each reduces target-relative error. |
+
+### Tracking and jitter
+
+| Proposed field | Status | Intended meaning |
+|---|---|---|
+| Normalized Tracking Error Median / RMS / P95 | [DERIVED] | Distribution of target-relative angular error normalized by target radius. |
+| Target-relative Jitter RMS / P95 | [PARTIAL] | High-frequency residual error while tracking, in degrees and target radii. |
+| Jitter Band Power / Dominant Frequency | [PARTIAL] | Frequency-domain tracking-error energy when timestamps and sampling rate support the analysis. |
+| Target Direction Reversal Response | [DERIVED, PLANNED] | Error and crosshair response before / after known target direction changes. |
+| Tracking Lag / Lead | [DERIVED, PLANNED] | Target-relative phase / time lag or anticipation, evaluated on validated target motion. |
+| Physical Pre-driver Jitter | [PLANNED] | Device-side input variation measured before Raw Accel; never inferred from game-side deltas. |
+
+### Target strata and statistical quality
+
+| Proposed field | Status | Intended meaning |
+|---|---|---|
+| Target World Distance | [PLANNED] | Actual game-space distance to the target for near / medium / far strata. |
+| Angular Target Radius / Movement Amplitude | [RECORDED] | Apparent target size and start-to-target angular distance. |
+| Direction Stratum | [DERIVED] | Horizontal, vertical and diagonal target approach group. |
+| Valid Sample Ratio / Timestamp Gap Count | [DERIVED] | Proportion of usable samples and count of intervals that invalidate derivative / jitter metrics. |
+| Effective Target Width | [DERIVED] | Endpoint spread projected onto the task axis over a comparable sequence. |
+| Effective Amplitude / Effective Index of Difficulty | [DERIVED] | Actual movement amplitude and task difficulty based on selection coordinates. |
+| Sequence Throughput | [DERIVED] | Effective index of difficulty divided by movement time, calculated over a sequence rather than a single trial. |
+| Holdout Layout / Seed Identity | [PLANNED] | Identifier for target sequences reserved for independent confirmation rather than parameter fitting. |
+
+### Interpretation constraints
+
+- The current live Raw Accel Sens Finder captures game-observed target-relative geometry, not verified physical hand movement.
+- Jitter derived from current frame samples describes target-relative / game-observed output stability. It is not proof of raw sensor jitter or physical hand tremor.
+- Spectral metrics require valid monotonic timestamps, a sufficient sample rate, appropriate resampling or irregular-sample handling, and sample-gap quality gates.
+- Target world distance must not be inferred from angular radius alone. Record it explicitly for the dedicated near / medium / far test design.
+- A theoretical Raw Accel curve, a derived effective sensitivity, and measured player performance are separate evidence layers and must remain separately labelled.
+
+
 ---
 
 # 8. Native session report and data quality
