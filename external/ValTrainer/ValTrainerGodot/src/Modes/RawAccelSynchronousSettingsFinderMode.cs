@@ -410,7 +410,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (interruptionDown && !taskInterruptionKeyDown && (phase is Phase.Flick or Phase.Micro or Phase.Tracking))
         {
             currentTaskInterrupted = true;
-            Event("rawaccel_sync_task_interrupted", phase.ToString());
+            Event(phase == Phase.Flick ? "rawaccel_sync_flick_interrupted"
+                : phase == Phase.Micro ? "rawaccel_sync_micro_interrupted"
+                : "rawaccel_sync_tracking_interrupted");
         }
         taskInterruptionKeyDown = interruptionDown;
 
@@ -469,7 +471,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         humanRestStartedUtc = default;
         phase = Phase.HumanFeedback;
         message = L.F($"The {task} scored block is complete. Enter five brief 1–7 player ratings.");
-        Event("rawaccel_sync_human_feedback_started", task);
+        Event($"rawaccel_sync_{task.ToLowerInvariant()}_human_feedback_started");
     }
 
     void UpdateHumanFeedback()
@@ -570,7 +572,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             humanFeedbackRatings[4],
             humanFeedbackInterrupted,
             restDurationSeconds));
-        Event("rawaccel_sync_human_feedback_completed", humanFeedbackTask,
+        Event($"rawaccel_sync_{humanFeedbackTask.ToLowerInvariant()}_human_feedback_completed",
             humanFeedbackRatings[0], humanFeedbackRatings[1], humanFeedbackRatings[2],
             humanFeedbackRatings[3], humanFeedbackRatings[4], humanFeedbackInterrupted ? 1 : 0,
             (float)restDurationSeconds);
