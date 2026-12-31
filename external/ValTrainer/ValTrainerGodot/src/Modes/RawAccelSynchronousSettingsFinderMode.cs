@@ -2466,7 +2466,8 @@ public static class RawAccelSyncSettingsHistory
                          {
                              string name = Path.GetFileName(path);
                              return !name.StartsWith("profile-order-", StringComparison.Ordinal)
-                                 && !name.StartsWith("holdout-noninferiority-", StringComparison.Ordinal);
+                                 && !name.StartsWith("holdout-noninferiority-", StringComparison.Ordinal)
+                                  && !name.StartsWith("power-plan-", StringComparison.Ordinal);
                          })
                          .OrderByDescending(File.GetLastWriteTimeUtc).Take(Math.Clamp(maximumRuns, 1, 5000)))
             {
