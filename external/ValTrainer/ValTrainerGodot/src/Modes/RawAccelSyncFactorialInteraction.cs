@@ -286,7 +286,48 @@ public static class RawAccelSyncFactorialInteraction
             alpha, power, SimultaneousHypotheses, endpointPlans, maximum, target,
             pilotSource.Trim(), mdeRationale.Trim(), SampleSizeMethod, StoppingRule,
             warmupSeconds, restSeconds, order, Array.Empty<string>());
-        if (!Validate(plan, out reason)) { plan = null; return false; }
+        if (!ValidateAgainstSource(plan, source, out reason)) { plan = null; return false; }
+        return true;
+    }
+
+    public static bool ValidateAgainstSource(
+        RawAccelSyncFactorialInteractionPlan? plan,
+        RawAccelSyncSettingsRunRecord? source,
+        out string reason)
+    {
+        reason = "";
+        if (!Validate(plan, out reason)) return false;
+        if (source == null || !source.IsBaseline || source.IsHoldout || source.Metrics.ValidBlocks <= 0
+            || !source.DriverProfileManuallyConfirmed
+            || source.RunId != plan!.SourceBaselineRunId
+            || source.ExperimentGroupId != plan.SourceExperimentGroupId
+            || source.ExperimentContextId != plan.ExperimentContextId
+            || source.CandidateId != plan.BaselineCandidateId
+            || source.ProfileSignature != plan.BaselineProfileSignature
+            || source.Metrics.CandidateId != source.CandidateId)
+        {
+            reason = "The original independently confirmed baseline run is missing or its recorded identity/context no longer matches the preregistration.";
+            return false;
+        }
+
+        string sourceSignature = RawAccelSynchronousSettingsFinderMode.BuildProfileSignature(source, source.Profile);
+        if (!string.Equals(sourceSignature, plan.BaselineProfileSignature, StringComparison.Ordinal)
+            || !string.Equals(RawAccelSynchronousSettingsFinderMode.BuildCandidateId(sourceSignature), plan.BaselineCandidateId, StringComparison.Ordinal))
+        {
+            reason = "The source baseline profile no longer reproduces its registered profile signature.";
+            return false;
+        }
+
+        foreach (var cell in plan.Cells)
+        {
+            string signature = RawAccelSynchronousSettingsFinderMode.BuildProfileSignature(source, cell.Profile);
+            if (!string.Equals(signature, cell.ProfileSignature, StringComparison.Ordinal)
+                || !string.Equals(RawAccelSynchronousSettingsFinderMode.BuildCandidateId(signature), cell.CandidateId, StringComparison.Ordinal))
+            {
+                reason = $"Factorial cell {cell.Code} no longer reproduces its registered profile signature and candidate identity.";
+                return false;
+            }
+        }
         return true;
     }
 
@@ -593,6 +634,8 @@ public static class RawAccelSyncFactorialInteraction
         updated = null; reason = "";
         var plan = Load(studyId);
         if (plan == null) { reason = "Factorial plan is missing or invalid."; return false; }
+        var source = RawAccelSyncSettingsHistory.LoadByRunIds(new[] { plan.SourceBaselineRunId }).FirstOrDefault();
+        if (!ValidateAgainstSource(plan, source, out reason)) return false;
         int slot = plan.CompletedRunIds.Count;
         if (slot >= plan.SessionOrder.Count) { reason = "The fixed-N factorial schedule is complete."; return false; }
         int cellIndex = plan.SessionOrder[slot];
@@ -645,7 +688,10 @@ public static class RawAccelSyncFactorialInteraction
     public static RawAccelSyncFactorialAnalysis? Analyze(
         RawAccelSyncFactorialInteractionPlan plan, IReadOnlyList<RawAccelSyncSettingsRunRecord> allRuns)
     {
-        if (!Validate(plan, out _) || plan.CompletedRunIds.Count != plan.SessionOrder.Count) return null;
+        if (allRuns == null || !Validate(plan, out _)
+            || plan.CompletedRunIds.Count != plan.SessionOrder.Count) return null;
+        var source = allRuns.FirstOrDefault(x => x.RunId == plan.SourceBaselineRunId);
+        if (!ValidateAgainstSource(plan, source, out _)) return null;
         var byId = allRuns.Where(x => x.InteractionStudyId == plan.StudyId)
             .GroupBy(x => x.RunId, StringComparer.Ordinal).ToDictionary(x => x.Key, x => x.First(), StringComparer.Ordinal);
         var records = new RawAccelSyncSettingsRunRecord[plan.SessionOrder.Count];
