@@ -250,7 +250,7 @@ public partial class SessionAnalysisScreen : ScreenBase
         }
     }
 
-        void ExportReport(NativeSessionAnalysisReport report)
+    void ExportReport(NativeSessionAnalysisReport report)
     {
         if (string.IsNullOrWhiteSpace(report.ReportFilePath)) return;
         var picker = new FileDialog
@@ -353,5 +353,4 @@ public partial class SessionAnalysisScreen : ScreenBase
 
     static string Fmt(double? value) =>
         value is { } v && double.IsFinite(v) ? v.ToString("0.###", Inv) : "—";
-}
 }
