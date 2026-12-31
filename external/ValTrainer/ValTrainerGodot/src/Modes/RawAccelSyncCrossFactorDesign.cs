@@ -248,7 +248,11 @@ public static class RawAccelSyncCrossFactorDesign
                     && capture.PlannedDistanceStratum == plan.DistanceStratum
                     && capture.PlannedSizeStratum == plan.SizeStratum
                     && capture.PlannedAmplitudeStratum == plan.AmplitudeStratum
-                    && capture.PlannedDirectionStratum == plan.DirectionStratum;
+                    && capture.PlannedDirectionStratum == plan.DirectionStratum
+                    && capture.PlannedAmplitudeMinimumDeg is { } plannedMinimum
+                    && capture.PlannedAmplitudeMaximumDeg is { } plannedMaximum
+                    && Math.Abs(plannedMinimum - plan.AmplitudeMinimumDeg) <= 1e-6
+                    && Math.Abs(plannedMaximum - plan.AmplitudeMaximumDeg) <= 1e-6;
                 bool observedMatches =
                     capture.DistanceStratum == plan.DistanceStratum
                     && capture.SizeStratum == plan.SizeStratum
@@ -353,8 +357,9 @@ public static class RawAccelSyncCrossFactorDesign
                 B: Level(x.Capture, pair.B)))
             .ToDictionary(x => x.Key, x => x.Select(y => y.Value).ToArray());
 
+        int expectedPerCell = RowsPerTask / (pair.ALevels * pair.BLevels);
         if (cells.Count != pair.ALevels * pair.BLevels
-            || cells.Values.Any(x => x.Length == 0))
+            || cells.Values.Any(x => x.Length != expectedPerCell))
             return null;
 
         double grandMean = cells.Values.SelectMany(x => x).Average();
