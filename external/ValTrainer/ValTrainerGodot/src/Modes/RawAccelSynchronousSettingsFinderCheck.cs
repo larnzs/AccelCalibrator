@@ -557,10 +557,19 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(5) == 8
             && RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(9) == 12
             && RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(0) == null);
-        Check("power plan requires an explicitly supplied endpoint family and does not invent sample-size inputs",
+        Check("power plan requires all six endpoints and rejects missing, zero or non-finite pilot inputs",
             !RawAccelSyncSettingsHistory.TrySavePowerPlan(
                 orderTestRecords, 0.05, 0.8, "synthetic test fixture", "synthetic test-only MDE rationale",
-                powerEndpointInputs.Take(5).ToArray(), out _, out _));
+                powerEndpointInputs.Take(5).ToArray(), out _, out _)
+            && !RawAccelSyncSettingsHistory.TrySavePowerPlan(
+                orderTestRecords, 0.05, 0.8, "synthetic test fixture", "synthetic test-only MDE rationale",
+                powerEndpointInputs.Select(x => x with { PilotStandardDeviation = 0 }).ToArray(), out _, out _)
+            && !RawAccelSyncSettingsHistory.TrySavePowerPlan(
+                orderTestRecords, 0.05, 0.8, "synthetic test fixture", "synthetic test-only MDE rationale",
+                powerEndpointInputs.Select(x => x with { SmallestMeaningfulDifference = double.NaN }).ToArray(), out _, out _)
+            && !RawAccelSyncSettingsHistory.TrySavePowerPlan(
+                orderTestRecords, 0.05, 0.8, "synthetic test fixture", "synthetic test-only MDE rationale",
+                powerEndpointInputs, out _, out _));
 
         string orderStartedGroup = "power-plan-started-" + Guid.NewGuid().ToString("N");
         var orderStartedBaseline = orderBaselinePreview with { ExperimentGroupId = orderStartedGroup };
@@ -574,6 +583,36 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 new[] { orderStartedBaseline, orderStartedCandidate },
                 0.05, 0.8, "synthetic test fixture", "synthetic test-only rationale",
                 powerEndpointInputs, out _, out _));
+        string contextDriftGroup = "power-plan-context-drift-" + Guid.NewGuid().ToString("N");
+        var contextBaseline = orderBaselinePreview with { ExperimentGroupId = contextDriftGroup };
+        var contextCandidate = orderCandidatePreview with { ExperimentGroupId = contextDriftGroup };
+        var driftedCandidatePreview = contextCandidate with
+        {
+            RunId = Guid.NewGuid().ToString("N"),
+            CreatedUtc = contextCandidate.CreatedUtc.AddMinutes(1),
+            ExperimentContextId = "different-device-time-context",
+        };
+        Check("power plan rejects repeated candidate previews with changed device/game context",
+            !RawAccelSyncSettingsHistory.TrySavePowerPlan(
+                new[] { contextBaseline, contextCandidate, driftedCandidatePreview },
+                0.05, 0.8, "synthetic test fixture", "synthetic test rationale",
+                powerEndpointInputs, out _, out _));
+
+        string baselineDriftGroup = "power-plan-baseline-drift-" + Guid.NewGuid().ToString("N");
+        var contextBaselineFirst = orderBaselinePreview with { ExperimentGroupId = baselineDriftGroup };
+        var driftedBaselinePreview = contextBaselineFirst with
+        {
+            RunId = Guid.NewGuid().ToString("N"),
+            CreatedUtc = contextBaselineFirst.CreatedUtc.AddMinutes(1),
+            ExperimentContextId = "different-device-time-context",
+        };
+        var baselineDriftCandidate = orderCandidatePreview with { ExperimentGroupId = baselineDriftGroup };
+        Check("power plan rejects repeated baseline previews with changed device/game context",
+            !RawAccelSyncSettingsHistory.TrySavePowerPlan(
+                new[] { contextBaselineFirst, driftedBaselinePreview, baselineDriftCandidate },
+                0.05, 0.8, "synthetic test fixture", "synthetic test rationale",
+                powerEndpointInputs, out _, out _));
+
         int? singleComparisonN = RawAccelSyncStatistics.RequiredSessionsPerCondition(
             0.1, 0.25, 0.05, 0.8, simultaneousComparisons: 6);
         int? expandedFamilyN = RawAccelSyncStatistics.RequiredSessionsPerCondition(
