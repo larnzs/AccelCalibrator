@@ -1053,7 +1053,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (requestedOrderScheduleId.Length > 0)
         {
             var schedule = RawAccelSyncSettingsHistory.LoadProfileOrderScheduleById(requestedOrderScheduleId);
-            if (schedule == null || !RawAccelSyncSettingsHistory.ValidateProfileOrderSchedule(schedule, out string scheduleError))
+            string scheduleError = schedule == null ? "The schedule ID was not found." : "";
+            bool scheduleValid = schedule != null
+                && RawAccelSyncSettingsHistory.ValidateProfileOrderSchedule(schedule, out scheduleError);
+            if (!scheduleValid || schedule == null)
             {
                 phase = Phase.Blocked;
                 message = L.F($"The requested profile-order schedule is unavailable or invalid: {scheduleError}");
@@ -1767,6 +1770,7 @@ public static class RawAccelSyncSettingsHistory
             && run.DriverProfileManuallyConfirmed
             && run.Metrics.ValidBlocks > 0
             && string.Equals(run.ExperimentGroupId, schedule.ExperimentGroupId, StringComparison.Ordinal)
+            && string.Equals(run.ExperimentContextId, schedule.ExperimentContextId, StringComparison.Ordinal)
             && string.Equals(run.OrderScheduleId, schedule.ScheduleId, StringComparison.Ordinal)
             && string.Equals(run.OrderPairCandidateId, schedule.CandidateId, StringComparison.Ordinal)
             && string.Equals(run.OrderStage, schedule.Stage, StringComparison.Ordinal)
@@ -1776,6 +1780,10 @@ public static class RawAccelSyncSettingsHistory
             && string.Equals(run.ProfileSignature, expectedSignature, StringComparison.Ordinal)
             && run.IsBaseline == isBaselineCondition
             && run.IsHoldout == (schedule.Stage == RawAccelSyncProfileOrder.StageHoldout)
+            && Math.Abs(run.OrderWarmupSeconds - schedule.WarmupSeconds) < 1e-9
+            && Math.Abs(run.OrderMinimumRestSeconds - schedule.MinimumRestSeconds) < 1e-9
+            && run.CreatedUtc == completedUtc
+            && completedUtc >= schedule.CreatedUtc
             && !string.IsNullOrWhiteSpace(run.RunId)
             && !schedule.CompletedRunIds.Contains(run.RunId, StringComparer.Ordinal)
             && run.OrderRestAcknowledged
@@ -1837,7 +1845,7 @@ public static class RawAccelSyncSettingsHistory
             .GroupBy(x => x.RunId, StringComparer.Ordinal)
             .Select(x => x.First())
             .ToArray();
-    }    public static string DirectoryPath => Paths.DataSubDir("rawaccel/sync-settings-finder");
+    }
 
     static string NonInferiorityPolicyPath(string experimentGroupId)
     {
@@ -2087,10 +2095,6 @@ public static class RawAccelSyncSettingsHistory
         var screening = OrderScreeningRecords(groupRecords, latest.ExperimentGroupId)
             .Where(x => x.Metrics.ValidBlocks > 0).ToArray();
         var baseline = screening.Where(x => x.IsBaseline).ToArray();
-        double[] baselineFlick = baseline.Select(x => x.Metrics.FlickHitRate ?? double.NaN).ToArray();
-        double[] baselineMicro = baseline.Select(x => x.Metrics.MicroHitRate ?? double.NaN).ToArray();
-        double[] baselineTracking = baseline.Select(x => x.Metrics.TrackingNormalizedErrorRms ?? double.NaN).ToArray();
-
         return screening.GroupBy(x => x.CandidateId, StringComparer.Ordinal).Select(group =>
         {
             var runs = group.ToArray();
