@@ -1197,10 +1197,11 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
             if (holdoutRun)
             {
-                if (schedules.Any(x => x.Stage == RawAccelSyncProfileOrder.StageScreening))
+                if (schedules.Any(x => x.Stage == RawAccelSyncProfileOrder.StageScreening)
+                    || groupRecords.Any(x => x.SchemaVersion >= 4))
                 {
                     phase = Phase.Blocked;
-                    message = L.N("This group uses counterbalanced screening. Create and launch the winner's HOLDOUT order schedule from Synchronous History; do not use H manually.");
+                    message = L.N("This experiment group uses the counterbalanced protocol. Register margins and create/launch the winner's HOLDOUT order schedule from Synchronous History; manual H is reserved for legacy groups without schema-4 sessions.");
                     return false;
                 }
 
