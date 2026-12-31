@@ -298,7 +298,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             AddRow(body, "Registration time",
                 plan.RegisteredUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", Inv), UiTheme.Dim);
             body.AddChild(Paragraph(L.T(
-                "The planned N is a per-condition target. Each scheduled comparison collects N baseline sessions and N candidate sessions, using complete 8-session ABBA/BAAB blocks. Invalid sessions do not count. No interim efficacy stopping or retrospective sample extension is permitted. An inconclusive result remains inconclusive."),
+                "The planned N is a per-condition target. Each scheduled comparison collects N baseline sessions and N candidate sessions, using complete 8-session ABBA/BAAB blocks. Invalid sessions do not count. No interim efficacy stopping or retrospective sample extension is permitted. An inconclusive result remains inconclusive. This N is planned for MDE detection with a normal approximation; it does not guarantee adequate power for every separate holdout non-inferiority margin, which is still judged by its adjusted confidence intervals."),
                 UiTheme.Body, 12, UiTheme.Warn));
             return panel;
         }
@@ -404,7 +404,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
 
         var summary = new Label
         {
-            Text = "The calculator uses a balanced two-sample normal approximation with Bonferroni correction over candidate × endpoint hypotheses. Final N is rounded up to complete 8-session blocks.",
+            Text = "The calculator uses a balanced two-sample normal approximation with Bonferroni correction over candidate × endpoint hypotheses. Final N is rounded up to complete 8-session blocks. This plans detection of the entered MDE; it is not a separate power guarantee for the holdout non-inferiority margins.",
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
