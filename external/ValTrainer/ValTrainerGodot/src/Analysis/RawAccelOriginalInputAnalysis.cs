@@ -295,25 +295,45 @@ public static class RawAccelOriginalInputAnalyzer
         string dpiState = !dpiKnown ? "unknown_or_invalid"
             : device.DeviceDpi == 0 ? "disabled_counts_per_ms"
             : "enabled_normalized_inches_per_second";
-        string unit = device.DeviceDpi is > 0 and <= 100_000
-            ? "Raw Accel normalized inches/second"
-            : dpiKnown ? "counts/millisecond"
-            : "counts/millisecond · Raw Accel Device DPI normalization unknown";
-        RawAccelOriginalInputSpeedDistribution speed = BuildDistribution(
-            device.Samples.Select(x => device.DeviceDpi is > 0
+        string unit = !dpiKnown ? "unknown_device_dpi"
+            : device.DeviceDpi is > 0
+                ? "Raw Accel normalized inches/second"
+                : "counts/millisecond";
+        IEnumerable<double> speedValues = dpiKnown
+            ? device.Samples.Select(x => device.DeviceDpi is > 0
                 ? x.SpeedInchesPerSecond ?? double.NaN
-                : x.SpeedCountsPerMillisecond), unit,
-            device.Samples);
+                : x.SpeedCountsPerMillisecond)
+            : Array.Empty<double>();
+        RawAccelOriginalInputSpeedDistribution speed = BuildDistribution(
+            speedValues, unit, device.Samples);
+        if (!dpiKnown)
+            speed = speed with
+            {
+                Status = "Raw Accel Device DPI is missing or invalid; speed units cannot be resolved."
+            };
 
         var taskSummaries = device.ByTask
             .OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(x => new RawAccelOriginalInputTaskSummary
+            .Select(x =>
             {
-                Task = x.Key,
-                Speed = BuildDistribution(x.Value.Select(sample => device.DeviceDpi is > 0
-                    ? sample.SpeedInchesPerSecond ?? double.NaN
-                    : sample.SpeedCountsPerMillisecond), unit, x.Value),
-                CurveExposure = BuildCurveExposure(session, device, x.Value)
+                IEnumerable<double> taskSpeedValues = dpiKnown
+                    ? x.Value.Select(sample => device.DeviceDpi is > 0
+                        ? sample.SpeedInchesPerSecond ?? double.NaN
+                        : sample.SpeedCountsPerMillisecond)
+                    : Array.Empty<double>();
+                RawAccelOriginalInputSpeedDistribution taskSpeed =
+                    BuildDistribution(taskSpeedValues, unit, x.Value);
+                if (!dpiKnown)
+                    taskSpeed = taskSpeed with
+                    {
+                        Status = "Raw Accel Device DPI is missing or invalid; speed units cannot be resolved."
+                    };
+                return new RawAccelOriginalInputTaskSummary
+                {
+                    Task = x.Key,
+                    Speed = taskSpeed,
+                    CurveExposure = BuildCurveExposure(session, device, x.Value)
+                };
             }).ToList();
 
         return new RawAccelOriginalInputDeviceSummary
