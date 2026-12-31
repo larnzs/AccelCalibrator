@@ -1194,7 +1194,11 @@ public static class RawAccelSynchronousSettingsFinderCheck
             nonNeutralRaw = nonNeutralRaw with
             {
                 ProfileSignature = nonNeutralSignature,
-                CandidateId = RawAccelSynchronousSettingsFinderMode.BuildCandidateId(nonNeutralSignature)
+                CandidateId = RawAccelSynchronousSettingsFinderMode.BuildCandidateId(nonNeutralSignature),
+                Metrics = nonNeutralRaw.Metrics with
+                {
+                    CandidateId = RawAccelSynchronousSettingsFinderMode.BuildCandidateId(nonNeutralSignature)
+                }
             };
             Check("15.6 Sync Speed × Motivity refuses a non-neutral Domain/Range anchor",
                 !RawAccelSyncFactorialInteraction.TryCreate(
@@ -1244,6 +1248,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
                     factorialPlan.StudyId, isHoldout: false, isBaseline: cellIndex == 0);
                 interactionRecords.Add(record with
                 {
+                    SchemaVersion = 6,
                     CandidateId = cell.CandidateId,
                     ProfileSignature = cell.ProfileSignature,
                     Metrics = metrics,
