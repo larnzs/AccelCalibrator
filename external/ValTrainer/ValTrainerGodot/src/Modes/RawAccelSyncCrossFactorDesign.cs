@@ -463,6 +463,7 @@ public static class RawAccelSyncCrossFactorDesign
                 && string.Equals(x.OrderStage, RawAccelSyncProfileOrder.StageScreening, StringComparison.Ordinal)
                 && string.IsNullOrWhiteSpace(x.InteractionStudyId)
                 && string.Equals(x.TargetDesignId, DesignId, StringComparison.Ordinal)
+                && x.TargetDesignVersion == Version
                 && ValidateRun(x.TrialCaptures, x.TargetDesignId).IsValid)
             .GroupBy(x => x.RunId, StringComparer.Ordinal)
             .Select(x => x.First())
@@ -496,6 +497,7 @@ public static class RawAccelSyncCrossFactorDesign
                 && string.Equals(x.OrderStage, RawAccelSyncProfileOrder.StageScreening, StringComparison.Ordinal)
                 && string.IsNullOrWhiteSpace(x.InteractionStudyId)
                 && string.Equals(x.TargetDesignId, DesignId, StringComparison.Ordinal)
+                && x.TargetDesignVersion == Version
                 && ValidateRun(x.TrialCaptures, x.TargetDesignId).IsValid)
             .GroupBy(x => x.RunId, StringComparer.Ordinal)
             .Select(x => x.First())
