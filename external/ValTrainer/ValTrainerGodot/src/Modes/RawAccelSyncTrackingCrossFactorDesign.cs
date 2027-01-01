@@ -188,7 +188,11 @@ public static class RawAccelSyncTrackingCrossFactorDesign
         if (!ValidateDesign(out string designError))
             return new(false, Array.Empty<CellSummary>(), new[] { designError });
 
-        var expectedByIndex = Build(Math.Atan2(0.14, 18.0) * 180.0 / Math.PI)
+        double canonicalRadius = Math.Atan2(0.14, 18.0) * 180.0 / Math.PI;
+        if (!double.IsFinite(sequence[0].TargetAngularRadiusDeg)
+            || Math.Abs(sequence[0].TargetAngularRadiusDeg - canonicalRadius) > 1e-4)
+            return new(false, Array.Empty<CellSummary>(), new[] { "The Tracking target angular radius differs from the registered anchor." });
+        var expectedByIndex = Build(sequence[0].TargetAngularRadiusDeg)
             .ToDictionary(x => x.RowIndex);
         var observed = samples?.Where(x => x.TrackingDesignRowIndex >= 0)
             .GroupBy(x => x.TrackingDesignRowIndex)
@@ -224,6 +228,7 @@ public static class RawAccelSyncTrackingCrossFactorDesign
                 && Math.Abs(x.WorldDistance - condition.WorldDistance) < 0.05
                 && Math.Abs(x.TargetRadiusDeg - condition.TargetAngularRadiusDeg) < 0.05
                 && Math.Abs(x.TargetAmplitudeDeg - condition.SweepAmplitudeDeg) < 0.1
+                && x.TrackingObservedTargetYawDeg is { } targetYaw && double.IsFinite(targetYaw)
                 && Math.Abs(Math.Abs(x.TargetYawVelocityDegPerSecond) - condition.AngularSpeedDegPerSecond) < 0.1);
             if (!identityValid)
             {
@@ -249,6 +254,14 @@ public static class RawAccelSyncTrackingCrossFactorDesign
             if (!double.IsFinite(medianInterval) || intervals.Any(x => x > Math.Max(0.05, medianInterval * 3.0)))
             {
                 errors.Add($"Tracking row {condition.RowIndex} contains a scored-sample gap beyond the integrity limit.");
+                continue;
+            }
+            double observedYawRange = rowSamples.Max(x => x.TrackingObservedTargetYawDeg!.Value)
+                - rowSamples.Min(x => x.TrackingObservedTargetYawDeg!.Value);
+            double amplitudeTolerance = Math.Max(0.25, condition.AngularSpeedDegPerSecond * medianInterval * 2.1);
+            if (Math.Abs(observedYawRange - condition.SweepAmplitudeDeg) > amplitudeTolerance)
+            {
+                errors.Add($"Tracking row {condition.RowIndex} observed sweep amplitude does not match the registered trajectory.");
                 continue;
             }
 
