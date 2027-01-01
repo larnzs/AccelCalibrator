@@ -1603,6 +1603,137 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 && x.FactorA == "Distance" && x.FactorB == "Angular size"
                 && x.MeanInteractionRms is > 0.01));
 
+        var interactionDefinitions = RawAccelSyncCrossFactorPowerPlanning.EndpointDefinitions;
+        const double interactionPilotSd = 0.2;
+        const double interactionMde = 0.1;
+        const double interactionAlpha = 0.05;
+        const double interactionPower = 0.8;
+        int interactionHypotheses = 3 * interactionDefinitions.Count;
+        int interactionRequired = RawAccelSyncStatistics.RequiredSessionsPerCondition(
+            interactionPilotSd, interactionMde, interactionAlpha,
+            interactionPower, interactionHypotheses) ?? -1;
+        var interactionEndpoints = interactionDefinitions.Select(definition =>
+            new RawAccelSyncCrossFactorPowerEndpointPlan(
+                definition.MetricKey, definition.Task, definition.Metric,
+                definition.FactorA, definition.FactorB, definition.Unit,
+                interactionPilotSd, interactionMde, interactionRequired)).ToArray();
+        int interactionPlanned = RawAccelSyncCrossFactorPowerPlanning
+            .RoundToBalancedSessionsPerCondition(interactionRequired) ?? -1;
+        var interactionPlan = new RawAccelSyncCrossFactorPowerPlan(
+            1, "cross-factor-power-check", "cross-factor-power-group", "cross-factor-context",
+            RawAccelSyncCrossFactorDesign.DesignId, RawAccelSyncCrossFactorDesign.Version,
+            "cross-factor-baseline", "baseline-profile-signature",
+            new[] { "cross-factor-a", "cross-factor-b", "cross-factor-c" },
+            new[] { "profile-signature-a", "profile-signature-b", "profile-signature-c" },
+            DateTimeOffset.UtcNow, interactionAlpha, interactionPower, interactionHypotheses,
+            interactionEndpoints, interactionRequired, interactionPlanned,
+            "synthetic independent-session pilot used only for deterministic regression coverage",
+            "synthetic MDE used only for planner validation coverage",
+            RawAccelSyncCrossFactorPowerPlanning.SampleSizeMethod,
+            RawAccelSyncCrossFactorPowerPlanning.FixedNStoppingRule);
+        Check("15.7.1 interaction Power/MDE declares exactly 30 endpoints and candidate × endpoint multiplicity",
+            interactionDefinitions.Count == 30
+            && interactionHypotheses == 90
+            && RawAccelSyncCrossFactorPowerPlanning.Validate(interactionPlan, interactionPlan.ExperimentGroupId, out _)
+            && interactionPlanned >= 4
+            && interactionPlanned % RawAccelSyncProfileOrder.SessionsPerConditionPerBlock == 0);
+        int unadjustedInteractionN = RawAccelSyncStatistics.RequiredSessionsPerCondition(
+            interactionPilotSd, interactionMde, interactionAlpha, interactionPower, 1) ?? int.MaxValue;
+        Check("15.7.1 interaction Power/MDE applies multiplicity before rounding N to complete ABBA blocks",
+            interactionRequired > unadjustedInteractionN
+            && interactionPlanned >= interactionRequired);
+
+        double trackingReferenceRadius = Math.Atan2(0.14, 18.0) * 180.0 / Math.PI;
+        var trackingConditions = RawAccelSyncTrackingCrossFactorDesign.Build(trackingReferenceRadius);
+        var trackingSequenceA = RawAccelSyncTrackingCrossFactorDesign.BuildSequence(
+            trackingReferenceRadius, new Random(731));
+        var trackingSequenceB = RawAccelSyncTrackingCrossFactorDesign.BuildSequence(
+            trackingReferenceRadius, new Random(731));
+        Check("15.8 Tracking design has 27 balanced 3×3×3 rows and a full-rank 19-column pairwise model",
+            trackingConditions.Count == RawAccelSyncTrackingCrossFactorDesign.RowsPerSession
+            && RawAccelSyncTrackingCrossFactorDesign.ValidateDesign(out _)
+            && trackingConditions.Select(x => x.DistanceLevel).Distinct().Count() == 3
+            && trackingConditions.Select(x => x.SpeedLevel).Distinct().Count() == 3
+            && trackingConditions.Select(x => x.ReversalLevel).Distinct().Count() == 3);
+        Check("15.8 Tracking order is deterministic and preserves every condition row",
+            trackingSequenceA.Select(x => x.RowIndex).SequenceEqual(trackingSequenceB.Select(x => x.RowIndex))
+            && trackingSequenceA.Select(x => x.RowIndex).Distinct().Count() == 27
+            && Math.Abs(RawAccelSyncTrackingCrossFactorDesign.SessionDurationSeconds - 121.5) < 1e-9);
+
+        var trackingSyntheticSamples = new List<RawAccelSyncAimSample>();
+        for (int slot = 0; slot < trackingSequenceA.Count; slot++)
+        {
+            var condition = trackingSequenceA[slot];
+            for (int sampleIndex = 0; sampleIndex < 40; sampleIndex++)
+            {
+                double localTime = sampleIndex * 0.1;
+                int leg = (int)Math.Floor(localTime / condition.ReversalIntervalSeconds);
+                double velocity = (leg & 1) == 0
+                    ? condition.AngularSpeedDegPerSecond
+                    : -condition.AngularSpeedDegPerSecond;
+                double normalizedError = 0.15 + condition.DistanceLevel * 0.015
+                    + condition.SpeedLevel * 0.01 + condition.ReversalLevel * 0.012
+                    + (condition.DistanceLevel == condition.SpeedLevel ? 0.08 : 0.0);
+                trackingSyntheticSamples.Add(new RawAccelSyncAimSample(
+                    500 + condition.RowIndex, "Tracking",
+                    slot * RawAccelSyncTrackingCrossFactorDesign.SegmentSeconds
+                        + RawAccelSyncTrackingCrossFactorDesign.TransitionSecondsPerRow + localTime,
+                    normalizedError * trackingReferenceRadius, 0,
+                    condition.TargetAngularRadiusDeg, condition.WorldDistance,
+                    condition.SweepAmplitudeDeg, $"distance {condition.DistanceLevel + 1}",
+                    "constant angular radius", $"sweep {condition.SweepAmplitudeDeg:0.###} deg",
+                    "horizontal triangular sweep", velocity, 0, 0, 0)
+                {
+                    TrackingDesignId = RawAccelSyncTrackingCrossFactorDesign.DesignId,
+                    TrackingDesignRowIndex = condition.RowIndex,
+                    TrackingPlannedDistanceLevel = condition.DistanceLevel,
+                    TrackingPlannedSpeedLevel = condition.SpeedLevel,
+                    TrackingPlannedReversalLevel = condition.ReversalLevel,
+                    TrackingPlannedWorldDistance = condition.WorldDistance,
+                    TrackingPlannedAngularSpeed = condition.AngularSpeedDegPerSecond,
+                    TrackingPlannedReversalInterval = condition.ReversalIntervalSeconds,
+                });
+            }
+        }
+        var trackingSessionValidation = RawAccelSyncTrackingCrossFactorDesign.ValidateAndSummarize(
+            trackingSyntheticSamples, trackingSequenceA);
+        Check("15.8 every Tracking condition validates observed distance, angular size, speed, timestamps and reversals",
+            trackingSessionValidation.IsValid
+            && trackingSessionValidation.Cells.Count == RawAccelSyncTrackingCrossFactorDesign.RowsPerSession
+            && trackingSessionValidation.Cells.All(x => x.SampleCount == 40 && x.ReversalCount >= 2));
+        var trackingRecords = new List<RawAccelSyncSettingsRunRecord>();
+        for (int session = 0; session < 3; session++)
+        {
+            var cells = trackingSessionValidation.Cells.Select(cell => cell with
+            {
+                NormalizedErrorRms = cell.NormalizedErrorRms + session * 0.01,
+                NormalizedErrorP95 = cell.NormalizedErrorP95 + session * 0.01,
+            }).ToArray();
+            trackingRecords.Add(CreateRunRecord(
+                "tracking-cross-factor-candidate",
+                oaProfile,
+                new RawAccelSyncTaskMetrics("tracking-cross-factor-candidate", ValidBlocks: 1),
+                normalized.Dpi,
+                DateTimeOffset.UtcNow.AddMinutes(session),
+                "tracking-cross-factor-check-group",
+                isHoldout: false,
+                isBaseline: false) with
+            {
+                TargetDesignId = RawAccelSyncCrossFactorDesign.DesignId,
+                OrderScheduleId = "tracking-cross-factor-screening",
+                OrderStage = RawAccelSyncProfileOrder.StageScreening,
+                TrackingCrossFactorDesignId = RawAccelSyncTrackingCrossFactorDesign.DesignId,
+                TrackingCrossFactorDesignVersion = RawAccelSyncTrackingCrossFactorDesign.Version,
+                TrackingCrossFactorValidationStatus = trackingSessionValidation.Status,
+                TrackingCrossFactorCells = cells,
+            });
+        }
+        var trackingInteractions = RawAccelSyncTrackingCrossFactorDesign.Analyze(trackingRecords);
+        Check("15.8 Tracking history aggregates 12 metric × factor-pair summaries at independent-session level",
+            trackingInteractions.Count == 12
+            && trackingInteractions.All(x => x.ValidSessions == 3)
+            && trackingInteractions.Any(x => x.MeanInteractionRms is > 0));
+
         Console.WriteLine(failures == 0
             ? "[rawaccel-sync-check] RESULT: PASS"
             : $"[rawaccel-sync-check] RESULT: FAIL ({failures})");
