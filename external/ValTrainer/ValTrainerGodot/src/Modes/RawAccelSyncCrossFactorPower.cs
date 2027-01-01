@@ -389,15 +389,23 @@ public static class RawAccelSyncCrossFactorPowerPlanning
         RawAccelSyncCrossFactorPowerPlan plan,
         string candidateId)
     {
-        if (!Validate(plan, plan.ExperimentGroupId, out _)
-            || !plan.CandidateIds.Contains(candidateId, StringComparer.Ordinal))
+        int candidateIndex = plan == null ? -1
+            : Array.FindIndex(plan.CandidateIds.ToArray(), x => string.Equals(x, candidateId, StringComparison.Ordinal));
+        if (!Validate(plan, plan?.ExperimentGroupId ?? "", out _)
+            || candidateIndex < 0)
             return Array.Empty<RawAccelSyncCrossFactorPowerComparison>();
+        string candidateSignature = plan.CandidateProfileSignatures[candidateIndex];
 
         var candidateRuns = records.Where(x => x.OrderStage == RawAccelSyncProfileOrder.StageScreening
             && x.OrderPairCandidateId == candidateId
             && !string.IsNullOrWhiteSpace(x.OrderScheduleId)
             && x.TargetDesignId == plan.TargetDesignId
             && x.TargetDesignVersion == plan.TargetDesignVersion
+            && x.ExperimentContextId == plan.ExperimentContextId
+            && (x.IsBaseline
+                ? x.CandidateId == plan.BaselineCandidateId
+                    && x.ProfileSignature == plan.BaselineProfileSignature
+                : x.CandidateId == candidateId && x.ProfileSignature == candidateSignature)
             && x.Metrics.ValidBlocks > 0
             && RawAccelSyncCrossFactorDesign.ValidateRun(x.TrialCaptures, x.TargetDesignId).IsValid)
             .ToArray();
@@ -415,10 +423,18 @@ public static class RawAccelSyncCrossFactorPowerPlanning
                     && x.CandidateId == candidateId)
                 .Select(x => x.InteractionRms).ToArray();
             var endpoint = plan.Endpoints.First(x => x.MetricKey == definition.MetricKey);
-            var interval = RawAccelSyncStatistics.IndependentMeanDifferenceConfidenceInterval(
-                baseline, candidate, plan.FamilywiseAlpha, plan.SimultaneousHypotheses);
+            // Fixed-N inference is intentionally unavailable until both independent arms
+            // have reached the pre-registered count. No interim efficacy looks are reported.
+            bool fixedNReached = baseline.Count(double.IsFinite) >= plan.PlannedSessionsPerCondition
+                && candidate.Count(double.IsFinite) >= plan.PlannedSessionsPerCondition;
+            var interval = fixedNReached
+                ? RawAccelSyncStatistics.IndependentMeanDifferenceConfidenceInterval(
+                    baseline, candidate, plan.FamilywiseAlpha, plan.SimultaneousHypotheses)
+                : null;
 
-            string status = interval == null ? "INCONCLUSIVE · insufficient independent sessions or estimable variance"
+            string status = !fixedNReached
+                ? $"INCONCLUSIVE · fixed-N incomplete (need {plan.PlannedSessionsPerCondition} per condition)"
+                : interval == null ? "INCONCLUSIVE · insufficient independent sessions or estimable variance"
                 : interval.LowerBound > endpoint.SmallestMeaningfulDifference
                     || interval.UpperBound < -endpoint.SmallestMeaningfulDifference
                     ? "PRACTICALLY RESOLVED · adjusted interval lies beyond the ±MDE band"
