@@ -553,7 +553,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
 
         if (summaries.Count == 0)
         {
-            body.AddChild(Paragraph(L.T("No complete valid Tracking cross-factor sessions are available. Every session must retain all 27 unique conditions, at least 20 scored samples per condition and at least two observed reversals per condition."),
+            body.AddChild(Paragraph(L.T("No complete valid Tracking cross-factor sessions are available. Every session must retain all 27 unique conditions, at least 120 scored samples per condition and at least two observed reversals per condition."),
                 UiTheme.Body, 12, UiTheme.Dim));
         }
         else
