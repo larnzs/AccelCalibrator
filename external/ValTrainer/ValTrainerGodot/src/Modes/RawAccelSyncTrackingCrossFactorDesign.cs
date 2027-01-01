@@ -52,6 +52,7 @@ public static class RawAccelSyncTrackingCrossFactorDesign
         int ReversalCount,
         double? NormalizedErrorRms,
         double? NormalizedErrorP95,
+        double? ReversalErrorAfterRadii,
         double? ReversalOverrunRadii,
         double? ResponseLagMs);
 
@@ -163,8 +164,13 @@ public static class RawAccelSyncTrackingCrossFactorDesign
 
         foreach (var pair in new[] { (0, 1), (0, 2), (1, 2) })
         {
-            int count = rows.GroupBy(x => (Level(x, pair.Item1), Level(x, pair.Item2))).Count();
-            if (count != 9) { reason = "A Tracking factor-pair cross-product is incomplete."; return false; }
+            var pairCounts = rows.GroupBy(x => (Level(x, pair.Item1), Level(x, pair.Item2)))
+                .Select(x => x.Count()).ToArray();
+            if (pairCounts.Length != 9 || pairCounts.Any(x => x != 3))
+            {
+                reason = "A Tracking factor-pair cross-product is incomplete or unbalanced.";
+                return false;
+            }
         }
         return true;
     }
@@ -217,6 +223,7 @@ public static class RawAccelSyncTrackingCrossFactorDesign
                 && x.TrackingPlannedReversalInterval is { } interval && Math.Abs(interval - condition.ReversalIntervalSeconds) < 1e-6
                 && Math.Abs(x.WorldDistance - condition.WorldDistance) < 0.05
                 && Math.Abs(x.TargetRadiusDeg - condition.TargetAngularRadiusDeg) < 0.05
+                && Math.Abs(x.TargetAmplitudeDeg - condition.SweepAmplitudeDeg) < 0.1
                 && Math.Abs(Math.Abs(x.TargetYawVelocityDegPerSecond) - condition.AngularSpeedDegPerSecond) < 0.1);
             if (!identityValid)
             {
@@ -224,7 +231,7 @@ public static class RawAccelSyncTrackingCrossFactorDesign
                 continue;
             }
 
-            const int minimumSamplesPerRow = 20;
+            const int minimumSamplesPerRow = 120;
             if (rowSamples.Length < minimumSamplesPerRow)
             {
                 errors.Add($"Tracking row {condition.RowIndex} has only {rowSamples.Length}/{minimumSamplesPerRow} scored samples.");
@@ -245,11 +252,36 @@ public static class RawAccelSyncTrackingCrossFactorDesign
                 continue;
             }
 
+            var reversalTimes = new List<double>();
+            int previousDirection = 0;
+            foreach (var sample in rowSamples)
+            {
+                int direction = Math.Sign(sample.TargetYawVelocityDegPerSecond);
+                if (direction == 0) continue;
+                if (previousDirection != 0 && direction != previousDirection)
+                    reversalTimes.Add(sample.TimeSeconds);
+                previousDirection = direction;
+            }
+            if (reversalTimes.Count < 2)
+            {
+                errors.Add($"Tracking row {condition.RowIndex} contains fewer than two observed target reversals.");
+                continue;
+            }
+            double reversalTolerance = Math.Max(0.05, medianInterval * 3.0);
+            var observedReversalIntervals = reversalTimes.Zip(reversalTimes.Skip(1),
+                (a, b) => b - a).ToArray();
+            if (observedReversalIntervals.Any(x =>
+                Math.Abs(x - condition.ReversalIntervalSeconds) > reversalTolerance))
+            {
+                errors.Add($"Tracking row {condition.RowIndex} reversal intervals do not match the registered target kinematics.");
+                continue;
+            }
+
             var rowAnalysis = RawAccelSyncTrialAnalyzer.AnalyzeTracking(
                 rowSamples, stableReacquisitionDwellSeconds, null);
             if (rowAnalysis.TargetReversalCount < 2)
             {
-                errors.Add($"Tracking row {condition.RowIndex} contains fewer than two observed target reversals.");
+                errors.Add($"Tracking row {condition.RowIndex} reversal metrics could not be estimated.");
                 continue;
             }
 
@@ -264,6 +296,7 @@ public static class RawAccelSyncTrackingCrossFactorDesign
                 condition.AngularSpeedDegPerSecond, condition.ReversalIntervalSeconds,
                 condition.SweepAmplitudeDeg, condition.TargetAngularRadiusDeg,
                 rowSamples.Length, rowAnalysis.TargetReversalCount, rms, p95,
+                rowAnalysis.MedianReversalErrorAfterRadii,
                 rowAnalysis.MedianReversalOverrunRadii, rowAnalysis.MedianCrosshairResponseLagMs));
         }
 
