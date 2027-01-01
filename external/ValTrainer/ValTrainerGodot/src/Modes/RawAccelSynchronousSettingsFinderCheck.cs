@@ -1670,6 +1670,8 @@ public static class RawAccelSynchronousSettingsFinderCheck
         }
         var earlyInteractionComparisons = RawAccelSyncCrossFactorPowerPlanning.Compare(
             powerComparisonRecords, interactionPlan, "cross-factor-a");
+        var earlyInteractionSessionValues = RawAccelSyncCrossFactorDesign.GetSessionInteractionValues(powerComparisonRecords);
+        Console.WriteLine($"[rawaccel-sync-check] interaction fixed-N diagnostic: planN={interactionPlan.PlannedSessionsPerCondition}, comparisons={earlyInteractionComparisons.Count}, values={earlyInteractionSessionValues.Count}, baselineValues={earlyInteractionSessionValues.Count(x => x.IsBaseline)}, candidateValues={earlyInteractionSessionValues.Count(x => !x.IsBaseline)}, firstBaselineN={earlyInteractionComparisons.FirstOrDefault()?.BaselineSessions}, firstCandidateN={earlyInteractionComparisons.FirstOrDefault()?.CandidateSessions}, firstStatus={earlyInteractionComparisons.FirstOrDefault()?.Status ?? "none"}");
         Check("15.7.1 interaction confidence intervals are withheld until both independent arms reach the registered fixed N",
             interactionPlanned > 3
             && earlyInteractionComparisons.Count == 30
