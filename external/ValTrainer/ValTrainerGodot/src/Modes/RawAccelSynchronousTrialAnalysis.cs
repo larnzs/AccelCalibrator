@@ -44,6 +44,7 @@ public sealed record RawAccelSyncAimSample(
     public double? TrackingPlannedAngularSpeed { get; init; }
     public double? TrackingPlannedReversalInterval { get; init; }
     public double? TrackingObservedTargetYawDeg { get; init; }
+    public double? TrackingObservedTargetPitchDeg { get; init; }
 }
 
 public sealed record RawAccelSyncSpectrumBin(double FrequencyHz, double Power);

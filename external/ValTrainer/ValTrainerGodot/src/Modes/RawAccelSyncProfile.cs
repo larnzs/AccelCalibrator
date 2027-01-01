@@ -56,7 +56,7 @@ public sealed record RawAccelSyncProfile
     /// </summary>
     public double EvaluateAxisMultiplierAtSyncRatio(double ratio, bool vertical)
     {
-        if (!double.IsFinite(ratio) || ratio <= 0) return 1;
+        if (!double.IsFinite(ratio) || ratio < 0) return 1;
         RawAccelSyncAxis axis = Combined ? X : (vertical ? Y : X);
         if (!axis.Enabled || axis.Mode.Equals("noaccel", StringComparison.OrdinalIgnoreCase)) return 1;
         double domain = vertical ? DomainY : DomainX;
@@ -191,7 +191,9 @@ public sealed record RawAccelSyncProfile
 /// <summary>One axis of Raw Accel's official Synchronous activation curve.</summary>
 public sealed record RawAccelSyncAxis
 {
-    double[]? gainTable;
+    // A record copy with different curve parameters must not inherit a stale LUT.
+    // The cache is keyed by object identity and does not participate in record equality.
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<RawAccelSyncAxis, double[]> GainTables = new();
     public bool Enabled { get; init; }
     public string Mode { get; init; } = "noaccel";
     public bool Gain { get; init; }
@@ -313,7 +315,7 @@ public sealed record RawAccelSyncAxis
     /// <summary>Raw Accel's Gain variant integrates the Synchronous activation and divides by speed.</summary>
     public double EvaluateGain(double speed)
     {
-        var table = gainTable ??= BuildGainTable();
+        var table = GainTables.GetValue(this, static axis => axis.BuildGainTable());
         const int start = -3, stop = 9, num = 8;
         const double xStart = 0.125;
         // Use the first LUT average as the continuous low-speed limit. Zero must not be forced to zero.
@@ -360,7 +362,7 @@ public sealed record RawAccelSyncAxis
     /// </summary>
     public double EvaluateIntegratedGainDerivative(double speed)
     {
-        var table = gainTable ??= BuildGainTable();
+        var table = GainTables.GetValue(this, static axis => axis.BuildGainTable());
         const int start = -3, stop = 9, num = 8;
         const double xStart = 0.125;
         if (!double.IsFinite(speed) || speed < 0)

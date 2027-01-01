@@ -43,6 +43,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     bool previousConfirm;
     bool previousHoldout;
     bool previousBaseline;
+    bool previousDirectionKey;
+    RawAccelTrackingDirection trackingDirection;
     bool previousRepeatBaseline;
     bool holdoutRun;
     bool baselineRun;
@@ -226,6 +228,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             if (profile != null)
                 yield return L.F($"SYNCHRONOUS  Speed {profile.X.SyncSpeed:0.###} · Motivity {profile.X.Motivity:0.###} · Gamma {profile.X.Gamma:0.###} · Smooth {profile.X.Smooth:0.###}");
         }
+        if (phase == Phase.AwaitConfirmation && baselineRun && orderSchedule == null)
+            yield return L.F($"V · TRACKING DIRECTION  {trackingDirection} · locks for this group");
         if (phase == Phase.Flick) yield return L.F($"FLICK  {Math.Min(attempts, flickTargetCount)} / {flickTargetCount}");
         if (phase == Phase.Micro) yield return L.F($"MICRO  {Math.Min(attempts, microTargetCount)} / {microTargetCount}");
         if (targetDesignId == RawAccelSyncCrossFactorDesign.DesignId)
@@ -417,6 +421,11 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         {
             if (requestedOrderScheduleId.Length == 0 && requestedInteractionStudyId.Length == 0)
             {
+                bool directionKey = Input.IsKeyPressed(Godot.Key.V);
+                if (baselineRun && directionKey && !previousDirectionKey)
+                    trackingDirection = (RawAccelTrackingDirection)(((int)trackingDirection + 1)
+                        % Enum.GetValues<RawAccelTrackingDirection>().Length);
+                previousDirectionKey = directionKey;
                 if (baseline && !previousBaseline)
                 {
                     baselineRun = !baselineRun;
@@ -1001,7 +1010,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         phase = Phase.Tracking;
         trackingStartTime = Now;
         trackingCentreYaw = G.View.ViewYaw;
-        trackingStartPitch = G.View.ViewPitch;
+        // The largest vertical half-sweep is six degrees. Keep the entire path
+        // above the floor and inside the same pitch limits as the discrete trials.
+        trackingStartPitch = targetDesignId == RawAccelSyncCrossFactorDesign.DesignId
+            ? Mathf.Clamp(G.View.ViewPitch, 6f, 10f) : G.View.ViewPitch;
         phaseStarted = Now;
         target.SetRadius(trackingTargetRadius);
         target.Visible = true;
@@ -1110,6 +1122,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             previousTrackingPreviousError = Vector2.Zero;
         }
 
+        var (yawUnit, pitchUnit) = RawAccelSyncTrackingCrossFactorDesign.DirectionVector(trackingDirection);
         double halfSweep = condition.SweepAmplitudeDeg / 2.0;
         double yawOffset;
         double yawVelocity = 0;
@@ -1138,8 +1151,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         }
 
         trackingPreviousYawOffset = (float)yawOffset;
-        float yaw = trackingCentreYaw + (float)yawOffset;
-        target.Position = G.View.Eye + PlayerView.Dir(yaw, trackingStartPitch) * trackingTargetDistance;
+        float yaw = trackingCentreYaw + (float)(yawOffset * yawUnit);
+        float pitch = trackingStartPitch + (float)(yawOffset * pitchUnit);
+        target.Position = G.View.Eye + PlayerView.Dir(yaw, pitch) * trackingTargetDistance;
         if (!scored) return;
 
         Vector2 error = AimPlusMath.CrossMinus(G.View, target.Position);
@@ -1153,8 +1167,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 targetId, "Tracking", elapsed, error.X, error.Y,
                 angularRadius, trackingTargetDistance, condition.SweepAmplitudeDeg,
                 $"distance {condition.DistanceLevel + 1}", "constant angular radius",
-                $"sweep {condition.SweepAmplitudeDeg:0.###} deg", "horizontal triangular sweep",
-                yawVelocity, 0, G.View.ViewYaw, G.View.ViewPitch)
+                $"sweep {condition.SweepAmplitudeDeg:0.###} deg", $"{trackingDirection} triangular sweep",
+                yawVelocity * yawUnit, yawVelocity * pitchUnit, G.View.ViewYaw, G.View.ViewPitch)
             {
                 TrackingDesignId = RawAccelSyncTrackingCrossFactorDesign.DesignId,
                 TrackingDesignRowIndex = condition.RowIndex,
@@ -1165,6 +1179,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 TrackingPlannedAngularSpeed = condition.AngularSpeedDegPerSecond,
                 TrackingPlannedReversalInterval = condition.ReversalIntervalSeconds,
                 TrackingObservedTargetYawDeg = yaw,
+                TrackingObservedTargetPitchDeg = pitch,
             };
             trackingAimSamples.Add(sample);
         }
@@ -1231,7 +1246,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             var trackingValidation = RawAccelSyncTrackingCrossFactorDesign.ValidateAndSummarize(
                 trackingAimSamples, trackingCrossFactorSequence,
                 acquisitionPolicy?.TrackingStableDwellMs / 1000.0,
-                acquisitionPolicy?.TrackingReacquisitionDwellMs / 1000.0);
+                acquisitionPolicy?.TrackingReacquisitionDwellMs / 1000.0, trackingDirection);
             trackingCrossFactorCells = trackingValidation.Cells;
             trackingCrossFactorValidationStatus = trackingValidation.Status;
             if (trackingValidation.IsValid)
@@ -1338,7 +1353,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 trackingCrossFactorSequence.Count > 0 ? RawAccelSyncTrackingCrossFactorDesign.DesignId : "",
                 trackingCrossFactorSequence.Count > 0 ? RawAccelSyncTrackingCrossFactorDesign.Version : 0,
                 trackingCrossFactorValidationStatus,
-                trackingCrossFactorCells);
+                trackingCrossFactorCells, trackingDirection);
             savedRecordPath = RawAccelSyncSettingsHistory.Save(record);
 
             if (savedRecordPath != null && interactionPlan != null && orderSchedule != null)
@@ -1700,6 +1715,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 return false;
             }
             targetDesignId = source.TargetDesignId ?? "";
+            trackingDirection = source.TrackingDirection;
             var persistedAcquisitionPolicy = RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(study.SourceExperimentGroupId);
             if (study.SchemaVersion >= 2)
             {
@@ -1839,6 +1855,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 return false;
             }
             targetDesignId = baseline.TargetDesignId ?? "";
+            trackingDirection = baseline.TrackingDirection;
 
             if (!RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
                     baseline.Profile, candidate.Profile, out string changedParameter))
@@ -1850,7 +1867,20 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
             if (schedule.Stage == RawAccelSyncProfileOrder.StageHoldout)
             {
-                if (RawAccelSyncSettingsHistory.LoadNonInferiorityMargins(experimentGroupId) == null)
+                var margins = RawAccelSyncSettingsHistory.LoadNonInferiorityMargins(experimentGroupId);
+                if (margins?.RequireLaterDay == true)
+                {
+                    var earliest = RawAccelSyncSettingsHistory.EarliestHoldout(groupRecords, experimentGroupId);
+                    if (!earliest.HasValue || DateTimeOffset.UtcNow < earliest.Value)
+                    {
+                        phase = Phase.Blocked;
+                        message = earliest.HasValue
+                            ? L.F($"Later-day holdout starts after {earliest.Value.ToLocalTime():yyyy-MM-dd HH:mm} local time. The slot remains due.")
+                            : L.N("No committed screening sessions found for the later-day holdout.");
+                        return false;
+                    }
+                }
+                if (margins == null)
                 {
                     phase = Phase.Blocked;
                     message = L.N("The holdout order schedule requires all six non-inferiority margins to be registered first.");
@@ -1907,6 +1937,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             }
             experimentGroupId = baselineRepeat.ExperimentGroupId;
             targetDesignId = baselineRepeat.TargetDesignId ?? "";
+            trackingDirection = baselineRepeat.TrackingDirection;
             var baselineGroupRecords = history.Where(x =>
                 string.Equals(x.ExperimentGroupId, experimentGroupId, StringComparison.Ordinal)).ToArray();
             if (RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(experimentGroupId).Count > 0
@@ -1928,7 +1959,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         }
         else
         {
-            var baseline = history.Where(x => x.IsBaseline && !x.IsHoldout
+            var baseline = history.Where(x => x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0
+                    && string.IsNullOrWhiteSpace(x.InteractionStudyId)
                     && string.Equals(x.ExperimentContextId, experimentContextId, StringComparison.Ordinal))
                 .OrderByDescending(x => x.CreatedUtc).FirstOrDefault();
             if (baseline == null)
@@ -1939,6 +1971,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             }
             experimentGroupId = baseline.ExperimentGroupId;
             targetDesignId = baseline.TargetDesignId ?? "";
+            trackingDirection = baseline.TrackingDirection;
             var groupRecords = history.Where(x => string.Equals(x.ExperimentGroupId, experimentGroupId, StringComparison.Ordinal)).ToArray();
             var schedules = RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(experimentGroupId);
             var registeredPowerPlan = RawAccelSyncSettingsHistory.LoadPowerPlan(experimentGroupId);
@@ -2026,7 +2059,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     {
         bool useCrossFactorDesign = string.Equals(
             targetDesignId, RawAccelSyncCrossFactorDesign.DesignId, StringComparison.Ordinal);
-        if (targetDesignId.Length > 0 && !useCrossFactorDesign)
+        if (!Enum.IsDefined(trackingDirection) || (targetDesignId.Length > 0 && !useCrossFactorDesign))
         {
             phase = Phase.Blocked;
             message = L.F($"Unknown target-design version '{targetDesignId}'. No trials were scored.");
@@ -2252,7 +2285,8 @@ public sealed record RawAccelSyncSettingsRunRecord(
     string TrackingCrossFactorDesignId = "",
     int TrackingCrossFactorDesignVersion = 0,
     string TrackingCrossFactorValidationStatus = "",
-    IReadOnlyList<RawAccelSyncTrackingCrossFactorDesign.CellSummary>? TrackingCrossFactorCells = null);
+    IReadOnlyList<RawAccelSyncTrackingCrossFactorDesign.CellSummary>? TrackingCrossFactorCells = null,
+    RawAccelTrackingDirection TrackingDirection = RawAccelTrackingDirection.Horizontal);
 
 public sealed record RawAccelSyncNonInferiorityMargins(
     int SchemaVersion,
@@ -2263,7 +2297,8 @@ public sealed record RawAccelSyncNonInferiorityMargins(
     double FlickOvershootIncreasePercentagePoints,
     double FlickUnderreachIncreasePercentagePoints,
     double MicroEndpointErrorIncreaseRadii,
-    double TrackingNormalizedErrorIncreaseRadii);
+    double TrackingNormalizedErrorIncreaseRadii,
+    bool RequireLaterDay = false);
 
 public enum RawAccelSyncNonInferiorityDecision
 {
@@ -3322,15 +3357,7 @@ public static class RawAccelSyncSettingsHistory
             var orderedScreening = OrderScreeningRecords(groupRecords, groupId)
                 .Where(x => x.Metrics.ValidBlocks > 0).ToArray();
             var selectionMetrics = AggregateCandidates(orderedScreening);
-            var provisional = RawAccelSynchronousSettingsFinder.Recommend(
-                selectionMetrics, holdoutConfirmed: false);
-            if (taskPriorityPolicy != null)
-            {
-                var baselineMetrics = selectionMetrics.FirstOrDefault(x =>
-                    string.Equals(x.CandidateId, powerPlan.BaselineCandidateId, StringComparison.Ordinal));
-                provisional = RawAccelSyncTaskPriority.Apply(
-                    provisional, selectionMetrics, baselineMetrics, powerPlan, taskPriorityPolicy);
-            }
+            var provisional = SelectForHoldout(selectionMetrics, powerPlan, taskPriorityPolicy);
             if (!string.Equals(provisional.CandidateId, candidateId, StringComparison.Ordinal))
             {
                 reason = "A holdout schedule can only be created for the current provisional screening winner.";
@@ -3413,6 +3440,13 @@ public static class RawAccelSyncSettingsHistory
                 && run.AcquisitionPolicy == schedule.AcquisitionPolicy
             : schedule.AcquisitionPolicy == null && run.AcquisitionPolicy == null
                 && run.SchemaVersion <= 6);
+        if (schedule.Stage == RawAccelSyncProfileOrder.StageHoldout
+            && LoadNonInferiorityMargins(schedule.ExperimentGroupId)?.RequireLaterDay == true
+            && (run?.HumanFeedback == null || run.HumanFeedback.Any(x => x.Interrupted)))
+        {
+            reason = "The later-day policy requires an uninterrupted holdout. Rest before retrying this slot.";
+            return false;
+        }
         bool valid = acquisitionPolicyMatches
             && run != null
             && run.DriverProfileManuallyConfirmed
@@ -3478,6 +3512,21 @@ public static class RawAccelSyncSettingsHistory
         }
     }
 
+    public static DateTimeOffset? EarliestHoldout(
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> records, string groupId) =>
+        OrderScreeningRecords(records, groupId).Where(x => x.Metrics.ValidBlocks > 0)
+            .Max(x => (DateTimeOffset?)x.CreatedUtc)?.AddDays(1);
+
+    internal static RawAccelSyncRecommendation SelectForHoldout(
+        IReadOnlyList<RawAccelSyncTaskMetrics> metrics, RawAccelSyncPowerPlan? plan,
+        RawAccelSyncTaskPriorityPolicy? priority)
+    {
+        var result = RawAccelSynchronousSettingsFinder.Recommend(metrics, holdoutConfirmed: false);
+        if (plan == null || priority == null) return result;
+        var baseline = metrics.FirstOrDefault(x => x.CandidateId == plan.BaselineCandidateId);
+        return RawAccelSyncTaskPriority.Apply(result, metrics, baseline, plan, priority);
+    }
+
     public static IReadOnlyList<RawAccelSyncSettingsRunRecord> OrderScreeningRecords(
         IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
         string experimentGroupId)
@@ -3514,7 +3563,7 @@ public static class RawAccelSyncSettingsHistory
             reason = "No pre-registered non-inferiority margins were supplied.";
             return false;
         }
-        if (margins.SchemaVersion != 1
+        if (margins.SchemaVersion != (margins.RequireLaterDay ? 2 : 1))
             || string.IsNullOrWhiteSpace(expectedExperimentGroupId)
             || !string.Equals(margins.ExperimentGroupId, expectedExperimentGroupId, StringComparison.Ordinal))
         {
@@ -4005,6 +4054,14 @@ public static class RawAccelSyncSettingsHistory
         int requiredScreeningSessions = powerPlan == null ? 3
             : crossFactorPowerPlan == null ? powerPlan.PlannedSessionsPerCondition
             : Math.Max(powerPlan.PlannedSessionsPerCondition, crossFactorPowerPlan.PlannedSessionsPerCondition);
+        if (powerPlan != null && screeningSchedules.Length > 0
+            && screeningSchedules.Any(schedule => validScreening.Count(run =>
+                run.OrderScheduleId == schedule.ScheduleId && run.IsBaseline) != requiredScreeningSessions
+                || validScreening.Count(run =>
+                    run.OrderScheduleId == schedule.ScheduleId && !run.IsBaseline) != requiredScreeningSessions))
+            return new("Fixed-N screening sessions required", null, previousPareto,
+                new[] { "Every scheduled pair must contain all committed baseline and candidate records." },
+                Array.Empty<string>(), "Low");
         if (baselineSessions.Length < requiredScreeningSessions)
             return new("More baseline sessions required", null, previousPareto,
                 new[] { $"Only {baselineSessions.Length} valid baseline sessions are available; the pre-registered plan requires at least {requiredScreeningSessions} per condition for every candidate comparison. Frames and trials inside one session do not increase this count." },
@@ -4059,15 +4116,8 @@ public static class RawAccelSyncSettingsHistory
         }
 
         var screeningMetrics = AggregateCandidates(validScreening);
-        var provisional = RawAccelSynchronousSettingsFinder.Recommend(screeningMetrics, holdoutConfirmed: false);
-        if (taskPriorityPolicy != null && powerPlan != null)
-        {
-            var baselineMetrics = screeningMetrics.FirstOrDefault(x =>
-                string.Equals(x.CandidateId, powerPlan.BaselineCandidateId, StringComparison.Ordinal));
-            provisional = RawAccelSyncTaskPriority.Apply(
-                provisional, screeningMetrics, baselineMetrics, powerPlan, taskPriorityPolicy);
-        }
-        else if (powerPlan != null && screeningSchedules.Length > 0)
+        var provisional = SelectForHoldout(screeningMetrics, powerPlan, taskPriorityPolicy);
+        if (taskPriorityPolicy == null && powerPlan != null && screeningSchedules.Length > 0)
         {
             provisional = provisional with
             {
@@ -4155,6 +4205,13 @@ public static class RawAccelSyncSettingsHistory
 
         var holdoutSeedSet = holdoutBase.Concat(holdoutCandidate)
             .Select(x => x.TrialSeed).Distinct().ToArray();
+        if (registeredMargins.RequireLaterDay && holdoutSeedSet.Length > 0
+            && (holdoutBase.Concat(holdoutCandidate).Any(x => x.CreatedUtc < validScreening.Max(r => r.CreatedUtc).AddDays(1)
+                || x.HumanFeedback == null || x.HumanFeedback.Any(f => f.Interrupted))
+                || validScreening.Any(x => x.TrialSeed == holdoutSeedSet[0])))
+            return new("Later-day confirmation incomplete", null, new[] { winner },
+                new[] { "A fresh layout and uninterrupted holdouts at least 24 hours after the last screening session are required." },
+                Array.Empty<string>(), "Low");
         if (holdoutSeedSet.Length > 1)
             return new("Holdout layout mismatch", null, new[] { winner },
                 new[] { "Baseline and winner holdout sessions do not share a single target-layout seed. Re-run matched holdouts using the same saved holdout layout." },
@@ -4272,7 +4329,7 @@ public static class RawAccelSyncSettingsHistory
                 {
                     "No candidate is recommended: the matched holdout did not establish non-inferiority for every predeclared guardrail.",
                     string.Join("; ", unresolved),
-                    "Collect more independent matched sessions or review the measurement design. A non-significant result is not evidence of equivalence."
+                    "Review the measurement design before starting a new independent study. The completed fixed-N sample is locked."
                 },
                 Array.Empty<string>(), "Low");
 
@@ -4287,18 +4344,23 @@ public static class RawAccelSyncSettingsHistory
         string holdoutText = unresolved.Count == 0
             ? "All six adjusted intervals established non-inferiority against the margins registered before the first holdout. Non-inferiority is not equivalence and is not proof of population-level improvement."
             : "Some guardrail comparisons remain unresolved: " + string.Join("; ", unresolved);
-        var reviewed = RawAccelSynchronousSettingsFinder.Recommend(screeningMetrics, holdoutConfirmed: true);
-        return reviewed with
+        // The holdout confirms the exact winner chosen with the registered priority.
+        // Re-running an unweighted Pareto search here would drop a weighted winner.
+        return provisional with
         {
             Status = "Holdout reviewed · non-inferiority established",
             Confidence = "Exploratory · non-inferiority on registered guardrails",
-            Reasons = reviewed.Reasons.Concat(new[]
+            Reasons = new[]
             {
                 $"Controlled parameter: {testedParameter}.",
+                $"Validated profile {winner} against baseline {baseline.CandidateId} in {holdoutBase.Length} + {holdoutCandidate.Length} independent holdout sessions.",
+                registeredMargins.RequireLaterDay
+                    ? "Later-day check passed on a new target layout at least 24 hours after screening."
+                    : "A separate later-day confirmation was not required by this policy.",
                 uncertaintyText,
                 holdoutText,
                 "Pre-registered non-inferiority margins:"
-            }).Concat(nonInferiorGuardrails).Concat(new[]
+            }.Concat(nonInferiorGuardrails).Concat(new[]
             {
                 powerPlan != null
                     ? "The registered fixed-N plan sets the pilot-SD/MDE assumptions, family-wise alpha and no-interim-look rule. Screening intervals and matched holdout contrasts are based on independent session-level observations; the two-sample normal approximation is a planning aid, not proof of achieved power or a repeated-measures model. ABBA/BAAB balances a linear position trend but cannot remove all carryover, adaptation, fatigue or day effects."
@@ -4317,7 +4379,8 @@ public static class RawAccelSyncSettingsHistory
         out string reason)
     {
         bool same =
-            baseline.MouseSensorDpi == candidate.MouseSensorDpi
+            baseline.TrackingDirection == candidate.TrackingDirection
+            && baseline.MouseSensorDpi == candidate.MouseSensorDpi
             && Math.Abs(baseline.GameSensitivity - candidate.GameSensitivity) <= 1e-6
             && Math.Abs(baseline.MousepadWidthCm - candidate.MousepadWidthCm) < 0.01f
             && Math.Abs(baseline.MousepadHeightCm - candidate.MousepadHeightCm) < 0.01f

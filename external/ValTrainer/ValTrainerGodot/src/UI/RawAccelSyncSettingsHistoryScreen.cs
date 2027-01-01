@@ -189,6 +189,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     $"{latest.DefaultPollTimeLock?.ToString() ?? "unknown"} · {latest.DefaultMinimumTimeMs?.ToString("0.###", Inv) ?? "—"}–{latest.DefaultMaximumTimeMs?.ToString("0.###", Inv) ?? "—"} ms", UiTheme.Text);
                 AddRow(rows, "Matched device time lock / clamp",
                     $"{latest.MatchedPollTimeLock?.ToString() ?? "unknown"} · {latest.MatchedMinimumTimeMs?.ToString("0.###", Inv) ?? "—"}–{latest.MatchedMaximumTimeMs?.ToString("0.###", Inv) ?? "—"} ms", UiTheme.Text);
+                AddRow(rows, "Tracking direction", latest.TrackingDirection.ToString(), UiTheme.Teal);
                 AddRow(rows, "Trial sequence seed",
                     latest.TrialSeed.ToString(Inv), UiTheme.Text);
                 if (withholdScreeningOutcomes)
@@ -1379,8 +1380,9 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     var screeningRecords = RawAccelSyncSettingsHistory.OrderScreeningRecords(groupRecords, groupId)
                         .Where(x => x.Metrics.ValidBlocks > 0).ToArray();
                     var provisional = screeningRecords.Length > 0
-                        ? RawAccelSynchronousSettingsFinder.Recommend(
-                            RawAccelSyncSettingsHistory.AggregateCandidates(screeningRecords), holdoutConfirmed: false)
+                        ? RawAccelSyncSettingsHistory.SelectForHoldout(
+                            RawAccelSyncSettingsHistory.AggregateCandidates(screeningRecords),
+                            powerPlan, RawAccelSyncSettingsHistory.LoadTaskPriorityPolicy(groupId))
                         : null;
                     bool isWinner = string.Equals(provisional?.CandidateId, candidateId, StringComparison.Ordinal);
                     bool screeningFixedNComplete = crossFactorPowerPlan == null
@@ -1900,6 +1902,17 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         var microEndpoint = AddField("Micro endpoint-error allowed increase", registered?.MicroEndpointErrorIncreaseRadii, "R");
         var trackingError = AddField("Tracking normalized-error allowed increase", registered?.TrackingNormalizedErrorIncreaseRadii, "R");
 
+        var laterDay = new CheckBox
+        {
+            Text = "Require a new layout and uninterrupted holdout at least 24 hours after screening",
+            ButtonPressed = registered?.RequireLaterDay ?? false,
+            Disabled = !editable,
+        };
+        panel.AddChild(laterDay);
+        if (registered?.RequireLaterDay == true
+            && RawAccelSyncSettingsHistory.EarliestHoldout(groupRecords, groupId) is { } earliest)
+            panel.AddChild(Paragraph(L.T($"Earliest start based on completed screening sessions: {earliest.ToLocalTime():yyyy-MM-dd HH:mm} local time."),
+                UiTheme.Body, 13, UiTheme.Text));
         var note = new Label
         {
             Text = registered != null
@@ -1943,9 +1956,9 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 }
 
                 var policy = new RawAccelSyncNonInferiorityMargins(
-                    1, groupId, DateTimeOffset.UtcNow,
+                    laterDay.ButtonPressed ? 2 : 1, groupId, DateTimeOffset.UtcNow,
                     flickHitValue, microHitValue, flickOverValue, flickUnderValue,
-                    microEndpointValue, trackingErrorValue);
+                    microEndpointValue, trackingErrorValue, laterDay.ButtonPressed);
                 if (RawAccelSyncSettingsHistory.TrySaveNonInferiorityMargins(groupRecords, policy, out string reason))
                     Main.I.ShowRawAccelSyncSettingsHistory();
                 else

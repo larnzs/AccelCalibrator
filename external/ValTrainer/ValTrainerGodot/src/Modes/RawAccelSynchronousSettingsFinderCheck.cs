@@ -1022,6 +1022,10 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && recommendation.CandidateId == "winner"
             && recommendation.Confidence.Contains("non-inferiority", StringComparison.OrdinalIgnoreCase));
 
+        var laterDayMargins = testMargins with { SchemaVersion = 2, RequireLaterDay = true };
+        Check("A same-day holdout cannot satisfy a registered later-day confirmation",
+            RawAccelSyncSettingsHistory.Recommendation(successfulHistory, laterDayMargins).Status
+                == "Later-day confirmation incomplete");
         var missingMarginGroup = "holdout-no-margin-" + Guid.NewGuid().ToString("N");
         var missingMarginHistory = successfulHistory.Select(x => x with
             { ExperimentGroupId = missingMarginGroup }).ToArray();
@@ -1594,6 +1598,15 @@ public static class RawAccelSynchronousSettingsFinderCheck
             !oaDuplicateCheck.IsValid);
 
         var oaProfile = RawAccelSyncProfile.FromSettingsProfile(CreateProfile(1000, 0));
+        var coldAxis = oaProfile.X with { };
+        double zeroGain = oaProfile.X.EvaluateGain(0);
+        var copiedAxis = oaProfile.X with { Motivity = 2.5 };
+        var freshAxis = coldAxis with { Motivity = 2.5 };
+        Check("Gain lookup caches remain isolated across record copies and preserve the zero-speed limit",
+            coldAxis == oaProfile.X
+            && Math.Abs(oaProfile.EvaluateAxisMultiplierAtSyncRatio(0, false) - zeroGain) < 1e-9
+            && Math.Abs(copiedAxis.EvaluateGain(0) - freshAxis.EvaluateGain(0)) < 1e-9
+            && Math.Abs(copiedAxis.EvaluateGain(0) - zeroGain) > 1e-4);
         var oaRecords = new List<RawAccelSyncSettingsRunRecord>();
         for (int session = 0; session < 3; session++)
         {
@@ -1786,6 +1799,22 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && trackingSessionValidation.Cells.Count == RawAccelSyncTrackingCrossFactorDesign.RowsPerSession
             && trackingSessionValidation.Cells.All(x => x.SampleCount == 160
                 && x.ReversalCount >= 2 && x.JitterResidualRmsRadii.HasValue));
+        foreach (var direction in Enum.GetValues<RawAccelTrackingDirection>())
+        {
+            var (vx, vy) = RawAccelSyncTrackingCrossFactorDesign.DirectionVector(direction);
+            var rotatedSamples = trackingSyntheticSamples.Select(x => x with
+            {
+                TargetYawVelocityDegPerSecond = vx * x.TargetYawVelocityDegPerSecond,
+                TargetPitchVelocityDegPerSecond = vy * x.TargetYawVelocityDegPerSecond,
+                TrackingObservedTargetYawDeg = vx * x.TrackingObservedTargetYawDeg,
+                TrackingObservedTargetPitchDeg = 8 + vy * x.TrackingObservedTargetYawDeg
+            }).ToArray();
+            var rotated = RawAccelSyncTrackingCrossFactorDesign.ValidateAndSummarize(
+                rotatedSamples, trackingSequenceA, direction: direction);
+            Check($"15.8 {direction} preserves sweep and counts each reversal once",
+                rotated.IsValid && rotated.Cells.Select(x => x.ReversalCount)
+                    .SequenceEqual(trackingSessionValidation.Cells.Select(x => x.ReversalCount)));
+        }
         var outOfOrder = trackingSyntheticSamples.ToArray();
         (outOfOrder[1], outOfOrder[2]) = (outOfOrder[2], outOfOrder[1]);
         Check("15.8 invalid capture order and truncated row edges cannot be repaired by sorting",

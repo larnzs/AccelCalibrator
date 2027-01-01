@@ -4,6 +4,8 @@ using System.Linq;
 
 namespace ValTrainer.Modes;
 
+public enum RawAccelTrackingDirection { Horizontal, Vertical, DiagonalUp, DiagonalDown }
+
 /// <summary>
 /// Versioned 3×3×3 continuous Tracking trajectory design. It crosses world distance,
 /// angular target speed and the time between direction reversals. Target angular radius is
@@ -20,6 +22,19 @@ public static class RawAccelSyncTrackingCrossFactorDesign
     public const double SegmentSeconds = ScoredSecondsPerRow + TransitionSecondsPerRow;
     public const double SessionDurationSeconds = RowsPerSession * SegmentSeconds;
     public const int ModelColumnCount = 19;
+
+    public static (double Yaw, double Pitch) DirectionVector(RawAccelTrackingDirection direction)
+    {
+        double diagonal = Math.Sqrt(0.5);
+        return direction switch
+        {
+            RawAccelTrackingDirection.Horizontal => (1, 0),
+            RawAccelTrackingDirection.Vertical => (0, 1),
+            RawAccelTrackingDirection.DiagonalUp => (diagonal, diagonal),
+            RawAccelTrackingDirection.DiagonalDown => (diagonal, -diagonal),
+            _ => throw new ArgumentOutOfRangeException(nameof(direction))
+        };
+    }
 
     static readonly double[] Distances = { 12.0, 18.0, 24.0 };
     static readonly double[] AngularSpeeds = { 4.0, 8.0, 12.0 };
@@ -218,8 +233,12 @@ public static class RawAccelSyncTrackingCrossFactorDesign
         IReadOnlyList<RawAccelSyncAimSample>? samples,
         IReadOnlyList<Condition>? sequence,
         double? stableReacquisitionDwellSeconds = null,
-        double? reacquisitionDwellSeconds = null)
+        double? reacquisitionDwellSeconds = null,
+        RawAccelTrackingDirection direction = RawAccelTrackingDirection.Horizontal)
     {
+        if (!Enum.IsDefined(direction))
+            return new(false, Array.Empty<CellSummary>(), new[] { "Unknown tracking direction." });
+        var (yawUnit, pitchUnit) = DirectionVector(direction);
         var errors = new List<string>();
         if (sequence == null || sequence.Count != RowsPerSession)
             return new(false, Array.Empty<CellSummary>(), new[] { "The planned Tracking sequence must contain exactly 27 rows." });
@@ -275,7 +294,10 @@ public static class RawAccelSyncTrackingCrossFactorDesign
                 && Math.Abs(x.TargetRadiusDeg - condition.TargetAngularRadiusDeg) < 0.05
                 && Math.Abs(x.TargetAmplitudeDeg - condition.SweepAmplitudeDeg) < 0.1
                 && x.TrackingObservedTargetYawDeg is { } targetYaw && double.IsFinite(targetYaw)
-                && Math.Abs(Math.Abs(x.TargetYawVelocityDegPerSecond) - condition.AngularSpeedDegPerSecond) < 0.1);
+                && (pitchUnit == 0 || x.TrackingObservedTargetPitchDeg is { } pitch && double.IsFinite(pitch))
+                && Math.Abs(x.TargetYawVelocityDegPerSecond * pitchUnit - x.TargetPitchVelocityDegPerSecond * yawUnit) < 0.01
+                && Math.Abs(Math.Abs(x.TargetYawVelocityDegPerSecond * yawUnit
+                    + x.TargetPitchVelocityDegPerSecond * pitchUnit) - condition.AngularSpeedDegPerSecond) < 0.1);
             if (!identityValid)
             {
                 errors.Add($"Tracking row {condition.RowIndex} has a planned/observed geometry or velocity mismatch.");
@@ -314,24 +336,47 @@ public static class RawAccelSyncTrackingCrossFactorDesign
                 errors.Add($"Tracking row {condition.RowIndex} contains a scored-sample gap beyond the integrity limit.");
                 continue;
             }
-            double observedYawRange = rowSamples.Max(x => x.TrackingObservedTargetYawDeg!.Value)
-                - rowSamples.Min(x => x.TrackingObservedTargetYawDeg!.Value);
+            // Resolve the observed motion along the registered yaw/pitch axis. Keep the
+            // orthogonal error for radial accuracy, and count one reversal per diagonal turn.
+            double originYaw = rowSamples[0].TrackingObservedTargetYawDeg!.Value;
+            double originPitch = rowSamples[0].TrackingObservedTargetPitchDeg ?? 0;
+            double Along(RawAccelSyncAimSample sample) =>
+                (sample.TrackingObservedTargetYawDeg!.Value - originYaw) * yawUnit
+                + ((sample.TrackingObservedTargetPitchDeg ?? 0) - originPitch) * pitchUnit;
+            double observedSweep = rowSamples.Max(Along) - rowSamples.Min(Along);
+            if (rowSamples.Any(x => Math.Abs((x.TrackingObservedTargetYawDeg!.Value - originYaw) * pitchUnit
+                - ((x.TrackingObservedTargetPitchDeg ?? 0) - originPitch) * yawUnit) > 0.05))
+            {
+                errors.Add($"Tracking row {condition.RowIndex} departed from its registered movement axis.");
+                continue;
+            }
             double amplitudeTolerance = Math.Max(0.25, condition.AngularSpeedDegPerSecond * medianInterval * 2.1);
-            if (Math.Abs(observedYawRange - condition.SweepAmplitudeDeg) > amplitudeTolerance)
+            if (Math.Abs(observedSweep - condition.SweepAmplitudeDeg) > amplitudeTolerance)
             {
                 errors.Add($"Tracking row {condition.RowIndex} observed sweep amplitude does not match the registered trajectory.");
                 continue;
             }
 
+            if (pitchUnit != 0)
+            {
+                rowSamples = rowSamples.Select(x => x with
+                {
+                    TargetYawVelocityDegPerSecond = x.TargetYawVelocityDegPerSecond * yawUnit
+                        + x.TargetPitchVelocityDegPerSecond * pitchUnit,
+                    TargetPitchVelocityDegPerSecond = 0,
+                    ViewYawDeg = Math.IEEERemainder(x.ViewYawDeg - originYaw, 360) * yawUnit
+                        + (x.ViewPitchDeg - originPitch) * pitchUnit,
+                }).ToArray();
+            }
             var reversalTimes = new List<double>();
             int previousDirection = 0;
             foreach (var sample in rowSamples)
             {
-                int direction = Math.Sign(sample.TargetYawVelocityDegPerSecond);
-                if (direction == 0) continue;
-                if (previousDirection != 0 && direction != previousDirection)
+                int sign = Math.Sign(sample.TargetYawVelocityDegPerSecond);
+                if (sign == 0) continue;
+                if (previousDirection != 0 && sign != previousDirection)
                     reversalTimes.Add(sample.TimeSeconds);
-                previousDirection = direction;
+                previousDirection = sign;
             }
             if (reversalTimes.Count < 2)
             {
@@ -387,7 +432,7 @@ public static class RawAccelSyncTrackingCrossFactorDesign
 
     internal static bool HasValidCells(RawAccelSyncSettingsRunRecord run)
     {
-        if (run.TrackingCrossFactorDesignId != DesignId || run.TrackingCrossFactorDesignVersion != Version
+        if (!Enum.IsDefined(run.TrackingDirection) || run.TrackingCrossFactorDesignId != DesignId || run.TrackingCrossFactorDesignVersion != Version
             || !(run.TrackingCrossFactorValidationStatus ?? "").StartsWith("PASS", StringComparison.Ordinal)
             || run.TrackingCrossFactorCells is not { Count: RowsPerSession } cells)
             return false;
@@ -420,7 +465,8 @@ public static class RawAccelSyncTrackingCrossFactorDesign
             .GroupBy(x => x.RunId, StringComparer.Ordinal)
             .Select(x => x.First()).ToArray();
 
-        if (valid.Length == 0) return Array.Empty<InteractionSummary>();
+        if (valid.Length == 0 || valid.Any(x => x.TrackingDirection != valid[0].TrackingDirection))
+            return Array.Empty<InteractionSummary>();
         var output = new List<InteractionSummary>();
         foreach (var metric in Metrics)
         foreach (var pair in FactorPairs)
