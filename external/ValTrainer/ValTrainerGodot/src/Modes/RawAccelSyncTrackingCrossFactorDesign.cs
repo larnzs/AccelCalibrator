@@ -54,9 +54,16 @@ public static class RawAccelSyncTrackingCrossFactorDesign
         double? NormalizedErrorP95,
         double? JitterResidualRmsRadii,
         double? JitterResidualRmsDeg,
+        double? JitterResidualP95Radii,
+        double? JitterResidualP95Deg,
+        double? ReversalErrorBeforeRadii,
         double? ReversalErrorAfterRadii,
         double? ReversalOverrunRadii,
-        double? ResponseLagMs);
+        double? ResponseLagMs,
+        double? ResponseLeadMs,
+        double? ReacquisitionMs,
+        double? StableReacquisitionMs,
+        int StableReacquisitionCount);
 
     public sealed record ValidationResult(
         bool IsValid,
@@ -182,7 +189,8 @@ public static class RawAccelSyncTrackingCrossFactorDesign
     public static ValidationResult ValidateAndSummarize(
         IReadOnlyList<RawAccelSyncAimSample>? samples,
         IReadOnlyList<Condition>? sequence,
-        double? stableReacquisitionDwellSeconds = null)
+        double? stableReacquisitionDwellSeconds = null,
+        double? reacquisitionDwellSeconds = null)
     {
         var errors = new List<string>();
         if (sequence == null || sequence.Count != RowsPerSession)
@@ -306,7 +314,7 @@ public static class RawAccelSyncTrackingCrossFactorDesign
             }
 
             var rowAnalysis = RawAccelSyncTrialAnalyzer.AnalyzeTracking(
-                rowSamples, stableReacquisitionDwellSeconds, null);
+                rowSamples, stableReacquisitionDwellSeconds, reacquisitionDwellSeconds);
             if (rowAnalysis.TargetReversalCount < 2)
             {
                 errors.Add($"Tracking row {condition.RowIndex} reversal metrics could not be estimated.");
@@ -325,8 +333,15 @@ public static class RawAccelSyncTrackingCrossFactorDesign
                 condition.SweepAmplitudeDeg, condition.TargetAngularRadiusDeg,
                 rowSamples.Length, rowAnalysis.TargetReversalCount, rms, p95,
                 rowAnalysis.JitterResidualRmsRadii, rowAnalysis.JitterResidualRmsDeg,
+                rowAnalysis.JitterResidualP95Radii, rowAnalysis.JitterResidualP95Deg,
+                rowAnalysis.MedianReversalErrorBeforeRadii,
                 rowAnalysis.MedianReversalErrorAfterRadii,
-                rowAnalysis.MedianReversalOverrunRadii, rowAnalysis.MedianCrosshairResponseLagMs));
+                rowAnalysis.MedianReversalOverrunRadii,
+                rowAnalysis.MedianCrosshairResponseLagMs,
+                rowAnalysis.MedianCrosshairResponseLeadMs,
+                rowAnalysis.MedianReacquisitionAfterReversalMs,
+                rowAnalysis.MedianStableReacquisitionAfterReversalMs,
+                rowAnalysis.StableReacquisitionCount));
         }
 
         bool complete = summaries.Count == RowsPerSession
