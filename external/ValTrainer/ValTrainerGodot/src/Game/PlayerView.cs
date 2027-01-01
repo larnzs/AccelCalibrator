@@ -10,6 +10,19 @@ public sealed class PlayerView
 {
     public const float HipHFov = 103f;
     public const float DegPerCount = 0.07f;
+    public const float SourceDegPerCount = 0.022f;
+    public static float DisplaySens(float canonical, bool source) =>
+        source ? canonical * DegPerCount / SourceDegPerCount : canonical;
+    public static float CanonicalSens(float displayed, bool source) =>
+        source ? displayed * SourceDegPerCount / DegPerCount : displayed;
+    public static float HorizontalFov(bool source, float reference, float aspect) =>
+        source && float.IsFinite(reference) && aspect > 0 && float.IsFinite(aspect)
+            ? Mathf.Clamp(Mathf.RadToDeg(2 * Mathf.Atan(Mathf.Tan(Mathf.DegToRad(
+                Mathf.Clamp(reference, 60, 120) / 2)) * aspect * 0.75f)), 1, 169)
+            : HipHFov;
+
+    public float BaseFov = HipHFov;
+    public float VerticalRatio = 1;
     public const float EyeHeight = 1.65f; // eye level == bot head centre
 
     public Vector3 Eye = new(0, EyeHeight, 0);
@@ -25,9 +38,9 @@ public sealed class PlayerView
     public void Look(Vector2 counts, float sens, float zoomMult)
     {
         float k = DegPerCount * sens * (Zoom > 1f ? zoomMult / Zoom : 1f);
-        if (!float.IsFinite(counts.X * k) || !float.IsFinite(counts.Y * k)) return; // a NaN view would stick for good
+        if (!float.IsFinite(counts.X * k) || !float.IsFinite(counts.Y * k * VerticalRatio)) return; // a NaN view would stick for good
         Yaw += counts.X * k;
-        Pitch = Mathf.Clamp(Pitch - counts.Y * k, -89f, 89f);
+        Pitch = Mathf.Clamp(Pitch - counts.Y * k * VerticalRatio, -89f, 89f);
         if (Yaw > 180f) Yaw -= 360f;
         if (Yaw < -180f) Yaw += 360f;
     }
@@ -43,7 +56,7 @@ public sealed class PlayerView
     }
 
     /// <summary>Horizontal FOV on screen at the current <see cref="VisualZoom"/> (degrees).</summary>
-    public float HFov => Mathf.RadToDeg(2f * Mathf.Atan(Mathf.Tan(Mathf.DegToRad(HipHFov / 2f)) / VisualZoom));
+    public float HFov => Mathf.RadToDeg(2f * Mathf.Atan(Mathf.Tan(Mathf.DegToRad(BaseFov / 2f)) / VisualZoom));
 
     public float AngleTo(Vector3 target)
     {

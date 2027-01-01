@@ -430,7 +430,7 @@ public static class NativeSessionAnalyzer
                 && Math.Abs(e.BasePitchAfter) < 88.5)
             {
                 double actual = e.BasePitchAfter - e.BasePitchBefore;
-                double wanted = -e.Dy * scale;
+                double wanted = -e.Dy * scale * e.VerticalRatio;
                 pitchErrors.Add(actual - wanted);
                 pitchGains.Add(-actual / e.Dy);
             }
@@ -717,7 +717,7 @@ public static class NativeSessionAnalyzer
                 && Math.Abs(current.BasePitchAfter) < 88.5)
             {
                 double actualPitch = current.BasePitchAfter - current.BasePitchBefore;
-                double gain = Math.Abs(actualPitch / current.Dy) / scale;
+                double gain = Math.Abs(actualPitch / current.Dy) / (scale * current.VerticalRatio);
                 double speed = Math.Abs(current.Dy) / dt;
                 vertical.Add(new NativeResponseObservation(speed, gain));
             }

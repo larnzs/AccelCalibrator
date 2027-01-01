@@ -300,9 +300,10 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 var rows = VBox(0);
                 card.AddChild(rows);
                 var snapshot = latest.Profile;
+                rows.AddChild(RawAccelEditor.Create(this, Rebuild, snapshot));
                 if (latest.ExperimentContextId?.StartsWith(RawAccelSynchronousSettingsFinderMode.DirectionalPrefix, StringComparison.Ordinal) == true)
                 {
-                    AddRow(rows, "Directional Lab", snapshot.Combined ? $"Combined · Lp {snapshot.LpNorm:0.###}" : "By Component", UiTheme.Teal);
+                    AddRow(rows, "Directional calibration", snapshot.Combined ? $"Combined · Lp {snapshot.LpNorm:0.###}" : "By Component", UiTheme.Teal);
                     AddRow(rows, "Domain X/Y · Range X/Y", $"{snapshot.DomainX:0.###}/{snapshot.DomainY:0.###} · {snapshot.RangeX:0.###}/{snapshot.RangeY:0.###}", UiTheme.Text);
                     AddRow(rows, "Cap · Rotation · Snap", $"{snapshot.InputSpeedCap:0.###} · {snapshot.RotationDegrees:0.###}° · {snapshot.SnapDegrees:0.###}°", UiTheme.Text);
                     AddRow(rows, "Output ratios Y/X · L/R · U/D", $"{snapshot.YxOutputDpiRatio:0.###} · {snapshot.LrOutputDpiRatio:0.###} · {snapshot.UdOutputDpiRatio:0.###}", UiTheme.Text);
@@ -329,7 +330,9 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     $"{latest.DpiResolution.Normalization} / {latest.DpiResolution.RawAccelDeviceDpi?.ToString("0.###", Inv) ?? "Unknown"}", UiTheme.Text);
                 AddRow(rows, "X reference bracket before cap", latest.DpiResolution.Bracket is { } bracket
                     ? $"{bracket.Minimum:0.###} – {bracket.Maximum:0.###} · Domain ×{latest.DpiResolution.DomainScale:0.###}" : "Unknown", UiTheme.Text);
-                AddRow(rows, "Game Sensitivity", latest.GameSensitivity.ToString("0.0000000000", Inv), UiTheme.Text);
+                double displayX = Game.PlayerView.DisplaySens((float)latest.GameSensitivity, latest.SourceControls);
+                AddRow(rows, latest.SourceControls ? "Source X / Y · HFOV" : "VALORANT X / Y · HFOV",
+                    $"{displayX:0.######} / {displayX * latest.VerticalRatio:0.######} · {latest.HorizontalFov:0.##}°", UiTheme.Text);
                 AddRow(rows, "Output DPI / factor",
                     $"{latest.Profile.OutputDpi:0.###} / {(latest.Profile.OutputDpi / RawAccelSynchronousSettingsFinder.StandardOutputDpi):0.###}", UiTheme.Text);
                 AddRow(rows, "Mousepad / Playstyle",
@@ -842,7 +845,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     body.AddChild(Paragraph(L.T(analysis.RefinementGuidance), UiTheme.Body, 13, UiTheme.Dim));
                 }
             }
-            body.AddChild(Paragraph(L.T("Profiles are applied and verified manually in Raw Accel. The Finder only validates the loaded snapshot; it never writes settings.json or changes the active kernel driver."),
+            body.AddChild(Paragraph(L.T("Apply a trial with the editor or Raw Accel before launching the expected cell. Verify the active driver profile manually."),
                 UiTheme.Body, 12, UiTheme.Dim));
             return panel;
         }

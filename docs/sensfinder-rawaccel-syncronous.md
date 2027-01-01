@@ -10,10 +10,10 @@ Design a dedicated **Raw Accel Synchronous Settings Finder** that evaluates and 
 
 The finder must not be confused with the ordinary Sens Finder:
 
-- In this mode, in-game sensitivity is fixed at exactly **3.1818181818**.
+- Choose horizontal and vertical sensitivity, sensitivity units and FOV in Aim settings. Keep those values consistent within each experiment group.
 - The finder must not vary the game sensitivity during trials.
 - The experiment is about the behaviour of the external Raw Accel Synchronous profile and its settings.
-- Raw Accel remains an external kernel-mode driver. ValTrainer must not implement, simulate, control, install, or reapply the driver input pipeline. The user changes driver settings externally; ValTrainer records the declared profile snapshot and the user's manual confirmation.
+- ValTrainer can prepare one user-approved edit between runs and invoke the player's Raw Accel writer. The game never installs a driver or applies the external curve twice. Manually confirm the active profile before each recording.
 - **XY ratio** and **Rotation** are separate experimental dimensions and are out of scope for the initial Gain experiment. Keep them fixed between compared profiles.
 - The first experiment is **Gain ON vs Gain OFF**. For the next independent calibration stage, Gain is held **ON** while Gamma is varied. Other parameters such as Motivity, Sync Speed, Smooth, Domain and Range must remain fixed during a Gamma comparison.
 
@@ -582,7 +582,7 @@ The official baseline is **Smooth = 0.5**. The Finder should use it as the neutr
 **Stage A — isolate curve shape**
 
 - Keep Gain ON.
-- Fix game sensitivity at **3.1818181818**.
+- Keep the player's game sensitivity constant across the comparison.
 - Fix Motivity, Gamma, Sync Speed, Domain, Range, Output DPI, input mode, Lp norm, XY ratios, Rotation, speed caps, DPI and polling rate.
 - Hold Input Speed, Scale and Output Half-life values unchanged across every candidate.
 - Compare a small Smooth bracket such as 0, 0.25, 0.5, 0.75 and 1, provided those values are accepted by the user's Raw Accel version/configuration.
@@ -682,7 +682,7 @@ The useful way to understand Motivity is to look at both endpoints and the total
 
 This is why a seemingly small increase in Motivity can substantially widen the range the player has to control. Going from 1.5 to 2.0 does not merely add a little more top-end acceleration: the low side also falls from about 0.667 to 0.5, and the total upper-to-lower ratio increases from 2.25× to 4×.
 
-If the normalized baseline is the project's fixed game sensitivity convention (Source-equivalent 1, represented by in-game sensitivity **3.1818181818**), these are multipliers around that baseline. For example, Motivity 1.5 has asymptotic output scales of approximately \(3.181818\times0.667=2.1212\) and \(3.181818\times1.5=4.7727\), before any separate output scaling. The in-game sensitivity itself remains fixed; these are effective output scales, not changes to the game setting.
+For a chosen sensitivity S and Motivity 1.5, the asymptotic scales are approximately 0.667 × S and 1.5 × S before separate output scaling. Apply the respective game sensitivity on each axis.
 
 ### 7.3 Critical distinction: Gain ON versus the sensitivity curve
 
@@ -840,7 +840,7 @@ Recommended staged process:
 
 **Stage A — baseline comparison**
 
-- Keep Gain ON and in-game sensitivity fixed at **3.1818181818**.
+- Keep Gain ON and the chosen game sensitivity fixed.
 - Keep Gamma, Smooth, Sync Speed, Domain, Range, Output DPI, input mode, Lp norm, XY ratio, Rotation, speed caps, half-lives, DPI and polling rate fixed.
 - Compare Motivity 1.25 and 1.5 using the same task seeds and balanced/counterbalanced blocks.
 - Record the complete imported profile snapshot and require manual user confirmation for each externally changed profile.
@@ -1088,7 +1088,7 @@ The Finder should search for a Sync Speed that balances flick, tracking and move
 
 - For 400 DPI with normalization OFF, screen Sync Speed candidates **1, 2, 3, 4, 5**.
 - For other DPIs, scale that bracket proportionally using the formula above.
-- Keep Gain ON, game sensitivity at **3.1818181818**, and Motivity, Gamma, Smooth, Domain, Range, Output DPI, filters, input mode, Lp norm, DPI and polling configuration fixed.
+- Keep Gain ON, game sensitivity, and Motivity, Gamma, Smooth, Domain, Range, Output DPI, filters, input mode, Lp norm, DPI and polling configuration fixed.
 - Use matched task seeds and balanced / counterbalanced blocks. The user changes Sync Speed externally in Raw Accel; ValTrainer records the profile snapshot and manual confirmation only.
 
 **Stage C — refine near the best region**
@@ -1404,7 +1404,7 @@ Do not replace raw hit rate or overshoot metrics with throughput. Report through
 | Physical input speed | Consent-gated Raw Accel Original Input (setExtraInfo) with device resolution, speed quantiles and curve exposure (15.4) | Not independent USB/HID capture; active kernel profile and callback batch timing remain unverified |
 | Statistics | Six primary endpoints, fixed N, task priority, interaction registration for 30 or 45 endpoints, optional holdout NI planning | Verify pilot assumptions, repeatability and new-day robustness with real users. |
 
-Important current-code distinction: the original Raw Accel Sens Finder remains a Base Sens comparison path and sets G.TrialSens from the block candidate. The Synchronous Settings Finder is a separate, read-only experiment described in Sections 14–15: it compares supported Synchronous profile settings without changing G.TrialSens or writing Raw Accel settings. The two modes share target-relative analysis concepts but are not the same optimizer.
+The Base Sens Finder varies G.TrialSens. Synchronous comparisons leave game sensitivity unchanged and vary the external profile between runs using the editor in 15.9 or Raw Accel itself.
 
 ### 9.12 Recommended decision model — do not let one score hide a failure
 
@@ -1550,7 +1550,7 @@ The recommendation engine should combine three evidence layers, but never merge 
 
 - Game Settings DPI and its source.
 - Resolved Raw Accel Device DPI normalization and matched device assignment.
-- Game sensitivity fixed at **3.1818181818**.
+- Player-selected sensitivity, fixed within the group.
 - Input mode, Lp norm, Domain / Range, Output DPI and filter configuration.
 - Profile snapshot, manual confirmation, timing quality, sample gaps and dropped data.
 - Test order, task seed, block / session, warm-up state and user comfort / fatigue feedback.
@@ -1665,7 +1665,7 @@ Some settings can produce similar visible effects. The Finder must hold confound
 | Motivity × Range | Range scales the curve's deviation from unity: \(M_R=1+(M-1)R\). | Hold Range at 1 for the core Motivity experiment. Do not use high Range to imitate high Motivity. |
 | Gain × every curve parameter | Gain changes whether the Synchronous shape defines sensitivity or Gain, and therefore changes output velocity. | Calibrate under the chosen Gain mode; do not transfer parameter winners from the other mode without a new validation. |
 | Output DPI × curve scale | Output DPI is a global post-curve scale and can make the whole profile feel too fast / slow without changing its relative shape. | Keep Output DPI fixed during shape calibration. Diagnose global scale separately from transition shape. |
-| Game sensitivity × Output DPI | Both affect final camera response, but the project requires game sensitivity to stay fixed. | Keep Game Sens at exactly 3.1818181818; if global scale is later tested, do so via a separate driver-side experiment. |
+| Game sensitivity × Output DPI | Both affect final camera response, but the project requires game sensitivity to stay fixed. | Keep Game Sens unchanged within each group; if global scale is later tested, do so via a separate driver-side experiment. |
 | Whole / Combined × By Component × Lp norm | Changes how two-dimensional counts become the speed supplied to the curve. | Freeze the mode and norm during all one-variable tests. |
 | X/Y and directional ratios | Can imitate a curve problem that occurs only in vertical, horizontal or one travel direction. | Run horizontal, vertical, diagonal and mirrored-direction checks; flag axis mismatch instead of changing Sync Speed. |
 | Half-life smoothing × Smooth | One changes time history; the other changes static curve shape. | Hold all half-lives fixed during Smooth tests; test them later as a distinct temporal-filter family. |
@@ -1699,7 +1699,7 @@ The Finder should use a coarse-to-fine, dependency-aware sequence:
 
 - Resolve the game DPI and Raw Accel normalization fields.
 - Confirm the Synchronous profile snapshot and manual profile confirmation.
-- Confirm Game Sens = 3.1818181818, input mode, DPI, time / polling configuration and fixed profile fields.
+- Confirm the chosen X/Y sensitivities and FOV, input mode, DPI, time / polling configuration and fixed profile fields.
 - Verify no hidden mismatch in profile assignment, Device DPI, Domain, Range, Output DPI, rotation, angle snapping or half-lives.
 - Capture a baseline session using the player's current profile before changing any candidate.
 
@@ -1832,7 +1832,7 @@ Use two externally configured profiles that differ only in Gain:
 
 Keep all of the following identical:
 
-- In-game sensitivity: **3.1818181818**
+- In-game sensitivity follows the player's X and Y settings.
 - DPI and polling rate
 - Synchronous profile type
 - Motivity
@@ -1929,9 +1929,9 @@ The Synchronous Settings Finder is a constrained prototype of this design, not y
 
 ### 14.1 Implemented in the current prototype
 
-1. **Separate, read-only experiment path.** The Synchronous Settings Finder is independent from Standard Sens Finder and Raw Accel Base Sens Finder. It does not modify `G.TrialSens`, write `settings.json`, control the external driver, or apply a second acceleration transform to game input.
-2. **Fixed game sensitivity and DPI provenance.** Preflight requires Game Sensitivity to already equal **3.1818181818**. Mouse Sensor DPI comes from Game Settings; the user must explicitly confirm the currently configured value before Finder preflight can pass. The legacy display default of 800 is not accepted as proof of hardware DPI. Raw Accel Device DPI is resolved separately; a matched device with no explicit Device DPI does not inherit Default Device DPI. An ambiguous assignment blocks conversion.
-3. **Constrained driver model.** The current first-search scope is Whole/Combined, Euclidean `LpNorm = 2`, equal X/Y Domain and Range weights, Output DPI 1000, neutral directional output ratios, no Input Speed Cap, and zero Rotation / Angle Snapping. The opt-in Directional Lab in Section 15.9 has a separate preflight and experiment identity. Domain scaling is applied once to the empirical Sync Speed reference; polling rate is not treated as a direct multiplier.
+1. **Independent experiment path.** The Synchronous Finder reads immutable snapshots during play. The optional editor operates between sessions. It never modifies G.TrialSens.
+2. **Game sensitivity and DPI provenance.** Preflight accepts positive finite sensitivity. Mouse Sensor DPI comes from Game Settings; the user must explicitly confirm the currently configured value before Finder preflight can pass. The legacy display default of 800 is not accepted as proof of hardware DPI. Raw Accel Device DPI is resolved separately; a matched device with no explicit Device DPI does not inherit Default Device DPI. An ambiguous assignment blocks conversion.
+3. **Unified directional model.** Both Whole and By Component support directional calibration in the same Finder. Keep the input mode fixed per group. See 15.9.
 4. **Formula fidelity.** Gain ON uses the official two-partition integration procedure and float-stored LUT samples. Effective Sensitivity is the integrated LUT divided by speed; Actual Gain is the derivative of the driver's piecewise-linear LUT output-velocity function. Gain OFF uses the legacy sensitivity curve and derives (G(v)=S(v)+vS'(v)). Output velocity, effective sensitivity and actual Gain remain separate.
 5. **Exploratory setup and persisted profile-order schedules.** Press **B** to create a new baseline group and complete one exploratory baseline run. Complete one exploratory preview run for each one-parameter candidate; these previews define the compared profile snapshots but are not pooled into scheduled estimates. In Synchronous History, create an immutable order of complete eight-session blocks for each baseline/candidate pair. The stored pattern alternates between **ABBA-BAAB** and **BAAB-ABBA** across schedule creation. Every block has four A (baseline) and four B (candidate) sessions, an equal sum of sequence positions for both conditions, user-entered positive warm-up and minimum-rest durations, and a persisted next-slot index. Each session requires explicit manual profile confirmation, an unscored familiarization phase and a rest acknowledgement before scoring. The imported profile signature is checked against the scheduled condition; the live kernel driver's active state is not independently verified. Only valid sessions committed to the schedule enter screening analysis. A separate fixed-N holdout order is available only for the provisional winner after all screening orders are complete and the six non-inferiority margins are registered. Legacy groups without an order schedule retain their previous B/R/H workflow.
 6. **Versioned pairwise-balanced target design (15.7 / OA72).** Every new baseline group uses target design oa72-pb-v1: 72 unique rows per discrete task, generated from the complete 3×3×8 distance × angular-size × direction grid with one preselected order-3 Latin square assigning the three amplitude levels for each direction. Flick distance spans 18–32 m; Micro spans 10–18 m. Angular radius uses 0.75×, 1.0× and 1.25× the radius of a 0.14-unit target at 18 m. Flick amplitude bands are direction-feasible terciles (horizontal 8–34°, vertical 8–14°, diagonal 8–20°); Micro uses 1.2–5.5° across directions. The eight approach directions are horizontal left/right, vertical up/down and four diagonals. Actual measured distance, angular radius, amplitude and direction are stored separately from the planned row.
@@ -1981,7 +1981,7 @@ The following list tracks the next research steps after the current Section 14 p
 6. **Factorial interaction studies.** Section 15.6 supports all six pairs across Sync Speed, Motivity, Gamma and Smooth. Each 2×2 experiment uses its own immutable study, pilot assumptions, family-wise intervals and fresh sessions. A narrower follow-up requires a new baseline.
 7. **Target design.** Sections 15.7–15.8 cover OA72 and 27 continuous Tracking conditions. See 15.7.1 for the 30-outcome plan and the optional joint 45-outcome family.
 8. **Task-priority policy and composite decision (Sections 10.9 / 11) — implemented in the current prototype.** After the six-endpoint power plan and before the first screening order, the user must pre-register Balanced, Flick-priority or Tracking-priority, the applicable weights and a rationale. Balanced is exactly 100/3% per task. Priority modes require three finite, positive weights totaling 100%, with the selected task strictly greater than both others. For candidates on the objective Pareto frontier only, task scores are means of registered endpoint improvements divided by the corresponding MDE; the overall utility is the weighted sum of Flick, Micro and Tracking scores. Scores are transparent MDE units, not inference. An unavailable score or tie within numerical tolerance yields no unique winner; the baseline remains eligible for a retain-baseline / no-change outcome. The policy is immutable and cannot be registered after screening starts. The selected profile remains provisional until it passes all six existing holdout non-inferiority guardrails; task weights cannot override them. Existing fixed-N groups created before this policy remain Pareto-only and cannot be reweighted retrospectively.
-9. **By Component and directional profiles.** Use the separate Directional Lab in 15.9 for single-parameter comparisons. The standard path retains its original restrictions.
+9. **By Component and directional profiles.** Use Synchronous for either input mode. See 15.9.
 10. **Session robustness.** Section 15.10 adds an optional 24-hour holdout delay, fresh-layout and interruption checks, plus separate NI planning. Real cross-day validation, practice effects and fatigue still need playtesting.
 11. **Raw Accel original-count / replay data (Section 10.5 / 13) — live integration implemented with explicit provenance limits.** The consent-gated `setExtraInfo` Original X/Y path is now exposed in the Synchronous experiment record and replay-associated telemetry; the exact profile snapshot, device mapping source, DPI normalization state, time source, integrity counters, consent transitions and limitations are stored with the result. It remains a separate evidence channel from post-driver game movement and does not claim USB/HID capture or live kernel-driver verification. Offline deterministic driver replay and independently captured USB/HID reports remain separate validation paths.
 
@@ -2020,7 +2020,7 @@ This stage follows the single-parameter comparisons. It estimates whether changi
 - **Four fixed cells:** 00 is the exact unchanged source baseline; 10 changes only factor A; 01 changes only factor B; 11 changes both. The source profile signature and candidate identity anchor cell 00. Every cell has its own stable candidate ID and exact imported-profile signature. All non-selected profile settings and experiment context remain unchanged. For every pair involving Sync Speed, Domain and Range must both be 1 on the tested curve (and on both axes for Whole/Combined), so the Sync Speed reference and output envelope are not confounded. Gamma × Smooth may use a non-neutral but fixed Domain/Range context.
 - **Pre-registration:** The user supplies both alternative parameter levels, family-wise alpha, target power, warm-up, minimum rest, pilot SD source, MDE rationale, and a pilot SD/MDE pair for each of the six primary endpoints. No parameter, SD, MDE, alpha, power or timing default is silently supplied. The plan is persisted as an immutable fixed-N schedule before the first session. One source-baseline run can anchor one factorial study; a later refinement requires a fresh baseline.
 - **Interaction-specific sample size:** The family includes six primary endpoints × three contrasts (A main effect, B main effect and A×B interaction), so m = 18. For balanced independent per-cell sessions, the difference-in-differences contrast has variance 4σ²/n. The existing two-group normal-approximation planner is therefore called with an effective pilot SD of √2 × σ, family-wise alpha and 18 comparisons. The largest endpoint requirement is rounded upward to a multiple of four sessions per cell, allowing complete eight-session mirrored blocks. This is a conservative planning approximation, not a repeated-measures model or a guarantee that the user-entered pilot SD/MDE assumptions are correct.
-- **Order and session integrity:** Every eight-session block contains each cell exactly twice in mirrored positions (each pair of positions sums to 9); a seeded permutation changes the block order while preserving balance. The next expected cell is fixed before collection. Each run requires the exact candidate/profile signature, unchanged experiment context, manual Raw Accel profile confirmation, unscored warm-up, rest acknowledgement and the minimum wall-clock rest since the previous valid run. Invalid attempts are retained for inspection but do not advance fixed N. The active kernel-driver state is not independently verified, and the app never writes Raw Accel settings or modifies the driver.
+- **Order and session integrity:** Every eight-session block contains each cell exactly twice in mirrored positions (each pair of positions sums to 9); a seeded permutation changes the block order while preserving balance. The next expected cell is fixed before collection. Each run requires the exact candidate/profile signature, unchanged experiment context, manual Raw Accel profile confirmation, unscored warm-up, rest acknowledgement and the minimum wall-clock rest since the previous valid run. Invalid attempts are retained for inspection but do not advance fixed N. The active kernel-driver state is not independently verified, and file edits are performed between runs only.
 - **Inference:** Each of the six endpoints is analyzed from independent session values within the four cells; frames, clicks and trials are not treated as independent sessions. Welch–Satterthwaite linear-contrast intervals use Bonferroni adjustment across all 18 registered hypotheses. Main effects are marginal mean differences; the interaction is the difference-in-differences μ11 − μ10 − μ01 + μ00. A contrast is marked practically resolved only when its entire adjusted interval lies beyond the registered MDE in one direction; an interval that merely excludes zero, or a point estimate larger than MDE while the interval overlaps the MDE boundary, is not enough. The analysis reports per-cell means, all three contrasts for each endpoint, and the multi-endpoint Pareto cells. No single cell is imposed as a winner when trade-offs remain.
 - **Coarse-to-fine follow-up:** If adjusted evidence resolves a main effect or interaction and there is a unique Pareto cell, History proposes that cell as the next baseline and the midpoint between the registered low/high levels for each factor as narrower alternatives. If several Pareto cells remain, no automatic refinement center is selected. In either case the user must manually choose/apply a profile, capture a new independently confirmed baseline in a new group and register a new fixed-N study. The suggestion is a local search aid, not a claim of global optimality. Unsupported, inconclusive or non-unique results do not trigger refinement.
 - **Regression coverage:** The headless checker now exercises cell generation and baseline identity, factor isolation, neutral Domain/Range gating, non-neutral-but-fixed Gamma/Smooth context, mirrored-order balance, 18-hypothesis power planning, validation against altered identities/sample targets, Welch–Satterthwaite difference-in-differences, Pareto/contrast analysis and exclusion from the legacy single-factor recommendation path.
@@ -2066,9 +2066,15 @@ The discrete OA72 design cannot represent Tracking trajectory dynamics. New OA72
 - **Interpretation.** Descriptive results remain separate from selection. When Tracking is registered, five session-level outcomes times three factor pairs join the OA72 family. Interval estimates require complete independent sessions for both profiles. Transitions break the time series, so the full segmented trace has no stationary spectrum.
 - **Regression coverage:** Headless checks verify the 27-row design, 19-column full rank, deterministic sequence generation, observed geometry/speed/reversal integrity and 15 session-level metric × factor-pair summaries.
 
-### 15.9 — Directional Lab
+### 15.9 — Unified directional calibration and profile editing
 
-The Sens Finder hub offers a separate opt-in experiment. Use that entry point for both the baseline and its previews. Scheduled launches recover the study type. The standard Finder continues to reject By Component, unequal weights, non-neutral ratios, non-Euclidean norms, caps, rotation and snapping. Both paths require fixed game sensitivity, Output DPI 1000, a resolved read-only profile and manual confirmation.
+Choose **Settings → Aim**. VALORANT uses 0.07° per count at sensitivity 1 and 103° horizontal FOV. Source uses 0.022° per count and a 4:3 horizontal reference of 90° by default. At 16:9 this gives 106.26°. Switching units preserves physical sensitivity. The game stores VALORANT-equivalent values for existing history and Base Sens calculations. Set vertical sensitivity to 0 to link it to horizontal. A nonzero value sets independent Y. Temporary sensitivity trials scale both axes proportionally. A driver Y/X ratio multiplies this game ratio.
+
+Start **Synchronous** with a confirmed mouse DPI and Output DPI 1000. Record B → P before editing. New comparisons bind game sensitivity, vertical ratio, effective horizontal FOV and units to their experiment context. Use the same controls throughout a group.
+
+From **Profile** or **Synchronous**, open **Raw Accel · Edit / Test / Restore**. Select the installed Raw Accel writer.exe on Windows. Close the Raw Accel GUI to prevent competing writes. Check the displayed settings path and profile. Choose an active parameter and enter one trial value or pick a DPI-scaled Sync Speed candidate. Review the system-wide change. Apply and start a preview with P, or apply only and return to History for a scheduled slot. A writer success is not proof of hardware assignment.
+
+The first edit creates a settings.json.valtrainer-backup journal beside settings.json. It retains the original bytes across additional trials and restarts. Changes persist beyond game exit. Use **Restore original settings** to reapply the original. The editor refuses stale previews. If another tool changes the file, preserve both files and resolve the conflict manually. After a writer failure check the driver separately, even when the file rolled back.
 
 - Keep Combined or By Component fixed. Every active curve must use Synchronous. The lab accepts positive Domain and output ratios, non-negative Range and cap, finite rotation, snap in 0–45 degrees and Lp in 1–16. Lp is fixed in By Component. Change only one active parameter in each group. Shared equal X/Y Domain or Range can change together. Independent weights and directional ratios are checked individually.
 - History reports pre-cap X and Y reference brackets. The eight scalar response probes share the baseline X Sync Speed divided by its Domain X. A hypothetical heading is rotated and snapped before the speed cap limits its vector magnitude. Combined mode uses weighted Lp input and pre-Domain angular Range interpolation. By Component uses separate weighted absolute components. The response includes Y/X and signed L/R and U/D ratios relative to neutral output. This is a static estimate without packet rounding or smoothing. It never feeds the game input path.
@@ -2084,10 +2090,10 @@ The optional later-day policy requires at least 24 hours after the last valid sc
 
 ### 15.11 — Windows playtest checklist
 
-1. Use Godot .NET and the project under `external/ValTrainer/ValTrainerGodot`. Confirm Mouse Sensor DPI in Game Settings, game sensitivity 3.1818181818, Output DPI 1000 and the actual external profile.
+1. Use Godot .NET and the project under `external/ValTrainer/ValTrainerGodot`. Confirm Mouse Sensor DPI in Game Settings, your chosen sensitivities and FOV, Output DPI 1000 and the actual external profile.
 2. Start Synchronous Settings Finder. Select B, optionally V, then P. Complete 72 Flick, 72 Micro and 27 Tracking conditions. Enter the five ratings with 1–7 after each task. Use I for an interruption, R to rest and P to continue.
 3. Check the capture status and counts in History. For a separate consent test use F9 to opt in and again to revoke. Confirm that revocation clears the original pairs and that post-driver movement remains available. Check device identity, timing, missing counts and replay agreement on the real machine.
-4. Change one parameter externally and launch the same Finder entry point. Confirm with P without selecting B. Review the candidate preview, register primary and interaction plans, task priority and acquisition criteria, then launch the next ordered session from History. Verify a wrong profile leaves the slot unchanged. No pilot assumptions are needed for the first exploratory baseline.
+4. Change one parameter through the editor or externally and launch the same Finder entry point. Confirm with P without selecting B. Review the candidate preview, register primary and interaction plans, task priority and acquisition criteria, then launch the next ordered session from History. Verify a wrong profile leaves the slot unchanged. No pilot assumptions are needed for the first exploratory baseline.
 5. After screening, register six holdout margins and optional safeguards. Review on the new layout. A valid capture, a powered comparison and real-world repeatability are distinct checks.
 
 ## 16. References

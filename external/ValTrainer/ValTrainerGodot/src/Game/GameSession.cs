@@ -315,6 +315,10 @@ public partial class GameSession : Node3D, IGame
         Mode.Pick = WeaponPick ?? WeaponPicks.Resolve(Mode); // before Attach: the drill reads ActiveWeapon from Setup on
         if (!Demo && DevGun is { } devGun) { Mode.Pick = devGun; Mode.ForcePick = true; }
         if (!Demo) Main.I.LastModeKey = Mode.Key; // bug reports say which drill ran last
+        var viewport = GetViewport().GetVisibleRect().Size;
+        View.BaseFov = PlayerView.HorizontalFov(Main.I.Settings.SourceControls, Main.I.Settings.SourceFov,
+            viewport.X / Math.Max(1, viewport.Y));
+        View.VerticalRatio = Main.I.VerticalRatio;
         Mode.Attach(this); // ExtraSolids / Map below already follow the session tier
         if (Adaptive is { Trials: > 0 } stair) Adaptive = stair.Fresh(); // a restarted run adapts from the start level again
         TrialSens = SessionSens; // null unless a routine (warm-up sens shifter) set one
@@ -359,7 +363,7 @@ public partial class GameSession : Node3D, IGame
         if (Mode is BotMode) BotCharacter.Prewarm(World, Enemy, Main.I.Settings.Outlines, Mode.StartFeet + new Vector3(0, -3f, -4f));
         Mark("enemies");
 
-        cam = new Camera3D { Fov = PlayerView.HipHFov, KeepAspect = Camera3D.KeepAspectEnum.Width, Near = 0.03f, Far = 400f, Current = true };
+        cam = new Camera3D { Fov = View.BaseFov, KeepAspect = Camera3D.KeepAspectEnum.Width, Near = 0.03f, Far = 400f, Current = true };
         AddChild(cam);
 
         Equip(Weapons.Get(Mode.ActiveWeapon));
@@ -372,7 +376,7 @@ public partial class GameSession : Node3D, IGame
         GetViewport().Disable3D = Mode.Is2D;
         Telemetry = new RunTelemetry
         {
-            Mode = Mode.Key, Tier = Tier, Sens = SessionSens ?? Main.I.Sens, Dpi = Main.I.Settings.Dpi,
+            HFov = View.BaseFov, Mode = Mode.Key, Tier = Tier, Sens = SessionSens ?? Main.I.Sens, Dpi = Main.I.Settings.Dpi,
             Weapon = Mode.ActiveWeapon.ToString(), Map = Mode.Map?.Key ?? "range", When = DateTime.Now,
             ZoomSensMult = ZoomSensMultFor(Weapons.Get(Mode.ActiveWeapon)),
         };
@@ -398,7 +402,7 @@ public partial class GameSession : Node3D, IGame
         }
         sessionAnalysis = Demo ? null : SessionAnalysisTelemetry.Create(Mode, Tier, Telemetry.Sens,
             Main.I.Settings.Dpi, Main.I.Settings.PollingHz, Mode.ActiveWeapon.ToString(), Mode.Map?.Key ?? "range",
-            FreePlay, Main.I.Settings.UseSensOverride, Mode.UsesStandardRunHistory, PlayerView.HipHFov, Telemetry.ZoomSensMult,
+            FreePlay, Main.I.Settings.UseSensOverride, Mode.UsesStandardRunHistory, View.BaseFov, Telemetry.ZoomSensMult,
             Main.I.Settings.RawAccelSelectedProfile,
             Main.I.Settings.RawAccelBaseSens > 0 ? Main.I.Settings.RawAccelBaseSens : null);
         sessionAnalysis?.SetRawAccelSettingsSnapshot(rawAccelSettingsSnapshot);
@@ -629,7 +633,7 @@ public partial class GameSession : Node3D, IGame
                     m.ScreenRelative.X, m.ScreenRelative.Y, CurrentSens,
                     zoomSensitivityMultiplier, viewYawBefore, viewPitchBefore,
                     View.ViewYaw, View.ViewPitch,
-                    baseYawBefore, basePitchBefore, View.Yaw, View.Pitch, viewZoom);
+                    baseYawBefore, basePitchBefore, View.Yaw, View.Pitch, viewZoom, View.VerticalRatio);
                 frameDx += m.ScreenRelative.X;
                 frameDy += m.ScreenRelative.Y;
                 UpdateCamera();

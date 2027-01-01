@@ -50,7 +50,7 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
         header.AddChild(Btn("BACK", VButton.Look.Primary, Main.I.ShowMenu, 132, 46, 16));
         col.AddChild(header);
 
-        bool narrow = GetViewportRect().Size.X < 900;
+        bool narrow = GetViewportRect().Size.X < 1100;
         BoxContainer split = narrow ? VBox(14 * k) : HBox(14 * k);
         split.SizeFlagsVertical = SizeFlags.ExpandFill;
         col.AddChild(split);
@@ -108,8 +108,7 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
         if (entries.Count == 0)
         {
             listBody.AddChild(Lbl("NO RAW ACCEL TESTS FOUND", UiTheme.Display, 22, UiTheme.Warn));
-            listBody.AddChild(Lbl("Complete a Raw Accel Sens Finder test. Each completed or aborted result is stored as a separate .ratt.json file.",
-                UiTheme.Body, 14, UiTheme.Dim));
+            AddNote(listBody, "Complete a Raw Accel Sens Finder test. Each completed or aborted result is stored as a separate .ratt.json file.");
         }
         else
         {
@@ -176,8 +175,8 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
         if (entry == null || telemetry == null)
         {
             detailBody.AddChild(Lbl("SELECT A TEST", UiTheme.Display, 26, UiTheme.Text));
-            detailBody.AddChild(Lbl("The original telemetry could not be loaded. The file remains untouched; use REFRESH after checking its path and permissions.",
-                UiTheme.Body, 14, UiTheme.Warn));
+            if (entry != null)
+                AddNote(detailBody, "The original telemetry could not be loaded. The file remains untouched. Check the path and permissions, then refresh.", UiTheme.Warn);
             if (entry != null) AddNote(detailBody, entry.FilePath, UiTheme.Faint);
             return;
         }

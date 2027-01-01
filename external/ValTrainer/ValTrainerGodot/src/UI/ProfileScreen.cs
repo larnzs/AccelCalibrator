@@ -303,6 +303,7 @@ public partial class ProfileScreen : ScreenBase
         right.AddChild(RankGapPanel(p));
         var latestMetrics = archiveData?.RecentMetrics.FirstOrDefault();
         right.AddChild(LatestRunMetricsPanel(latestMetrics, archiveData == null));
+        right.AddChild(RawAccelEditor.Create(this, Rebuild));
         right.AddChild(RawAccelHistoryPanel(archiveData?.RecentMetrics));
         if (latestMetrics?.RawAccelProfile != null)
             right.AddChild(RawAccelProfilePanel(latestMetrics));

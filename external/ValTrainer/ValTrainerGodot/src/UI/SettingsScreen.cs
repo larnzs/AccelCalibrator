@@ -254,7 +254,26 @@ public partial class SettingsScreen : ScreenBase
             if (custom && !St.UseSensOverride) St.SensOverride = App.Valorant.Sensitivity;
             St.UseSensOverride = custom;
         }));
+        v.AddChild(Segmented("Sensitivity units & FOV", new[] { "VALORANT", "SOURCE" },
+            () => St.SourceControls ? 1 : 0, i => St.SourceControls = i == 1));
         v.AddChild(SensRow());
+        float DisplayY() => PlayerView.DisplaySens(App.Sens * App.VerticalRatio, St.SourceControls);
+        string ShowY() => St.VerticalSens > 0 ? DisplayY().ToString("0.######", Inv) : "0";
+        void Vertical(float value)
+        {
+            float y = PlayerView.CanonicalSens(value, St.SourceControls);
+            if (y == 0 || y is >= SensInput.Min and <= SensInput.Max) St.VerticalSens = y;
+        }
+        v.AddChild(TypedRow("Vertical sensitivity", () => $"0 links to horizontal · current Y {DisplayY():0.####}",
+            "Set an independent vertical sensitivity. Finder trials preserve the Y/X ratio.", "--settings-type-vertical",
+            ShowY, ShowY, t => { if (float.TryParse(t.Replace(',', '.'), NumberStyles.Float, Inv, out float y)) Vertical(y); },
+            d => Vertical(Math.Max(0, DisplayY() + d * 0.01f))));
+        string Fov() => St.SourceFov.ToString("0.##", Inv);
+        v.AddChild(TypedRow("Source FOV", () => St.SourceControls ? "Horizontal at 4:3 · 60–120°" : "Inactive · VALORANT uses 103°",
+            "Source expands horizontal FOV for wide screens", "--settings-type-source-fov", Fov, Fov,
+            t => { if (float.TryParse(t.Replace(',', '.'), NumberStyles.Float, Inv, out float f) && f is >= 60 and <= 120) St.SourceFov = f; },
+            d => St.SourceFov = Math.Clamp(St.SourceFov + d, 60, 120)));
+
         v.AddChild(DpiRow());
         v.AddChild(PollingRow());
         v.AddChild(Spacer(0, 6 * k));
@@ -293,7 +312,7 @@ public partial class SettingsScreen : ScreenBase
         v.AddChild(Spacer(0, 6 * k));
         v.AddChild(new SectionLabel { Text = "RAW ACCEL", K = k });
         v.AddChild(RawAccelSettingsPanel());
-        v.AddChild(Paragraph(L.T("Raw Accel is an external kernel-mode driver. This page only reads its settings snapshot; ValTrainer never applies its curve to mouse input or changes the driver's configuration."),
+        v.AddChild(Paragraph(L.T("Raw Accel is an external kernel-mode driver. This page reads a snapshot. Use Profile or Synchronous to edit a trial with Raw Accel writer."),
             UiTheme.Body, 13, UiTheme.Warn));
     }
 
@@ -510,12 +529,12 @@ public partial class SettingsScreen : ScreenBase
         {
             var r = new Rect2(0, 6 * k, b.Size.X, b.Size.Y - 12 * k);
             Gfx.Plate(b, r, 10 * k, new Color(1, 1, 1, 0.03f), new Color(UiTheme.Text, 0.08f));
-            float sens = App.Sens;
+            float sens = PlayerView.DisplaySens(App.Sens, St.SourceControls);
             (string L, string V)[] items =
             {
                 (L.N("SENSITIVITY"), sens.ToString("0.###", Inv)),
                 ("eDPI", (sens * St.Dpi).ToString("0", Inv)),
-                (L.N("CM / 360°"), PlayerView.Cm360(sens, St.Dpi).ToString("0.0", Inv)),
+                (L.N("CM / 360°"), PlayerView.Cm360(App.Sens, St.Dpi).ToString("0.0", Inv)),
             };
             float cw = r.Size.X / items.Length;
             int ls = UiTheme.Fs(11, k), vs = UiTheme.Fs(30, k);
@@ -1107,7 +1126,7 @@ public partial class SettingsScreen : ScreenBase
         float k = K;
         var row = new SettingRow
         {
-            K = k, Label = "Sensitivity", Stacked = stacked,
+            K = k, Label = "Horizontal sensitivity", Stacked = stacked,
             Note = () => St.UseSensOverride ? L.N("Custom · type a value or use the arrows (Shift ±0.001)") : L.N("From VALORANT · type a value or use the arrows to set your own"),
         };
         var sel = HBox(6 * k);
@@ -1123,18 +1142,21 @@ public partial class SettingsScreen : ScreenBase
             TooltipText = L.T("Click, type your sensitivity (e.g. 0.35), press Enter"),
         };
         StyleEdit(edit, k, 18);
-        string Shown() => App.Sens.ToString("0.000", Inv);
+        string Shown() => PlayerView.DisplaySens(App.Sens, St.SourceControls).ToString("0.000###", Inv);
         edit.Text = Shown();
         void Step(int d)
         {
             if (!St.UseSensOverride) { St.UseSensOverride = true; St.SensOverride = App.Valorant.Sensitivity; }
             float step = Input.IsKeyPressed(Key.Shift) ? 0.001f : 0.01f;
-            St.SensOverride = Math.Clamp(MathF.Round((St.SensOverride + d * step) * 1000f) / 1000f, SensInput.Min, SensInput.Max);
+            St.SensOverride = Math.Clamp(St.SensOverride + PlayerView.CanonicalSens(d * step, St.SourceControls), SensInput.Min, SensInput.Max);
             Changed();
         }
         void Apply()
         {
-            if (SensInput.TryParse(edit.Text, out var sens))
+            if (edit.Text == Shown()) return;
+            if (float.TryParse(edit.Text.Replace(',', '.'), NumberStyles.Float, Inv, out float value)
+                && PlayerView.CanonicalSens(value, St.SourceControls) is float sens
+                && sens is >= SensInput.Min and <= SensInput.Max)
             {
                 St.UseSensOverride = true;
                 St.SensOverride = sens;

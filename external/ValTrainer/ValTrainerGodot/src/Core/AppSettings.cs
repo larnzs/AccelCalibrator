@@ -7,6 +7,10 @@ namespace ValTrainer.Core;
 public sealed class AppSettings
 {
     public string? AccountId;          // null = Valorant's last used account
+    public bool SourceControls;
+    public float SourceFov = 90;
+    // Stored in VALORANT units, like SensOverride. Zero links Y to X.
+    public float VerticalSens;
     public bool UseSensOverride;
     public float SensOverride = 0.4f;
     public int Dpi = 800;              // retained legacy UI default; Raw Accel Finder requires explicit sensor confirmation

@@ -38,6 +38,8 @@ public partial class Main : Node
     public bool SavesData => !Dev || (Paths.DataDirOverridden && CmdLine.Has("--write-data"));
 
     // ---- Effective settings: trainer override if set, otherwise Valorant's ----
+    public float VerticalRatio => Settings.VerticalSens is >= SensInput.Min and <= SensInput.Max && Sens > 0
+        ? Settings.VerticalSens / Sens : 1f;
     public float Sens => Settings.UseSensOverride ? Settings.SensOverride : Valorant.Sensitivity;
     public int EnemyColorIndex => Settings.EnemyColorOverride >= 0 ? Settings.EnemyColorOverride : Valorant.EnemyHighlight;
     public Color EnemyColor => UiTheme.EnemyColors[Math.Clamp(EnemyColorIndex, 0, UiTheme.EnemyColors.Length - 1)];

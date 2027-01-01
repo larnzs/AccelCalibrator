@@ -519,12 +519,10 @@ public static class RawAccelSyncTaskPriority
 /// </summary>
 public static class RawAccelSynchronousSettingsFinder
 {
-    public const double FixedGameSensitivity = 3.1818181818;
     public const double StandardOutputDpi = 1000.0;
     public const double ReferenceMouseDpi = 400.0;
     public const double ReferenceSyncSpeedMinimum = 1.0;
     public const double ReferenceSyncSpeedMaximum = 5.0;
-    const double DpiTolerance = 1e-6;
     const double ParameterTolerance = 1e-8;
 
     public static RawAccelSynchronousPreflight BuildPreflight(
@@ -532,8 +530,7 @@ public static class RawAccelSynchronousSettingsFinder
         double currentGameSensitivity,
         RawAccelSettingsService.State? state,
         string? preferredProfileName = null,
-        bool mouseSensorDpiConfirmed = true,
-        bool directionalStudy = false)
+        bool mouseSensorDpiConfirmed = true)
     {
         var warnings = new List<string>();
         var blockers = new List<string>();
@@ -543,9 +540,8 @@ public static class RawAccelSynchronousSettingsFinder
         if (mouseSensorDpi <= 0 || mouseSensorDpi > 100_000)
             blockers.Add("Mouse Sensor DPI is missing or invalid. Set the actual mouse sensor DPI in ValTrainer Game Settings; no fallback DPI is assumed.");
 
-        if (!double.IsFinite(currentGameSensitivity)
-            || Math.Abs(currentGameSensitivity - FixedGameSensitivity) > DpiTolerance)
-            blockers.Add($"Game Sensitivity must already be {FixedGameSensitivity.ToString("0.0000000000", System.Globalization.CultureInfo.InvariantCulture)}. The Finder will not change G.TrialSens.");
+        if (!IsFinitePositive(currentGameSensitivity))
+            blockers.Add("Game Sensitivity must be positive and finite.");
 
         if (state == null || !state.Discovery.Found || state.ParseStatus != "valid")
             blockers.Add("A valid, read-only Raw Accel settings.json snapshot is required.");
@@ -601,9 +597,6 @@ public static class RawAccelSynchronousSettingsFinder
                 if (hasTemporalSmoothing)
                     warnings.Add("This profile uses temporal input/scale/output smoothing. The static curve remains analyzable, but live output is history-dependent; keep all half-life values fixed across candidates.");
 
-                if (!combined && !directionalStudy)
-                    blockers.Add("By Component mode is not supported by this single-profile experiment. It requires independent X and Y candidate series.");
-
                 dpi = ResolveDpi(mouseSensorDpi, state, selected, resolved.Source);
                 if (!dpi.IsKnown)
                     blockers.Add(dpi.Status);
@@ -624,7 +617,7 @@ public static class RawAccelSynchronousSettingsFinder
                         SyncSpeedMinimum = dpi.SyncSpeedMinimum * domainScale,
                         SyncSpeedMaximum = dpi.SyncSpeedMaximum * domainScale,
                         DomainScale = domainScale,
-                        Status = dpi.Status + $" {(directionalStudy ? "Domain X" : "Shared Domain X/Y")} weight scales the input-speed bracket by ×{domainScale:0.###}."
+                        Status = dpi.Status + $" Domain X weight scales the input-speed bracket by ×{domainScale:0.###}."
                     };
                     if (dpi.SyncSpeedMinimum is not { } scaledMinimum
                         || dpi.SyncSpeedMaximum is not { } scaledMaximum
@@ -649,7 +642,6 @@ public static class RawAccelSynchronousSettingsFinder
                 || !IsFiniteNonNegative(selected.AngleSnappingDegrees ?? 0)
                 || (selected.AngleSnappingDegrees ?? 0) > 45)
                 blockers.Add("Check directional settings. Ratios must be positive, cap non-negative, snap 0–45° and all parameters finite.");
-            if (directionalStudy)
             {
                 if ((selected.LpNorm ?? 2) is < 1 or > 16 || !double.IsFinite(selected.LpNorm ?? 2))
                     blockers.Add("The directional study supports Lp from 1 to 16 (maximum norm at 16).");
@@ -662,30 +654,8 @@ public static class RawAccelSynchronousSettingsFinder
                             probe.X.SyncSpeed / probe.DomainX, i * 45.0))))
                         blockers.Add("The directional model produced an invalid reference response.");
                 }
-                warnings.Add("Directional study. Compare one axis or directional parameter per group. Theoretical response excludes temporal filtering and packet rounding.");
+                warnings.Add("Compare one axis or directional parameter per group. Theoretical response excludes temporal filtering and packet rounding.");
             }
-            if (!directionalStudy && Math.Abs((selected.RangeX ?? 1) - (selected.RangeY ?? 1)) > ParameterTolerance)
-                blockers.Add("Unequal X/Y Range weights are not supported in the initial Whole/Combined curve model.");
-            if (!IsFinitePositive(selected.LpNorm ?? 2))
-                blockers.Add("The Lp norm must be finite and greater than zero.");
-            else if (!directionalStudy && Math.Abs((selected.LpNorm ?? 2) - 2.0) > ParameterTolerance)
-                blockers.Add("The initial Sync Speed search supports Euclidean LpNorm = 2 only.");
-
-            if (!directionalStudy && Math.Abs((selected.DomainX ?? 1) - (selected.DomainY ?? 1)) > ParameterTolerance)
-                blockers.Add("Unequal X/Y Domain weights are not supported by the single-anchor Sync Speed search.");
-
-            if (!directionalStudy && (selected.InputSpeedCap ?? 0) > ParameterTolerance)
-                blockers.Add("Input Speed Cap must be disabled (0) for the initial Sync Speed bracket; capped input-speed distributions are not yet calibrated.");
-
-            if (!directionalStudy && Math.Abs(selected.RotationDegrees ?? 0) > ParameterTolerance)
-                blockers.Add("Non-zero Rotation is not supported by the initial Synchronous Finder.");
-            if (!directionalStudy && Math.Abs(selected.AngleSnappingDegrees ?? 0) > ParameterTolerance)
-                blockers.Add("Non-zero Angle Snapping is not supported by the initial Synchronous Finder.");
-
-            if (!directionalStudy && (Math.Abs((selected.YxOutputDpiRatio ?? 1) - 1) > ParameterTolerance
-                || Math.Abs((selected.LrOutputDpiRatio ?? 1) - 1) > ParameterTolerance
-                || Math.Abs((selected.UdOutputDpiRatio ?? 1) - 1) > ParameterTolerance))
-                blockers.Add("Directional output DPI ratios must remain neutral (1.0) for the initial Synchronous Finder.");
         }
 
         return new RawAccelSynchronousPreflight(

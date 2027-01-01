@@ -13,7 +13,7 @@ namespace ValTrainer.UI;
 public partial class SensFinderHubScreen : ScreenBase
 {
     public bool RawAccel { get; init; }
-    internal enum Study { BaseSens, Synchronous, Directional }
+    internal enum Study { BaseSens, Synchronous }
     internal Study ActiveStudy { get; set; }
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -29,7 +29,7 @@ public partial class SensFinderHubScreen : ScreenBase
         var heading = Heading(
             RawAccel ? "SENS FINDER WITH RAW ACCEL" : "STANDARD SENS FINDER",
             RawAccel
-                ? "EXTERNAL DRIVER · READ-ONLY PROFILE · SEPARATE EXPERIMENTS"
+                ? "EXTERNAL DRIVER · PROFILE EDITOR · SEPARATE EXPERIMENTS"
                 : "OPTIMIZE GAME SENSITIVITY · STANDARD INPUT PATH · INDEPENDENT FROM RAW ACCEL");
         heading.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         header.AddChild(heading);
@@ -44,7 +44,6 @@ public partial class SensFinderHubScreen : ScreenBase
             {
                 (Study.BaseSens, "BASE SENS"),
                 (Study.Synchronous, "SYNCHRONOUS"),
-                (Study.Directional, "DIRECTIONAL LAB"),
             })
             {
                 var tab = Btn(label, VButton.Look.Select, () =>
@@ -90,7 +89,8 @@ public partial class SensFinderHubScreen : ScreenBase
         };
         var rows = VBox(0);
         overview.AddChild(rows);
-        AddDetailRow(rows, "Current game sensitivity", Main.I.Sens.ToString("0.000", Inv), UiTheme.Good);
+        AddDetailRow(rows, settings.SourceControls ? "Source sensitivity" : "VALORANT sensitivity",
+            Game.PlayerView.DisplaySens(Main.I.Sens, settings.SourceControls).ToString("0.000###", Inv), UiTheme.Good);
         AddDetailRow(rows, "Mouse DPI", settings.Dpi > 0 ? settings.Dpi.ToString(Inv) : "Not set", UiTheme.Teal);
         AddDetailRow(rows, "Physical mousepad",
             $"{settings.MousepadWidthCm:0.00} × {settings.MousepadHeightCm:0.00} cm", UiTheme.Text);
@@ -119,7 +119,7 @@ public partial class SensFinderHubScreen : ScreenBase
         var state = RawAccelSettingsService.Load(settings.RawAccelSettingsPath);
         if (ActiveStudy != Study.BaseSens)
         {
-            BuildSynchronous(body, actions, state, ActiveStudy == Study.Directional);
+            BuildSynchronous(body, actions, state);
             return;
         }
         var resolution = state.ResolveSelectedProfile(settings.RawAccelSelectedProfile);
@@ -143,7 +143,7 @@ public partial class SensFinderHubScreen : ScreenBase
             selected == null ? UiTheme.Warn : UiTheme.Good);
         AddDetailRow(rows, "Curve mode", selected == null ? "—" : selected.CombinedInput == true
             ? $"Whole / {selected.Horizontal.Mode}" : $"By Component · X {selected.Horizontal.Mode} / Y {selected.Vertical.Mode}", UiTheme.Text);
-        AddDetailRow(rows, "Current Base Sens", settings.RawAccelBaseSens > 0
+        AddDetailRow(rows, "Current Base Sens (VAL units)", settings.RawAccelBaseSens > 0
             ? settings.RawAccelBaseSens.ToString("0.000", Inv) : Main.I.Sens.ToString("0.000", Inv), UiTheme.Good);
         AddDetailRow(rows, "Reference DPI", settings.Dpi.ToString(Inv), UiTheme.Teal);
         AddDetailRow(rows, "Physical mousepad",
@@ -167,27 +167,28 @@ public partial class SensFinderHubScreen : ScreenBase
 
     }
 
-    void BuildSynchronous(VBoxContainer body, HBoxContainer actions, RawAccelSettingsService.State state, bool directional)
+    void BuildSynchronous(VBoxContainer body, HBoxContainer actions, RawAccelSettingsService.State state)
     {
         float k = K;
         var settings = Main.I.Settings;
         var syncPreflight = RawAccelSynchronousSettingsFinder.BuildPreflight(
             settings.Dpi, Main.I.Sens, state, settings.RawAccelSelectedProfile,
-            settings.MouseSensorDpiConfirmed, directionalStudy: directional);
+            settings.MouseSensorDpiConfirmed);
         var syncHistory = RawAccelSyncSettingsHistory.LoadForReview();
         var syncRecommendation = RawAccelSyncSettingsHistory.Recommendation(syncHistory);
         var syncPanel = new VPanel
         {
-            Title = directional ? "DIRECTIONAL LAB · X / Y STUDY" : "SYNCHRONOUS SETTINGS FINDER",
-            Caption = "FIXED GAME SENS 3.1818181818 · EXTERNAL DRIVER · READ-ONLY PROFILE",
+            Title = "SYNCHRONOUS SETTINGS FINDER",
+            Caption = "WHOLE OR BY COMPONENT · X / Y CALIBRATION",
             K = k,
         };
         var syncRows = VBox(0);
         syncPanel.AddChild(syncRows);
         AddDetailRow(syncRows, "Finder preflight", syncPreflight.CanRun ? "READY" : "BLOCKED",
             syncPreflight.CanRun ? UiTheme.Good : UiTheme.Warn);
-        AddDetailRow(syncRows, "Fixed game sensitivity", RawAccelSynchronousSettingsFinder.FixedGameSensitivity.ToString("0.0000000000", Inv),
-            Math.Abs(Main.I.Sens - RawAccelSynchronousSettingsFinder.FixedGameSensitivity) < 1e-6 ? UiTheme.Good : UiTheme.Warn);
+        float x = Game.PlayerView.DisplaySens(Main.I.Sens, settings.SourceControls);
+        AddDetailRow(syncRows, settings.SourceControls ? "Source X / Y" : "VALORANT X / Y",
+            $"{x:0.######} / {x * Main.I.VerticalRatio:0.######}", UiTheme.Good);
         AddDetailRow(syncRows, "Mouse Sensor DPI", settings.MouseSensorDpiConfirmed
             ? settings.Dpi.ToString(Inv) + " · confirmed"
             : settings.Dpi.ToString(Inv) + " · NOT CONFIRMED",
@@ -213,17 +214,15 @@ public partial class SensFinderHubScreen : ScreenBase
         foreach (string warning in syncPreflight.Warnings)
             body.AddChild(Paragraph("•  " + warning, UiTheme.Body, 13, UiTheme.Dim));
 
-        var start = Btn(directional ? "START DIRECTIONAL LAB" : "START SYNCHRONOUS", VButton.Look.Primary,
-            () => Main.I.StartMode(() => new RawAccelSynchronousSettingsFinderMode(directionalStudy: directional)), 0, 54, 18);
+        var start = Btn("START SYNCHRONOUS", VButton.Look.Primary,
+            () => Main.I.StartMode(() => new RawAccelSynchronousSettingsFinderMode()), 0, 54, 18);
         start.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         actions.AddChild(start);
         actions.AddChild(Btn("SYNCHRONOUS HISTORY", VButton.Look.Secondary,
             Main.I.ShowRawAccelSyncSettingsHistory, 260, 54, 16));
 
-        if (directional)
-            body.AddChild(Paragraph("Use Synchronous on both axes. Keep the input mode fixed and vary one parameter on one axis per group. Rotation and snapping can change direction. These studies are stored separately.",
-                UiTheme.Body, 14, UiTheme.Text));
-        body.AddChild(Paragraph("Edit the external profile yourself. ValTrainer reads the imported settings but cannot verify the active driver profile. It never changes the driver or reapplies its curve.",
+        body.AddChild(RawAccelEditor.Create(this, Rebuild));
+        body.AddChild(Paragraph("Keep Whole or By Component fixed within a group. Change one active parameter at a time. Verify the applied profile before confirming. The file cannot prove which profile the driver uses.",
             UiTheme.Body, 14, UiTheme.Warn));
         body.AddChild(Paragraph("B   Select baseline      ·      V   Cycle tracking direction      ·      P   Confirm active profile",
             UiTheme.Body, 15, UiTheme.Teal));

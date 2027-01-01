@@ -10,7 +10,7 @@ using ValTrainer.Game;
 namespace ValTrainer.Modes;
 
 /// <summary>
-/// Dedicated, read-only Synchronous Settings Finder experiment. The user edits Raw Accel externally, manually confirms
+/// Dedicated, read-only Synchronous Settings Finder experiment. The player sets the profile before each run, manually confirms
 /// the active profile, and runs a matched Flick / Micro / Tracking protocol. This mode never writes settings.json,
 /// never changes G.TrialSens, and never transforms mouse input.
 /// </summary>
@@ -61,7 +61,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     string message = "";
     string profileSignature = "";
     readonly string requestedOrderScheduleId;
-    bool directionalStudy;
+    float startSensitivity;
+    bool sourceControls;
     internal const string DirectionalPrefix = "directional-";
     readonly string requestedInteractionStudyId;
     RawAccelSyncFactorialInteractionPlan? interactionPlan;
@@ -156,9 +157,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     string abortReason = "";
 
     public RawAccelSynchronousSettingsFinderMode(
-        string? orderScheduleId = null, string? interactionStudyId = null, bool directionalStudy = false)
+        string? orderScheduleId = null, string? interactionStudyId = null)
     {
-        this.directionalStudy = directionalStudy;
         requestedOrderScheduleId = orderScheduleId?.Trim() ?? "";
         requestedInteractionStudyId = interactionStudyId?.Trim() ?? "";
         if (requestedOrderScheduleId.Length > 0 && requestedInteractionStudyId.Length > 0)
@@ -196,12 +196,12 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (preflight != null)
         {
             yield return L.F($"MOUSE SENSOR DPI  {sensorDpi}");
-            yield return L.F($"GAME SENS  {RawAccelSynchronousSettingsFinder.FixedGameSensitivity:0.0000000000}");
+            yield return L.F($"GAME X/Y  {PlayerView.DisplaySens(Main.I.Sens, sourceControls):0.####} / {PlayerView.DisplaySens(Main.I.Sens * Main.I.VerticalRatio, sourceControls):0.####}");
             if (preflight.Dpi.Bracket is { } bracket)
             {
-                if (directionalStudy && profile != null && RawAccelSynchronousSettingsFinder.VerticalBracket(
+                if (profile != null && RawAccelSynchronousSettingsFinder.VerticalBracket(
                         bracket, profile.DomainX, profile.DomainY) is { } vertical)
-                    yield return L.F($"DIRECTIONAL LAB · REFERENCE X {bracket.Minimum:0.###}–{bracket.Maximum:0.###} · Y {vertical.Minimum:0.###}–{vertical.Maximum:0.###}");
+                    yield return L.F($"REFERENCE X {bracket.Minimum:0.###}–{bracket.Maximum:0.###} · Y {vertical.Minimum:0.###}–{vertical.Maximum:0.###}");
                 else yield return L.F($"SYNC SPEED RANGE  {bracket.Minimum:0.###} – {bracket.Maximum:0.###}");
             }
             yield return L.F($"OUTPUT DPI  {preflight.OutputDpi:0.###} / 1000");
@@ -209,7 +209,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 yield return L.F($"PROFILE  {rawProfile?.Name} · {(profile.X.Gain ? "GAIN ON" : "GAIN OFF")}");
             if (profile != null)
                 yield return L.F($"SYNCHRONOUS  Speed {profile.X.SyncSpeed:0.###} · Motivity {profile.X.Motivity:0.###} · Gamma {profile.X.Gamma:0.###} · Smooth {profile.X.Smooth:0.###}");
-            if (directionalStudy && profile is { Combined: false })
+            if (profile is { Combined: false })
                 yield return L.F($"Y · Speed {profile.Y.SyncSpeed:0.###} · Motivity {profile.Y.Motivity:0.###} · Gamma {profile.Y.Gamma:0.###} · Smooth {profile.Y.Smooth:0.###}");
         }
         if (phase == Phase.AwaitConfirmation && baselineRun && orderSchedule == null)
@@ -289,12 +289,14 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             ? RawAccelSyncFactorialInteraction.Load(requestedInteractionStudyId) : null;
         orderSchedule = requestedOrderScheduleId.Length > 0
             ? RawAccelSyncSettingsHistory.LoadProfileOrderScheduleById(requestedOrderScheduleId) : null;
-        if (requestedInteractionStudyId.Length > 0 || requestedOrderScheduleId.Length > 0)
-            directionalStudy = (interactionPlan?.ExperimentContextId ?? orderSchedule?.ExperimentContextId)
-                ?.StartsWith(DirectionalPrefix, StringComparison.Ordinal) == true;
+        startSensitivity = G.CurrentSens;
+        sourceControls = Main.I.Settings.SourceControls;
+        string? scheduledContext = interactionPlan?.ExperimentContextId ?? orderSchedule?.ExperimentContextId;
+        bool legacy = scheduledContext != null && !scheduledContext.StartsWith("directional-v2-", StringComparison.Ordinal);
+        bool directionalStudy = !legacy || scheduledContext!.StartsWith(DirectionalPrefix, StringComparison.Ordinal);
         preflight = RawAccelSynchronousSettingsFinder.BuildPreflight(
             sensorDpi, Main.I.Sens, settingsState, Main.I.Settings.RawAccelSelectedProfile,
-            Main.I.Settings.MouseSensorDpiConfirmed, directionalStudy);
+            Main.I.Settings.MouseSensorDpiConfirmed);
 
         rawProfile = preflight.Profile;
         matchedDevice = preflight.MatchedDevice;
@@ -323,7 +325,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             matchedPollTimeLock, matchedMinimumTimeMs, matchedMaximumTimeMs,
             mousepadWidthCm, mousepadHeightCm, playstyle);
         candidateId = CandidateId(profileSignature);
-        // Only the opt-in study allows these fields to vary. Full signatures still
+        // Keep legacy schedules identifiable. New groups always include both axes. Full signatures still
         // enforce the exact profile per slot and the one-parameter comparison guard.
         var contextProfile = directionalStudy ? profile with
         {
@@ -336,6 +338,12 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             defaultPollTimeLock, defaultMinimumTimeMs, defaultMaximumTimeMs,
             matchedPollTimeLock, matchedMinimumTimeMs, matchedMaximumTimeMs,
             mousepadWidthCm, mousepadHeightCm, playstyle);
+        if (!legacy)
+            experimentContextId = "directional-v2-" + CandidateId(FormattableString.Invariant(
+                $"{experimentContextId}|{startSensitivity:R}|{G.View.VerticalRatio:R}|{G.View.BaseFov:R}|{sourceControls}"));
+        else if (sourceControls || G.View.VerticalRatio != 1 || !RawAccelSyncSettingsHistory.LoadForReview()
+            .Any(r => r.ExperimentContextId == scheduledContext && r.IsBaseline && Math.Abs(r.GameSensitivity - startSensitivity) < 1e-6))
+            experimentContextId = "incompatible-legacy-controls";
         target = G.SpawnTarget(0.14f);
         target.Visible = false;
         if (interactionPlan != null && interactionPlan.CompletedRunIds.Count < RawAccelSyncFactorialInteraction.TotalSessions(interactionPlan))
@@ -736,8 +744,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         var latestProfile = RawAccelSyncProfile.FromSettingsProfile(resolved.Profile);
         var latestPreflight = RawAccelSynchronousSettingsFinder.BuildPreflight(
             Main.I.Settings.Dpi, Main.I.Sens, latest, Main.I.Settings.RawAccelSelectedProfile,
-            Main.I.Settings.MouseSensorDpiConfirmed, directionalStudy);
-        if (!latestPreflight.CanRun)
+            Main.I.Settings.MouseSensorDpiConfirmed);
+        if (!latestPreflight.CanRun || startSensitivity != G.CurrentSens || sourceControls != Main.I.Settings.SourceControls
+            || Main.I.VerticalRatio != G.View.VerticalRatio)
         {
             AbortRun("Raw Accel profile no longer passes preflight.");
             return;
@@ -1264,7 +1273,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 trackingCrossFactorSequence.Count > 0 ? RawAccelSyncTrackingCrossFactorDesign.DesignId : "",
                 trackingCrossFactorSequence.Count > 0 ? RawAccelSyncTrackingCrossFactorDesign.Version : 0,
                 trackingCrossFactorValidationStatus,
-                trackingCrossFactorCells, trackingDirection);
+                trackingCrossFactorCells, trackingDirection, G.View.VerticalRatio, G.View.BaseFov, sourceControls);
             savedRecordPath = RawAccelSyncSettingsHistory.Save(record);
 
             if (savedRecordPath != null && interactionPlan != null && orderSchedule != null)
@@ -1447,7 +1456,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     public override IEnumerable<(string Label, string Value)> ResultLines()
     {
         yield return (L.N("Experiment"), L.N("Raw Accel Synchronous Settings Finder"));
-        yield return (L.N("Game sensitivity"), RawAccelSynchronousSettingsFinder.FixedGameSensitivity.ToString("0.0000000000", Inv));
+        yield return (L.N("Game X sensitivity (VAL units)"), Main.I.Sens.ToString("0.0000000000", Inv));
         yield return (L.N("Mouse Sensor DPI"), sensorDpi.ToString(Inv));
         yield return (L.N("Output DPI"), preflight?.OutputDpi?.ToString("0.###", Inv) ?? "—");
         yield return (L.N("Output DPI factor"), preflight?.OutputDpi is { } outputDpi
@@ -1460,7 +1469,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             : baselineRun ? L.N("Baseline")
             : holdoutRun ? L.N("Matched holdout · baseline or candidate") : L.N("Candidate screening"));
         if (preflight?.Dpi.Bracket is { } bracket)
-            yield return (L.N(directionalStudy ? "X reference bracket (before cap)" : "Sync Speed search bracket"), $"{bracket.Minimum:0.###} – {bracket.Maximum:0.###} · {bracket.Unit}");
+            yield return (L.N("X reference bracket (before cap)"), $"{bracket.Minimum:0.###} – {bracket.Maximum:0.###} · {bracket.Unit}");
         yield return (L.N("Stable acquisition criteria"),
             acquisitionPolicy == null
                 ? L.N("Flick 80 ms · Micro / Tracking criteria not registered")
@@ -1822,7 +1831,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             {
                 string expectedLabel = orderCondition == "A" ? "BASELINE (A)" : "CANDIDATE (B)";
                 phase = Phase.Blocked;
-                message = L.F($"ORDER SLOT {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.TotalSessionCount(schedule)} EXPECTS {expectedLabel}. Current settings.json profile does not match. Change the profile externally, then launch this same next slot from Synchronous History. No trial was scored.");
+                message = L.F($"ORDER SLOT {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.TotalSessionCount(schedule)} EXPECTS {expectedLabel}. Current settings.json profile does not match. Use the Raw Accel editor, then launch this same next slot from Synchronous History. No trial was scored.");
                 return false;
             }
 
@@ -2197,7 +2206,8 @@ public sealed record RawAccelSyncSettingsRunRecord(
     int TrackingCrossFactorDesignVersion = 0,
     string TrackingCrossFactorValidationStatus = "",
     IReadOnlyList<RawAccelSyncTrackingCrossFactorDesign.CellSummary>? TrackingCrossFactorCells = null,
-    RawAccelTrackingDirection TrackingDirection = RawAccelTrackingDirection.Horizontal);
+    RawAccelTrackingDirection TrackingDirection = RawAccelTrackingDirection.Horizontal,
+    float VerticalRatio = 1, float HorizontalFov = 103, bool SourceControls = false);
 
 public sealed record RawAccelSyncNonInferiorityMargins(
     int SchemaVersion,
@@ -4403,6 +4413,8 @@ public static class RawAccelSyncSettingsHistory
         bool same =
             baseline.TrackingDirection == candidate.TrackingDirection
             && baseline.MouseSensorDpi == candidate.MouseSensorDpi
+            && baseline.SourceControls == candidate.SourceControls
+            && baseline.VerticalRatio == candidate.VerticalRatio && baseline.HorizontalFov == candidate.HorizontalFov
             && Math.Abs(baseline.GameSensitivity - candidate.GameSensitivity) <= 1e-6
             && Math.Abs(baseline.MousepadWidthCm - candidate.MousepadWidthCm) < 0.01f
             && Math.Abs(baseline.MousepadHeightCm - candidate.MousepadHeightCm) < 0.01f

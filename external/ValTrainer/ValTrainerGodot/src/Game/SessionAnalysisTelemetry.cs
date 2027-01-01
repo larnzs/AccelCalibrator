@@ -293,7 +293,7 @@ public sealed class SessionAnalysisTelemetry
         float viewYawBefore, float viewPitchBefore,
         float viewYaw, float viewPitch,
         float baseYawBefore, float basePitchBefore,
-        float baseYawAfter, float basePitchAfter, float viewZoom)
+        float baseYawAfter, float basePitchAfter, float viewZoom, float verticalRatio = 1)
     {
         if (AppliedInputEvents.Count >= MaximumAppliedInputEvents)
         {
@@ -312,6 +312,7 @@ public sealed class SessionAnalysisTelemetry
             Dy = dy,
             DeltaMagnitude = MathF.Sqrt(dx * dx + dy * dy),
             CurrentSensitivity = currentSensitivity,
+            VerticalRatio = verticalRatio,
             ZoomSensitivityMultiplier = zoomSensitivityMultiplier,
             ViewYawBefore = viewYawBefore,
             ViewPitchBefore = viewPitchBefore,
@@ -532,6 +533,7 @@ public struct SessionAnalysisFrame
 
 public struct SessionAnalysisAppliedInputEvent
 {
+    public SessionAnalysisAppliedInputEvent() { }
     public int Index { get; init; }
     public int FrameIndex { get; init; }
     public long MonotonicTimestampTicks { get; init; }
@@ -542,6 +544,7 @@ public struct SessionAnalysisAppliedInputEvent
     public float Dy { get; init; }
     public float DeltaMagnitude { get; init; }
     public float CurrentSensitivity { get; init; }
+    public float VerticalRatio { get; init; } = 1;
     public float ZoomSensitivityMultiplier { get; init; }
     public float ViewYawBefore { get; init; }
     public float ViewPitchBefore { get; init; }
