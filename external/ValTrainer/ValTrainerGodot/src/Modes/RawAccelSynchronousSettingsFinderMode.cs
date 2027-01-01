@@ -227,7 +227,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (phase == Phase.Micro) yield return L.F($"MICRO  {Math.Min(attempts, microTargetCount)} / {microTargetCount}");
         if (targetDesignId == RawAccelSyncCrossFactorDesign.DesignId)
             yield return L.N("TARGET DESIGN · OA72 PAIRWISE BALANCED");
-        if (phase == Phase.Tracking) yield return L.N("TRACKING · FOLLOW THE MOVING TARGET");
+        if (phase == Phase.Tracking)
+            yield return trackingCrossFactorSequence.Count > 0
+                ? L.F($"TRACKING CROSS-FACTOR · {Math.Max(0, trackingCurrentSequenceIndex + 1)} / {trackingCrossFactorSequence.Count}")
+                : L.N("TRACKING · FOLLOW THE MOVING TARGET");
         if (phase == Phase.HumanFeedback)
             yield return L.F($"PLAYER FEEDBACK · {humanFeedbackTask.ToUpperInvariant()} · {Math.Min(humanFeedbackRatingIndex, HumanFeedbackLabels.Length)}/{HumanFeedbackLabels.Length}");
         if (phase == Phase.HumanRest)
