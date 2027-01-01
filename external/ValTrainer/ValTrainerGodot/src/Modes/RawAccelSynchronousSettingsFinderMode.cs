@@ -1209,7 +1209,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         {
             var trackingValidation = RawAccelSyncTrackingCrossFactorDesign.ValidateAndSummarize(
                 trackingAimSamples, trackingCrossFactorSequence,
-                acquisitionPolicy?.TrackingStableDwellMs / 1000.0);
+                acquisitionPolicy?.TrackingStableDwellMs / 1000.0,
+                acquisitionPolicy?.TrackingReacquisitionDwellMs / 1000.0);
             trackingCrossFactorCells = trackingValidation.Cells;
             trackingCrossFactorValidationStatus = trackingValidation.Status;
             if (trackingValidation.IsValid)
@@ -1224,6 +1225,21 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                         .Select(x => (x.JitterResidualRmsRadii, x.SampleCount))),
                     JitterResidualRmsDeg = WeightedRms(trackingCrossFactorCells
                         .Select(x => (x.JitterResidualRmsDeg, x.SampleCount))),
+                    JitterResidualP95Radii = Median(trackingCrossFactorCells
+                        .Select(x => x.JitterResidualP95Radii ?? double.NaN).ToArray()),
+                    JitterResidualP95Deg = Median(trackingCrossFactorCells
+                        .Select(x => x.JitterResidualP95Deg ?? double.NaN).ToArray()),
+                    MedianReversalErrorBeforeRadii = Median(trackingCrossFactorCells
+                        .Select(x => x.ReversalErrorBeforeRadii ?? double.NaN).ToArray()),
+                    MedianReversalErrorAfterRadii = Median(trackingCrossFactorCells
+                        .Select(x => x.ReversalErrorAfterRadii ?? double.NaN).ToArray()),
+                    MedianCrosshairResponseLeadMs = Median(trackingCrossFactorCells
+                        .Select(x => x.ResponseLeadMs ?? double.NaN).ToArray()),
+                    MedianReacquisitionAfterReversalMs = Median(trackingCrossFactorCells
+                        .Select(x => x.ReacquisitionMs ?? double.NaN).ToArray()),
+                    MedianStableReacquisitionAfterReversalMs = Median(trackingCrossFactorCells
+                        .Select(x => x.StableReacquisitionMs ?? double.NaN).ToArray()),
+                    StableReacquisitionCount = trackingCrossFactorCells.Sum(x => x.StableReacquisitionCount),
                     MedianReversalErrorAfterRadii = Median(trackingCrossFactorCells
                         .Select(x => x.ReversalErrorAfterRadii ?? double.NaN).ToArray()),
                     MedianReversalOverrunRadii = Median(trackingCrossFactorCells
