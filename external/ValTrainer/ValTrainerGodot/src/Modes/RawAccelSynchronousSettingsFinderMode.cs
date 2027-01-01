@@ -1240,8 +1240,6 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                     MedianStableReacquisitionAfterReversalMs = Median(trackingCrossFactorCells
                         .Select(x => x.StableReacquisitionMs ?? double.NaN).ToArray()),
                     StableReacquisitionCount = trackingCrossFactorCells.Sum(x => x.StableReacquisitionCount),
-                    MedianReversalErrorAfterRadii = Median(trackingCrossFactorCells
-                        .Select(x => x.ReversalErrorAfterRadii ?? double.NaN).ToArray()),
                     MedianReversalOverrunRadii = Median(trackingCrossFactorCells
                         .Select(x => x.ReversalOverrunRadii ?? double.NaN).ToArray()),
                     MedianCrosshairResponseLagMs = Median(trackingCrossFactorCells
