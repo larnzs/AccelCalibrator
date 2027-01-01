@@ -1198,6 +1198,22 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 acquisitionPolicy?.TrackingStableDwellMs / 1000.0);
             trackingCrossFactorCells = trackingValidation.Cells;
             trackingCrossFactorValidationStatus = trackingValidation.Status;
+            if (trackingValidation.IsValid)
+            {
+                // The whole segmented trace intentionally contains unscored transition gaps.
+                // Derive reversal and response-lag metrics from the independently analyzed cells,
+                // never from synthetic reversals across those gaps.
+                trackingAnalysis = trackingAnalysis with
+                {
+                    TargetReversalCount = trackingCrossFactorCells.Sum(x => x.ReversalCount),
+                    MedianReversalErrorAfterRadii = Median(trackingCrossFactorCells
+                        .Select(x => x.ReversalErrorAfterRadii ?? double.NaN).ToArray()),
+                    MedianReversalOverrunRadii = Median(trackingCrossFactorCells
+                        .Select(x => x.ReversalOverrunRadii ?? double.NaN).ToArray()),
+                    MedianCrosshairResponseLagMs = Median(trackingCrossFactorCells
+                        .Select(x => x.ResponseLagMs ?? double.NaN).ToArray()),
+                };
+            }
         }
         stratumSummaries = RawAccelSyncTrialAnalyzer.SummarizeStrata(trialCaptures);
         fittsThroughput = RawAccelSyncTrialAnalyzer.AnalyzeFittsSequences(trialCaptures);
