@@ -3748,10 +3748,6 @@ public static class RawAccelSyncSettingsHistory
             int effectiveTarget = crossFactorPowerPlan == null
                 ? powerPlan.PlannedSessionsPerCondition
                 : Math.Max(powerPlan.PlannedSessionsPerCondition, crossFactorPowerPlan.PlannedSessionsPerCondition);
-            bool requiresCrossFactorPlan = groupRecords.Any(x => x.IsBaseline
-                && x.TargetDesignId == RawAccelSyncCrossFactorDesign.DesignId);
-            if (requiresCrossFactorPlan && crossFactorPowerPlan == null)
-                return Array.Empty<RawAccelSyncCandidateUncertainty>();
             var schedules = LoadProfileOrderSchedules(latest.ExperimentGroupId)
                 .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
             if (schedules.Length != powerPlan.CandidateIds.Count
