@@ -1,0 +1,502 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace ValTrainer.Modes;
+
+/// <summary>
+/// Versioned 3×3×3 continuous Tracking trajectory design. It crosses world distance,
+/// angular target speed and the time between direction reversals. Target angular radius is
+/// held constant across distance levels. Sweep amplitude is derived from speed × reversal
+/// interval and is not treated as a fourth independent factor.
+/// </summary>
+public static class RawAccelSyncTrackingCrossFactorDesign
+{
+    public const string DesignId = "tracking-3x3x3-v1";
+    public const int Version = 1;
+    public const int RowsPerSession = 27;
+    public const double ScoredSecondsPerRow = 4.0;
+    public const double TransitionSecondsPerRow = 0.5;
+    public const double SegmentSeconds = ScoredSecondsPerRow + TransitionSecondsPerRow;
+    public const double SessionDurationSeconds = RowsPerSession * SegmentSeconds;
+    public const int ModelColumnCount = 19;
+
+    static readonly double[] Distances = { 12.0, 18.0, 24.0 };
+    static readonly double[] AngularSpeeds = { 4.0, 8.0, 12.0 };
+    static readonly double[] ReversalIntervals = { 0.5, 0.75, 1.0 };
+    static readonly string[] FactorNames = { "World distance", "Angular speed", "Reversal interval" };
+
+    public sealed record Condition(
+        int RowIndex,
+        int DistanceLevel,
+        int SpeedLevel,
+        int ReversalLevel,
+        double WorldDistance,
+        double AngularSpeedDegPerSecond,
+        double ReversalIntervalSeconds,
+        double SweepAmplitudeDeg,
+        double TargetRadiusWorld,
+        double TargetAngularRadiusDeg);
+
+    public sealed record CellSummary(
+        int RowIndex,
+        int DistanceLevel,
+        int SpeedLevel,
+        int ReversalLevel,
+        double WorldDistance,
+        double AngularSpeedDegPerSecond,
+        double ReversalIntervalSeconds,
+        double SweepAmplitudeDeg,
+        double TargetAngularRadiusDeg,
+        int SampleCount,
+        int ReversalCount,
+        double? NormalizedErrorRms,
+        double? NormalizedErrorP95,
+        double? JitterResidualRmsRadii,
+        double? JitterResidualRmsDeg,
+        double? JitterResidualP95Radii,
+        double? JitterResidualP95Deg,
+        double? ReversalErrorBeforeRadii,
+        double? ReversalErrorAfterRadii,
+        double? ReversalOverrunRadii,
+        double? ResponseLagMs,
+        double? ResponseLeadMs,
+        double? ReacquisitionMs,
+        double? StableReacquisitionMs,
+        int StableReacquisitionCount);
+
+    public sealed record ValidationResult(
+        bool IsValid,
+        IReadOnlyList<CellSummary> Cells,
+        IReadOnlyList<string> Errors)
+    {
+        public string Status => IsValid
+            ? $"PASS · {Cells.Count}/{RowsPerSession} Tracking conditions validated"
+            : $"FAIL · {string.Join("; ", Errors.Take(4))}";
+    }
+
+    public sealed record InteractionSummary(
+        string MetricKey,
+        string MetricLabel,
+        string Unit,
+        string FactorA,
+        string FactorB,
+        int ValidSessions,
+        double? MeanInteractionRms,
+        double? MeanMaximumAbsoluteInteraction);
+
+    sealed record MetricDefinition(
+        string Key,
+        string Label,
+        string Unit,
+        Func<CellSummary, double?> Select);
+
+    static readonly MetricDefinition[] Metrics =
+    {
+        new("NormalizedErrorRms", "Tracking normalized-error RMS", "target radii",
+            x => x.NormalizedErrorRms),
+        new("NormalizedErrorP95", "Tracking normalized-error P95", "target radii",
+            x => x.NormalizedErrorP95),
+        new("JitterResidualRmsRadii", "Tracking high-frequency jitter residual RMS", "target radii",
+            x => x.JitterResidualRmsRadii),
+        new("ReversalOverrun", "Median reversal overrun", "target radii",
+            x => x.ReversalOverrunRadii),
+        new("ResponseLag", "Median crosshair response lag", "ms",
+            x => x.ResponseLagMs),
+    };
+
+    public static IReadOnlyList<Condition> Build(double referenceAngularRadiusDeg)
+    {
+        if (!double.IsFinite(referenceAngularRadiusDeg) || referenceAngularRadiusDeg <= 0
+            || referenceAngularRadiusDeg >= 45)
+            throw new ArgumentOutOfRangeException(nameof(referenceAngularRadiusDeg));
+
+        double tangent = Math.Tan(referenceAngularRadiusDeg * Math.PI / 180.0);
+        var rows = new List<Condition>(RowsPerSession);
+        int index = 0;
+        for (int distance = 0; distance < 3; distance++)
+        for (int speed = 0; speed < 3; speed++)
+        for (int reversal = 0; reversal < 3; reversal++)
+        {
+            double d = Distances[distance];
+            double v = AngularSpeeds[speed];
+            double interval = ReversalIntervals[reversal];
+            rows.Add(new Condition(
+                index++, distance, speed, reversal, d, v, interval,
+                v * interval, tangent * d, referenceAngularRadiusDeg));
+        }
+        return rows;
+    }
+
+    public static IReadOnlyList<Condition> BuildSequence(
+        double referenceAngularRadiusDeg,
+        Random random)
+    {
+        if (random == null) throw new ArgumentNullException(nameof(random));
+        var rows = Build(referenceAngularRadiusDeg).ToArray();
+        for (int i = rows.Length - 1; i > 0; i--)
+        {
+            int j = random.Next(i + 1);
+            (rows[i], rows[j]) = (rows[j], rows[i]);
+        }
+        return rows;
+    }
+
+    public static bool ValidateDesign(out string reason)
+    {
+        reason = "";
+        double referenceRadius = Math.Atan2(0.14, 18.0) * 180.0 / Math.PI;
+        var rows = Build(referenceRadius);
+        if (rows.Count != RowsPerSession || rows.Select(x => x.RowIndex).Distinct().Count() != RowsPerSession)
+        {
+            reason = "Tracking design must contain 27 unique condition rows.";
+            return false;
+        }
+
+        foreach (var row in rows)
+        {
+            if (Math.Abs(row.SweepAmplitudeDeg
+                    - row.AngularSpeedDegPerSecond * row.ReversalIntervalSeconds) > 1e-9
+                || !(row.WorldDistance > 0) || !(row.TargetRadiusWorld > 0)
+                || Math.Abs(row.TargetAngularRadiusDeg - referenceRadius) > 1e-9)
+            {
+                reason = "A Tracking row has inconsistent derived sweep amplitude or target geometry.";
+                return false;
+            }
+        }
+
+        // Treatment-coded intercept + three 2-df main effects + three 4-df pair interactions.
+        var matrix = BuildModelMatrix(rows);
+        if (MatrixRank(matrix) != ModelColumnCount)
+        {
+            reason = "The Tracking main-effect + pairwise model is aliased (expected rank 19).";
+            return false;
+        }
+
+        foreach (var pair in new[] { (0, 1), (0, 2), (1, 2) })
+        {
+            var pairCounts = rows.GroupBy(x => (Level(x, pair.Item1), Level(x, pair.Item2)))
+                .Select(x => x.Count()).ToArray();
+            if (pairCounts.Length != 9 || pairCounts.Any(x => x != 3))
+            {
+                reason = "A Tracking factor-pair cross-product is incomplete or unbalanced.";
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public static ValidationResult ValidateAndSummarize(
+        IReadOnlyList<RawAccelSyncAimSample>? samples,
+        IReadOnlyList<Condition>? sequence,
+        double? stableReacquisitionDwellSeconds = null,
+        double? reacquisitionDwellSeconds = null)
+    {
+        var errors = new List<string>();
+        if (sequence == null || sequence.Count != RowsPerSession)
+            return new(false, Array.Empty<CellSummary>(), new[] { "The planned Tracking sequence must contain exactly 27 rows." });
+        if (sequence.Select(x => x.RowIndex).Distinct().Count() != RowsPerSession)
+            return new(false, Array.Empty<CellSummary>(), new[] { "The Tracking sequence has duplicate row identities." });
+        if (!ValidateDesign(out string designError))
+            return new(false, Array.Empty<CellSummary>(), new[] { designError });
+
+        double canonicalRadius = Math.Atan2(0.14, 18.0) * 180.0 / Math.PI;
+        if (!double.IsFinite(sequence[0].TargetAngularRadiusDeg)
+            || Math.Abs(sequence[0].TargetAngularRadiusDeg - canonicalRadius) > 1e-4)
+            return new(false, Array.Empty<CellSummary>(), new[] { "The Tracking target angular radius differs from the registered anchor." });
+        var expectedByIndex = Build(sequence[0].TargetAngularRadiusDeg)
+            .ToDictionary(x => x.RowIndex);
+        var sequenceSlotByRow = sequence.Select((condition, slot) => (condition.RowIndex, slot))
+            .ToDictionary(x => x.RowIndex, x => x.slot);
+        var observed = samples?.Where(x => x.TrackingDesignRowIndex >= 0)
+            .GroupBy(x => x.TrackingDesignRowIndex)
+            .ToDictionary(x => x.Key, x => x.OrderBy(s => s.TimeSeconds).ToArray())
+            ?? new Dictionary<int, RawAccelSyncAimSample[]>();
+        if (observed.Count != RowsPerSession)
+            errors.Add($"Only {observed.Count}/{RowsPerSession} planned Tracking segments contain samples.");
+
+        var summaries = new List<CellSummary>(RowsPerSession);
+        foreach (var condition in sequence)
+        {
+            if (!expectedByIndex.TryGetValue(condition.RowIndex, out var expected)
+                || condition != expected)
+            {
+                errors.Add($"Tracking row {condition.RowIndex} does not match the registered condition table.");
+                continue;
+            }
+            if (!observed.TryGetValue(condition.RowIndex, out var rowSamples))
+            {
+                errors.Add($"Tracking row {condition.RowIndex} is missing.");
+                continue;
+            }
+
+            bool identityValid = rowSamples.All(x =>
+                x.TrackingDesignId == DesignId
+                && x.TrackingDesignRowIndex == condition.RowIndex
+                && x.TrackingPlannedDistanceLevel == condition.DistanceLevel
+                && x.TrackingPlannedSpeedLevel == condition.SpeedLevel
+                && x.TrackingPlannedReversalLevel == condition.ReversalLevel
+                && x.TrackingPlannedWorldDistance is { } d && Math.Abs(d - condition.WorldDistance) < 0.01
+                && x.TrackingPlannedAngularSpeed is { } v && Math.Abs(v - condition.AngularSpeedDegPerSecond) < 0.01
+                && x.TrackingPlannedReversalInterval is { } interval && Math.Abs(interval - condition.ReversalIntervalSeconds) < 1e-6
+                && Math.Abs(x.WorldDistance - condition.WorldDistance) < 0.05
+                && Math.Abs(x.TargetRadiusDeg - condition.TargetAngularRadiusDeg) < 0.05
+                && Math.Abs(x.TargetAmplitudeDeg - condition.SweepAmplitudeDeg) < 0.1
+                && x.TrackingObservedTargetYawDeg is { } targetYaw && double.IsFinite(targetYaw)
+                && Math.Abs(Math.Abs(x.TargetYawVelocityDegPerSecond) - condition.AngularSpeedDegPerSecond) < 0.1);
+            if (!identityValid)
+            {
+                errors.Add($"Tracking row {condition.RowIndex} has a planned/observed geometry or velocity mismatch.");
+                continue;
+            }
+            int expectedSlot = sequenceSlotByRow[condition.RowIndex];
+            double expectedSegmentStart = expectedSlot * SegmentSeconds + TransitionSecondsPerRow;
+            double expectedSegmentEnd = (expectedSlot + 1) * SegmentSeconds;
+            if (rowSamples.Any(x => x.TimeSeconds < expectedSegmentStart - 0.05
+                || x.TimeSeconds > expectedSegmentEnd + 0.05))
+            {
+                errors.Add($"Tracking row {condition.RowIndex} samples do not belong to its registered sequence slot.");
+                continue;
+            }
+
+            const int minimumSamplesPerRow = 120;
+            if (rowSamples.Length < minimumSamplesPerRow)
+            {
+                errors.Add($"Tracking row {condition.RowIndex} has only {rowSamples.Length}/{minimumSamplesPerRow} scored samples.");
+                continue;
+            }
+            double[] intervals = rowSamples.Zip(rowSamples.Skip(1),
+                    (a, b) => b.TimeSeconds - a.TimeSeconds)
+                .Where(x => double.IsFinite(x) && x > 0).ToArray();
+            if (intervals.Length != rowSamples.Length - 1)
+            {
+                errors.Add($"Tracking row {condition.RowIndex} has non-monotonic or duplicate timestamps.");
+                continue;
+            }
+            double medianInterval = Median(intervals);
+            if (!double.IsFinite(medianInterval) || intervals.Any(x => x > Math.Max(0.05, medianInterval * 3.0)))
+            {
+                errors.Add($"Tracking row {condition.RowIndex} contains a scored-sample gap beyond the integrity limit.");
+                continue;
+            }
+            double observedYawRange = rowSamples.Max(x => x.TrackingObservedTargetYawDeg!.Value)
+                - rowSamples.Min(x => x.TrackingObservedTargetYawDeg!.Value);
+            double amplitudeTolerance = Math.Max(0.25, condition.AngularSpeedDegPerSecond * medianInterval * 2.1);
+            if (Math.Abs(observedYawRange - condition.SweepAmplitudeDeg) > amplitudeTolerance)
+            {
+                errors.Add($"Tracking row {condition.RowIndex} observed sweep amplitude does not match the registered trajectory.");
+                continue;
+            }
+
+            var reversalTimes = new List<double>();
+            int previousDirection = 0;
+            foreach (var sample in rowSamples)
+            {
+                int direction = Math.Sign(sample.TargetYawVelocityDegPerSecond);
+                if (direction == 0) continue;
+                if (previousDirection != 0 && direction != previousDirection)
+                    reversalTimes.Add(sample.TimeSeconds);
+                previousDirection = direction;
+            }
+            if (reversalTimes.Count < 2)
+            {
+                errors.Add($"Tracking row {condition.RowIndex} contains fewer than two observed target reversals.");
+                continue;
+            }
+            double reversalTolerance = Math.Max(0.05, medianInterval * 3.0);
+            var observedReversalIntervals = reversalTimes.Zip(reversalTimes.Skip(1),
+                (a, b) => b - a).ToArray();
+            if (observedReversalIntervals.Any(x =>
+                Math.Abs(x - condition.ReversalIntervalSeconds) > reversalTolerance))
+            {
+                errors.Add($"Tracking row {condition.RowIndex} reversal intervals do not match the registered target kinematics.");
+                continue;
+            }
+
+            var rowAnalysis = RawAccelSyncTrialAnalyzer.AnalyzeTracking(
+                rowSamples, stableReacquisitionDwellSeconds, reacquisitionDwellSeconds);
+            if (rowAnalysis.TargetReversalCount < 2)
+            {
+                errors.Add($"Tracking row {condition.RowIndex} reversal metrics could not be estimated.");
+                continue;
+            }
+
+            double[] normalized = rowSamples.Select(x => x.NormalizedError)
+                .Where(double.IsFinite).ToArray();
+            double? rms = normalized.Length > 0
+                ? Math.Sqrt(normalized.Average(x => x * x)) : null;
+            double? p95 = normalized.Length > 0 ? Percentile(normalized, 0.95) : null;
+            summaries.Add(new CellSummary(
+                condition.RowIndex, condition.DistanceLevel, condition.SpeedLevel,
+                condition.ReversalLevel, condition.WorldDistance,
+                condition.AngularSpeedDegPerSecond, condition.ReversalIntervalSeconds,
+                condition.SweepAmplitudeDeg, condition.TargetAngularRadiusDeg,
+                rowSamples.Length, rowAnalysis.TargetReversalCount, rms, p95,
+                rowAnalysis.JitterResidualRmsRadii, rowAnalysis.JitterResidualRmsDeg,
+                rowAnalysis.JitterResidualP95Radii, rowAnalysis.JitterResidualP95Deg,
+                rowAnalysis.MedianReversalErrorBeforeRadii,
+                rowAnalysis.MedianReversalErrorAfterRadii,
+                rowAnalysis.MedianReversalOverrunRadii,
+                rowAnalysis.MedianCrosshairResponseLagMs,
+                rowAnalysis.MedianCrosshairResponseLeadMs,
+                rowAnalysis.MedianReacquisitionAfterReversalMs,
+                rowAnalysis.MedianStableReacquisitionAfterReversalMs,
+                rowAnalysis.StableReacquisitionCount));
+        }
+
+        bool complete = summaries.Count == RowsPerSession
+            && summaries.Select(x => x.RowIndex).Distinct().Count() == RowsPerSession;
+        if (!complete && errors.Count == 0) errors.Add("The Tracking session did not produce all 27 unique valid condition summaries.");
+        return new(complete && errors.Count == 0, summaries, errors);
+    }
+
+    public static IReadOnlyList<InteractionSummary> Analyze(
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> records)
+    {
+        if (records == null || records.Count == 0) return Array.Empty<InteractionSummary>();
+        var valid = records.Where(x => !x.IsHoldout
+                && x.Metrics.ValidBlocks > 0
+                && !string.IsNullOrWhiteSpace(x.OrderScheduleId)
+                && x.OrderStage == RawAccelSyncProfileOrder.StageScreening
+                && x.TrackingCrossFactorDesignId == DesignId
+                && x.TrackingCrossFactorDesignVersion == Version
+                && (x.TrackingCrossFactorValidationStatus ?? "").StartsWith("PASS", StringComparison.Ordinal)
+                && x.TrackingCrossFactorCells is { Count: RowsPerSession })
+            .GroupBy(x => x.RunId, StringComparer.Ordinal)
+            .Select(x => x.First()).ToArray();
+
+        var output = new List<InteractionSummary>();
+        foreach (var metric in Metrics)
+        foreach (var pair in new[] { (A: 0, B: 1), (A: 0, B: 2), (A: 1, B: 2) })
+        {
+            var values = valid.Select(run => ComputeInteraction(run.TrackingCrossFactorCells!, metric, pair))
+                .Where(x => x.HasValue).Select(x => x!.Value).ToArray();
+            output.Add(new InteractionSummary(
+                metric.Key, metric.Label, metric.Unit,
+                FactorNames[pair.A], FactorNames[pair.B], values.Length,
+                values.Length > 0 ? values.Average(x => x.Rms) : null,
+                values.Length > 0 ? values.Average(x => x.MaximumAbsolute) : null));
+        }
+        return output;
+    }
+
+    static (double Rms, double MaximumAbsolute)? ComputeInteraction(
+        IReadOnlyList<CellSummary> cells,
+        MetricDefinition metric,
+        (int A, int B) pair)
+    {
+        var values = cells.Select(x => (Cell: x, Value: metric.Select(x)))
+            .Where(x => x.Value is { } value && double.IsFinite(value))
+            .ToArray();
+        if (values.Length != RowsPerSession) return null;
+
+        var means = values.ToDictionary(x => (x.Cell.DistanceLevel, x.Cell.SpeedLevel, x.Cell.ReversalLevel),
+            x => x.Value!.Value);
+        var pairMeans = new double[3, 3];
+        var meanA = new double[3];
+        var meanB = new double[3];
+        double grand = means.Values.Average();
+        for (int a = 0; a < 3; a++)
+        for (int b = 0; b < 3; b++)
+        {
+            var selected = means.Where(x => PairLevel(x.Key, pair.A) == a && PairLevel(x.Key, pair.B) == b)
+                .Select(x => x.Value).ToArray();
+            if (selected.Length != 3) return null;
+            pairMeans[a, b] = selected.Average();
+        }
+        for (int a = 0; a < 3; a++)
+        {
+            meanA[a] = Enumerable.Range(0, 3).Select(b => pairMeans[a, b]).Average();
+            meanB[a] = Enumerable.Range(0, 3).Select(b => pairMeans[b, a]).Average();
+        }
+        var effects = new List<double>(9);
+        for (int a = 0; a < 3; a++)
+        for (int b = 0; b < 3; b++)
+            effects.Add(pairMeans[a, b] - meanA[a] - meanB[b] + grand);
+        return (Math.Sqrt(effects.Average(x => x * x)), effects.Max(x => Math.Abs(x)));
+    }
+
+    static int PairLevel((int Distance, int Speed, int Reversal) key, int factor) => factor switch
+    {
+        0 => key.Distance,
+        1 => key.Speed,
+        2 => key.Reversal,
+        _ => throw new ArgumentOutOfRangeException(nameof(factor)),
+    };
+
+    static int Level(Condition row, int factor) => factor switch
+    {
+        0 => row.DistanceLevel,
+        1 => row.SpeedLevel,
+        2 => row.ReversalLevel,
+        _ => throw new ArgumentOutOfRangeException(nameof(factor)),
+    };
+
+    static double[,] BuildModelMatrix(IReadOnlyList<Condition> rows)
+    {
+        var matrix = new double[rows.Count, ModelColumnCount];
+        for (int i = 0; i < rows.Count; i++)
+        {
+            int col = 0;
+            int[] levels = { rows[i].DistanceLevel, rows[i].SpeedLevel, rows[i].ReversalLevel };
+            matrix[i, col++] = 1.0;
+            for (int factor = 0; factor < 3; factor++)
+            for (int level = 1; level < 3; level++)
+                matrix[i, col++] = levels[factor] == level ? 1.0 : 0.0;
+            for (int a = 0; a < 3; a++)
+            for (int b = a + 1; b < 3; b++)
+            for (int la = 1; la < 3; la++)
+            for (int lb = 1; lb < 3; lb++)
+                matrix[i, col++] = levels[a] == la && levels[b] == lb ? 1.0 : 0.0;
+            if (col != ModelColumnCount) throw new InvalidOperationException("Unexpected Tracking model column count.");
+        }
+        return matrix;
+    }
+
+    static int MatrixRank(double[,] source)
+    {
+        int rows = source.GetLength(0), columns = source.GetLength(1), rank = 0;
+        var matrix = (double[,])source.Clone();
+        const double tolerance = 1e-9;
+        for (int column = 0; column < columns && rank < rows; column++)
+        {
+            int pivot = rank;
+            double maximum = Math.Abs(matrix[pivot, column]);
+            for (int row = rank + 1; row < rows; row++)
+            {
+                double value = Math.Abs(matrix[row, column]);
+                if (value > maximum) { maximum = value; pivot = row; }
+            }
+            if (maximum <= tolerance) continue;
+            if (pivot != rank)
+                for (int c = column; c < columns; c++)
+                    (matrix[rank, c], matrix[pivot, c]) = (matrix[pivot, c], matrix[rank, c]);
+            double divisor = matrix[rank, column];
+            for (int c = column; c < columns; c++) matrix[rank, c] /= divisor;
+            for (int row = rank + 1; row < rows; row++)
+            {
+                double factor = matrix[row, column];
+                for (int c = column; c < columns; c++) matrix[row, c] -= factor * matrix[rank, c];
+            }
+            rank++;
+        }
+        return rank;
+    }
+
+    static double Median(IEnumerable<double> values)
+    {
+        var sorted = values.Where(double.IsFinite).OrderBy(x => x).ToArray();
+        if (sorted.Length == 0) return double.NaN;
+        int mid = sorted.Length / 2;
+        return sorted.Length % 2 == 0 ? (sorted[mid - 1] + sorted[mid]) / 2.0 : sorted[mid];
+    }
+
+    static double Percentile(IReadOnlyList<double> values, double probability)
+    {
+        var sorted = values.OrderBy(x => x).ToArray();
+        if (sorted.Length == 0) return double.NaN;
+        double index = Math.Clamp(probability, 0, 1) * (sorted.Length - 1);
+        int lo = (int)Math.Floor(index), hi = (int)Math.Ceiling(index);
+        return sorted[lo] + (sorted[hi] - sorted[lo]) * (index - lo);
+    }
+}

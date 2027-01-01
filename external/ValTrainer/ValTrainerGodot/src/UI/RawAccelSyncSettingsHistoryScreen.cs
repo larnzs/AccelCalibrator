@@ -76,6 +76,9 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             var baseline = groupRecords.FirstOrDefault(x => x.IsBaseline);
             var marginPolicy = RawAccelSyncSettingsHistory.LoadNonInferiorityMargins(group.Key);
             var powerPlan = RawAccelSyncSettingsHistory.LoadPowerPlan(group.Key);
+            var crossFactorPowerPlan = RawAccelSyncCrossFactorPowerPlanning.Load(group.Key);
+            bool isOa72Group = groupRecords.Any(x => x.IsBaseline
+                && string.Equals(x.TargetDesignId, RawAccelSyncCrossFactorDesign.DesignId, StringComparison.Ordinal));
             bool usesCurrentProtocol = groupRecords.Any(x => x.SchemaVersion >= 4
                 || !string.IsNullOrWhiteSpace(x.OrderScheduleId));
             var recommendation = RawAccelSyncSettingsHistory.Recommendation(groupRecords, marginPolicy);
@@ -84,11 +87,17 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 .ToDictionary(x => x.CandidateId, StringComparer.Ordinal);
             var screeningSchedules = RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(group.Key)
                 .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
+            int effectiveTargetSessions = powerPlan == null ? 0
+                : crossFactorPowerPlan == null ? powerPlan.PlannedSessionsPerCondition
+                : Math.Max(powerPlan.PlannedSessionsPerCondition, crossFactorPowerPlan.PlannedSessionsPerCondition);
             bool fixedNScreeningComplete = powerPlan != null
                 && screeningSchedules.Length == powerPlan.CandidateIds.Count
                 && screeningSchedules.All(x => RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete(x)
-                    && x.TargetSessionsPerCondition == powerPlan.PlannedSessionsPerCondition
-                    && string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal));
+                    && x.TargetSessionsPerCondition == effectiveTargetSessions
+                    && string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal)
+                    && (crossFactorPowerPlan == null
+                        ? string.IsNullOrWhiteSpace(x.CrossFactorPowerPlanId)
+                        : string.Equals(x.CrossFactorPowerPlanId, crossFactorPowerPlan.PlanId, StringComparison.Ordinal)));
             bool withholdScreeningOutcomes = (usesCurrentProtocol || powerPlan != null) && !fixedNScreeningComplete;
             string parameter = recommendation.Reasons.FirstOrDefault(x => x.StartsWith("Controlled parameter:", StringComparison.Ordinal))
                 ?? "Parameter not identified yet";
@@ -122,6 +131,8 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             foreach (string tradeoff in recommendation.Tradeoffs)
                 summary.AddChild(Paragraph(L.T("TRADE-OFF · " + tradeoff), UiTheme.Body, 13, UiTheme.Dim));
             stagePanel.AddChild(BuildPowerPlanPanel(group.Key, groupRecords, k));
+            if (isOa72Group)
+                stagePanel.AddChild(BuildCrossFactorPowerPlanPanel(group.Key, groupRecords, k));
             stagePanel.AddChild(BuildTaskPriorityPolicyPanel(group.Key, groupRecords, k));
             stagePanel.AddChild(BuildAcquisitionPolicyPanel(group.Key, groupRecords, k));
             stagePanel.AddChild(BuildNonInferiorityMarginsPanel(group.Key, groupRecords, marginPolicy, k));
@@ -395,7 +406,11 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 AddRow(rows, "Steepest transition speed", curve.SteepestTransitionSpeed?.ToString("0.###", Inv) ?? "—", UiTheme.Text);
                 AddRow(rows, "Maximum response elasticity", curve.MaximumResponseElasticity?.ToString("0.###", Inv) ?? "—", UiTheme.Text);
                 if (string.Equals(latest.TargetDesignId, RawAccelSyncCrossFactorDesign.DesignId, StringComparison.Ordinal))
-                    card.AddChild(BuildCrossFactorAnalysisPanel(candidateRecords, powerPlan?.FamilywiseAlpha, k));
+                    card.AddChild(BuildCrossFactorAnalysisPanel(
+                        groupRecords, candidate.CandidateId, crossFactorPowerPlan, powerPlan?.FamilywiseAlpha, k));
+                if (string.Equals(latest.TrackingCrossFactorDesignId,
+                    RawAccelSyncTrackingCrossFactorDesign.DesignId, StringComparison.Ordinal))
+                    card.AddChild(BuildTrackingCrossFactorPanel(candidateRecords, k));
                 body.AddChild(card);
             }
 
@@ -405,8 +420,10 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
     }
 
     Control BuildCrossFactorAnalysisPanel(
-        IReadOnlyList<RawAccelSyncSettingsRunRecord> candidateRecords,
-        double? familywiseAlpha,
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
+        string candidateId,
+        RawAccelSyncCrossFactorPowerPlan? powerPlan,
+        double? primaryFamilywiseAlpha,
         float k)
     {
         var panel = new VPanel
@@ -418,7 +435,12 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         var body = VBox(6 * k);
         panel.AddChild(body);
 
+        var candidateRecords = groupRecords.Where(x => string.Equals(x.CandidateId, candidateId, StringComparison.Ordinal)).ToArray();
+        double? familywiseAlpha = powerPlan?.FamilywiseAlpha ?? primaryFamilywiseAlpha;
         var summaries = RawAccelSyncCrossFactorDesign.Analyze(candidateRecords, familywiseAlpha);
+        var confirmatoryComparisons = powerPlan == null
+            ? Array.Empty<RawAccelSyncCrossFactorPowerComparison>()
+            : RawAccelSyncCrossFactorPowerPlanning.Compare(groupRecords, powerPlan, candidateId).ToArray();
         int independentSessions = candidateRecords
             .Where(x => !x.IsHoldout && x.Metrics.ValidBlocks > 0
                 && !string.IsNullOrWhiteSpace(x.OrderScheduleId)
@@ -434,6 +456,10 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         AddRow(body, "Pairwise family",
             $"6 factor pairs · {(familywiseAlpha is { } alpha ? $"registered α={alpha:0.####}" : "no registered alpha")}",
             familywiseAlpha.HasValue ? UiTheme.Text : UiTheme.Warn);
+        AddRow(body, "Interaction Power/MDE",
+            powerPlan == null ? "NOT REGISTERED · exploratory only"
+                : $"LOCKED · {powerPlan.SimultaneousHypotheses} hypotheses · N={powerPlan.PlannedSessionsPerCondition}/condition",
+            powerPlan == null ? UiTheme.Warn : UiTheme.Good);
 
         if (summaries.Count == 0)
         {
@@ -461,8 +487,93 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             }
         }
 
-        body.AddChild(Paragraph(L.T(
-            "Each row estimates the RMS of the two-factor interaction residuals after subtracting both marginal main effects, calculated separately within each independent session. The interval is across independent scheduled-screening session-level RMS summaries, with Bonferroni adjustment over the six pairwise factor families for each task/metric. It is not a confidence interval for each model coefficient. These are exploratory diagnostics: no interaction MDE/power plan is registered here, so an interval is not a pass/fail or proof of a practically meaningful effect. Preview runs, holdout runs, trials and frames are not counted as independent n. Three- and four-factor interactions are not estimated; Tracking remains a separate continuous task."),
+        if (powerPlan != null)
+        {
+            body.AddChild(Paragraph(L.T("POWERED CONTRASTS · candidate minus baseline change in the mean session-level interaction RMS. The adjusted Welch interval is compared with the pre-registered ±MDE band. “Within MDE” requires the entire interval to lie inside that band; overlap is inconclusive. This analysis does not rank or automatically select Raw Accel profiles."),
+                UiTheme.Body, 11, UiTheme.Text));
+            foreach (var group in confirmatoryComparisons.GroupBy(x => (x.Task, x.Metric)))
+            {
+                var first = group.First();
+                body.AddChild(Paragraph(L.T($"{first.Task} · {first.Metric} · {first.Unit}"),
+                    UiTheme.Body, 12, UiTheme.Teal));
+                foreach (var item in group)
+                {
+                    string interval = item.Estimate is { } estimate && item.LowerBound is { } lower && item.UpperBound is { } upper
+                        ? $"Δ {estimate:+0.0000;-0.0000;0.0000} [{lower:+0.0000;-0.0000;0.0000}, {upper:+0.0000;-0.0000;0.0000}] · MDE ±{item.Mde:0.0000} · n={item.BaselineSessions}/{item.CandidateSessions}"
+                        : $"CI unavailable · n={item.BaselineSessions}/{item.CandidateSessions} · MDE ±{item.Mde:0.0000}";
+                    AddRow(body, $"{item.FactorA} × {item.FactorB}", interval + " · " + item.Status,
+                        item.Status.StartsWith("PRACTICALLY RESOLVED", StringComparison.Ordinal) ? UiTheme.Good
+                            : item.Status.StartsWith("WITHIN MDE", StringComparison.Ordinal) ? UiTheme.Text : UiTheme.Warn);
+                }
+            }
+        }
+        else
+        {
+            body.AddChild(Paragraph(L.T(
+                "Each row estimates the RMS of the two-factor interaction residuals after subtracting both marginal main effects, calculated separately within each independent session. The interval is across independent scheduled-screening session-level RMS summaries, with Bonferroni adjustment over the six pairwise factor families for each task/metric. It is not a confidence interval for each model coefficient. Without the separate 30-endpoint Power/MDE plan, these are exploratory diagnostics only; no pass/fail, practical-resolution or profile-selection claim is allowed. Preview runs, holdout runs, trials and frames are not counted as independent n. Three- and four-factor interactions are not estimated; Tracking remains a separate continuous task."),
+                UiTheme.Body, 11, UiTheme.Dim));
+        }
+        return panel;
+    }
+
+    Control BuildTrackingCrossFactorPanel(
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> candidateRecords,
+        float k)
+    {
+        var panel = new VPanel
+        {
+            Title = "15.8 · CONTINUOUS TRACKING CROSS-FACTOR DESIGN",
+            Caption = "27 CONDITIONS · WORLD DISTANCE × ANGULAR SPEED × REVERSAL INTERVAL",
+            K = k,
+        };
+        var body = VBox(6 * k);
+        panel.AddChild(body);
+        var summaries = RawAccelSyncTrackingCrossFactorDesign.Analyze(candidateRecords);
+        int independentSessions = candidateRecords
+            .Where(x => !x.IsHoldout && x.Metrics.ValidBlocks > 0
+                && !string.IsNullOrWhiteSpace(x.OrderScheduleId)
+                && x.OrderStage == RawAccelSyncProfileOrder.StageScreening
+                && x.TrackingCrossFactorDesignId == RawAccelSyncTrackingCrossFactorDesign.DesignId
+                && x.TrackingCrossFactorValidationStatus.StartsWith("PASS", StringComparison.Ordinal)
+                && x.TrackingCrossFactorCells is { Count: RawAccelSyncTrackingCrossFactorDesign.RowsPerSession })
+            .Select(x => x.RunId).Distinct(StringComparer.Ordinal).Count();
+
+        AddRow(body, "Design / independent screening sessions",
+            $"{RawAccelSyncTrackingCrossFactorDesign.DesignId} · {independentSessions}",
+            UiTheme.Teal);
+        AddRow(body, "Condition matrix",
+            $"{RawAccelSyncTrackingCrossFactorDesign.RowsPerSession} rows · 19-column pairwise model · 8 residual df/session",
+            UiTheme.Text);
+        AddRow(body, "Scored duration",
+            $"{RawAccelSyncTrackingCrossFactorDesign.ScoredSecondsPerRow:0.#} s/row + {RawAccelSyncTrackingCrossFactorDesign.TransitionSecondsPerRow:0.#} s transition · {RawAccelSyncTrackingCrossFactorDesign.SessionDurationSeconds:0.#} s total",
+            UiTheme.Text);
+        AddRow(body, "Primary endpoint preservation",
+            "Tracking error and sample-count-weighted jitter RMS are preserved across valid scored segments; per-cell P95/reversal/reacquisition summaries are rolled up at session level; spectra remain unavailable for this segmented trace.",
+            UiTheme.Text);
+        AddRow(body, "Interpretation",
+            "Exploratory per-session interaction RMS; no Tracking-specific interaction Power/MDE plan is registered.",
+            UiTheme.Warn);
+
+        if (summaries.Count == 0)
+        {
+            body.AddChild(Paragraph(L.T("No complete valid Tracking cross-factor sessions are available. Every session must retain all 27 unique conditions, at least 120 scored samples per condition and at least two observed reversals per condition."),
+                UiTheme.Body, 12, UiTheme.Dim));
+        }
+        else
+        {
+            foreach (var metricGroup in summaries.GroupBy(x => (x.MetricKey, x.MetricLabel, x.Unit)))
+            {
+                var first = metricGroup.First();
+                body.AddChild(Paragraph(L.T($"{first.MetricLabel} · {first.Unit}"),
+                    UiTheme.Body, 12, UiTheme.Teal));
+                foreach (var item in metricGroup)
+                    AddRow(body, $"{item.FactorA} × {item.FactorB} · n={item.ValidSessions}",
+                        $"interaction RMS {item.MeanInteractionRms?.ToString("0.0000", Inv) ?? "—"} · mean max |effect| {item.MeanMaximumAbsoluteInteraction?.ToString("0.0000", Inv) ?? "—"}",
+                        UiTheme.Text);
+            }
+        }
+
+        body.AddChild(Paragraph(L.T("The design uses a horizontal triangular-wave target. World distance changes while angular target radius remains fixed. Angular sweep amplitude is derived from angular speed × time between reversals, so it is not a fourth independent factor. Pairwise effects are marginalized over the third factor; three-way interaction is not estimated. Direction/vertical trajectory interactions and a dedicated Tracking interaction power analysis remain future validation work. Segment transitions are intentionally unscored, so whole-session spectral measures must not be interpreted as if this were one uninterrupted sinusoidal trace."),
             UiTheme.Body, 11, UiTheme.Dim));
         return panel;
     }
@@ -929,6 +1040,210 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         return panel;
     }
 
+    Control BuildCrossFactorPowerPlanPanel(
+        string groupId,
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
+        float k)
+    {
+        var panel = new VPanel
+        {
+            Title = "15.7 · INTERACTION POWER / MDE PRE-REGISTRATION",
+            Caption = "30 OA72 SESSION-LEVEL OUTCOMES · CANDIDATE × ENDPOINT MULTIPLICITY · FIXED-N",
+            K = k,
+        };
+        var body = VBox(6 * k);
+        panel.AddChild(body);
+
+        var plan = RawAccelSyncCrossFactorPowerPlanning.Load(groupId);
+        bool planFileExists = File.Exists(RawAccelSyncCrossFactorPowerPlanning.PlanFilePath(groupId));
+        if (plan != null)
+        {
+            AddRow(body, "Registration", "LOCKED · IMMUTABLE", UiTheme.Good);
+            AddRow(body, "Target design",
+                $"{plan.TargetDesignId} · version {plan.TargetDesignVersion}", UiTheme.Teal);
+            AddRow(body, "Candidate comparisons / simultaneous hypotheses",
+                $"{plan.CandidateIds.Count} / {plan.SimultaneousHypotheses}", UiTheme.Text);
+            AddRow(body, "Family-wise alpha / target power",
+                $"{plan.FamilywiseAlpha:P3} / {plan.TargetPower:P1}", UiTheme.Text);
+            AddRow(body, "Maximum endpoint requirement",
+                $"{plan.MaximumRequiredSessionsPerCondition} independent sessions per condition", UiTheme.Text);
+            AddRow(body, "Interaction fixed-N",
+                $"{plan.PlannedSessionsPerCondition} per condition · {plan.PlannedSessionsPerCondition * 2} total per candidate comparison",
+                UiTheme.Teal);
+            AddRow(body, "Pilot data source", plan.PilotDataSource, UiTheme.Text);
+            AddRow(body, "MDE estimand", RawAccelSyncCrossFactorPowerPlanning.MdeEstimand, UiTheme.Dim);
+            AddRow(body, "MDE rationale", plan.MdeRationale, UiTheme.Text);
+            foreach (var endpoint in plan.Endpoints)
+                AddRow(body, $"{endpoint.Task} · {endpoint.Metric} · {endpoint.FactorA} × {endpoint.FactorB}",
+                    $"pilot session SD {endpoint.PilotStandardDeviation:0.#####} {endpoint.Unit} · MDE ±{endpoint.SmallestMeaningfulDifference:0.#####} {endpoint.Unit} · required n={endpoint.RequiredSessionsPerCondition}/condition",
+                    UiTheme.Text);
+            AddRow(body, "Sample-size method", plan.SampleSizeMethod, UiTheme.Dim);
+            AddRow(body, "Stopping rule", plan.StoppingRule, UiTheme.Dim);
+            AddRow(body, "Registration time", plan.RegisteredUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", Inv), UiTheme.Dim);
+            body.AddChild(Paragraph(L.T("This plan estimates independent-session variability of the per-session interaction RMS. It plans the two-sample difference between candidate and baseline, not whether a single profile's interaction RMS is different from zero. It uses an independent-groups normal approximation and does not model within-pair covariance; this is not guaranteed to be conservative when repeated-session covariance is unknown. The primary six-endpoint plan remains separate; the actual schedule N is the larger of the two plans."),
+                UiTheme.Body, 11, UiTheme.Warn));
+            return panel;
+        }
+
+        if (planFileExists)
+        {
+            body.AddChild(Paragraph(L.T("An interaction Power/MDE file exists but is invalid or unreadable. It cannot be overwritten; investigate the persisted plan and do not schedule confirmatory runs."),
+                UiTheme.Body, 13, UiTheme.Warn));
+            return panel;
+        }
+
+        var primaryPlan = RawAccelSyncSettingsHistory.LoadPowerPlan(groupId);
+        var baseline = groupRecords.FirstOrDefault(x => x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0);
+        bool collectionStarted = RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(groupId).Count > 0
+            || groupRecords.Any(x => x.IsHoldout || !string.IsNullOrWhiteSpace(x.OrderScheduleId));
+        if (collectionStarted || primaryPlan == null || baseline == null)
+        {
+            string reason = collectionStarted
+                ? "A scheduled session already exists. Interaction Power/MDE cannot be added retrospectively; existing OA72 results remain exploratory."
+                : primaryPlan == null
+                    ? "Register the independent six-primary-endpoint Power plan first."
+                    : "A valid OA72 exploratory baseline is required.";
+            body.AddChild(Paragraph(L.T(reason), UiTheme.Body, 13, UiTheme.Dim));
+            return panel;
+        }
+
+        body.AddChild(Paragraph(L.T("For rate outcomes, the unit is a proportion: 0.01 means one percentage point. For Micro endpoint error, the unit is target radii. MDE is an absolute candidate-minus-baseline difference in the mean session-level interaction RMS."),
+            UiTheme.Body, 11, UiTheme.Text));
+        var definitions = RawAccelSyncCrossFactorPowerPlanning.EndpointDefinitions;
+        AddRow(body, "Target design",
+            $"{RawAccelSyncCrossFactorDesign.DesignId} · {definitions.Count} interaction outcomes",
+            UiTheme.Teal);
+        AddRow(body, "Candidate comparisons / hypotheses",
+            $"{primaryPlan.CandidateIds.Count} / {primaryPlan.CandidateIds.Count * definitions.Count}",
+            UiTheme.Text);
+        body.AddChild(Paragraph(L.T("For every outcome, enter the standard deviation across independent pilot sessions and the smallest practically meaningful absolute candidate-minus-baseline change in the mean session-level interaction RMS. Do not use the within-session model residual as the pilot SD. Use pilot sessions that match the current target design, task and analysis pipeline; do not substitute trial/frame counts."),
+            UiTheme.Body, 12, UiTheme.Text));
+
+        LineEdit AddField(string label, string placeholder)
+        {
+            var row = new HBoxContainer
+            {
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                CustomMinimumSize = new Vector2(0, 42 * k),
+            };
+            row.AddChild(new Label
+            {
+                Text = label,
+                CustomMinimumSize = new Vector2(260 * k, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            });
+            var input = new LineEdit
+            {
+                PlaceholderText = placeholder,
+                CustomMinimumSize = new Vector2(240 * k, 36 * k),
+                SizeFlagsHorizontal = SizeFlags.ShrinkEnd,
+            };
+            row.AddChild(input);
+            body.AddChild(row);
+            return input;
+        }
+
+        var alphaInput = AddField("Interaction family-wise alpha", "Required · study design");
+        var powerInput = AddField("Interaction target power", "Required · study design");
+        var sourceInput = AddField("Interaction pilot SD source", "Session IDs / study reference");
+        var rationaleInput = AddField("Interaction MDE rationale", "Why these changes matter");
+
+        var endpointPanel = new VPanel
+        {
+            Title = "30 PRE-DECLARED INTERACTION ENDPOINTS",
+            Caption = "Pilot SD and absolute MDE in the native unit of each interaction RMS",
+            K = k,
+        };
+        var rows = VBox(4 * k);
+        endpointPanel.AddChild(rows);
+        var fields = new Dictionary<string, (LineEdit Sd, LineEdit Mde)>(StringComparer.Ordinal);
+        foreach (var definition in definitions)
+        {
+            var row = new VBoxContainer();
+            row.AddChild(new Label
+            {
+                Text = $"{definition.Task} · {definition.Metric} · {definition.FactorA} × {definition.FactorB} · {definition.Unit}",
+                AutowrapMode = TextServer.AutowrapMode.WordSmart,
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            });
+            var inputRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            var sd = new LineEdit
+            {
+                PlaceholderText = $"Pilot SD · {definition.Unit}",
+                CustomMinimumSize = new Vector2(180 * k, 36 * k),
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            };
+            var mde = new LineEdit
+            {
+                PlaceholderText = $"Absolute MDE · {definition.Unit}",
+                CustomMinimumSize = new Vector2(180 * k, 36 * k),
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            };
+            inputRow.AddChild(sd);
+            inputRow.AddChild(mde);
+            row.AddChild(inputRow);
+            rows.AddChild(row);
+            fields[definition.MetricKey] = (sd, mde);
+        }
+        body.AddChild(endpointPanel);
+
+        body.AddChild(Paragraph(L.T("Planning uses a balanced independent two-sample normal approximation with Bonferroni correction over candidate × 30 outcomes. Matched-session covariance is not used. N is rounded to complete four-per-condition ABBA/BAAB blocks; the six-primary-endpoint Power plan remains independent."),
+            UiTheme.Body, 11, UiTheme.Dim));
+        var save = new Button
+        {
+            Text = "CALCULATE · SAVE & LOCK INTERACTION FIXED-N",
+            CustomMinimumSize = new Vector2(420 * k, 46 * k),
+        };
+        var status = new Label
+        {
+            Text = "All 30 pilot SD/MDE pairs, alpha, power, pilot source and rationale are required. No defaults are supplied.",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        save.Pressed += () =>
+        {
+            bool Parse(LineEdit input, out double value) =>
+                double.TryParse(input.Text, NumberStyles.Float, Inv, out value) && double.IsFinite(value);
+            if (!Parse(alphaInput, out double alpha) || alpha <= 0 || alpha >= 0.5)
+            {
+                status.Text = "Interaction family-wise alpha must be finite and between 0 and 0.5.";
+                return;
+            }
+            if (!Parse(powerInput, out double power) || power <= 0.5 || power >= 1)
+            {
+                status.Text = "Interaction target power must be finite and between 0.5 and 1.";
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(sourceInput.Text) || string.IsNullOrWhiteSpace(rationaleInput.Text))
+            {
+                status.Text = "Enter the independent-session pilot source and practical MDE rationale.";
+                return;
+            }
+            var endpointInputs = new List<RawAccelSyncCrossFactorPowerEndpointInput>(definitions.Count);
+            foreach (var definition in definitions)
+            {
+                var pair = fields[definition.MetricKey];
+                if (!Parse(pair.Sd, out double sd) || sd <= 0
+                    || !Parse(pair.Mde, out double mde) || mde <= 0)
+                {
+                    status.Text = $"{definition.Task} · {definition.Metric} · {definition.FactorA} × {definition.FactorB}: enter positive finite SD and absolute MDE in {definition.Unit}.";
+                    return;
+                }
+                endpointInputs.Add(new RawAccelSyncCrossFactorPowerEndpointInput(definition.MetricKey, sd, mde));
+            }
+
+            if (RawAccelSyncCrossFactorPowerPlanning.TrySave(
+                groupRecords, alpha, power, sourceInput.Text, rationaleInput.Text,
+                endpointInputs, out _, out string reason))
+                Main.I.ShowRawAccelSyncSettingsHistory();
+            else status.Text = reason;
+        };
+        body.AddChild(save);
+        body.AddChild(status);
+        return panel;
+    }
+
     Control BuildProfileOrderSchedulePanel(
         string groupId,
         IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
@@ -936,12 +1251,18 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         float k)
     {
         var powerPlan = RawAccelSyncSettingsHistory.LoadPowerPlan(groupId);
+        var crossFactorPowerPlan = RawAccelSyncCrossFactorPowerPlanning.Load(groupId);
+        bool usesOa72 = groupRecords.Any(x => x.IsBaseline
+            && x.TargetDesignId == RawAccelSyncCrossFactorDesign.DesignId);
+        int effectiveTargetSessions = powerPlan == null ? 0
+            : crossFactorPowerPlan == null ? powerPlan.PlannedSessionsPerCondition
+            : Math.Max(powerPlan.PlannedSessionsPerCondition, crossFactorPowerPlan.PlannedSessionsPerCondition);
         var panel = new VPanel
         {
             Title = "COUNTERBALANCED PROFILE ORDER",
             Caption = powerPlan == null
                 ? "IMMUTABLE ABBA/BAAB ORDER · POWER PLAN REQUIRED FOR NEW COMPARISONS"
-                : $"FIXED-N · {powerPlan.PlannedSessionsPerCondition} BASELINE + {powerPlan.PlannedSessionsPerCondition} CANDIDATE SESSIONS PER COMPARISON",
+                : $"FIXED-N · {effectiveTargetSessions} BASELINE + {effectiveTargetSessions} CANDIDATE SESSIONS PER COMPARISON",
             K = k,
         };
         var body = VBox(8 * k);
@@ -972,11 +1293,16 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 AddRow(rows, "Persisted order", schedule.OrderPattern, UiTheme.Teal);
                 AddRow(rows, "Fixed-N progress", $"{completed}/{totalSessions} valid independent sessions",
                     completed == totalSessions ? UiTheme.Good : UiTheme.Warn);
-                AddRow(rows, "Power plan",
+                AddRow(rows, "Primary power plan",
                     schedule.SchemaVersion >= 2
                         ? schedule.PowerPlanId[..Math.Min(8, schedule.PowerPlanId.Length)] + " · fixed-N"
                         : "Legacy schedule · not power planned",
                     schedule.SchemaVersion >= 2 ? UiTheme.Teal : UiTheme.Warn);
+                AddRow(rows, "OA72 interaction plan",
+                    schedule.SchemaVersion >= 4
+                        ? schedule.CrossFactorPowerPlanId[..Math.Min(8, schedule.CrossFactorPowerPlanId.Length)] + " · 30 endpoints"
+                        : "Not registered for this schedule · interaction report stays exploratory",
+                    schedule.SchemaVersion >= 4 ? UiTheme.Good : UiTheme.Warn);
                 AddRow(rows, "Planned N per condition",
                     $"{schedule.TargetSessionsPerCondition} baseline + {schedule.TargetSessionsPerCondition} candidate",
                     UiTheme.Text);
@@ -1012,15 +1338,22 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                         && string.Equals(x.CandidateId, candidateId, StringComparison.Ordinal));
                     bool planIncludesCandidate = powerPlan != null
                         && powerPlan.CandidateIds.Contains(candidateId, StringComparer.Ordinal);
+                    bool crossFactorPlanReady = !usesOa72 || crossFactorPowerPlan != null
+                        && RawAccelSyncCrossFactorPowerPlanning.Validate(crossFactorPowerPlan, groupId, out _)
+                        && crossFactorPowerPlan.CandidateIds.Contains(candidateId, StringComparer.Ordinal);
                     eligible = hasBaseline && hasPreview && !groupRecords.Any(x => x.IsHoldout)
-                        && planIncludesCandidate;
+                        && planIncludesCandidate && crossFactorPlanReady;
                     explanation = eligible
-                        ? $"Power plan locked at N={powerPlan!.PlannedSessionsPerCondition} per condition. Create this candidate's screening order; exploratory previews are not included in the analysis."
+                        ? $"Primary and interaction Power/MDE plans are locked. Effective fixed N={effectiveTargetSessions} per condition; exploratory previews are not included in the analysis."
                         : !hasBaseline || !hasPreview
                             ? "A valid exploratory baseline and one valid run for this candidate are required first. These previews are not included in the analysis."
                             : powerPlan == null
-                                ? "Register and lock the power analysis and fixed-N stopping plan above before creating any candidate order."
-                                : "This candidate is not part of the immutable pre-registered comparison family. Start a new baseline group to add it.";
+                                ? "Register and lock the six-primary-endpoint Power plan first."
+                                : usesOa72 && !crossFactorPlanReady
+                                    ? "Register the separate 30-endpoint OA72 interaction Power/MDE plan before starting any scheduled run."
+                                    : !planIncludesCandidate
+                                        ? "This candidate is not part of the immutable primary comparison family. Start a new baseline group to add it."
+                                        : "This candidate cannot be scheduled under the current immutable plans.";
                 }
                 else
                 {
@@ -1034,15 +1367,20 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                             RawAccelSyncSettingsHistory.AggregateCandidates(screeningRecords), holdoutConfirmed: false)
                         : null;
                     bool isWinner = string.Equals(provisional?.CandidateId, candidateId, StringComparison.Ordinal);
+                    bool screeningFixedNComplete = crossFactorPowerPlan == null
+                        ? screeningSchedules.All(x => string.IsNullOrWhiteSpace(x.CrossFactorPowerPlanId)
+                            && x.TargetSessionsPerCondition == powerPlan?.PlannedSessionsPerCondition)
+                        : screeningSchedules.All(x => x.TargetSessionsPerCondition == effectiveTargetSessions
+                            && string.Equals(x.CrossFactorPowerPlanId, crossFactorPowerPlan.PlanId, StringComparison.Ordinal));
                     eligible = powerPlan != null
                         && screeningSchedules.Length == powerPlan.CandidateIds.Count
                         && screeningSchedules.All(RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete)
-                        && screeningSchedules.All(x => x.TargetSessionsPerCondition == powerPlan.PlannedSessionsPerCondition
-                            && string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal))
+                        && screeningSchedules.All(x => string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal))
+                        && screeningFixedNComplete
                         && margins != null
                         && isWinner;
                     explanation = eligible
-                        ? $"This candidate is the current provisional screening winner. The six holdout margins are registered; create its separate fixed-N holdout order (N={powerPlan!.PlannedSessionsPerCondition} per condition)."
+                        ? $"This candidate is the current provisional screening winner. The six holdout margins are registered; create its separate fixed-N holdout order (N={effectiveTargetSessions} per condition)."
                         : powerPlan == null
                             ? "Register the power analysis and fixed-N stopping plan before order collection."
                             : margins == null

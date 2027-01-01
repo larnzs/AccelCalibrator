@@ -32,7 +32,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
     const int LegacyFlickTargetCount = 18;
     const int LegacyMicroTargetCount = 24;
-    const float TrackingDuration = 20f;
+    const float LegacyTrackingDuration = 20f;
+    float trackingDuration = LegacyTrackingDuration;
     int flickTargetCount = LegacyFlickTargetCount;
     int microTargetCount = LegacyMicroTargetCount;
     string targetDesignId = "";
@@ -161,6 +162,14 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     float trackingPreviousError;
     bool trackingHasPrevious;
     int trackingSampleIndex;
+    IReadOnlyList<RawAccelSyncTrackingCrossFactorDesign.Condition> trackingCrossFactorSequence =
+        Array.Empty<RawAccelSyncTrackingCrossFactorDesign.Condition>();
+    IReadOnlyList<RawAccelSyncTrackingCrossFactorDesign.CellSummary> trackingCrossFactorCells =
+        Array.Empty<RawAccelSyncTrackingCrossFactorDesign.CellSummary>();
+    string trackingCrossFactorValidationStatus = "not-applicable";
+    int trackingCurrentSequenceIndex = -1;
+    float trackingPreviousYawOffset;
+    float trackingRowTransitionStartOffset;
 
     RawAccelSyncTaskMetrics? metrics;
     RawAccelSyncAcquisitionPolicy? acquisitionPolicy;
@@ -181,7 +190,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     public override string Name => L.N("Synchronous Settings Finder");
     public override string Description => L.N("A separate, read-only Raw Accel Synchronous calibration protocol. Keep the external profile fixed for each run and compare candidate snapshots between runs.");
     public override string Category => L.N("Raw Accel");
+    // This is a finite, multi-stage measurement protocol; task phases and registered fixed-N
+    // schedules determine completion. The generic 120 s drill timer must never truncate a run.
     public override float Duration => 120f;
+    public override bool Timed => false;
     public override bool ShowScore => false;
     public override bool UsesStandardRunHistory => false;
     public override Game.Skins.KillDrill KillDrill => Game.Skins.KillDrill.Measuring;
@@ -218,7 +230,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (phase == Phase.Micro) yield return L.F($"MICRO  {Math.Min(attempts, microTargetCount)} / {microTargetCount}");
         if (targetDesignId == RawAccelSyncCrossFactorDesign.DesignId)
             yield return L.N("TARGET DESIGN · OA72 PAIRWISE BALANCED");
-        if (phase == Phase.Tracking) yield return L.N("TRACKING · FOLLOW THE MOVING TARGET");
+        if (phase == Phase.Tracking)
+            yield return trackingCrossFactorSequence.Count > 0
+                ? L.F($"TRACKING CROSS-FACTOR · {Math.Max(0, trackingCurrentSequenceIndex + 1)} / {trackingCrossFactorSequence.Count}")
+                : L.N("TRACKING · FOLLOW THE MOVING TARGET");
         if (phase == Phase.HumanFeedback)
             yield return L.F($"PLAYER FEEDBACK · {humanFeedbackTask.ToUpperInvariant()} · {Math.Min(humanFeedbackRatingIndex, HumanFeedbackLabels.Length)}/{HumanFeedbackLabels.Length}");
         if (phase == Phase.HumanRest)
@@ -478,7 +493,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (phase == Phase.Tracking)
         {
             UpdateTracking(dt);
-            if (Now - trackingStartTime >= TrackingDuration)
+            if (Now - trackingStartTime >= trackingDuration)
                 BeginHumanFeedback("Tracking");
         }
     }
@@ -981,16 +996,53 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         trackingSampleIndex = 0;
         trackingAimSamples.Clear();
         trackingAnalysis = null;
+        trackingCrossFactorCells = Array.Empty<RawAccelSyncTrackingCrossFactorDesign.CellSummary>();
+        trackingCrossFactorValidationStatus = "not-applicable";
+        trackingCurrentSequenceIndex = -1;
+        trackingPreviousYawOffset = 0;
+        trackingRowTransitionStartOffset = 0;
         previousTrackingError = Vector2.Zero;
         previousTrackingPreviousError = Vector2.Zero;
         currentTaskInterrupted = false;
+
+        if (string.Equals(targetDesignId, RawAccelSyncCrossFactorDesign.DesignId, StringComparison.Ordinal))
+        {
+            double referenceRadius = AimPlusMath.RadiusDeg(0.14f, 18f);
+            trackingCrossFactorSequence = RawAccelSyncTrackingCrossFactorDesign.BuildSequence(
+                referenceRadius, new Random(trialSeed ^ 0x4f1bbcdc));
+            trackingDuration = (float)(trackingCrossFactorSequence.Count
+                * RawAccelSyncTrackingCrossFactorDesign.SegmentSeconds);
+            trackingCrossFactorValidationStatus = "pending";
+            Event("rawaccel_sync_tracking_cross_factor_start",
+                RawAccelSyncTrackingCrossFactorDesign.Version,
+                RawAccelSyncTrackingCrossFactorDesign.RowsPerSession);
+        }
+        else
+        {
+            trackingCrossFactorSequence = Array.Empty<RawAccelSyncTrackingCrossFactorDesign.Condition>();
+            trackingDuration = LegacyTrackingDuration;
+        }
+
         Event("rawaccel_sync_stage_start", 2);
-        Event("rawaccel_sync_tracking_start", targetId, trackingTargetDistance);
+        Event("rawaccel_sync_tracking_start", targetId,
+            trackingCrossFactorSequence.Count > 0
+                ? (float)trackingCrossFactorSequence[0].WorldDistance
+                : trackingTargetDistance);
     }
 
     void UpdateTracking(float dt)
     {
         float elapsed = Now - trackingStartTime;
+        if (trackingCrossFactorSequence.Count > 0)
+        {
+            UpdateTrackingCrossFactor(elapsed);
+            return;
+        }
+        UpdateLegacyTracking(elapsed);
+    }
+
+    void UpdateLegacyTracking(float elapsed)
+    {
         const float frequency = 0.55f;
         float phaseAngle = elapsed * Mathf.Tau * frequency;
         float yawOffset = 12f * Mathf.Sin(phaseAngle);
@@ -1014,6 +1066,98 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 yawVelocity, pitchVelocity, G.View.ViewYaw, G.View.ViewPitch));
         }
         else droppedCaptureSamples++;
+        AccumulateTrackingJitterAndReversal(error, normalized, yawVelocity);
+    }
+
+    void UpdateTrackingCrossFactor(float elapsed)
+    {
+        double segment = RawAccelSyncTrackingCrossFactorDesign.SegmentSeconds;
+        int sequenceIndex = (int)Math.Floor(elapsed / segment);
+        if (sequenceIndex < 0 || sequenceIndex >= trackingCrossFactorSequence.Count) return;
+        var condition = trackingCrossFactorSequence[sequenceIndex];
+        double withinSegment = elapsed - sequenceIndex * segment;
+
+        if (sequenceIndex != trackingCurrentSequenceIndex)
+        {
+            trackingCurrentSequenceIndex = sequenceIndex;
+            trackingRowTransitionStartOffset = trackingPreviousYawOffset;
+            if (sequenceIndex == 0) trackingRowTransitionStartOffset = 0;
+            targetId++;
+            trackingTargetDistance = (float)condition.WorldDistance;
+            trackingTargetRadius = (float)condition.TargetRadiusWorld;
+            target.SetRadius(trackingTargetRadius);
+            target.SpawnTime = Now;
+            trackingSampleIndex = 0;
+            trackingHasPrevious = false;
+            previousTargetVelocity = 0;
+            previousTrackingError = Vector2.Zero;
+            previousTrackingPreviousError = Vector2.Zero;
+        }
+
+        double halfSweep = condition.SweepAmplitudeDeg / 2.0;
+        double yawOffset;
+        double yawVelocity = 0;
+        bool scored = withinSegment >= RawAccelSyncTrackingCrossFactorDesign.TransitionSecondsPerRow;
+        if (!scored)
+        {
+            double progress = withinSegment / RawAccelSyncTrackingCrossFactorDesign.TransitionSecondsPerRow;
+            yawOffset = trackingRowTransitionStartOffset
+                + (-halfSweep - trackingRowTransitionStartOffset) * progress;
+        }
+        else
+        {
+            double scoredTime = withinSegment - RawAccelSyncTrackingCrossFactorDesign.TransitionSecondsPerRow;
+            double legPosition = scoredTime % (2.0 * condition.ReversalIntervalSeconds);
+            if (legPosition < condition.ReversalIntervalSeconds)
+            {
+                yawOffset = -halfSweep + condition.AngularSpeedDegPerSecond * legPosition;
+                yawVelocity = condition.AngularSpeedDegPerSecond;
+            }
+            else
+            {
+                yawOffset = halfSweep - condition.AngularSpeedDegPerSecond
+                    * (legPosition - condition.ReversalIntervalSeconds);
+                yawVelocity = -condition.AngularSpeedDegPerSecond;
+            }
+        }
+
+        trackingPreviousYawOffset = (float)yawOffset;
+        float yaw = trackingCentreYaw + (float)yawOffset;
+        target.Position = G.View.Eye + PlayerView.Dir(yaw, trackingStartPitch) * trackingTargetDistance;
+        if (!scored) return;
+
+        Vector2 error = AimPlusMath.CrossMinus(G.View, target.Position);
+        double angularRadius = Math.Max(AimPlusMath.RadiusDeg(target.Radius, trackingTargetDistance), 1e-6f);
+        double normalized = error.Length() / angularRadius;
+        trackingErrorSquared.Add(normalized * normalized);
+
+        if (trackingAimSamples.Count < 50_000)
+        {
+            var sample = new RawAccelSyncAimSample(
+                targetId, "Tracking", elapsed, error.X, error.Y,
+                angularRadius, trackingTargetDistance, condition.SweepAmplitudeDeg,
+                $"distance {condition.DistanceLevel + 1}", "constant angular radius",
+                $"sweep {condition.SweepAmplitudeDeg:0.###} deg", "horizontal triangular sweep",
+                yawVelocity, 0, G.View.ViewYaw, G.View.ViewPitch)
+            {
+                TrackingDesignId = RawAccelSyncTrackingCrossFactorDesign.DesignId,
+                TrackingDesignRowIndex = condition.RowIndex,
+                TrackingPlannedDistanceLevel = condition.DistanceLevel,
+                TrackingPlannedSpeedLevel = condition.SpeedLevel,
+                TrackingPlannedReversalLevel = condition.ReversalLevel,
+                TrackingPlannedWorldDistance = condition.WorldDistance,
+                TrackingPlannedAngularSpeed = condition.AngularSpeedDegPerSecond,
+                TrackingPlannedReversalInterval = condition.ReversalIntervalSeconds,
+                TrackingObservedTargetYawDeg = yaw,
+            };
+            trackingAimSamples.Add(sample);
+        }
+        else droppedCaptureSamples++;
+        AccumulateTrackingJitterAndReversal(error, normalized, yawVelocity);
+    }
+
+    void AccumulateTrackingJitterAndReversal(Vector2 error, double normalized, double yawVelocity)
+    {
         if (trackingHasPrevious)
         {
             // Second difference removes much of the low-frequency pursuit trend. This remains a
@@ -1031,9 +1175,19 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         }
         previousTrackingPreviousError = previousTrackingError;
         previousTrackingError = error;
-        previousTargetVelocity = yawVelocity;
+        previousTargetVelocity = (float)yawVelocity;
         trackingHasPrevious = true;
         trackingSampleIndex++;
+    }
+
+    static double? WeightedRms(IEnumerable<(double? Value, int Weight)> values)
+    {
+        var valid = values.Where(x => x.Value is { } value && double.IsFinite(value) && x.Weight > 0)
+            .Select(x => (Value: x.Value!.Value, x.Weight)).ToArray();
+        int totalWeight = valid.Sum(x => x.Weight);
+        return totalWeight > 0
+            ? Math.Sqrt(valid.Sum(x => x.Value * x.Value * x.Weight) / totalWeight)
+            : null;
     }
 
     Vector2 previousTrackingError;
@@ -1054,6 +1208,48 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             trackingAimSamples,
             acquisitionPolicy?.TrackingStableDwellMs / 1000.0,
             acquisitionPolicy?.TrackingReacquisitionDwellMs / 1000.0);
+        if (trackingCrossFactorSequence.Count > 0)
+        {
+            var trackingValidation = RawAccelSyncTrackingCrossFactorDesign.ValidateAndSummarize(
+                trackingAimSamples, trackingCrossFactorSequence,
+                acquisitionPolicy?.TrackingStableDwellMs / 1000.0,
+                acquisitionPolicy?.TrackingReacquisitionDwellMs / 1000.0);
+            trackingCrossFactorCells = trackingValidation.Cells;
+            trackingCrossFactorValidationStatus = trackingValidation.Status;
+            if (trackingValidation.IsValid)
+            {
+                // The whole segmented trace intentionally contains unscored transition gaps.
+                // Derive reversal and response-lag metrics from the independently analyzed cells,
+                // never from synthetic reversals across those gaps.
+                trackingAnalysis = trackingAnalysis! with
+                {
+                    TargetReversalCount = trackingCrossFactorCells.Sum(x => x.ReversalCount),
+                    JitterResidualRmsRadii = WeightedRms(trackingCrossFactorCells
+                        .Select(x => (x.JitterResidualRmsRadii, x.SampleCount))),
+                    JitterResidualRmsDeg = WeightedRms(trackingCrossFactorCells
+                        .Select(x => (x.JitterResidualRmsDeg, x.SampleCount))),
+                    JitterResidualP95Radii = Median(trackingCrossFactorCells
+                        .Select(x => x.JitterResidualP95Radii ?? double.NaN).ToArray()),
+                    JitterResidualP95Deg = Median(trackingCrossFactorCells
+                        .Select(x => x.JitterResidualP95Deg ?? double.NaN).ToArray()),
+                    MedianReversalErrorBeforeRadii = Median(trackingCrossFactorCells
+                        .Select(x => x.ReversalErrorBeforeRadii ?? double.NaN).ToArray()),
+                    MedianReversalErrorAfterRadii = Median(trackingCrossFactorCells
+                        .Select(x => x.ReversalErrorAfterRadii ?? double.NaN).ToArray()),
+                    MedianCrosshairResponseLeadMs = Median(trackingCrossFactorCells
+                        .Select(x => x.ResponseLeadMs ?? double.NaN).ToArray()),
+                    MedianReacquisitionAfterReversalMs = Median(trackingCrossFactorCells
+                        .Select(x => x.ReacquisitionMs ?? double.NaN).ToArray()),
+                    MedianStableReacquisitionAfterReversalMs = Median(trackingCrossFactorCells
+                        .Select(x => x.StableReacquisitionMs ?? double.NaN).ToArray()),
+                    StableReacquisitionCount = trackingCrossFactorCells.Sum(x => x.StableReacquisitionCount),
+                    MedianReversalOverrunRadii = Median(trackingCrossFactorCells
+                        .Select(x => x.ReversalOverrunRadii ?? double.NaN).ToArray()),
+                    MedianCrosshairResponseLagMs = Median(trackingCrossFactorCells
+                        .Select(x => x.ResponseLagMs ?? double.NaN).ToArray()),
+                };
+            }
+        }
         stratumSummaries = RawAccelSyncTrialAnalyzer.SummarizeStrata(trialCaptures);
         fittsThroughput = RawAccelSyncTrialAnalyzer.AnalyzeFittsSequences(trialCaptures);
         metrics = BuildMetrics();
@@ -1064,7 +1260,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         {
             var record = new RawAccelSyncSettingsRunRecord(
                 targetDesignId == RawAccelSyncCrossFactorDesign.DesignId
-                    ? 8 : acquisitionPolicy != null ? 7 : interactionPlan != null ? 6 : 5,
+                    ? 9 : acquisitionPolicy != null ? 7 : interactionPlan != null ? 6 : 5,
                 runId,
                 createdUtc,
                 candidateId,
@@ -1120,7 +1316,11 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 targetDesignId,
                 targetDesignId == RawAccelSyncCrossFactorDesign.DesignId ? RawAccelSyncCrossFactorDesign.Version : 0,
                 targetDesignId == RawAccelSyncCrossFactorDesign.DesignId ? RawAccelSyncCrossFactorDesign.RowsPerTask : 0,
-                targetDesignValidationStatus);
+                targetDesignValidationStatus,
+                trackingCrossFactorSequence.Count > 0 ? RawAccelSyncTrackingCrossFactorDesign.DesignId : "",
+                trackingCrossFactorSequence.Count > 0 ? RawAccelSyncTrackingCrossFactorDesign.Version : 0,
+                trackingCrossFactorValidationStatus,
+                trackingCrossFactorCells);
             savedRecordPath = RawAccelSyncSettingsHistory.Save(record);
 
             if (savedRecordPath != null && interactionPlan != null && orderSchedule != null)
@@ -1246,7 +1446,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 && (targetDesignId != RawAccelSyncCrossFactorDesign.DesignId
                     || RawAccelSyncCrossFactorDesign.ValidateRun(trialCaptures, targetDesignId).IsValid)
                 && trackingAimSamples.Count >= 120
-                && trackingAnalysis is { Geometry.TimestampGapCount: <= 3 }
+                && (trackingCrossFactorSequence.Count > 0
+                    ? trackingCrossFactorCells.Count == RawAccelSyncTrackingCrossFactorDesign.RowsPerSession
+                        && trackingCrossFactorValidationStatus.StartsWith("PASS", StringComparison.Ordinal)
+                    : trackingAnalysis is { Geometry.TimestampGapCount: <= 3 })
                 && droppedSamples <= 3
                 && droppedCaptureSamples == 0 ? 1 : 0,
             DroppedSamples: droppedSamples + droppedCaptureSamples,
@@ -2029,7 +2232,11 @@ public sealed record RawAccelSyncSettingsRunRecord(
     string TargetDesignId = "",
     int TargetDesignVersion = 0,
     int TargetDesignRowsPerTask = 0,
-    string TargetDesignValidationStatus = "");
+    string TargetDesignValidationStatus = "",
+    string TrackingCrossFactorDesignId = "",
+    int TrackingCrossFactorDesignVersion = 0,
+    string TrackingCrossFactorValidationStatus = "",
+    IReadOnlyList<RawAccelSyncTrackingCrossFactorDesign.CellSummary>? TrackingCrossFactorCells = null);
 
 public sealed record RawAccelSyncNonInferiorityMargins(
     int SchemaVersion,
@@ -2280,7 +2487,8 @@ public sealed record RawAccelSyncProfileOrderSchedule(
     DateTimeOffset? LastCompletedUtc = null,
     int TargetSessionsPerCondition = 4,
     string PowerPlanId = "",
-    RawAccelSyncAcquisitionPolicy? AcquisitionPolicy = null);
+    RawAccelSyncAcquisitionPolicy? AcquisitionPolicy = null,
+    string CrossFactorPowerPlanId = "");
 
 public static class RawAccelSyncSettingsHistory
 {
@@ -2813,7 +3021,8 @@ public static class RawAccelSyncSettingsHistory
             && (schedule.SchemaVersion == 1
                 ? schedule.TargetSessionsPerCondition == RawAccelSyncProfileOrder.SessionsPerConditionPerBlock
                     && string.IsNullOrWhiteSpace(schedule.PowerPlanId)
-                : schedule.SchemaVersion is 2 or 3
+                    && string.IsNullOrWhiteSpace(schedule.CrossFactorPowerPlanId)
+                : schedule.SchemaVersion is 2 or 3 or 4
                     && schedule.TargetSessionsPerCondition >= RawAccelSyncProfileOrder.SessionsPerConditionPerBlock
                     && schedule.TargetSessionsPerCondition <= int.MaxValue / 2
                     && schedule.TargetSessionsPerCondition % RawAccelSyncProfileOrder.SessionsPerConditionPerBlock == 0
@@ -2822,7 +3031,10 @@ public static class RawAccelSyncSettingsHistory
                         ? schedule.AcquisitionPolicy == null
                         : RawAccelSyncAcquisitionPolicyValidation.Validate(
                             schedule.AcquisitionPolicy, schedule.ExperimentGroupId, out _)
-                            && schedule.AcquisitionPolicy!.RegisteredUtc < schedule.CreatedUtc));
+                            && schedule.AcquisitionPolicy!.RegisteredUtc < schedule.CreatedUtc)
+                    && (schedule.SchemaVersion == 4
+                        ? !string.IsNullOrWhiteSpace(schedule.CrossFactorPowerPlanId)
+                        : string.IsNullOrWhiteSpace(schedule.CrossFactorPowerPlanId)));
         if (schedule == null
             || !scheduleSchemaValid
             || string.IsNullOrWhiteSpace(schedule.ScheduleId)
@@ -2848,7 +3060,7 @@ public static class RawAccelSyncSettingsHistory
             return false;
         }
 
-        if (schedule!.SchemaVersion is 2 or 3)
+        if (schedule!.SchemaVersion is 2 or 3 or 4)
         {
             var plan = LoadPowerPlan(schedule.ExperimentGroupId);
             int candidateIndex = plan == null
@@ -2862,8 +3074,32 @@ public static class RawAccelSyncSettingsHistory
                 && string.Equals(plan.BaselineCandidateId, schedule.BaselineCandidateId, StringComparison.Ordinal)
                 && string.Equals(plan.BaselineProfileSignature, schedule.BaselineProfileSignature, StringComparison.Ordinal)
                 && string.Equals(plan.CandidateProfileSignatures[candidateIndex], schedule.CandidateProfileSignature, StringComparison.Ordinal)
-                && schedule.TargetSessionsPerCondition == plan.PlannedSessionsPerCondition
+                && schedule.TargetSessionsPerCondition >= plan.PlannedSessionsPerCondition
                 && schedule.CreatedUtc >= plan.RegisteredUtc;
+            if (planMatches && schedule.SchemaVersion == 4)
+            {
+                var crossFactorPlan = RawAccelSyncCrossFactorPowerPlanning.Load(schedule.ExperimentGroupId);
+                int effectiveTarget = crossFactorPlan == null
+                    ? plan.PlannedSessionsPerCondition
+                    : Math.Max(plan.PlannedSessionsPerCondition, crossFactorPlan.PlannedSessionsPerCondition);
+                int crossFactorCandidateIndex = crossFactorPlan == null ? -1
+                    : Array.FindIndex(crossFactorPlan.CandidateIds.ToArray(), id => id == schedule.CandidateId);
+                planMatches = crossFactorPlan != null
+                    && RawAccelSyncCrossFactorPowerPlanning.Validate(crossFactorPlan, schedule.ExperimentGroupId, out _)
+                    && string.Equals(crossFactorPlan.PlanId, schedule.CrossFactorPowerPlanId, StringComparison.Ordinal)
+                    && string.Equals(crossFactorPlan.ExperimentContextId, schedule.ExperimentContextId, StringComparison.Ordinal)
+                    && string.Equals(crossFactorPlan.BaselineCandidateId, schedule.BaselineCandidateId, StringComparison.Ordinal)
+                    && string.Equals(crossFactorPlan.BaselineProfileSignature, schedule.BaselineProfileSignature, StringComparison.Ordinal)
+                    && crossFactorCandidateIndex >= 0
+                    && string.Equals(crossFactorPlan.CandidateProfileSignatures[crossFactorCandidateIndex], schedule.CandidateProfileSignature, StringComparison.Ordinal)
+                    && schedule.TargetSessionsPerCondition == effectiveTarget
+                    && schedule.CreatedUtc >= crossFactorPlan.RegisteredUtc;
+            }
+            else if (planMatches && schedule.SchemaVersion is 2 or 3)
+            {
+                planMatches = schedule.TargetSessionsPerCondition == plan.PlannedSessionsPerCondition
+                    && RawAccelSyncCrossFactorPowerPlanning.Load(schedule.ExperimentGroupId) == null;
+            }
             if (!planMatches)
             {
                 reason = "The schedule does not match its immutable, pre-registered power plan.";
@@ -2913,6 +3149,35 @@ public static class RawAccelSyncSettingsHistory
             reason = "Register the six-endpoint power analysis and fixed-N stopping plan before creating a counterbalanced order. The plan cannot be added after scheduled data collection.";
             return false;
         }
+        bool usesOa72 = groupRecords.Any(x => x.IsBaseline && !x.IsHoldout
+            && string.Equals(x.TargetDesignId, RawAccelSyncCrossFactorDesign.DesignId, StringComparison.Ordinal));
+        var crossFactorPowerPlan = RawAccelSyncCrossFactorPowerPlanning.Load(groupId);
+        if (usesOa72 && (crossFactorPowerPlan == null
+            || crossFactorPowerPlan != null
+                && !RawAccelSyncCrossFactorPowerPlanning.Validate(crossFactorPowerPlan, groupId, out _)))
+        {
+            reason = crossFactorPowerPlan == null
+                ? "OA72 screening requires its separate 30-endpoint interaction Power/MDE plan before the first scheduled session."
+                : "The OA72 interaction Power/MDE plan is invalid.";
+            return false;
+        }
+        if (!usesOa72 && crossFactorPowerPlan != null)
+        {
+            reason = "An OA72 interaction Power/MDE plan cannot be applied to a legacy target design.";
+            return false;
+        }
+        if (crossFactorPowerPlan != null
+            && (crossFactorPowerPlan.CandidateIds.Count != powerPlan.CandidateIds.Count
+                || !crossFactorPowerPlan.CandidateIds.SequenceEqual(powerPlan.CandidateIds)
+                || !crossFactorPowerPlan.CandidateProfileSignatures.SequenceEqual(powerPlan.CandidateProfileSignatures)))
+        {
+            reason = "The OA72 interaction plan candidate family does not match the primary six-endpoint Power plan.";
+            return false;
+        }
+        int effectiveTargetSessions = crossFactorPowerPlan == null
+            ? powerPlan.PlannedSessionsPerCondition
+            : Math.Max(powerPlan.PlannedSessionsPerCondition, crossFactorPowerPlan.PlannedSessionsPerCondition);
+
         var acquisitionPolicy = LoadAcquisitionPolicy(groupId);
         if (acquisitionPolicy == null)
         {
@@ -3018,8 +3283,11 @@ public static class RawAccelSyncSettingsHistory
                 .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
             if (screeningSchedules.Length != powerPlan.CandidateIds.Count
                 || screeningSchedules.Any(x => !IsProfileOrderScheduleComplete(x)
-                    || x.TargetSessionsPerCondition != powerPlan.PlannedSessionsPerCondition
-                    || !string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal)))
+                    || x.TargetSessionsPerCondition != effectiveTargetSessions
+                    || !string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal)
+                    || (crossFactorPowerPlan != null
+                        ? !string.Equals(x.CrossFactorPowerPlanId, crossFactorPowerPlan.PlanId, StringComparison.Ordinal)
+                        : !string.IsNullOrWhiteSpace(x.CrossFactorPowerPlanId))))
             {
                 reason = "All screening schedules in this group must be complete before creating the holdout schedule.";
                 return false;
@@ -3056,7 +3324,7 @@ public static class RawAccelSyncSettingsHistory
 
         int scheduleOrdinal = LoadProfileOrderSchedules().Count;
         var schedule = new RawAccelSyncProfileOrderSchedule(
-            3,
+            crossFactorPowerPlan == null ? 3 : 4,
             Guid.NewGuid().ToString("N"),
             groupId,
             baseline.ExperimentContextId,
@@ -3071,9 +3339,10 @@ public static class RawAccelSyncSettingsHistory
             DateTimeOffset.UtcNow,
             Array.Empty<string>(),
             null,
-            powerPlan.PlannedSessionsPerCondition,
+            effectiveTargetSessions,
             powerPlan.PlanId,
-            acquisitionPolicy);
+            acquisitionPolicy,
+            crossFactorPowerPlan?.PlanId ?? "");
         if (!ValidateProfileOrderSchedule(schedule, out reason)) return false;
 
         string path = ProfileOrderSchedulePath(groupId, candidateId, stage);
@@ -3361,7 +3630,8 @@ public static class RawAccelSyncSettingsHistory
                                  && !name.StartsWith("holdout-noninferiority-", StringComparison.Ordinal)
                                   && !name.StartsWith("power-plan-", StringComparison.Ordinal)
                                   && !name.StartsWith("task-priority-", StringComparison.Ordinal)
-                                  && !name.StartsWith("acquisition-policy-", StringComparison.Ordinal);
+                                  && !name.StartsWith("acquisition-policy-", StringComparison.Ordinal)
+                                  && !name.StartsWith("cross-factor-power-plan-", StringComparison.Ordinal);
                          })
                          .OrderByDescending(File.GetLastWriteTimeUtc).Take(Math.Clamp(maximumRuns, 1, 5000)))
             {
@@ -3369,7 +3639,7 @@ public static class RawAccelSyncSettingsHistory
                 {
                     using var stream = File.OpenRead(path);
                     var record = JsonSerializer.Deserialize<RawAccelSyncSettingsRunRecord>(stream);
-                    if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6 or 7, DriverProfileManuallyConfirmed: true })
+                    if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9, DriverProfileManuallyConfirmed: true })
                         result.Add(record);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
@@ -3402,7 +3672,7 @@ public static class RawAccelSyncSettingsHistory
                     {
                         using var stream = File.OpenRead(path);
                         var record = JsonSerializer.Deserialize<RawAccelSyncSettingsRunRecord>(stream, JsonOptions);
-                        if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6 or 7, DriverProfileManuallyConfirmed: true }
+                        if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9, DriverProfileManuallyConfirmed: true }
                             && string.Equals(record.RunId, runId, StringComparison.Ordinal))
                             result[runId] = record;
                     }
@@ -3526,12 +3796,19 @@ public static class RawAccelSyncSettingsHistory
 
         if (powerPlan != null)
         {
+            var crossFactorPowerPlan = RawAccelSyncCrossFactorPowerPlanning.Load(latest.ExperimentGroupId);
+            int effectiveTarget = crossFactorPowerPlan == null
+                ? powerPlan.PlannedSessionsPerCondition
+                : Math.Max(powerPlan.PlannedSessionsPerCondition, crossFactorPowerPlan.PlannedSessionsPerCondition);
             var schedules = LoadProfileOrderSchedules(latest.ExperimentGroupId)
                 .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
             if (schedules.Length != powerPlan.CandidateIds.Count
                 || schedules.Any(x => !IsProfileOrderScheduleComplete(x)
-                    || x.TargetSessionsPerCondition != powerPlan.PlannedSessionsPerCondition
-                    || !string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal)))
+                    || x.TargetSessionsPerCondition != effectiveTarget
+                    || !string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal)
+                    || (crossFactorPowerPlan == null
+                        ? !string.IsNullOrWhiteSpace(x.CrossFactorPowerPlanId)
+                        : !string.Equals(x.CrossFactorPowerPlanId, crossFactorPowerPlan.PlanId, StringComparison.Ordinal))))
                 return Array.Empty<RawAccelSyncCandidateUncertainty>();
         }
 
@@ -3707,7 +3984,11 @@ public static class RawAccelSyncSettingsHistory
             .Where(x => !x.IsHoldout && x.Metrics.ValidBlocks > 0).ToArray();
         var baselineSessions = validScreening.Where(x => x.IsBaseline
             && string.Equals(x.CandidateId, baseline.CandidateId, StringComparison.Ordinal)).ToArray();
-        int requiredScreeningSessions = powerPlan?.PlannedSessionsPerCondition ?? 3;
+        var crossFactorPowerPlan = powerPlan == null ? null
+            : RawAccelSyncCrossFactorPowerPlanning.Load(baseline.ExperimentGroupId);
+        int requiredScreeningSessions = powerPlan == null ? 3
+            : crossFactorPowerPlan == null ? powerPlan.PlannedSessionsPerCondition
+            : Math.Max(powerPlan.PlannedSessionsPerCondition, crossFactorPowerPlan.PlannedSessionsPerCondition);
         if (baselineSessions.Length < requiredScreeningSessions)
             return new("More baseline sessions required", null, previousPareto,
                 new[] { $"Only {baselineSessions.Length} valid baseline sessions are available; the pre-registered plan requires at least {requiredScreeningSessions} per condition for every candidate comparison. Frames and trials inside one session do not increase this count." },
@@ -3863,7 +4144,11 @@ public static class RawAccelSyncSettingsHistory
                 new[] { "Baseline and winner holdout sessions do not share a single target-layout seed. Re-run matched holdouts using the same saved holdout layout." },
                 Array.Empty<string>(), "Low");
 
-        int requiredHoldoutSessions = powerPlan?.PlannedSessionsPerCondition ?? 3;
+        var holdoutCrossFactorPowerPlan = powerPlan == null ? null
+            : RawAccelSyncCrossFactorPowerPlanning.Load(baseline.ExperimentGroupId);
+        int requiredHoldoutSessions = powerPlan == null ? 3
+            : holdoutCrossFactorPowerPlan == null ? powerPlan.PlannedSessionsPerCondition
+            : Math.Max(powerPlan.PlannedSessionsPerCondition, holdoutCrossFactorPowerPlan.PlannedSessionsPerCondition);
         if (holdoutBase.Length < requiredHoldoutSessions || holdoutCandidate.Length < requiredHoldoutSessions)
             return provisional with
             {

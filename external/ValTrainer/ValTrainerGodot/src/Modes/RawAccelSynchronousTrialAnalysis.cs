@@ -33,6 +33,17 @@ public sealed record RawAccelSyncAimSample(
     public double EdgeMarginDeg => TargetRadiusDeg - RadialErrorDeg;
     public bool AngularOnTarget => TargetRadiusDeg > 0 && RadialErrorDeg <= TargetRadiusDeg;
     public string StratumKey => string.Join("|", Task, DistanceStratum, SizeStratum, AmplitudeStratum, DirectionStratum);
+
+    // Continuous Tracking cross-factor identity is separate from the discrete Flick/Micro OA72 fields.
+    public string TrackingDesignId { get; init; } = "";
+    public int TrackingDesignRowIndex { get; init; } = -1;
+    public int TrackingPlannedDistanceLevel { get; init; } = -1;
+    public int TrackingPlannedSpeedLevel { get; init; } = -1;
+    public int TrackingPlannedReversalLevel { get; init; } = -1;
+    public double? TrackingPlannedWorldDistance { get; init; }
+    public double? TrackingPlannedAngularSpeed { get; init; }
+    public double? TrackingPlannedReversalInterval { get; init; }
+    public double? TrackingObservedTargetYawDeg { get; init; }
 }
 
 public sealed record RawAccelSyncSpectrumBin(double FrequencyHz, double Power);
