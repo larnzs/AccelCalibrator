@@ -1637,6 +1637,47 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && RawAccelSyncCrossFactorPowerPlanning.Validate(interactionPlan, interactionPlan.ExperimentGroupId, out _)
             && interactionPlanned >= 4
             && interactionPlanned % RawAccelSyncProfileOrder.SessionsPerConditionPerBlock == 0);
+        var powerComparisonRecords = new List<RawAccelSyncSettingsRunRecord>();
+        for (int session = 0; session < 3; session++)
+        {
+            var source = oaRecords[session];
+            powerComparisonRecords.Add(source with
+            {
+                RunId = $"power-baseline-{session}",
+                CandidateId = interactionPlan.BaselineCandidateId,
+                ProfileSignature = interactionPlan.BaselineProfileSignature,
+                IsBaseline = true,
+                ExperimentGroupId = interactionPlan.ExperimentGroupId,
+                ExperimentContextId = interactionPlan.ExperimentContextId,
+                OrderScheduleId = "power-fixed-n-screening",
+                OrderPairCandidateId = "cross-factor-a",
+                OrderStage = RawAccelSyncProfileOrder.StageScreening,
+                OrderCondition = "A",
+            });
+            powerComparisonRecords.Add(source with
+            {
+                RunId = $"power-candidate-{session}",
+                CandidateId = "cross-factor-a",
+                ProfileSignature = "profile-signature-a",
+                IsBaseline = false,
+                ExperimentGroupId = interactionPlan.ExperimentGroupId,
+                ExperimentContextId = interactionPlan.ExperimentContextId,
+                OrderScheduleId = "power-fixed-n-screening",
+                OrderPairCandidateId = "cross-factor-a",
+                OrderStage = RawAccelSyncProfileOrder.StageScreening,
+                OrderCondition = "B",
+            });
+        }
+        var earlyInteractionComparisons = RawAccelSyncCrossFactorPowerPlanning.Compare(
+            powerComparisonRecords, interactionPlan, "cross-factor-a");
+        Check("15.7.1 interaction confidence intervals are withheld until both independent arms reach the registered fixed N",
+            interactionPlanned > 3
+            && earlyInteractionComparisons.Count == 30
+            && earlyInteractionComparisons.All(x => x.BaselineSessions == 3
+                && x.CandidateSessions == 3
+                && x.Estimate == null && x.LowerBound == null && x.UpperBound == null
+                && x.Status.Contains("fixed-N incomplete", StringComparison.Ordinal)));
+
         int unadjustedInteractionN = RawAccelSyncStatistics.RequiredSessionsPerCondition(
             interactionPilotSd, interactionMde, interactionAlpha, interactionPower, 1) ?? int.MaxValue;
         Check("15.7.1 interaction Power/MDE applies multiplicity before rounding N to complete ABBA blocks",
