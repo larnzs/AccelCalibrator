@@ -52,6 +52,8 @@ public static class RawAccelSyncTrackingCrossFactorDesign
         int ReversalCount,
         double? NormalizedErrorRms,
         double? NormalizedErrorP95,
+        double? JitterResidualRmsRadii,
+        double? JitterResidualRmsDeg,
         double? ReversalErrorAfterRadii,
         double? ReversalOverrunRadii,
         double? ResponseLagMs);
@@ -88,6 +90,8 @@ public static class RawAccelSyncTrackingCrossFactorDesign
             x => x.NormalizedErrorRms),
         new("NormalizedErrorP95", "Tracking normalized-error P95", "target radii",
             x => x.NormalizedErrorP95),
+        new("JitterResidualRmsRadii", "Tracking high-frequency jitter residual RMS", "target radii",
+            x => x.JitterResidualRmsRadii),
         new("ReversalOverrun", "Median reversal overrun", "target radii",
             x => x.ReversalOverrunRadii),
         new("ResponseLag", "Median crosshair response lag", "ms",
@@ -320,6 +324,7 @@ public static class RawAccelSyncTrackingCrossFactorDesign
                 condition.AngularSpeedDegPerSecond, condition.ReversalIntervalSeconds,
                 condition.SweepAmplitudeDeg, condition.TargetAngularRadiusDeg,
                 rowSamples.Length, rowAnalysis.TargetReversalCount, rms, p95,
+                rowAnalysis.JitterResidualRmsRadii, rowAnalysis.JitterResidualRmsDeg,
                 rowAnalysis.MedianReversalErrorAfterRadii,
                 rowAnalysis.MedianReversalOverrunRadii, rowAnalysis.MedianCrosshairResponseLagMs));
         }
