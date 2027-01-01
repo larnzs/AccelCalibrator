@@ -675,10 +675,11 @@ public partial class ProfileScreen : ScreenBase
     {
         float k = K;
         var panel = new VPanel { Title = "COACH HISTORY", K = k, Pad = 14, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        var panelRows = panel.Stack();
         if (archiveData == null)
         {
             panel.Caption = "LOADING SAVED COACH SNAPSHOTS";
-            panel.AddChild(Para("Loading Coach history in the background…", UiTheme.Body, 13, UiTheme.Dim));
+            panelRows.AddChild(Para("Loading Coach history in the background…", UiTheme.Body, 13, UiTheme.Dim));
             return panel;
         }
 
@@ -688,7 +689,7 @@ public partial class ProfileScreen : ScreenBase
             if (allCoachHistoryTask == null)
                 allCoachHistoryTask = Task.Run(() => CoachHistoryStore.LoadAll());
             panel.Caption = "LOADING COMPLETE HISTORY";
-            panel.AddChild(Para("The full snapshot archive is being read in the background…", UiTheme.Body, 13, UiTheme.Dim));
+            panelRows.AddChild(Para("The full snapshot archive is being read in the background…", UiTheme.Body, 13, UiTheme.Dim));
             return panel;
         }
 
@@ -701,13 +702,13 @@ public partial class ProfileScreen : ScreenBase
 
         if (history.Count == 0)
         {
-            panel.AddChild(Para("Your rank and skill progression will appear here after the first Coach snapshot.",
+            panelRows.AddChild(Para("Your rank and skill progression will appear here after the first Coach snapshot.",
                 UiTheme.Body, 14, UiTheme.Dim));
             return panel;
         }
 
         var valid = chartHistory.Where(x => CoachRank.Rated(x.OverallTier)).ToList();
-        panel.AddChild(new DrawBox
+        panelRows.AddChild(new DrawBox
         {
             CustomMinimumSize = new Vector2(0, 94 * k),
             OnDraw = d =>
@@ -750,17 +751,17 @@ public partial class ProfileScreen : ScreenBase
             CoachRank.Rated(latest.OverallTier) ? CoachRank.Col(latest.OverallTier) : UiTheme.Faint));
         summary.AddChild(Lbl($"{latest.ActiveIssueCount} ACTIVE ISSUES", UiTheme.HudWide, 11.5f,
             latest.ActiveIssueCount > 0 ? UiTheme.Warn : UiTheme.Good));
-        panel.AddChild(summary);
-        panel.AddChild(Para("Each snapshot stores the run count, setup, overall estimate and all eight skill ratings. Older snapshots are never auto-deleted.",
+        panelRows.AddChild(summary);
+        panelRows.AddChild(Para("Each snapshot stores the run count, setup, overall estimate and all eight skill ratings. Older snapshots are never auto-deleted.",
             UiTheme.Body, 12.5f, UiTheme.Faint));
 
         if (total > 24)
-            panel.AddChild(Btn(showAllCoachHistory ? "SHOW RECENT 24" : $"VIEW FULL HISTORY · {total}",
+            panelRows.AddChild(Btn(showAllCoachHistory ? "SHOW RECENT 24" : $"VIEW FULL HISTORY · {total}",
                 VButton.Look.Ghost, ToggleCoachHistory, 230, 36, 13));
 
         if (showAllCoachHistory)
         {
-            panel.AddChild(new SectionLabel { Text = "EVERY SAVED SNAPSHOT", K = k });
+            panelRows.AddChild(new SectionLabel { Text = "EVERY SAVED SNAPSHOT", K = k });
             var list = VBox(9 * k);
             list.SizeFlagsHorizontal = SizeFlags.ExpandFill;
             foreach (var item in history.OrderByDescending(x => x.LatestRunWhen).ThenByDescending(x => x.RunCount))
@@ -785,7 +786,7 @@ public partial class ProfileScreen : ScreenBase
                     CoachRank.Rated(item.OverallTier) ? CoachRank.Col(item.OverallTier) : UiTheme.Faint));
                 snapshotBody.AddChild(heading);
 
-                var stats = new GridContainer { Columns = 3, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+                var stats = new GridContainer { Columns = GetViewportRect().Size.X < 800 ? 1 : 3, SizeFlagsHorizontal = SizeFlags.ExpandFill };
                 stats.AddThemeConstantOverride("h_separation", (int)(12 * k));
                 stats.AddThemeConstantOverride("v_separation", (int)(6 * k));
                 void Stat(string label, string value, Color tint)
@@ -805,7 +806,7 @@ public partial class ProfileScreen : ScreenBase
                 Stat("MOUSE DPI", item.Dpi > 0 ? item.Dpi.ToString("N0", Inv) : "—", UiTheme.Text);
                 snapshotBody.AddChild(stats);
 
-                var skillGrid = new GridContainer { Columns = 4, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+                var skillGrid = new GridContainer { Columns = GetViewportRect().Size.X < 920 ? 2 : 4, SizeFlagsHorizontal = SizeFlags.ExpandFill };
                 skillGrid.AddThemeConstantOverride("h_separation", (int)(8 * k));
                 skillGrid.AddThemeConstantOverride("v_separation", (int)(6 * k));
                 foreach (var skill in item.Skills.OrderBy(x => x.Skill))
@@ -823,7 +824,7 @@ public partial class ProfileScreen : ScreenBase
                 snapshotBody.AddChild(skillGrid);
                 list.AddChild(snapshot);
             }
-            panel.AddChild(list);
+            panelRows.AddChild(list);
         }
         return panel;
     }
@@ -832,14 +833,15 @@ public partial class ProfileScreen : ScreenBase
     {
         float k = K;
         var panel = new VPanel { Title = "LATEST RUN · AIM METRICS", Caption = "REPLAY-LINKED · TOOLTIP DEFINITIONS ON HOVER", K = k, Pad = 14, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        var panelRows = panel.Stack();
         if (loading)
         {
-            panel.AddChild(Para("Loading compact run metrics…", UiTheme.Body, 13, UiTheme.Dim));
+            panelRows.AddChild(Para("Loading compact run metrics…", UiTheme.Body, 13, UiTheme.Dim));
             return panel;
         }
         if (latest == null)
         {
-            panel.AddChild(Para("Detailed run metrics will appear after your next recorded drill or Sens Finder session.",
+            panelRows.AddChild(Para("Detailed run metrics will appear after your next recorded drill or Sens Finder session.",
                 UiTheme.Body, 13, UiTheme.Dim));
             return panel;
         }
@@ -850,7 +852,7 @@ public partial class ProfileScreen : ScreenBase
             UiTheme.HudWide, 12.5f, UiTheme.Dim);
         meta.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         meta.TooltipText = "The most recent run with a saved Replay and detailed metrics report. For Raw Accel Sens Finder, the sensitivity shown is Base Sens.";
-        panel.AddChild(meta);
+        panelRows.AddChild(meta);
 
         string[] keys =
         {
@@ -861,7 +863,7 @@ public partial class ProfileScreen : ScreenBase
         var rows = keys.Where(latest.Metrics.ContainsKey).ToList();
         if (rows.Count == 0)
         {
-            panel.AddChild(Para("This mode did not emit the standard Flick / Tracking metrics. Open the Replay's METRICS tab for the full mode-specific report.",
+            panelRows.AddChild(Para("This mode did not emit the standard Flick / Tracking metrics. Open the Replay's METRICS tab for the full mode-specific report.",
                 UiTheme.Body, 13, UiTheme.Dim));
         }
         else
@@ -896,10 +898,10 @@ public partial class ProfileScreen : ScreenBase
                 tile.AddChild(content);
                 grid.AddChild(tile);
             }
-            panel.AddChild(grid);
+            panelRows.AddChild(grid);
         }
 
-        panel.AddChild(Para("Counts, angles, rates and normalized errors have hover definitions. Full frame-by-frame values remain in the Replay report.",
+        panelRows.AddChild(Para("Counts, angles, rates and normalized errors have hover definitions. Full frame-by-frame values remain in the Replay report.",
             UiTheme.Body, 12.5f, UiTheme.Faint));
         var actionRow = HBox(8 * k);
         actionRow.AddChild(Expander());
@@ -907,7 +909,7 @@ public partial class ProfileScreen : ScreenBase
             () => OpenLatestMetricsReplay(latest.ReplayFile), 230, 36, 12);
         replay.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
         actionRow.AddChild(replay);
-        panel.AddChild(actionRow);
+        panelRows.AddChild(actionRow);
         return panel;
     }
 
@@ -939,10 +941,11 @@ public partial class ProfileScreen : ScreenBase
             Pad = 14,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
+        var panelRows = panel.Stack();
         var profile = latest?.RawAccelProfile;
         if (profile == null)
         {
-            panel.AddChild(Para(latest?.RawAccelProfileStatus ?? "No run profile snapshot is available yet.",
+            panelRows.AddChild(Para(latest?.RawAccelProfileStatus ?? "No run profile snapshot is available yet.",
                 UiTheme.Body, 13, UiTheme.Dim));
             return panel;
         }
@@ -959,7 +962,7 @@ public partial class ProfileScreen : ScreenBase
         mode.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         mode.TooltipText = "Whole mode shares the X curve for the input vector; By Component evaluates the X and Y curves independently.";
         identity.AddChild(mode);
-        panel.AddChild(identity);
+        panelRows.AddChild(identity);
 
         var detailGrid = new GridContainer
         {
@@ -968,7 +971,7 @@ public partial class ProfileScreen : ScreenBase
         };
         detailGrid.AddThemeConstantOverride("h_separation", (int)(12 * k));
         detailGrid.AddThemeConstantOverride("v_separation", (int)(10 * k));
-        panel.AddChild(detailGrid);
+        panelRows.AddChild(detailGrid);
         void Add(string label, string value, string help)
         {
             var tile = VBox(2 * k);
@@ -1022,7 +1025,7 @@ public partial class ProfileScreen : ScreenBase
         var status = Para(latest.RawAccelProfileStatus, UiTheme.Body, 11.5f, UiTheme.Warn);
         status.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         status.TooltipText = "A settings.json profile snapshot is read-only. The game does not claim that the active Raw Accel kernel driver assignment is independently verified.";
-        panel.AddChild(status);
+        panelRows.AddChild(status);
         return panel;
     }
 
@@ -1137,6 +1140,7 @@ public partial class ProfileScreen : ScreenBase
             Pad = 14,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
+        var panelRows = panel.Stack();
         var grid = new GridContainer
         {
             Columns = GetViewportRect().Size.X < 920f ? 1 : 2,
@@ -1144,7 +1148,7 @@ public partial class ProfileScreen : ScreenBase
         };
         grid.AddThemeConstantOverride("h_separation", (int)(12 * k));
         grid.AddThemeConstantOverride("v_separation", (int)(10 * k));
-        panel.AddChild(grid);
+        panelRows.AddChild(grid);
         void Add(string label, string value, string help)
         {
             var tile = VBox(2 * k);
@@ -1178,7 +1182,7 @@ public partial class ProfileScreen : ScreenBase
             Add("BOUNDS / STATUS", $"{search.MinimumBaseSens:0.000}–{search.MaximumBaseSens:0.000} · {(search.AtSearchLimit ? "LIMIT REACHED" : search.Aborted ? "ABORTED" : "WITHIN LIMIT")}",
                 "The allowed Base Sens search bounds and whether the search stopped at a boundary or was aborted.");
         }
-        else panel.AddChild(Para("The Replay-linked Raw Accel experiment report is not available for this run.", UiTheme.Body, 13, UiTheme.Dim));
+        else panelRows.AddChild(Para("The Replay-linked Raw Accel experiment report is not available for this run.", UiTheme.Body, 13, UiTheme.Dim));
 
         if (latestRun.RawAccelSensFinderProfile is { } snapshot)
         {
@@ -1217,14 +1221,14 @@ public partial class ProfileScreen : ScreenBase
             UiTheme.Body, 11.5f, UiTheme.Faint);
         note.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         note.TooltipText = "The active kernel-driver profile is not programmatically verified. Configured DPI / polling values are not hardware read-back, and game-observed mouse deltas are not guaranteed raw HID counts.";
-        panel.AddChild(note);
+        panelRows.AddChild(note);
         var footer = HBox(8 * k);
         footer.AddChild(Expander());
         var replay = Btn("OPEN THIS RUN IN REPLAY", VButton.Look.Secondary,
             () => OpenLatestMetricsReplay(latestRun.ReplayFile), 190, 36, 12);
         replay.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
         footer.AddChild(replay);
-        panel.AddChild(footer);
+        panelRows.AddChild(footer);
         return panel;
     }
 
@@ -1238,9 +1242,10 @@ public partial class ProfileScreen : ScreenBase
             K = k,
             Pad = 14,
         };
+        var panelRows = panel.Stack();
         if (recentMetrics == null)
         {
-            panel.AddChild(Lbl("Loading recorded Base Sens results in the background…", UiTheme.Body, 12, UiTheme.Dim));
+            panelRows.AddChild(Para("Loading recorded Base Sens results in the background…", UiTheme.Body, 12, UiTheme.Dim));
             return panel;
         }
 
@@ -1250,7 +1255,7 @@ public partial class ProfileScreen : ScreenBase
         panel.Caption = $"{runs.Count} RECORDED SENS FINDER RUNS · OPEN ANY ORIGINAL REPLAY";
         if (runs.Count == 0)
         {
-            panel.AddChild(Lbl("Completed Raw Accel Sens Finder runs will appear here with their tested Base Sens and original Replay.",
+            panelRows.AddChild(Para("Completed Raw Accel Sens Finder runs will appear here with their tested Base Sens and original Replay.",
                 UiTheme.Body, 12, UiTheme.Dim));
             return panel;
         }
@@ -1275,7 +1280,7 @@ public partial class ProfileScreen : ScreenBase
             row.AddChild(replay);
             list.AddChild(row);
         }
-        panel.AddChild(list);
+        panelRows.AddChild(list);
         return panel;
     }
 

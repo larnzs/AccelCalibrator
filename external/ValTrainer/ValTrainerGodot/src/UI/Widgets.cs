@@ -13,9 +13,9 @@ public partial class VButton : BaseButton
     public enum Look { Primary, Secondary, Select, Ghost, Arrow }
 
     public Look Kind = Look.Secondary;
-    /// <summary>Drawn translated (L.T); in other languages the button grows to fit it (see <see cref="_GetMinimumSize"/>).</summary>
-    public string Label { get => label; set { if (label == value) return; label = value; UpdateMinimumSize(); } }
-    public string? Sub { get => sub; set { if (sub == value) return; sub = value; UpdateMinimumSize(); } }
+    /// <summary>Drawn translated (L.T); flow rows measure the localized text (see <see cref="_GetMinimumSize"/>).</summary>
+    public string Label { get => label; set { if (label == value) return; label = value; UpdateMinimumSize(); QueueRedraw(); } }
+    public string? Sub { get => sub; set { if (sub == value) return; sub = value; UpdateMinimumSize(); QueueRedraw(); } }
     string label = "";
     string? sub;
     public float K = 1f;
@@ -41,6 +41,7 @@ public partial class VButton : BaseButton
     {
         // Most menu buttons are idle for the entire session. Animate only while hovered or flashing
         // instead of running a per-button _Process callback every frame.
+        UpdateMinimumSize();
         SetProcess(false);
         MouseEntered += () =>
         {
@@ -57,19 +58,21 @@ public partial class VButton : BaseButton
         };
     }
 
-    /// <summary>Translated text can be longer than the English the width was designed for: outside English the button
-    /// asks for at least its label's width (+ padding), so HBoxes make room instead of cutting it with "…". English
-    /// keeps the designed sizes exactly (CustomMinimumSize).</summary>
+    // Flow rows can wrap, so give each action its measured width. Fixed tracks must
+    // stay within their parent, with TextFit handling an unusually long translation.
     public override Vector2 _GetMinimumSize()
     {
-        if (L.IsEnglish || Kind == Look.Arrow || label.Length == 0) return Vector2.Zero;
+        if (Kind == Look.Arrow || label.Length == 0) return Vector2.Zero;
         float k = K;
         var font = TitleFont ?? UiTheme.Display;
-        float w = Gfx.TextW(font, label, UiTheme.Fs(FontPx, k));
-        if (sub != null) w = Mathf.Max(w, Gfx.TextW(UiTheme.Body, sub, UiTheme.Fs(SubPx, k)));
-        float pad = 14 * k;
-        if (Emblem >= -1) w += pad + Mathf.Min(CustomMinimumSize.Y * 0.3f, 20 * k) * 2 + 10 * k;
-        return new Vector2(Mathf.Ceil(w + pad * 2), 0);
+        int fs = UiTheme.Fs(FontPx, k), ss = UiTheme.Fs(SubPx, k);
+        float h = font.GetHeight(fs) + 8 * k;
+        if (sub != null) h += UiTheme.Body.GetHeight(ss) + 3 * k;
+        if (GetParent() is not HFlowContainer) return new Vector2(0, Mathf.Ceil(h));
+        float w = Gfx.TextW(font, label, fs);
+        if (sub != null) w = Mathf.Max(w, Gfx.TextW(UiTheme.Body, sub, ss));
+        if (Emblem >= -1) w += 50 * k;
+        return new Vector2(Mathf.Ceil(w + 28 * k), Mathf.Ceil(h));
     }
 
     /// <summary>Activates the button as if clicked (used by the in-game overlay, which handles clicks itself).</summary>
@@ -180,10 +183,11 @@ public partial class VButton : BaseButton
         else
         {
             var align = Emblem >= -1 ? HorizontalAlignment.Left : Align;
-            float total = fs * 0.72f + 7 * k + ss * 0.72f, top = (r.Size.Y - total) / 2;
-            Gfx.TextFit(this, font, Label, x, top + fs * 0.72f, fs, textCol, w, align);
+            float next = font.GetHeight(fs) + 3 * k;
+            float top = (r.Size.Y - next - UiTheme.Body.GetHeight(ss)) / 2;
+            Gfx.TextFit(this, font, Label, x, top + font.GetAscent(fs), fs, textCol, w, align);
             var subCol = Kind == Look.Select && Selected ? new Color(UiTheme.Bg, 0.75f * a) : new Color(UiTheme.Dim, a);
-            Gfx.TextFit(this, UiTheme.Body, Sub, x, top + total, ss, subCol, w, align);
+            Gfx.TextFit(this, UiTheme.Body, Sub, x, top + next + UiTheme.Body.GetAscent(ss), ss, subCol, w, align);
         }
     }
 }
@@ -197,7 +201,16 @@ public partial class VPanel : MarginContainer
     public float Pad = 22f;
     public Color Fill = new(0.07f, 0.11f, 0.15f, 0.84f);
 
-    public float TitleH => Title.Length > 0 ? 64 * K : 0;
+    public float TitleH => Title.Length > 0 ? Math.Max(Caption == null ? 28 : 42, 64 * K) : 0;
+
+    // A MarginContainer overlays siblings. Give panels with several rows one layout child.
+    public VBoxContainer Stack(float gap = 10)
+    {
+        var rows = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        rows.AddThemeConstantOverride("separation", (int)(gap * K));
+        AddChild(rows);
+        return rows;
+    }
 
     public override void _Ready()
     {
@@ -216,27 +229,17 @@ public partial class VPanel : MarginContainer
         Gfx.Plate(this, r, 16 * k, Fill, new Color(UiTheme.Text, 0.1f));
         DrawRect(new Rect2(0, 0, 34 * k, 2 * k), UiTheme.Accent);
         if (Title.Length == 0) return;
-        float cy = 30 * k;
-        int fs = UiTheme.Fs(19, k);
+        int fs = UiTheme.Fs(19, k), cs = UiTheme.Fs(13, k);
+        float tx = Pad * k + 16 * k, right = r.Size.X - Pad * k;
+        float available = right - tx;
+        float cw = string.IsNullOrEmpty(Caption) ? 0 : Gfx.TextW(UiTheme.Body, Caption, cs);
+        bool split = cw > 0 && Gfx.TextW(UiTheme.DisplayWide, Title, fs) + cw + 12 * k > available;
+        float cy = TitleH * (split ? 0.29f : 0.47f);
         DrawRect(new Rect2(Pad * k, cy - 3 * k, 6 * k, 6 * k), UiTheme.Accent);
-        int cs = UiTheme.Fs(13, k);
-        float tx = Pad * k + 16 * k, right = r.Size.X - Pad * k, gap = 12 * k;
-        float available = Math.Max(24 * k, right - tx);
-        if (!string.IsNullOrEmpty(Caption))
-        {
-            // Keep a dedicated right-hand caption area in every language and at every window width.
-            float captionWidth = Math.Min(available * 0.42f, Gfx.TextW(UiTheme.Body, Caption!, cs));
-            float titleWidth = Math.Max(24 * k, available - captionWidth - gap);
-            Gfx.TextFit(this, UiTheme.DisplayWide, Title, tx, Gfx.Mid(cy, fs), fs,
-                UiTheme.Text, titleWidth);
-            Gfx.TextFit(this, UiTheme.Body, Caption!, right - captionWidth, Gfx.Mid(cy, cs), cs,
-                UiTheme.Dim, captionWidth, HorizontalAlignment.Right);
-        }
-        else
-        {
-            Gfx.TextFit(this, UiTheme.DisplayWide, Title, tx, Gfx.Mid(cy, fs), fs,
-                UiTheme.Text, available);
-        }
+        Gfx.TextFit(this, UiTheme.DisplayWide, Title, tx, Gfx.Mid(cy, fs), fs, UiTheme.Text, available);
+        if (cw > 0)
+            Gfx.TextFit(this, UiTheme.Body, Caption!, split ? tx : right - cw,
+                Gfx.Mid(split ? TitleH * 0.7f : cy, cs), cs, UiTheme.Dim, split ? available : cw);
         DrawRect(new Rect2(Pad * k, TitleH - 2 * k, r.Size.X - Pad * k * 2, 1), new Color(UiTheme.Text, 0.09f));
     }
 }
@@ -447,6 +450,23 @@ public abstract partial class ScreenBase : Control
         return label;
     }
 
+    protected void AddDetailRow(VBoxContainer rows, string label, string value, Color tint)
+    {
+        var pair = HBox(18 * K);
+        pair.CustomMinimumSize = new Vector2(0, Math.Max(24, 34 * K));
+        var name = Paragraph(L.N(label), UiTheme.Body, 15, UiTheme.Dim);
+        var detail = Paragraph(value, UiTheme.Body, 16, tint);
+        detail.HorizontalAlignment = HorizontalAlignment.Right;
+        detail.SizeFlagsStretchRatio = 1.65f;
+        name.VerticalAlignment = detail.VerticalAlignment = VerticalAlignment.Center;
+        pair.AddChild(name);
+        pair.AddChild(detail);
+        var row = Margins(pair, 10 * K, 3 * K, 10 * K, 3 * K);
+        if (rows.GetChildCount() % 2 == 0)
+            row.Draw += () => row.DrawRect(new Rect2(Vector2.Zero, row.Size), new Color(1, 1, 1, 0.025f));
+        rows.AddChild(row);
+    }
+
     protected static MarginContainer Margins(Control child, float l, float t, float r, float b)
     {
         var m = new MarginContainer();
@@ -466,11 +486,13 @@ public abstract partial class ScreenBase : Control
     protected static Control Expander() => new() { SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
 
     /// <summary>Screen title block: big uppercase heading + dim subtitle, used by Settings and Stats.</summary>
-    protected Control Heading(string title, string sub)
+    protected Control Heading(string title, string sub, float size = 50)
     {
         var v = VBox(2 * K);
-        v.AddChild(Lbl(title, UiTheme.Display, 64, UiTheme.Text));
-        v.AddChild(Lbl(sub, UiTheme.HudWide, 15, UiTheme.Dim));
+        v.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        v.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        v.AddChild(Paragraph(title, UiTheme.Display, title.Length > 22 ? Math.Min(size, 38) : size, UiTheme.Text));
+        v.AddChild(Paragraph(sub, UiTheme.HudWide, 14, UiTheme.Dim));
         return v;
     }
 }
@@ -505,7 +527,7 @@ public partial class InfoRow : Control
 
     public override void _Ready()
     {
-        CustomMinimumSize = new Vector2(0, H * K);
+        CustomMinimumSize = new Vector2(0, Math.Max(22, H * K));
         SizeFlagsHorizontal = SizeFlags.ExpandFill;
         if (!string.IsNullOrWhiteSpace(Tooltip))
         {
@@ -523,28 +545,31 @@ public partial class InfoRow : Control
         float lw = Gfx.TextW(UiTheme.Body, Label, ls);
         float right = Size.X - pad;
         string v = Value();
-        float maxW = Mathf.Max(20 * k, right - (pad + lw + 16 * k));
-        float labelW = Math.Max(20 * k, right - pad - Math.Min(maxW, Gfx.TextW(UiTheme.Body, v, vs)) - 16 * k);
-        Gfx.TextFit(this, UiTheme.Body, Label, pad, Gfx.Mid(cy, ls), ls, UiTheme.Dim, labelW);
-        Gfx.TextFit(this, UiTheme.Body, v, right - maxW, Gfx.Mid(cy, vs), vs,
-            ValueColor?.Invoke() ?? UiTheme.Text, maxW, HorizontalAlignment.Right);
-        float vw = Math.Min(Gfx.TextW(UiTheme.Body, v, vs), maxW);
+        var swatch = Swatch?.Invoke();
+        var tag = Tag?.Invoke();
+        int ts = UiTheme.Fs(11, k);
+        float tw = tag == null ? 0 : Math.Min(Size.X * 0.28f, Gfx.TextW(UiTheme.HudWide, tag, ts) + 12 * k);
+        float extras = (swatch == null ? 0 : 22 * k) + (tag == null ? 0 : tw + 10 * k);
+        float room = Math.Max(0, right - pad - extras - 16 * k);
+        float vw = Math.Min(Gfx.TextW(UiTheme.Body, v, vs), Math.Max(room * 0.56f, room - lw));
+        Gfx.TextFit(this, UiTheme.Body, Label, pad, Gfx.Mid(cy, ls), ls, UiTheme.Dim, room - vw);
+        Gfx.TextFit(this, UiTheme.Body, v, right - vw, Gfx.Mid(cy, vs), vs,
+            ValueColor?.Invoke() ?? UiTheme.Text, vw, HorizontalAlignment.Right);
         float x = right - vw - 10 * k;
-        if (Swatch?.Invoke() is { } sw)
+        if (swatch is { } sw)
         {
             float s = 12 * k;
             DrawRect(new Rect2(x - s, cy - s / 2, s, s), sw);
             DrawRect(new Rect2(x - s, cy - s / 2, s, s), new Color(1, 1, 1, 0.4f), false, 1f);
             x -= s + 10 * k;
         }
-        if (Tag?.Invoke() is { } tag)
+        if (tag != null)
         {
-            int ts = UiTheme.Fs(11, k);
-            float tw = Gfx.TextW(UiTheme.HudWide, tag, ts) + 12 * k;
-            var tr = new Rect2(x - tw, cy - 9 * k, tw, 18 * k);
+            float th = Math.Max(16, 18 * k);
+            var tr = new Rect2(x - tw, cy - th / 2, tw, th);
             DrawRect(tr, new Color(UiTheme.Warn, 0.12f));
             DrawRect(tr, new Color(UiTheme.Warn, 0.7f), false, 1f);
-            Gfx.Text(this, UiTheme.HudWide, tag, tr.Position.X + 6 * k, Gfx.Mid(cy, ts), ts, UiTheme.Warn);
+            Gfx.TextFit(this, UiTheme.HudWide, tag, tr.Position.X + 6 * k, Gfx.Mid(cy, ts), ts, UiTheme.Warn, tw - 12 * k);
         }
     }
 }

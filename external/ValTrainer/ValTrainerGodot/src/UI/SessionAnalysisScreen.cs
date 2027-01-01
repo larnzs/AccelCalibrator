@@ -60,11 +60,12 @@ public partial class SessionAnalysisScreen : ScreenBase
             string when = report.StartedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", Inv);
             string mode = string.IsNullOrWhiteSpace(report.ModeName) ? report.ModeKey : report.ModeName;
             var reportHead = HBox(10 * k);
-            var reportTitle = Heading(mode.ToUpperInvariant(), $"{when} · {report.SessionKind} · {report.Status}");
+            var reportTitle = Heading(mode.ToUpperInvariant(), $"{when} · {report.SessionKind} · {report.Status}", 30);
             reportTitle.SizeFlagsHorizontal = SizeFlags.ExpandFill;
             reportHead.AddChild(reportTitle);
             var export = Btn("EXPORT ZIP", VButton.Look.Secondary, () => ExportReport(report), 124, 38, 13);
             export.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
+            export.SizeFlagsVertical = SizeFlags.ShrinkCenter;
             reportHead.AddChild(export);
             content.AddChild(reportHead);
 

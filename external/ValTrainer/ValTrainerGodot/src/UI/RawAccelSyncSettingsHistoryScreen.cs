@@ -23,6 +23,37 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         value == null ? "Unavailable · fewer than 3 sessions in both conditions"
             : $"Cohen's d={value.CohenD:0.###} · baseline n={value.BaselineSessions}, candidate n={value.CandidateSessions}";
 
+    string? selectedGroup;
+    readonly HashSet<string> expanded = new(StringComparer.Ordinal);
+
+    Control Disclosure(string key, string title, Control section)
+    {
+        var box = VBox(6 * K);
+        section.Visible = expanded.Contains(key);
+        var toggle = new VButton
+        {
+            Kind = VButton.Look.Select, Align = HorizontalAlignment.Left,
+            FontPx = 16, K = K, CustomMinimumSize = new Vector2(0, Math.Max(32, 44 * K)),
+            TooltipText = title,
+        };
+        void UpdateTitle()
+        {
+            toggle.Label = (section.Visible ? "−   " : "+   ") + title;
+            toggle.SetSelected(section.Visible);
+        }
+        toggle.Pressed += () =>
+        {
+            section.Visible = !section.Visible;
+            if (section.Visible) expanded.Add(key);
+            else expanded.Remove(key);
+            UpdateTitle();
+        };
+        UpdateTitle();
+        box.AddChild(toggle);
+        box.AddChild(section);
+        return box;
+    }
+
     protected override void Build()
     {
         float k = K;
@@ -58,19 +89,41 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             SizeFlagsVertical = SizeFlags.ExpandFill,
             HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
         };
+        var picker = new OptionButton
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill, FitToLongestItem = false, ClipText = true,
+            CustomMinimumSize = new Vector2(0, Math.Max(32, 44 * k)),
+        };
+        col.AddChild(picker);
         col.AddChild(scroll);
-        var body = VBox(12 * k);
-        body.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        scroll.AddChild(body);
+        var pages = VBox(0);
+        pages.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        scroll.AddChild(pages);
 
         var groups = records.GroupBy(x => x.ExperimentGroupId, StringComparer.Ordinal)
             .OrderByDescending(g => g.Where(x => x.IsBaseline).Select(x => x.CreatedUtc).DefaultIfEmpty(DateTimeOffset.MinValue).Max())
             .ToArray();
 
+        int selectedIndex = Math.Max(0, Array.FindIndex(groups, g => g.Key == selectedGroup));
+        picker.Visible = groups.Length > 1;
+        picker.ItemSelected += index =>
+        {
+            pages.GetChild<Control>(selectedIndex).Visible = false;
+            selectedIndex = (int)index;
+            selectedGroup = groups[selectedIndex].Key;
+            pages.GetChild<Control>(selectedIndex).Visible = true;
+            scroll.ScrollVertical = 0;
+        };
         foreach (var group in groups)
         {
+            var body = VBox(10 * k);
+            body.Visible = pages.GetChildCount() == selectedIndex;
+            pages.AddChild(body);
             var groupRecords = group.OrderBy(x => x.CreatedUtc).ToArray();
             var baseline = groupRecords.FirstOrDefault(x => x.IsBaseline);
+            string date = (baseline ?? groupRecords[0]).CreatedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", Inv);
+            picker.AddItem($"{date}   ·   {baseline?.ProfileName ?? "Unknown profile"}   ·   {group.Key[..Math.Min(8, group.Key.Length)]}");
+            if (body.Visible) picker.Select(picker.ItemCount - 1);
             var marginPolicy = RawAccelSyncSettingsHistory.LoadNonInferiorityMargins(group.Key);
             var powerPlan = RawAccelSyncSettingsHistory.LoadPowerPlan(group.Key);
             var crossFactorPowerPlan = RawAccelSyncCrossFactorPowerPlanning.Load(group.Key);
@@ -143,13 +196,15 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 summary.AddChild(Paragraph(L.T("· " + reason), UiTheme.Body, 13, UiTheme.Text));
             foreach (string tradeoff in recommendation.Tradeoffs)
                 summary.AddChild(Paragraph(L.T("TRADE-OFF · " + tradeoff), UiTheme.Body, 13, UiTheme.Dim));
-            stagePanel.AddChild(BuildPowerPlanPanel(group.Key, groupRecords, records, k));
-            if (isOa72Group)
-                stagePanel.AddChild(BuildCrossFactorPowerPlanPanel(group.Key, groupRecords, records, k));
-            stagePanel.AddChild(BuildTaskPriorityPolicyPanel(group.Key, groupRecords, k));
-            stagePanel.AddChild(BuildAcquisitionPolicyPanel(group.Key, groupRecords, k));
-            stagePanel.AddChild(BuildNonInferiorityMarginsPanel(group.Key, groupRecords, marginPolicy, k));
             body.AddChild(stagePanel);
+            void Plan(string name, Control panel) =>
+                body.AddChild(Disclosure(group.Key + "/" + name, name, panel));
+            Plan("POWER & SAMPLE SIZE", BuildPowerPlanPanel(group.Key, groupRecords, records, k));
+            if (isOa72Group)
+                Plan("INTERACTION POWER", BuildCrossFactorPowerPlanPanel(group.Key, groupRecords, records, k));
+            Plan("TASK PRIORITY", BuildTaskPriorityPolicyPanel(group.Key, groupRecords, k));
+            Plan("STABLE ACQUISITION", BuildAcquisitionPolicyPanel(group.Key, groupRecords, k));
+            Plan("HOLDOUT MARGINS", BuildNonInferiorityMarginsPanel(group.Key, groupRecords, marginPolicy, k));
 
             foreach (var candidate in candidates.OrderByDescending(x => x.ValidBlocks))
             {
@@ -444,9 +499,6 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     AddRow(rows, "Statistical uncertainty", uncertaintyStatus, UiTheme.Dim);
                 }
 
-                if (!isBaseline)
-                    card.AddChild(BuildProfileOrderSchedulePanel(group.Key, groupRecords, candidate.CandidateId, k));
-
                 var curveAxis = RawAccelSyncAxis.Create(axis.Gain, axis.Motivity, axis.Gamma, axis.SyncSpeed, axis.Smooth);
                 var curve = RawAccelSynchronousSettingsFinder.SummarizeCurve(curveAxis, axis.SyncSpeed, latest.Profile.RangeX);
                 AddRow(rows, "X static 10–90% transition speed",
@@ -455,17 +507,22 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 AddRow(rows, "Transition width ratio", curve.TransitionWidthRatio?.ToString("0.###", Inv) ?? "—", UiTheme.Text);
                 AddRow(rows, "Steepest transition speed", curve.SteepestTransitionSpeed?.ToString("0.###", Inv) ?? "—", UiTheme.Text);
                 AddRow(rows, "Maximum response elasticity", curve.MaximumResponseElasticity?.ToString("0.###", Inv) ?? "—", UiTheme.Text);
+                string candidateKey = group.Key + "/" + candidate.CandidateId;
+                if (!isBaseline)
+                    body.AddChild(Disclosure(candidateKey + "/order", "SESSION ORDER  ·  " + candidate.CandidateId,
+                        BuildProfileOrderSchedulePanel(group.Key, groupRecords, candidate.CandidateId, k)));
+                body.AddChild(Disclosure(candidateKey + "/metrics", card.Title + "  ·  METRICS", card));
                 if (!withholdScreeningOutcomes && string.Equals(latest.TargetDesignId, RawAccelSyncCrossFactorDesign.DesignId, StringComparison.Ordinal))
-                    card.AddChild(BuildCrossFactorAnalysisPanel(
-                        screeningRecords, candidate.CandidateId, crossFactorPowerPlan, powerPlan?.FamilywiseAlpha, effectiveTargetSessions, k));
+                    body.AddChild(Disclosure(candidateKey + "/targets", "TARGET INTERACTIONS  ·  " + candidate.CandidateId, BuildCrossFactorAnalysisPanel(
+                        screeningRecords, candidate.CandidateId, crossFactorPowerPlan, powerPlan?.FamilywiseAlpha, effectiveTargetSessions, k)));
                 if (!withholdScreeningOutcomes && string.Equals(latest.TrackingCrossFactorDesignId,
                     RawAccelSyncTrackingCrossFactorDesign.DesignId, StringComparison.Ordinal))
-                    card.AddChild(BuildTrackingCrossFactorPanel(validScreeningRecords, crossFactorPowerPlan?.SchemaVersion == 2, k));
-                body.AddChild(card);
+                    body.AddChild(Disclosure(candidateKey + "/tracking", "TRACKING INTERACTIONS  ·  " + candidate.CandidateId,
+                        BuildTrackingCrossFactorPanel(validScreeningRecords, crossFactorPowerPlan?.SchemaVersion == 2, k)));
             }
 
             if (baseline != null && baseline.Metrics.ValidBlocks > 0 && baseline.DriverProfileManuallyConfirmed)
-                body.AddChild(BuildFactorialInteractionPanel(baseline, allRecords, k));
+                Plan("LOCAL 2×2 STUDY", BuildFactorialInteractionPanel(baseline, allRecords, k));
         }
     }
 
@@ -751,7 +808,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         LineEdit Field(string placeholder, string label)
         {
             var row = HBox(6 * k);
-            var caption = new Label { Text = label, CustomMinimumSize = new Vector2(215 * k, 0), VerticalAlignment = VerticalAlignment.Center };
+            var caption = new Label { Text = label, AutowrapMode = TextServer.AutowrapMode.WordSmart, CustomMinimumSize = new Vector2(215 * k, 0), VerticalAlignment = VerticalAlignment.Center };
             var input = new LineEdit
             {
                 PlaceholderText = placeholder,
@@ -853,7 +910,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 status.Text = reason;
                 return;
             }
-            Main.I.ShowRawAccelSyncSettingsHistory();
+            Rebuild();
         };
         body.AddChild(create);
         body.AddChild(status);
@@ -1005,6 +1062,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             row.AddChild(new Label
             {
                 Text = label,
+                AutowrapMode = TextServer.AutowrapMode.WordSmart,
                 CustomMinimumSize = new Vector2(260 * k, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
@@ -1122,7 +1180,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             if (RawAccelSyncSettingsHistory.TrySavePowerPlan(
                     groupRecords, alpha, power, sourceInput.Text, rationaleInput.Text,
                     inputs, out _, out string reason))
-                Main.I.ShowRawAccelSyncSettingsHistory();
+                Rebuild();
             else
                 status.Text = reason;
         };
@@ -1224,6 +1282,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             row.AddChild(new Label
             {
                 Text = label,
+                AutowrapMode = TextServer.AutowrapMode.WordSmart,
                 CustomMinimumSize = new Vector2(260 * k, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
@@ -1338,7 +1397,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             if (RawAccelSyncCrossFactorPowerPlanning.TrySave(
                 groupRecords, alpha, power, sourceInput.Text, rationaleInput.Text,
                 endpointInputs, out _, out string reason, includeTracking.ButtonPressed))
-                Main.I.ShowRawAccelSyncSettingsHistory();
+                Rebuild();
             else status.Text = reason;
         };
         body.AddChild(save);
@@ -1503,7 +1562,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 {
                     var fields = new GridContainer
                     {
-                        Columns = 2,
+                        Columns = GetViewportRect().Size.X < 1050 ? 1 : 2,
                         SizeFlagsHorizontal = SizeFlags.ExpandFill,
                     };
                     rows.AddChild(fields);
@@ -1518,9 +1577,9 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                         row.AddChild(new Label
                         {
                             Text = label,
+                            AutowrapMode = TextServer.AutowrapMode.WordSmart,
                             CustomMinimumSize = new Vector2(210 * k, 0),
                             VerticalAlignment = VerticalAlignment.Center,
-                            AutowrapMode = TextServer.AutowrapMode.WordSmart,
                             SizeFlagsHorizontal = SizeFlags.ExpandFill,
                         });
                         var input = new LineEdit
@@ -1564,7 +1623,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                         if (RawAccelSyncSettingsHistory.TryCreateProfileOrderSchedule(
                                 groupRecords, candidateId, stage, warmupSeconds, restSeconds,
                                 out _, out string reason))
-                            Main.I.ShowRawAccelSyncSettingsHistory();
+                            Rebuild();
                         else
                             status.Text = reason;
                     };
@@ -1765,7 +1824,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 return;
             }
             if (RawAccelSyncSettingsHistory.TrySaveTaskPriorityPolicy(groupRecords, registered, out string saveReason))
-                Main.I.ShowRawAccelSyncSettingsHistory();
+                Rebuild();
             else
                 status.Text = saveReason;
         };
@@ -1919,7 +1978,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 return;
             }
             if (RawAccelSyncSettingsHistory.TrySaveAcquisitionPolicy(groupRecords, registered, out string saveReason))
-                Main.I.ShowRawAccelSyncSettingsHistory();
+                Rebuild();
             else
                 status.Text = saveReason;
         };
@@ -1946,12 +2005,13 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     : "REQUIRED BEFORE THE FIRST H RUN · values are immutable once saved",
             K = k,
         };
+        var stack = panel.Stack(12);
         var fields = new GridContainer
         {
-            Columns = 2,
+            Columns = GetViewportRect().Size.X < 1050 ? 1 : 2,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
-        panel.AddChild(fields);
+        stack.AddChild(fields);
 
         LineEdit AddField(string label, double? value, string unit)
         {
@@ -1991,11 +2051,12 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
 
         var laterDay = new CheckBox
         {
-            Text = "Require a new layout and uninterrupted holdout at least 24 hours after screening",
+            Text = "New layout + uninterrupted holdout ≥24 h after screening",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
             ButtonPressed = registered?.RequireLaterDay ?? false,
             Disabled = !editable,
         };
-        panel.AddChild(laterDay);
+        stack.AddChild(laterDay);
         var primary = RawAccelSyncSettingsHistory.LoadPowerPlan(groupId);
         var planNi = new CheckBox
         {
@@ -2003,14 +2064,14 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             ButtonPressed = registered?.NiSessionsPerCondition != null,
             Disabled = !editable || primary == null,
         };
-        panel.AddChild(planNi);
-        panel.AddChild(Paragraph(L.T(registered?.NiSessionsPerCondition is { } n
+        stack.AddChild(planNi);
+        stack.AddChild(Paragraph(L.T(registered?.NiSessionsPerCondition is { } n
             ? $"NI planning target {n} per condition. Holdout uses the larger of this and screening N."
             : "Optional after primary registration. Assumes equal true means and the registered session SDs. Uses the six adjusted intervals, splitting the allowed power shortfall across all six. Requires positive margins. Preview the resulting N before locking."),
             UiTheme.Body, 12, UiTheme.Dim));
         if (registered?.RequireLaterDay == true
             && RawAccelSyncSettingsHistory.EarliestHoldout(groupRecords, groupId) is { } earliest)
-            panel.AddChild(Paragraph(L.T($"Earliest start based on completed screening sessions: {earliest.ToLocalTime():yyyy-MM-dd HH:mm} local time."),
+            stack.AddChild(Paragraph(L.T($"Earliest start based on completed screening sessions: {earliest.ToLocalTime():yyyy-MM-dd HH:mm} local time."),
                 UiTheme.Body, 13, UiTheme.Text));
         var note = new Label
         {
@@ -2022,11 +2083,11 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
-        panel.AddChild(note);
+        stack.AddChild(note);
 
         if (editable)
         {
-            var actions = new HBoxContainer();
+            var actions = new HFlowContainer();
             var save = new Button
             {
                 Text = "SAVE AND LOCK SIX MARGINS",
@@ -2084,7 +2145,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     return;
                 }
                 if (RawAccelSyncSettingsHistory.TrySaveNonInferiorityMargins(groupRecords, policy, out string reason))
-                    Main.I.ShowRawAccelSyncSettingsHistory();
+                    Rebuild();
                 else
                     status.Text = reason;
             }
@@ -2092,23 +2153,12 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             save.Pressed += () => ReadPolicy(true);
             actions.AddChild(preview);
             actions.AddChild(save);
-            actions.AddChild(status);
-            panel.AddChild(actions);
+            stack.AddChild(actions);
+            stack.AddChild(status);
         }
 
         return panel;
     }
-
-    void AddRow(VBoxContainer rows, string label, string value, Color tint)
-    {
-        rows.AddChild(new InfoRow
-        {
-            K = K,
-            H = 34,
-            Label = L.N(label),
-            Value = () => value,
-            ValueColor = () => tint,
-            Stripe = rows.GetChildCount() % 2 == 0,
-        });
-    }
+    void AddRow(VBoxContainer rows, string label, string value, Color tint) =>
+        AddDetailRow(rows, label, value, tint);
 }

@@ -155,13 +155,13 @@ public static class Gfx
         return w;
     }
 
-    /// <summary>Text clipped with an ellipsis to <paramref name="maxW"/>. In other languages (longer text) it first
-    /// shrinks the font down to 85% and only then cuts with "…"; English draws exactly as before.</summary>
+    /// <summary>Fit to a reserved span, preserving complete text elements when ellipsizing.</summary>
     public static void TextFit(CanvasItem ci, Font f, string t, float x, float baseline, int size, Color c, float maxW, HorizontalAlignment align = HorizontalAlignment.Left)
     {
+        if (maxW <= 0) return;
         t = L.T(t);
         float w = RawW(f, t, size);
-        if (w > maxW && !L.IsEnglish)
+        if (w > maxW)
         {
             // shrink-before-ellipsis: a slightly smaller font reads better than a cut word
             int min = Math.Max(11, (int)MathF.Ceiling(size * 0.9f));
@@ -173,9 +173,16 @@ public static class Gfx
         }
         if (w > maxW)
         {
-            int n = t.Length;
-            while (n > 1 && RawW(f, t[..n] + "…", size) > maxW) n--;
-            t = t[..n].TrimEnd() + "…";
+            if (RawW(f, "…", size) > maxW) return;
+            var offsets = System.Globalization.StringInfo.ParseCombiningCharacters(t);
+            int low = 0, high = offsets.Length;
+            while (high - low > 1)
+            {
+                int mid = (low + high) / 2;
+                if (RawW(f, t[..offsets[mid]] + "…", size) <= maxW) low = mid;
+                else high = mid;
+            }
+            t = t[..offsets[low]].TrimEnd() + "…";
             w = RawW(f, t, size);
         }
         float px = align switch { HorizontalAlignment.Center => x + (maxW - w) / 2, HorizontalAlignment.Right => x + maxW - w, _ => x };

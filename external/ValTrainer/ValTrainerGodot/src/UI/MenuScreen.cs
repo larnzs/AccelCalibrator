@@ -97,10 +97,11 @@ public partial class MenuScreen : ScreenBase
             dashboard.AddChild(new SectionLabel
             {
                 Text = "RAW ACCEL & SENSITIVITY",
-                Note = "CURRENT BASE SENS · READ-ONLY DRIVER PROFILE · GAME-INDEPENDENT",
+                Note = "READ-ONLY PROFILE",
                 K = k,
             });
             BuildRight(dashboard);
+            col.AddChild(Footer());
             return;
         }
 
@@ -108,7 +109,7 @@ public partial class MenuScreen : ScreenBase
         body.SizeFlagsVertical = SizeFlags.ExpandFill;
         col.AddChild(body);
 
-        float rightW = 520 * k;
+        float rightW = Math.Max(260, 500 * k);
         var left = VBox(8 * k);
         left.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         body.AddChild(left);
@@ -119,10 +120,11 @@ public partial class MenuScreen : ScreenBase
         right.CustomMinimumSize = new Vector2(rightW, 0);
         body.AddChild(right);
         BuildRight(right);
+        col.AddChild(Footer());
     }
 
     /// <summary>Design units above the drill grid: margins, header, divider, tier caption row, tier buttons, tier line.</summary>
-    const float GridTop = 26 + 34 + 112 + 22 + 40 + 8 + 66 + 8 + 34 + 8;
+    const float GridTop = 26 + 34 + 124 + 22 + 40 + 8 + 66 + 8 + 34 + 8 + 46;
 
     void CloseWhatsNew()
     {
@@ -278,31 +280,25 @@ public partial class MenuScreen : ScreenBase
     Control Header(bool trainingLobby)
     {
         float k = K;
-        // The navigation wraps when space is tight; retain readable button widths and font sizes instead of compressing labels.
-        bool compact = GetViewportRect().Size.X / k - 96 < 2260;
-        float bw = compact ? 0.78f : 0.88f, fpx = compact ? 14 : 17;
-        var h = HBox(20 * k);
-        // Translated nav buttons grow to fit their labels (VButton): outside English the title box may shrink to the
-        // logo's width so they still fit (the tagline is then fitted to the box).
-        float titleW = (compact ? 540 : 600) * k;
-        if (!L.IsEnglish)
-            titleW = Mathf.Min(titleW, Gfx.RawW(UiTheme.Display, "VALTRAINER", UiTheme.Fs(86, k)) + 24 * k);
+        float width = GetViewportRect().Size.X;
+        bool narrow = width < 960;
+        bool compact = width / k < 1900;
+        BoxContainer h = narrow ? VBox(10 * k) : HBox(32 * k);
+        float bw = compact ? 0.72f : 0.82f, fpx = 16;
+        int fs = UiTheme.Fs(narrow ? 52 : 64, k);
+        float prefix = Gfx.RawW(UiTheme.Display, "VAL", fs);
+        float logoWidth = prefix + 2 * k + Gfx.RawW(UiTheme.Display, "TRAINER", fs);
         var title = new DrawBox
         {
-            CustomMinimumSize = new Vector2(titleW, 112 * k),
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(Mathf.Ceil(logoWidth + 4 * k), Math.Max(44, 94 * k)),
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
             OnDraw = d =>
             {
-                int fs = UiTheme.Fs(86, k);
-                float baseY = 74 * k;
-                // the logo is the brand: never translated
-                float w = Gfx.RawW(UiTheme.Display, "VAL", fs);
+                float baseY = Gfx.Mid((d.Size.Y - Math.Max(17, 24 * k)) / 2, fs);
                 Gfx.TextRaw(d, UiTheme.Display, "VAL", 0, baseY, fs, UiTheme.Accent);
-                Gfx.TextRaw(d, UiTheme.Display, "TRAINER", w + 2 * k, baseY, fs, UiTheme.Text);
-                int ss = UiTheme.Fs(15, k);
-                // translations may be longer: kept inside the title box (English draws exactly as designed)
-                Gfx.TextFit(d, UiTheme.HudWide, "AIM · MOVEMENT · INPUT ANALYSIS — RAW ACCEL & SENSITIVITY WORKSPACE", 3 * k, 104 * k, ss, UiTheme.Dim,
-                    L.IsEnglish ? float.MaxValue : d.Size.X - 3 * k);
+                Gfx.TextRaw(d, UiTheme.Display, "TRAINER", prefix + 2 * k, baseY, fs, UiTheme.Text);
+                Gfx.TextFit(d, UiTheme.HudWide, trainingLobby ? "TRAINING LOBBY" : "INPUT ANALYSIS",
+                    2 * k, d.Size.Y - 3 * k, UiTheme.Fs(14, k), UiTheme.Dim, d.Size.X - 2 * k);
             },
         };
         h.AddChild(title);
@@ -315,6 +311,7 @@ public partial class MenuScreen : ScreenBase
         nav.AddThemeConstantOverride("v_separation", (int)(6 * k));
         if (trainingLobby)
         {
+            nav.AddChild(Btn("HOME", VButton.Look.Secondary, Main.I.ShowMenu, 105 * bw, 48, fpx));
             var warm = Btn("LOCK IN", VButton.Look.Primary, Main.I.ShowLockIn, 176 * bw, 48, fpx);
             warm.TooltipText = L.T("Lock-In: about 12 minutes before ranked. A check-in, aim drills that adapt to you, a deathmatch, then your goal and cue");
             nav.AddChild(warm);
@@ -349,51 +346,50 @@ public partial class MenuScreen : ScreenBase
         nav.AddChild(analysis);
         nav.AddChild(Btn("SETTINGS", VButton.Look.Secondary, Main.I.ShowSettings, 156 * bw, 48, fpx));
         nav.AddChild(Btn("STATS", VButton.Look.Secondary, Main.I.ShowStats, 156 * bw, 48, fpx));
-        nav.AddChild(Btn("QUIT", VButton.Look.Secondary, Main.I.Quit, 116 * bw, 48, fpx));
+        var history = Btn("TEST HISTORY", VButton.Look.Secondary, ProfileScreen.OpenSensTestHistory, 148 * bw, 48, fpx);
+        history.TooltipText = L.T("Open recommendations, all sensitivity history and every recorded test with 3D Rewind.");
+        nav.AddChild(history);
+        nav.AddChild(Btn("QUIT", VButton.Look.Secondary, Main.I.Quit, 94 * bw, 48, fpx));
+        foreach (var action in nav.GetChildren().OfType<VButton>())
+        {
+            action.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            action.CustomMinimumSize = new Vector2(action.CustomMinimumSize.X, Math.Max(28, 46 * k));
+        }
         right.AddChild(nav);
-        // one status row (same height as before, so the grid doesn't move): the account strip (level, XP, stars, dailies)
-        // on the left, the coach's rank and top problem on the right (its text is cut first when the row is narrow)
-        var status = HBox(16 * k);
-        status.CustomMinimumSize = new Vector2(0, 22 * k);
         if (trainingLobby)
         {
+            var status = HBox(16 * k);
             var strip = new AccountStrip { K = k, BarW = compact ? 140 : 200 };
-            strip.CustomMinimumSize = new Vector2(strip.Need(), 22 * k);
+            strip.CustomMinimumSize = new Vector2(strip.Need(), Math.Max(20, 24 * k));
             status.AddChild(strip);
-        }
-        else
-        {
-            var homeStatus = Lbl("RAW ACCEL · EXTERNAL DRIVER · READ-ONLY SETTINGS SNAPSHOT",
-                UiTheme.HudWide, 10, UiTheme.Dim);
-            homeStatus.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-            homeStatus.SizeFlagsVertical = SizeFlags.ShrinkCenter;
-            status.AddChild(homeStatus);
-        }
-        var history = Btn("TEST HISTORY", VButton.Look.Secondary,
-            ProfileScreen.OpenSensTestHistory, 142, 30, 13);
-        history.SizeFlagsVertical = SizeFlags.ShrinkCenter;
-        history.TooltipText = L.T("Open the full Sens Finder workspace: recommendations, all sensitivity history and every recorded test with 3D Rewind.");
-        status.AddChild(history);
-        if (trainingLobby)
-        {
             coachHint = new CoachHint { K = k, CustomMinimumSize = new Vector2(0, 22 * k), Visible = false, SizeFlagsHorizontal = SizeFlags.ExpandFill };
             coachHint.Pressed += Main.I.ShowProfile;
             status.AddChild(coachHint);
+            right.AddChild(status);
         }
-        right.AddChild(status);
+        h.AddChild(right);
+        UpdateCoachHint();
+        return h;
+    }
+
+    Control Footer()
+    {
+        float k = K;
+        var footer = HBox(18 * k);
         var foot = new HFlowContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        foot.SizeFlagsStretchRatio = 2.3f;
         foot.AddThemeConstantOverride("h_separation", (int)(10 * k));
         foot.AddThemeConstantOverride("v_separation", (int)(6 * k));
-        var fan = Lbl(trainingLobby
+        var fan = Lbl(TrainingLobby
             ? "Fan-made trainer · not endorsed by or affiliated with Riot Games"
             : "Raw Accel remains an external driver · profile import is read-only",
-            UiTheme.Body, 13, UiTheme.Faint, HorizontalAlignment.Right);
+            UiTheme.Body, 13, UiTheme.Faint);
         fan.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         // wraps onto two lines when the buttons leave too little room (small windows) instead of running under the tagline
         fan.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         fan.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         fan.CustomMinimumSize = new Vector2(230 * k, 0);
-        foot.AddChild(fan);
+        footer.AddChild(fan);
         var support = Btn("SUPPORT VALTRAINER", VButton.Look.Secondary, ShowSupport, 210, 32, 14);
         support.TooltipText = L.T("Buy Me a Coffee or Ko-fi: ValTrainer stays free either way");
         foot.AddChild(support);
@@ -403,13 +399,13 @@ public partial class MenuScreen : ScreenBase
         var idea = Btn("SUGGEST A FEATURE", VButton.Look.Secondary, ShowSuggest, 180, 32, 14);
         idea.TooltipText = L.T("Missing a drill, an agent or a setting? Send your idea to #suggestions on the ValTrainer Discord");
         foot.AddChild(idea);
-        var discord =Btn("DISCORD", VButton.Look.Secondary, () => AppInfo.OpenSupport(AppInfo.DiscordUrl), 110, 32, 14);
+        var discord = Btn("DISCORD", VButton.Look.Secondary, () => AppInfo.OpenSupport(AppInfo.DiscordUrl), 110, 32, 14);
         discord.TooltipText = L.T("Join the ValTrainer Discord: release news, help, bug reports, suggestions and voice chats by rank");
         foot.AddChild(discord);
-        right.AddChild(foot);
-        h.AddChild(right);
-        UpdateCoachHint();
-        return h;
+        foreach (var action in foot.GetChildren().OfType<VButton>())
+            action.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        footer.AddChild(foot);
+        return Margins(footer, 0, 14 * k, 0, 0);
     }
 
     // ---------------- coach hint (top problem one-liner, once the profile is ready) ----------------
@@ -602,7 +598,7 @@ public partial class MenuScreen : ScreenBase
 
         var groups = modes.GroupBy(m => m.Info.Category).Select(g => (Cat: g.Key, Items: g.ToList())).ToList();
         var counts = groups.Select(g => g.Items.Count).Append(1).ToArray(); // last group: the Agents link card
-        int ncol = Math.Clamp((int)((leftW / k + ColGap) / (MinCardW + ColGap)), 2, 5);
+        int ncol = Math.Clamp((int)((leftW - 16 + ColGap * k) / (Math.Max(220, MinCardW * k) + ColGap * k)), 1, 5);
         bool two = true;
         var assign = Partition(counts.Select(c => GroupH(c, CardTwo)).ToArray(), ncol, GroupGap, out float tallest);
         if (tallest > gridH)
@@ -610,7 +606,7 @@ public partial class MenuScreen : ScreenBase
             two = false;
             assign = Partition(counts.Select(c => GroupH(c, CardOne)).ToArray(), ncol, GroupGap, out _);
         }
-        float cardH = two ? CardTwo : CardOne;
+        float cardH = two ? Math.Max(CardTwo, 68 / k) : Math.Max(CardOne, 50 / k);
         var columns = Enumerable.Range(0, ncol)
             .Select(c => Enumerable.Range(0, counts.Length).Where(g => assign[g] == c).ToList())
             .OrderBy(l => l.Count == 0 ? int.MaxValue : l[0]).ToList();
@@ -723,11 +719,42 @@ public partial class MenuScreen : ScreenBase
             VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
         };
         right.SizeFlagsVertical = SizeFlags.ExpandFill;
+        BoxContainer finderLinks = TrainingLobby ? VBox(8 * k) : HBox(12 * k);
+        var standardFinder = Btn("STANDARD FINDER", VButton.Look.Secondary,
+            Main.I.ShowStandardSensFinder, 0, 52, 17);
+        standardFinder.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        standardFinder.TooltipText = L.T("Open the independent Standard Sens Finder hub, configuration and standard-only test history.");
+        finderLinks.AddChild(standardFinder);
+        var rawAccelFinder = Btn("RAW ACCEL FINDER", VButton.Look.Primary,
+            Main.I.ShowRawAccelSensFinder, 0, 52, 17);
+        rawAccelFinder.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        rawAccelFinder.TooltipText = L.T("Open the separate Raw Accel Base Sens experiment, driver profile analysis and dedicated history.");
+        finderLinks.AddChild(rawAccelFinder);
+        if (!TrainingLobby)
+        {
+            var sync = Btn("SYNCHRONOUS HISTORY", VButton.Look.Secondary, Main.I.ShowRawAccelSyncSettingsHistory, 0, 52, 17);
+            sync.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            finderLinks.AddChild(sync);
+        }
+        right.AddChild(finderLinks);
         right.AddChild(scroll);
 
         var content = VBox(10 * k);
         content.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         scroll.AddChild(content);
+        var columns = HBox(16 * k);
+        content.AddChild(columns);
+        var first = VBox(14 * k);
+        first.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        columns.AddChild(first);
+        var second = first;
+        if (!TrainingLobby && GetViewportRect().Size.X >= 1050)
+        {
+            second = VBox(14 * k);
+            second.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            columns.AddChild(second);
+        }
+        int sectionNumber = 0;
 
         VBoxContainer Section(string title, string? caption = null)
         {
@@ -742,7 +769,7 @@ public partial class MenuScreen : ScreenBase
             var rows = VBox(0);
             rows.SizeFlagsHorizontal = SizeFlags.ExpandFill;
             panel.AddChild(rows);
-            content.AddChild(panel);
+            (sectionNumber++ % 2 == 0 ? first : second).AddChild(panel);
             return rows;
         }
 
@@ -753,6 +780,7 @@ public partial class MenuScreen : ScreenBase
                 K = k,
                 H = 31,
                 Label = L.N(label),
+                Tooltip = $"{L.T(label)} · {value}" + (tag == null ? "" : " · " + L.T(tag)),
                 Value = () => value,
                 ValueColor = () => tint,
                 Tag = tag == null ? null : () => L.N(tag),
@@ -915,19 +943,6 @@ public partial class MenuScreen : ScreenBase
         note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         content.AddChild(note);
 
-        var finderLinks = HBox(8 * k);
-        var standardFinder = Btn("STANDARD SENS FINDER", VButton.Look.Primary,
-            Main.I.ShowStandardSensFinder, 0, 44, 14);
-        standardFinder.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        standardFinder.TooltipText = L.T("Open the independent Standard Sens Finder hub, configuration and standard-only test history.");
-        finderLinks.AddChild(standardFinder);
-        var rawAccelFinder = Btn("RAW ACCEL SENS FINDER", VButton.Look.Secondary,
-            Main.I.ShowRawAccelSensFinder, 0, 44, 14);
-        rawAccelFinder.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        rawAccelFinder.TooltipText = L.T("Open the separate Raw Accel Base Sens experiment, driver profile analysis and dedicated history.");
-        finderLinks.AddChild(rawAccelFinder);
-        content.AddChild(finderLinks);
-        // The shared TEST HISTORY destination is already present in the header; keep a single entry point.
     }
 
     static string MenuRawNumber(double? value) =>
@@ -1155,7 +1170,7 @@ public partial class ModeCard : BaseButton
         DrawRect(new Rect2(0, 0, 3 * k, r.Size.Y - 14 * k), new Color(cc, 0.55f + 0.45f * hover));
         if (hover > 0.01f) Gfx.Brackets(this, r.Grow(3 * k), 8 * k * hover, new Color(UiTheme.Text, 0.8f * hover), Mathf.Max(1, 2 * k));
 
-        float pad = 16 * k, cy = 24 * k, right = r.Size.X - 14 * k;
+        float pad = 16 * k, cy = Math.Max(13, 24 * k), right = r.Size.X - 14 * k;
         // best badge ever (top right); none for drills without a meaningful score (Sens Finder)
         if (info.ShowScore)
         {
@@ -1179,14 +1194,14 @@ public partial class ModeCard : BaseButton
         if (tag != null)
         {
             var tc = Tag != null ? cc : UiTheme.Accent;
-            var tr = new Rect2(pad + nw + 8 * k, cy - 8.5f * k, tagW, 17 * k);
+            var tr = new Rect2(pad + nw + 8 * k, cy - Math.Max(8, 8.5f * k), tagW, Math.Max(16, 17 * k));
             DrawRect(tr, new Color(tc, Tag != null ? 0.12f : 0.85f));
             if (Tag != null) DrawRect(tr, new Color(tc, 0.7f), false, 1f);
             Gfx.Text(this, UiTheme.HudWide, tag, tr.Position.X + 5 * k, Gfx.Mid(cy, ts), ts, Tag != null ? tc : UiTheme.Text);
         }
         if (community != null)
         {
-            var cr = new Rect2(pad + nw + 8 * k + (tag != null ? tagW + 6 * k : 0), cy - 8.5f * k, comW, 17 * k);
+            var cr = new Rect2(pad + nw + 8 * k + (tag != null ? tagW + 6 * k : 0), cy - Math.Max(8, 8.5f * k), comW, Math.Max(16, 17 * k));
             DrawRect(cr, new Color(UiTheme.Good, 0.12f));
             DrawRect(cr, new Color(UiTheme.Good, 0.7f), false, 1f);
             Gfx.Text(this, UiTheme.HudWide, community, cr.Position.X + 5 * k, Gfx.Mid(cy, ts), ts, UiTheme.Good);
@@ -1194,7 +1209,7 @@ public partial class ModeCard : BaseButton
 
         // PB at this tier (bottom right, once there is one), then the description (or the agent page's "Uses …" line)
         int ds = UiTheme.Fs(13.5f, k);
-        float lineY = TwoLines ? r.Size.Y - 18 * k : 50 * k, descRight = r.Size.X - pad;
+        float lineY = r.Size.Y - Math.Max(12, 18 * k), descRight = r.Size.X - pad;
         if (info.ShowScore && pb >= 0)
         {
             int vs = UiTheme.Fs(17, k), ls = UiTheme.Fs(10, k);
@@ -1205,8 +1220,8 @@ public partial class ModeCard : BaseButton
         }
         string desc = Sub != null ? L.T(Sub) : info.DisplayDescription; // drawn directly below (not a sink)
         var dc = Sub != null && Tint is { } tint ? tint : UiTheme.Dim;
-        if (TwoLines)
-            DrawMultilineString(UiTheme.Body, new Vector2(pad, 42 * k + UiTheme.Body.GetAscent(ds)), desc, HorizontalAlignment.Left, descRight - pad, ds, 2, dc);
+        if (TwoLines && descRight > pad)
+            DrawMultilineString(UiTheme.Body, new Vector2(pad, Math.Max(27, 42 * k) + UiTheme.Body.GetAscent(ds)), desc, HorizontalAlignment.Left, descRight - pad, ds, 2, dc);
         else
             Gfx.TextFit(this, UiTheme.Body, desc, pad, Gfx.Mid(lineY, ds), ds, dc, descRight - pad);
     }

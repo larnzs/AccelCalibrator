@@ -89,8 +89,7 @@ public partial class SettingsScreen : ScreenBase
             Page.Keybinds => L.N("CHANGE BINDS FOR VALTRAINER · UNCHANGED BINDS FOLLOW VALORANT"),
             _ => L.N("VERSION · UPDATES · FOLDERS · OPEN-SOURCE LICENSES"),
         }, UiTheme.HudWide, 14, UiTheme.Dim);
-        subtitle.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
-        subtitle.ClipText = true;
+        subtitle.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         title.AddChild(subtitle);
         head.AddChild(title);
         var back = Btn("BACK", VButton.Look.Primary, Main.I.ShowMenu, 150, 48, 19);
@@ -125,7 +124,8 @@ public partial class SettingsScreen : ScreenBase
                 Label = name,
                 FontPx = 15,
                 Selected = page == pg,
-                CustomMinimumSize = new Vector2(148 * k, 42 * k),
+                CustomMinimumSize = new Vector2(112 * k, Math.Max(28, 42 * k)),
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
             };
             button.Pressed += () => { if (page != pg) { page = pg; Rebuild(); } };
             tabs.AddChild(button);
@@ -1275,10 +1275,9 @@ public partial class SettingsScreen : ScreenBase
 
         var details = VBox(8 * k);
         details.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        panel.AddChild(profileRow);
-        panel.AddChild(details);
-
-        var buttons = HBox(6 * k);
+        var buttons = new HFlowContainer();
+        buttons.AddThemeConstantOverride("h_separation", (int)(8 * k));
+        buttons.AddThemeConstantOverride("v_separation", (int)(8 * k));
         buttons.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         var refresh = Btn("REFRESH", VButton.Look.Secondary, RefreshRawAccelData, 96, 36, 15);
         var import = Btn("IMPORT FILE", VButton.Look.Secondary, OpenRawAccelImportDialog, 116, 36, 15);
@@ -1290,6 +1289,8 @@ public partial class SettingsScreen : ScreenBase
         buttons.AddChild(import);
         buttons.AddChild(automatic);
         panel.AddChild(buttons);
+        panel.AddChild(profileRow);
+        panel.AddChild(details);
 
         void Render()
         {
@@ -1953,8 +1954,7 @@ public partial class SettingsScreen : ScreenBase
 }
 
 /// <summary>One settings row: label (+ optional note) on the left, the control (selector / segmented) on the right —
-/// or, when <see cref="Stacked"/> (narrow windows), the label above a full-width control. Labels reserve their full
-/// width; a note that doesn't fit wraps onto a second line.</summary>
+/// or, when <see cref="Stacked"/> (narrow windows), the label above a full-width control. The text column reports its wrapped height.</summary>
 public partial class SettingRow : BoxContainer
 {
     public string Label = "";
@@ -1963,64 +1963,48 @@ public partial class SettingRow : BoxContainer
     public float K = 1f;
     public bool Stacked;
     float hover;
-    bool twoLines;
-    readonly DrawBox text = new() { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+    readonly Label title = new();
+    readonly Label description = new();
 
     public SettingRow() => MouseFilter = MouseFilterEnum.Pass;
 
     public override void _Ready()
     {
         Vertical = Stacked;
-        AddThemeConstantOverride("separation", (int)((Stacked ? 2 : 12) * K));
+        AddThemeConstantOverride("separation", (int)((Stacked ? 5 : 12) * K));
         SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        text.OnDraw = DrawText;
-        if (!Stacked)
+        CustomMinimumSize = new Vector2(0, 52 * K);
+        var copy = new VBoxContainer();
+        copy.AddThemeConstantOverride("separation", Math.Max(2, (int)(3 * K)));
+        foreach (var line in new[] { title, description })
         {
-            int ls = UiTheme.Fs(16, K);
-            text.CustomMinimumSize = new Vector2(12 * K + Gfx.TextW(UiTheme.Body, Label, ls) + 6 * K, 0);
+            line.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+            line.MouseFilter = MouseFilterEnum.Ignore;
+            copy.AddChild(line);
         }
-        text.Resized += UpdateHeight;
-        AddChild(text);
-        MoveChild(text, 0);
-        UpdateHeight();
+        title.LabelSettings = UiTheme.Label(UiTheme.Body, 16, K, UiTheme.Text);
+        description.LabelSettings = UiTheme.Label(UiTheme.Body, 13, K, UiTheme.Dim);
+        var inset = new MarginContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+            MouseFilter = MouseFilterEnum.Ignore,
+        };
+        inset.AddThemeConstantOverride("margin_left", (int)(12 * K));
+        inset.AddThemeConstantOverride("margin_top", (int)(6 * K));
+        inset.AddThemeConstantOverride("margin_bottom", (int)(6 * K));
+        inset.AddChild(copy);
+        AddChild(inset);
+        MoveChild(inset, 0);
+        Refresh();
     }
 
     public void Refresh()
     {
-        UpdateHeight();
-        text.QueueRedraw();
-    }
-
-    /// <summary>Row height: one or two note lines; stacked rows add the control below the text.</summary>
-    void UpdateHeight()
-    {
-        float k = K;
-        string? note = L.T(Note?.Invoke()); // translated before it is measured and split into lines
-        twoLines = note != null && text.Size.X > 0 && NoteLines(note, UiTheme.Fs(12.5f, k), text.Size.X - 12 * k).Length > 1;
-        if (Stacked)
-        {
-            text.CustomMinimumSize = new Vector2(0, (note == null ? 28 : twoLines ? 52 : 40) * k);
-            CustomMinimumSize = new Vector2(0, text.CustomMinimumSize.Y + 46 * k);
-        }
-        else CustomMinimumSize = new Vector2(0, (twoLines ? 62 : 52) * k);
-    }
-
-    /// <summary>Word wrap into at most two balanced lines (no one-word orphan; the second is ellipsized if still too long).</summary>
-    static string[] NoteLines(string note, int size, float w)
-    {
-        if (Gfx.TextW(UiTheme.Body, note, size) <= w) return new[] { note };
-        var words = note.Split(' ');
-        int best = 0;
-        float bestW = float.MaxValue;
-        for (int n = 1; n < words.Length; n++)
-        {
-            float w1 = Gfx.TextW(UiTheme.Body, string.Join(' ', words, 0, n), size);
-            if (w1 > w) break;
-            float m = Mathf.Max(w1, Gfx.TextW(UiTheme.Body, string.Join(' ', words, n, words.Length - n), size));
-            if (m < bestW) { bestW = m; best = n; }
-        }
-        if (best == 0) return new[] { note };
-        return new[] { string.Join(' ', words, 0, best), string.Join(' ', words, best, words.Length - best) };
+        title.Text = L.T(Label);
+        title.Modulate = new Color(1, 1, 1, (Enabled?.Invoke() ?? true) ? 1f : 0.65f);
+        description.Text = L.T(Note?.Invoke()) ?? "";
+        description.Visible = description.Text.Length != 0;
     }
 
     public override void _Process(double delta)
@@ -2034,33 +2018,6 @@ public partial class SettingRow : BoxContainer
         if (hover <= 0.01f) return;
         DrawRect(new Rect2(Vector2.Zero, Size), new Color(1, 1, 1, 0.035f * hover));
         DrawRect(new Rect2(0, 0, 2 * K, Size.Y), new Color(UiTheme.Accent, hover));
-    }
-
-    void DrawText(DrawBox d)
-    {
-        float k = K, cy = d.Size.Y / 2;
-        bool on = Enabled?.Invoke() ?? true;
-        string? note = L.T(Note?.Invoke());
-        int ls = UiTheme.Fs(16, k), ns = UiTheme.Fs(12.5f, k);
-        float x = 12 * k, w = d.Size.X - x;
-        var lc = on ? UiTheme.Text : UiTheme.Dim;
-        if (note == null)
-        {
-            Gfx.TextFit(d, UiTheme.Body, Label, x, Gfx.Mid(cy, ls), ls, lc, w);
-            return;
-        }
-        var lines = NoteLines(note, ns, w);
-        if (lines.Length == 1)
-        {
-            Gfx.TextFit(d, UiTheme.Body, Label, x, Gfx.Mid(cy - 9 * k, ls), ls, lc, w);
-            Gfx.TextFit(d, UiTheme.Body, note, x, Gfx.Mid(cy + 11 * k, ns), ns, UiTheme.Faint, w);
-        }
-        else
-        {
-            Gfx.TextFit(d, UiTheme.Body, Label, x, Gfx.Mid(cy - 15 * k, ls), ls, lc, w);
-            Gfx.TextFit(d, UiTheme.Body, lines[0], x, Gfx.Mid(cy + 4 * k, ns), ns, UiTheme.Faint, w);
-            Gfx.TextFit(d, UiTheme.Body, lines[1], x, Gfx.Mid(cy + 18 * k, ns), ns, UiTheme.Faint, w);
-        }
     }
 }
 

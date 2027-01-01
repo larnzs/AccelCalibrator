@@ -243,9 +243,10 @@ public partial class IssuesScreen : ScreenBase
         if (archives == null)
         {
             var loading = new VPanel { Title = "BUILDING ISSUE HISTORY", K = k, SizeFlagsVertical = SizeFlags.ExpandFill };
-            loading.AddChild(Lbl("INDEXING SAVED ISSUE MOMENTS…",
+            var messages = loading.Stack();
+            messages.AddChild(Paragraph("INDEXING SAVED ISSUE MOMENTS…",
                 UiTheme.Body, 18, UiTheme.Dim));
-            loading.AddChild(Lbl("The issue archive is read in the background. Existing Replays remain untouched.",
+            messages.AddChild(Paragraph("The issue archive is read in the background. Existing Replays remain untouched.",
                 UiTheme.Body, 13, UiTheme.Faint));
             col.AddChild(loading);
             return;
@@ -635,16 +636,12 @@ public partial class IssuesScreen : ScreenBase
             Fill = new Color(0.065f, 0.095f, 0.13f, 0.92f),
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
-        panel.AddChild(new DrawBox
+        var content = panel.Stack(11);
+        content.AddChild(new DrawBox
         {
             CustomMinimumSize = new Vector2(0, 2 * k),
             OnDraw = d => d.DrawRect(new Rect2(0, 0, d.Size.X, 2 * k), strip),
         });
-        var content = VBox(11 * k);
-        content.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        panel.AddChild(content);
-        // Keep a visual breathing-space after the panel title/divider and the severity marker.
-        content.AddChild(Spacer(0, 6 * k));
 
         if (diagnosis != null)
         {

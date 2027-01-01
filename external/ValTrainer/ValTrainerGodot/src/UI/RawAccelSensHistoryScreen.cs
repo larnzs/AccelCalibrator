@@ -50,7 +50,8 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
         header.AddChild(Btn("BACK", VButton.Look.Primary, Main.I.ShowMenu, 132, 46, 16));
         col.AddChild(header);
 
-        var split = HBox(14 * k);
+        bool narrow = GetViewportRect().Size.X < 900;
+        BoxContainer split = narrow ? VBox(14 * k) : HBox(14 * k);
         split.SizeFlagsVertical = SizeFlags.ExpandFill;
         col.AddChild(split);
 
@@ -61,7 +62,8 @@ public partial class RawAccelSensHistoryScreen : ScreenBase
             K = k,
             Pad = 14,
             SizeFlagsVertical = SizeFlags.ExpandFill,
-            CustomMinimumSize = new Vector2(390 * k, 0),
+            SizeFlagsStretchRatio = narrow ? 0.55f : 1f,
+            CustomMinimumSize = new Vector2(narrow ? 0 : 390 * k, 0),
         };
         split.AddChild(ledgerPanel);
         var ledgerScroll = new ScrollContainer

@@ -84,12 +84,13 @@ public partial class ReplaysScreen : ScreenBase
                 K = k,
                 SizeFlagsVertical = SizeFlags.ExpandFill,
             };
-            loading.AddChild(Lbl(entriesError ?? "READING SAVED REPLAY HEADERS…",
+            var messages = loading.Stack();
+            messages.AddChild(Paragraph(entriesError ?? "READING SAVED REPLAY HEADERS…",
                 UiTheme.Body, 15, UiTheme.Dim));
-            loading.AddChild(Lbl("Large replay timelines and 3D sidecars are not opened while building this list.",
+            messages.AddChild(Paragraph("Large replay timelines and 3D sidecars are not opened while building this list.",
                 UiTheme.Body, 12, UiTheme.Faint));
             if (failed)
-                loading.AddChild(Btn("TRY AGAIN", VButton.Look.Secondary, () =>
+                messages.AddChild(Btn("TRY AGAIN", VButton.Look.Secondary, () =>
                 {
                     EnsureEntriesLoaded(force: true);
                     Rebuild();
