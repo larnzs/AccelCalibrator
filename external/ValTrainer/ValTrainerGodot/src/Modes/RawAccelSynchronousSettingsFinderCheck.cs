@@ -268,6 +268,42 @@ public static class RawAccelSynchronousSettingsFinderCheck
             outputDpi: 1000, defaultDpi: 0, syncSpeed: 5));
         var changed = RawAccelSyncProfile.FromSettingsProfile(CreateProfile(
             outputDpi: 1000, defaultDpi: 0, syncSpeed: 6));
+        var labPreflight = RawAccelSynchronousSettingsFinder.BuildPreflight(
+            800, RawAccelSynchronousSettingsFinder.FixedGameSensitivity,
+            CreateState(1000, 0, domainX: 2, domainY: 3, rangeY: 0.8, inputCap: 10,
+                combinedInput: false), "default", directionalStudy: true);
+        Check("Directional Lab resolves both active axes without weakening standard preflight",
+            labPreflight.CanRun && !byComponent.CanRun && labPreflight.Dpi.Bracket is { } xDomain
+            && RawAccelSynchronousSettingsFinder.VerticalBracket(xDomain, 2, 3) is { } yDomain
+            && Math.Abs(yDomain.Minimum - 1.5 * xDomain.Minimum) < 1e-10
+            && Math.Abs(yDomain.Maximum - 1.5 * xDomain.Maximum) < 1e-10);
+        var axisProbe = baseline with
+        {
+            Combined = false, X = baseline.X with { Gain = false }, Y = baseline.X with { Gain = false, SyncSpeed = 7 },
+            DomainX = 2, DomainY = 3, RangeY = 0.8, InputSpeedCap = 5
+        };
+        double componentX = axisProbe.X.EvaluateMultiplier(6, 1);
+        double componentY = axisProbe.Y.EvaluateMultiplier(12, 0.8);
+        double expectedCapped = Math.Sqrt(9 * componentX * componentX + 16 * componentY * componentY) / 10;
+        Check("3:4 vector cap precedes separate X/Y Domain and Range",
+            Math.Abs(axisProbe.StaticDirectionalResponse(10, Math.Atan2(4, 3) * 180 / Math.PI) - expectedCapped) < 1e-9);
+        var ratioProbe = baseline with { RangeX = 0, RangeY = 0, YxOutputDpiRatio = 2,
+            LrOutputDpiRatio = 3, UdOutputDpiRatio = 4, SnapDegrees = 5, RotationDegrees = 90 };
+        Check("Lab rotation then snapping preserves the correct signed direction for output ratios",
+            Math.Abs(ratioProbe.StaticDirectionalResponse(5, 3) - 2) < 1e-9
+            && Math.Abs(ratioProbe.StaticDirectionalResponse(5, 92) - 3) < 1e-9
+            && Math.Abs(ratioProbe.StaticDirectionalResponse(5, 179) - 8) < 1e-9
+            && Math.Abs(ratioProbe.StaticDirectionalResponse(5, 268) - 1) < 1e-9);
+        var lpProbe = baseline with { LpNorm = 1, DomainX = 2, DomainY = 3, RangeX = 0.5, RangeY = 1 };
+        Check("Combined L1 uses weighted speed and the pre-Domain reference angle for Range",
+            Math.Abs(lpProbe.StaticDirectionalResponse(Math.Sqrt(2), 45) - lpProbe.X.EvaluateMultiplier(5, 0.75)) < 1e-8);
+        Check("Controlled comparisons distinguish Y-only changes and reject coupled directional edits",
+            RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(axisProbe,
+                axisProbe with { Y = axisProbe.Y with { Gamma = 1.4 } }, out string yOnly) && yOnly == "Y Gamma"
+            && !RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(baseline,
+                baseline with { DomainX = 2, DomainY = 3 }, out _)
+            && !RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(baseline,
+                baseline with { LrOutputDpiRatio = 1.1, UdOutputDpiRatio = 0.8 }, out _));
         var snapChanged = baseline with { SnapDegrees = 5 };
         Check("Angle Snapping is recognized as a single controlled parameter",
             RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(

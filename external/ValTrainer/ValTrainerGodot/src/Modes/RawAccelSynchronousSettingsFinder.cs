@@ -532,7 +532,8 @@ public static class RawAccelSynchronousSettingsFinder
         double currentGameSensitivity,
         RawAccelSettingsService.State? state,
         string? preferredProfileName = null,
-        bool mouseSensorDpiConfirmed = true)
+        bool mouseSensorDpiConfirmed = true,
+        bool directionalStudy = false)
     {
         var warnings = new List<string>();
         var blockers = new List<string>();
@@ -600,7 +601,7 @@ public static class RawAccelSynchronousSettingsFinder
                 if (hasTemporalSmoothing)
                     warnings.Add("This profile uses temporal input/scale/output smoothing. The static curve remains analyzable, but live output is history-dependent; keep all half-life values fixed across candidates.");
 
-                if (!combined)
+                if (!combined && !directionalStudy)
                     blockers.Add("By Component mode is not supported by this single-profile experiment. It requires independent X and Y candidate series.");
 
                 dpi = ResolveDpi(mouseSensorDpi, state, selected, resolved.Source);
@@ -623,7 +624,7 @@ public static class RawAccelSynchronousSettingsFinder
                         SyncSpeedMinimum = dpi.SyncSpeedMinimum * domainScale,
                         SyncSpeedMaximum = dpi.SyncSpeedMaximum * domainScale,
                         DomainScale = domainScale,
-                        Status = dpi.Status + $" Shared Domain X/Y weight scales the input-speed bracket by ×{domainScale:0.###}."
+                        Status = dpi.Status + $" {(directionalStudy ? "Domain X" : "Shared Domain X/Y")} weight scales the input-speed bracket by ×{domainScale:0.###}."
                     };
                     if (dpi.SyncSpeedMinimum is not { } scaledMinimum
                         || dpi.SyncSpeedMaximum is not { } scaledMaximum
@@ -640,27 +641,50 @@ public static class RawAccelSynchronousSettingsFinder
                 blockers.Add("Domain weights must be finite and greater than zero.");
             if (!IsFiniteNonNegative(selected.RangeX ?? 1) || !IsFiniteNonNegative(selected.RangeY ?? 1))
                 blockers.Add("Range weights must be finite and non-negative.");
-            if (Math.Abs((selected.RangeX ?? 1) - (selected.RangeY ?? 1)) > ParameterTolerance)
+            if (!IsFinitePositive(selected.YxOutputDpiRatio ?? 1)
+                || !IsFinitePositive(selected.LrOutputDpiRatio ?? 1)
+                || !IsFinitePositive(selected.UdOutputDpiRatio ?? 1)
+                || !IsFiniteNonNegative(selected.InputSpeedCap ?? 0)
+                || !double.IsFinite(selected.RotationDegrees ?? 0)
+                || !IsFiniteNonNegative(selected.AngleSnappingDegrees ?? 0)
+                || (selected.AngleSnappingDegrees ?? 0) > 45)
+                blockers.Add("Check directional settings. Ratios must be positive, cap non-negative, snap 0–45° and all parameters finite.");
+            if (directionalStudy)
+            {
+                if ((selected.LpNorm ?? 2) is < 1 or > 16 || !double.IsFinite(selected.LpNorm ?? 2))
+                    blockers.Add("The directional study supports Lp from 1 to 16 (maximum norm at 16).");
+                if (dpi.Bracket is { } xBracket && VerticalBracket(xBracket, selected.DomainX ?? 1, selected.DomainY ?? 1) == null)
+                    blockers.Add("The Y-axis reference bracket is invalid.");
+                if (blockers.Count == 0)
+                {
+                    var probe = RawAccelSyncProfile.FromSettingsProfile(selected);
+                    if (Enumerable.Range(0, 8).Any(i => !IsFinitePositive(probe.StaticDirectionalResponse(
+                            probe.X.SyncSpeed / probe.DomainX, i * 45.0))))
+                        blockers.Add("The directional model produced an invalid reference response.");
+                }
+                warnings.Add("Directional study. Compare one axis or directional parameter per group. Theoretical response excludes temporal filtering and packet rounding.");
+            }
+            if (!directionalStudy && Math.Abs((selected.RangeX ?? 1) - (selected.RangeY ?? 1)) > ParameterTolerance)
                 blockers.Add("Unequal X/Y Range weights are not supported in the initial Whole/Combined curve model.");
             if (!IsFinitePositive(selected.LpNorm ?? 2))
                 blockers.Add("The Lp norm must be finite and greater than zero.");
-            else if (Math.Abs((selected.LpNorm ?? 2) - 2.0) > ParameterTolerance)
+            else if (!directionalStudy && Math.Abs((selected.LpNorm ?? 2) - 2.0) > ParameterTolerance)
                 blockers.Add("The initial Sync Speed search supports Euclidean LpNorm = 2 only.");
 
-            if (Math.Abs((selected.DomainX ?? 1) - (selected.DomainY ?? 1)) > ParameterTolerance)
+            if (!directionalStudy && Math.Abs((selected.DomainX ?? 1) - (selected.DomainY ?? 1)) > ParameterTolerance)
                 blockers.Add("Unequal X/Y Domain weights are not supported by the single-anchor Sync Speed search.");
 
-            if ((selected.InputSpeedCap ?? 0) > ParameterTolerance)
+            if (!directionalStudy && (selected.InputSpeedCap ?? 0) > ParameterTolerance)
                 blockers.Add("Input Speed Cap must be disabled (0) for the initial Sync Speed bracket; capped input-speed distributions are not yet calibrated.");
 
-            if (Math.Abs(selected.RotationDegrees ?? 0) > ParameterTolerance)
+            if (!directionalStudy && Math.Abs(selected.RotationDegrees ?? 0) > ParameterTolerance)
                 blockers.Add("Non-zero Rotation is not supported by the initial Synchronous Finder.");
-            if (Math.Abs(selected.AngleSnappingDegrees ?? 0) > ParameterTolerance)
+            if (!directionalStudy && Math.Abs(selected.AngleSnappingDegrees ?? 0) > ParameterTolerance)
                 blockers.Add("Non-zero Angle Snapping is not supported by the initial Synchronous Finder.");
 
-            if (Math.Abs((selected.YxOutputDpiRatio ?? 1) - 1) > ParameterTolerance
+            if (!directionalStudy && (Math.Abs((selected.YxOutputDpiRatio ?? 1) - 1) > ParameterTolerance
                 || Math.Abs((selected.LrOutputDpiRatio ?? 1) - 1) > ParameterTolerance
-                || Math.Abs((selected.UdOutputDpiRatio ?? 1) - 1) > ParameterTolerance)
+                || Math.Abs((selected.UdOutputDpiRatio ?? 1) - 1) > ParameterTolerance))
                 blockers.Add("Directional output DPI ratios must remain neutral (1.0) for the initial Synchronous Finder.");
         }
 
@@ -1084,7 +1108,7 @@ public static class RawAccelSynchronousSettingsFinder
         var baseDiagnoses = Diagnose(metrics);
         string theoretical = profile == null
             ? "Theoretical curve unavailable because no immutable Synchronous profile snapshot was supplied."
-            : $"Active curve model: Gain {(profile.X.Gain ? "ON" : "OFF")}; Motivity={profile.X.Motivity:0.###}; Gamma={profile.X.Gamma:0.###}; Sync Speed={profile.X.SyncSpeed:0.###}; Smooth={profile.X.Smooth:0.###}; Domain X/Y={profile.DomainX:0.###}/{profile.DomainY:0.###}; Range X/Y={profile.RangeX:0.###}/{profile.RangeY:0.###}; Output DPI={profile.OutputDpi:0.###}. "
+            : $"Static X curve model: Gain {(profile.X.Gain ? "ON" : "OFF")}; Motivity={profile.X.Motivity:0.###}; Gamma={profile.X.Gamma:0.###}; Sync Speed={profile.X.SyncSpeed:0.###}; Smooth={profile.X.Smooth:0.###}; Domain X/Y={profile.DomainX:0.###}/{profile.DomainY:0.###}; Range X/Y={profile.RangeX:0.###}/{profile.RangeY:0.###}; Output DPI={profile.OutputDpi:0.###}. "
               + (curveSummary == null ? "Transition summary unavailable."
                   : $"10–90% transition={curveSummary.TransitionStartSpeed?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}–{curveSummary.TransitionEndSpeed?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}; steepest change={curveSummary.SteepestTransitionSpeed?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}; peak elasticity={curveSummary.MaximumResponseElasticity?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}.")
               + " This is a static model descriptor, not a measured hand-speed distribution.";
@@ -1095,7 +1119,7 @@ public static class RawAccelSynchronousSettingsFinder
         string context = preflight == null
             ? "Experimental context preflight was unavailable."
             : $"DPI normalization={preflight.Dpi.Normalization}; resolved device={preflight.Dpi.DeviceIdentity}; resolution={preflight.Dpi.Status}; output DPI standard={preflight.OutputDpiIsStandard}; temporal smoothing={profile?.HasStatefulSmoothing.ToString() ?? "unknown"}; preflight={(preflight.CanRun ? "passed" : "blocked")}. "
-              + "No verified live pre-driver mouse-count stream is attached; game-side target-relative trajectories cannot establish physical hand speed or raw sensor jitter. "
+              + "See the separate consent and coverage report for Original X/Y. Game-side trajectories cannot establish physical hand speed or sensor jitter. "
               + (preflight.Warnings.Count > 0 ? "Warnings: " + string.Join("; ", preflight.Warnings) : "No preflight warnings.");
         return baseDiagnoses.Select(d => d with
         {
@@ -1105,6 +1129,15 @@ public static class RawAccelSynchronousSettingsFinder
             DiscriminatingNextTest = d.DiscriminatingNextTest
                 + " Keep all untested settings and the target-seed context fixed; compare independent sessions before attributing causality."
         }).ToArray();
+    }
+
+    public static RawAccelSyncSpeedBracket? VerticalBracket(RawAccelSyncSpeedBracket horizontal, double domainX, double domainY)
+    {
+        double scale = domainY / domainX;
+        double min = horizontal.Minimum * scale, max = horizontal.Maximum * scale;
+        return IsFinitePositive(min) && IsFinitePositive(max) && max > min
+            ? horizontal with { Minimum = min, Maximum = max, ScaleFromReference = horizontal.ScaleFromReference * scale }
+            : null;
     }
 
     public static bool OnlyOneControlledParameterChanged(
@@ -1118,13 +1151,23 @@ public static class RawAccelSynchronousSettingsFinder
 
         if (!string.Equals(baseline.Name, candidate.Name, StringComparison.Ordinal)) changes.Add("Profile Name");
         if (baseline.Combined != candidate.Combined) changes.Add("Input Mode");
-        if (!Same(baseline.LpNorm, candidate.LpNorm)) changes.Add("Lp Norm");
-        if (!Same(baseline.DomainX, candidate.DomainX) || !Same(baseline.DomainY, candidate.DomainY)) changes.Add("Domain");
-        if (!Same(baseline.RangeX, candidate.RangeX) || !Same(baseline.RangeY, candidate.RangeY)) changes.Add("Range");
+        if (baseline.Combined && !Same(baseline.LpNorm, candidate.LpNorm)) changes.Add("Lp Norm");
+        void CompareWeights(string name, double x0, double y0, double x1, double y1)
+        {
+            if (Same(x0, y0) && Same(x1, y1))
+            {
+                if (!Same(x0, x1)) changes.Add(name);
+                return;
+            }
+            if (!Same(x0, x1)) changes.Add("X " + name);
+            if (!Same(y0, y1)) changes.Add("Y " + name);
+        }
+        CompareWeights("Domain", baseline.DomainX, baseline.DomainY, candidate.DomainX, candidate.DomainY);
+        CompareWeights("Range", baseline.RangeX, baseline.RangeY, candidate.RangeX, candidate.RangeY);
         if (!Same(baseline.OutputDpi, candidate.OutputDpi)) changes.Add("Output DPI");
-        if (!Same(baseline.YxOutputDpiRatio, candidate.YxOutputDpiRatio)
-            || !Same(baseline.LrOutputDpiRatio, candidate.LrOutputDpiRatio)
-            || !Same(baseline.UdOutputDpiRatio, candidate.UdOutputDpiRatio)) changes.Add("Directional Output Ratios");
+        if (!Same(baseline.YxOutputDpiRatio, candidate.YxOutputDpiRatio)) changes.Add("Y/X Output Ratio");
+        if (!Same(baseline.LrOutputDpiRatio, candidate.LrOutputDpiRatio)) changes.Add("L/R Output Ratio");
+        if (!Same(baseline.UdOutputDpiRatio, candidate.UdOutputDpiRatio)) changes.Add("U/D Output Ratio");
         if (!Same(baseline.RotationDegrees, candidate.RotationDegrees)) changes.Add("Rotation");
         if (!Same(baseline.SnapDegrees, candidate.SnapDegrees)) changes.Add("Angle Snapping");
         if (!Same(baseline.InputSpeedCap, candidate.InputSpeedCap)) changes.Add("Input Speed Cap");

@@ -61,6 +61,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     string message = "";
     string profileSignature = "";
     readonly string requestedOrderScheduleId;
+    bool directionalStudy;
+    internal const string DirectionalPrefix = "directional-";
     readonly string requestedInteractionStudyId;
     RawAccelSyncFactorialInteractionPlan? interactionPlan;
     RawAccelSyncProfileOrderSchedule? orderSchedule;
@@ -180,8 +182,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     string abortReason = "";
 
     public RawAccelSynchronousSettingsFinderMode(
-        string? orderScheduleId = null, string? interactionStudyId = null)
+        string? orderScheduleId = null, string? interactionStudyId = null, bool directionalStudy = false)
     {
+        this.directionalStudy = directionalStudy;
         requestedOrderScheduleId = orderScheduleId?.Trim() ?? "";
         requestedInteractionStudyId = interactionStudyId?.Trim() ?? "";
         if (requestedOrderScheduleId.Length > 0 && requestedInteractionStudyId.Length > 0)
@@ -221,12 +224,19 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             yield return L.F($"MOUSE SENSOR DPI  {sensorDpi}");
             yield return L.F($"GAME SENS  {RawAccelSynchronousSettingsFinder.FixedGameSensitivity:0.0000000000}");
             if (preflight.Dpi.Bracket is { } bracket)
-                yield return L.F($"SYNC SPEED RANGE  {bracket.Minimum:0.###} – {bracket.Maximum:0.###}");
+            {
+                if (directionalStudy && profile != null && RawAccelSynchronousSettingsFinder.VerticalBracket(
+                        bracket, profile.DomainX, profile.DomainY) is { } vertical)
+                    yield return L.F($"DIRECTIONAL LAB · REFERENCE X {bracket.Minimum:0.###}–{bracket.Maximum:0.###} · Y {vertical.Minimum:0.###}–{vertical.Maximum:0.###}");
+                else yield return L.F($"SYNC SPEED RANGE  {bracket.Minimum:0.###} – {bracket.Maximum:0.###}");
+            }
             yield return L.F($"OUTPUT DPI  {preflight.OutputDpi:0.###} / 1000");
             if (profile != null)
                 yield return L.F($"PROFILE  {rawProfile?.Name} · {(profile.X.Gain ? "GAIN ON" : "GAIN OFF")}");
             if (profile != null)
                 yield return L.F($"SYNCHRONOUS  Speed {profile.X.SyncSpeed:0.###} · Motivity {profile.X.Motivity:0.###} · Gamma {profile.X.Gamma:0.###} · Smooth {profile.X.Smooth:0.###}");
+            if (directionalStudy && profile is { Combined: false })
+                yield return L.F($"Y · Speed {profile.Y.SyncSpeed:0.###} · Motivity {profile.Y.Motivity:0.###} · Gamma {profile.Y.Gamma:0.###} · Smooth {profile.Y.Smooth:0.###}");
         }
         if (phase == Phase.AwaitConfirmation && baselineRun && orderSchedule == null)
             yield return L.F($"V · TRACKING DIRECTION  {trackingDirection} · locks for this group");
@@ -299,9 +309,16 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         mousepadHeightCm = Main.I.Settings.MousepadHeightCm;
         playstyle = MousePlaystyle.Name(Main.I.Settings.MousePlaystyle);
         settingsState = RawAccelProfileStore.LoadState(Main.I.Settings.RawAccelSettingsPath);
+        interactionPlan = requestedInteractionStudyId.Length > 0
+            ? RawAccelSyncFactorialInteraction.Load(requestedInteractionStudyId) : null;
+        orderSchedule = requestedOrderScheduleId.Length > 0
+            ? RawAccelSyncSettingsHistory.LoadProfileOrderScheduleById(requestedOrderScheduleId) : null;
+        if (requestedInteractionStudyId.Length > 0 || requestedOrderScheduleId.Length > 0)
+            directionalStudy = (interactionPlan?.ExperimentContextId ?? orderSchedule?.ExperimentContextId)
+                ?.StartsWith(DirectionalPrefix, StringComparison.Ordinal) == true;
         preflight = RawAccelSynchronousSettingsFinder.BuildPreflight(
             sensorDpi, Main.I.Sens, settingsState, Main.I.Settings.RawAccelSelectedProfile,
-            Main.I.Settings.MouseSensorDpiConfirmed);
+            Main.I.Settings.MouseSensorDpiConfirmed, directionalStudy);
 
         rawProfile = preflight.Profile;
         matchedDevice = preflight.MatchedDevice;
@@ -330,26 +347,26 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             matchedPollTimeLock, matchedMinimumTimeMs, matchedMaximumTimeMs,
             mousepadWidthCm, mousepadHeightCm, playstyle);
         candidateId = CandidateId(profileSignature);
-        experimentContextId = ContextId(profile, sensorDpi, preflight.Dpi, gamePollingHz,
+        // Only the opt-in study allows these fields to vary. Full signatures still
+        // enforce the exact profile per slot and the one-parameter comparison guard.
+        var contextProfile = directionalStudy ? profile with
+        {
+            LpNorm = profile.Combined ? 2 : profile.LpNorm,
+            YxOutputDpiRatio = 1, LrOutputDpiRatio = 1, UdOutputDpiRatio = 1,
+            RotationDegrees = 0, SnapDegrees = 0, InputSpeedCap = 0
+        } : profile;
+        experimentContextId = (directionalStudy ? DirectionalPrefix : "") + ContextId(contextProfile, sensorDpi, preflight.Dpi, gamePollingHz,
             rawAccelDefaultPollingHz, rawAccelMatchedPollingHz, defaultConstantTimeInterval,
             defaultPollTimeLock, defaultMinimumTimeMs, defaultMaximumTimeMs,
             matchedPollTimeLock, matchedMinimumTimeMs, matchedMaximumTimeMs,
             mousepadWidthCm, mousepadHeightCm, playstyle);
         target = G.SpawnTarget(0.14f);
         target.Visible = false;
-        interactionPlan = requestedInteractionStudyId.Length > 0
-            ? RawAccelSyncFactorialInteraction.Load(requestedInteractionStudyId) : null;
         if (interactionPlan != null && interactionPlan.CompletedRunIds.Count < RawAccelSyncFactorialInteraction.TotalSessions(interactionPlan))
         {
             orderSlotIndex = interactionPlan.CompletedRunIds.Count;
             orderCondition = RawAccelSyncFactorialInteraction.ConditionCode(interactionPlan, orderSlotIndex);
             orderSchedule = RawAccelSyncFactorialInteraction.CreateSessionProxy(interactionPlan, orderSlotIndex);
-        }
-        else
-        {
-            orderSchedule = requestedOrderScheduleId.Length > 0
-                ? RawAccelSyncSettingsHistory.LoadProfileOrderScheduleById(requestedOrderScheduleId)
-                : null;
         }
         phase = Phase.AwaitConfirmation;
         message = requestedInteractionStudyId.Length > 0 && interactionPlan == null
@@ -743,7 +760,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         var latestProfile = RawAccelSyncProfile.FromSettingsProfile(resolved.Profile);
         var latestPreflight = RawAccelSynchronousSettingsFinder.BuildPreflight(
             Main.I.Settings.Dpi, Main.I.Sens, latest, Main.I.Settings.RawAccelSelectedProfile,
-            Main.I.Settings.MouseSensorDpiConfirmed);
+            Main.I.Settings.MouseSensorDpiConfirmed, directionalStudy);
         if (!latestPreflight.CanRun)
         {
             AbortRun("Raw Accel profile no longer passes preflight.");
@@ -1549,7 +1566,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             : baselineRun ? L.N("Baseline")
             : holdoutRun ? L.N("Matched holdout · baseline or candidate") : L.N("Candidate screening"));
         if (preflight?.Dpi.Bracket is { } bracket)
-            yield return (L.N("Sync Speed search bracket"), $"{bracket.Minimum:0.###} – {bracket.Maximum:0.###} · {bracket.Unit}");
+            yield return (L.N(directionalStudy ? "X reference bracket (before cap)" : "Sync Speed search bracket"), $"{bracket.Minimum:0.###} – {bracket.Maximum:0.###} · {bracket.Unit}");
         yield return (L.N("Stable acquisition criteria"),
             acquisitionPolicy == null
                 ? L.N("Flick 80 ms · Micro / Tracking criteria not registered")

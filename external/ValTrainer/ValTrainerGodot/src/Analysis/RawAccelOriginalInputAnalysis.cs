@@ -457,6 +457,14 @@ public static class RawAccelOriginalInputAnalyzer
             }
             if (!double.IsFinite(rawX) || !double.IsFinite(rawY)) continue;
 
+            // The speed cap is applied to the vector before Domain in both input modes.
+            double magnitude = Math.Sqrt(rawX * rawX + rawY * rawY);
+            if (syncProfile.InputSpeedCap > 0 && magnitude > syncProfile.InputSpeedCap)
+            {
+                double scale = syncProfile.InputSpeedCap / magnitude;
+                rawX *= scale;
+                rawY *= scale;
+            }
             if (combined)
             {
                 double speed = CombinedCurveSpeed(syncProfile, rawX, rawY, out double rangeWeight);
@@ -549,17 +557,6 @@ public static class RawAccelOriginalInputAnalyzer
         out double rangeWeight)
     {
         double x = speedX, y = speedY;
-        double cap = profile.InputSpeedCap;
-        if (cap > 0)
-        {
-            double magnitude = Math.Sqrt(x * x + y * y);
-            if (magnitude > cap && magnitude > 1e-12)
-            {
-                double scale = cap / magnitude;
-                x *= scale;
-                y *= scale;
-            }
-        }
         double angle = x <= 1e-12 ? Math.PI / 2 : Math.Atan(y / x);
         double domainX = Math.Abs(x * profile.DomainX);
         double domainY = Math.Abs(y * profile.DomainY);
@@ -573,7 +570,6 @@ public static class RawAccelOriginalInputAnalyzer
 
     static double AxisCurveSpeed(RawAccelSyncProfile profile, double speed, bool vertical)
     {
-        if (profile.InputSpeedCap > 0) speed = Math.Min(speed, profile.InputSpeedCap);
         return speed * (vertical ? profile.DomainY : profile.DomainX);
     }
 

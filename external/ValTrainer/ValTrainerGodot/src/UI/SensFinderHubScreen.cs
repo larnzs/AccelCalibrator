@@ -181,7 +181,7 @@ public partial class SensFinderHubScreen : ScreenBase
         if (syncPreflight.Warnings.Count > 0)
             body.AddChild(Paragraph(L.T("Warnings: " + string.Join(" · ", syncPreflight.Warnings)),
                 UiTheme.Body, 13, UiTheme.Dim));
-        body.AddChild(Paragraph(L.T("This experiment changes no driver settings and never applies a Raw Accel curve to game input. You must edit the external profile yourself and manually confirm it; the app compares the imported settings snapshot but does not verify the active kernel driver. Start with B for a baseline, then run one exploratory session for every one-parameter candidate. In Synchronous History, register the pilot SD, practical MDE for each of six endpoints, family-wise alpha, target power, pilot source and rationale. This locks the candidate family, multiplicity, calculated fixed-N target and no-interim-look stopping rule. Only then create the fixed-N counterbalanced screening order for each candidate and a separate matched holdout order for the provisional winner. Each scheduled session requires manual profile confirmation, an unscored warm-up and a minimum rest interval. Legacy unscheduled groups remain exploratory and cannot be retrofitted with a confirmatory power plan."),
+        body.AddChild(Paragraph(L.T("This experiment changes no driver settings and never applies a Raw Accel curve to game input. You must edit the external profile yourself and manually confirm it; the app compares the imported settings snapshot but does not verify the active kernel driver. Press B to select a baseline, optionally cycle Tracking direction with V, then confirm with P. Run one exploratory session for every one-parameter candidate. In Synchronous History, register the pilot SD, practical MDE for each of six endpoints, family-wise alpha, target power, pilot source and rationale. This locks the candidate family, multiplicity, calculated fixed-N target and no-interim-look stopping rule. Register acquisition criteria and task priority. For powered target interactions register the OA72 plan and optionally include Tracking before creating any order. Then create the fixed-N counterbalanced screening order for each candidate and a separate matched holdout order for the provisional winner. Each scheduled session requires manual profile confirmation, an unscored warm-up and a minimum rest interval. Legacy unscheduled groups remain exploratory and cannot be retrofitted with a confirmatory power plan."),
             UiTheme.Body, 14, UiTheme.Warn));
         var syncActions = HBox(10 * k);
         var syncStart = Btn("START SYNCHRONOUS SETTINGS FINDER", VButton.Look.Primary,
@@ -191,6 +191,10 @@ public partial class SensFinderHubScreen : ScreenBase
         syncActions.AddChild(Btn("SYNCHRONOUS HISTORY", VButton.Look.Secondary,
             Main.I.ShowRawAccelSyncSettingsHistory, 230, 54, 16));
         body.AddChild(syncActions);
+        body.AddChild(Btn("DIRECTIONAL LAB · X / Y STUDY", VButton.Look.Secondary,
+            () => Main.I.StartMode(() => new RawAccelSynchronousSettingsFinderMode(directionalStudy: true)), 360, 48, 16));
+        body.AddChild(Paragraph(L.T("Use this separate experiment for By Component or directional settings. Both active axes must use Synchronous. Keep the input mode fixed and vary one parameter on one axis per group. History shows static estimates and stores these studies separately. Rotation and snapping can change movement direction. Verify the external profile manually."),
+            UiTheme.Body, 13, UiTheme.Dim));
     }
 
     void AddRow(VBoxContainer rows, string label, string value, Color tint)

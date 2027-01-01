@@ -89,7 +89,12 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             int effectiveTargetSessions = powerPlan == null ? 0
                 : crossFactorPowerPlan == null ? powerPlan.PlannedSessionsPerCondition
                 : Math.Max(powerPlan.PlannedSessionsPerCondition, crossFactorPowerPlan.PlannedSessionsPerCondition);
+            var screeningRecords = RawAccelSyncSettingsHistory.OrderScreeningRecords(groupRecords, group.Key);
             bool fixedNScreeningComplete = powerPlan != null
+                && screeningSchedules.Select(s => s.CandidateId).ToHashSet(StringComparer.Ordinal).SetEquals(powerPlan.CandidateIds)
+                && screeningSchedules.All(s =>
+                    screeningRecords.Count(x => x.OrderScheduleId == s.ScheduleId && x.IsBaseline && x.Metrics.ValidBlocks > 0) == effectiveTargetSessions
+                    && screeningRecords.Count(x => x.OrderScheduleId == s.ScheduleId && !x.IsBaseline && x.Metrics.ValidBlocks > 0) == effectiveTargetSessions)
                 && screeningSchedules.Length == powerPlan.CandidateIds.Count
                 && screeningSchedules.All(x => RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete(x)
                     && x.TargetSessionsPerCondition == effectiveTargetSessions
@@ -100,7 +105,6 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             bool withholdScreeningOutcomes = (usesCurrentProtocol || powerPlan != null) && !fixedNScreeningComplete;
             // Preserve the preview cards for setup. Only committed screening slots
             // may supply outcomes once the complete comparison family is unblinded.
-            var screeningRecords = RawAccelSyncSettingsHistory.OrderScreeningRecords(groupRecords, group.Key);
             var candidates = RawAccelSyncSettingsHistory.AggregateCandidates(
                 fixedNScreeningComplete ? screeningRecords : groupRecords);
             string parameter = recommendation.Reasons.FirstOrDefault(x => x.StartsWith("Controlled parameter:", StringComparison.Ordinal))
@@ -169,14 +173,35 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 };
                 var rows = VBox(0);
                 card.AddChild(rows);
-                AddRow(rows, "Gain", axis.Gain ? "ON" : "OFF", axis.Gain ? UiTheme.Good : UiTheme.Text);
+                var snapshot = latest.Profile;
+                if (latest.ExperimentContextId?.StartsWith(RawAccelSynchronousSettingsFinderMode.DirectionalPrefix, StringComparison.Ordinal) == true)
+                {
+                    AddRow(rows, "Directional Lab", snapshot.Combined ? $"Combined · Lp {snapshot.LpNorm:0.###}" : "By Component", UiTheme.Teal);
+                    AddRow(rows, "Domain X/Y · Range X/Y", $"{snapshot.DomainX:0.###}/{snapshot.DomainY:0.###} · {snapshot.RangeX:0.###}/{snapshot.RangeY:0.###}", UiTheme.Text);
+                    AddRow(rows, "Cap · Rotation · Snap", $"{snapshot.InputSpeedCap:0.###} · {snapshot.RotationDegrees:0.###}° · {snapshot.SnapDegrees:0.###}°", UiTheme.Text);
+                    AddRow(rows, "Output ratios Y/X · L/R · U/D", $"{snapshot.YxOutputDpiRatio:0.###} · {snapshot.LrOutputDpiRatio:0.###} · {snapshot.UdOutputDpiRatio:0.###}", UiTheme.Text);
+                    if (!snapshot.Combined)
+                    {
+                        var y = snapshot.Y;
+                        AddRow(rows, "Y speed · Motivity · Gamma · Smooth", $"{y.SyncSpeed:0.###} · {y.Motivity:0.###} · {y.Gamma:0.###} · {y.Smooth:0.###} · Gain {(y.Gain ? "ON" : "OFF")}", UiTheme.Text);
+                    }
+                    if (latest.DpiResolution.Bracket is { } xRange && RawAccelSynchronousSettingsFinder.VerticalBracket(
+                            xRange, snapshot.DomainX, snapshot.DomainY) is { } yRange)
+                        AddRow(rows, "Y reference before cap", $"{yRange.Minimum:0.###} – {yRange.Maximum:0.###}", UiTheme.Teal);
+                    double reference = (baseline?.Profile.X.SyncSpeed ?? axis.SyncSpeed) / (baseline?.Profile.DomainX ?? snapshot.DomainX);
+                    AddRow(rows, "Static speed probe · no smoothing", $"{reference:0.###} {latest.DpiResolution.Unit}", UiTheme.Dim);
+                    string Probe(int heading) => snapshot.StaticDirectionalResponse(reference, heading).ToString("0.000×", Inv);
+                    AddRow(rows, "Right / down / left / up", string.Join(" / ", new[] { 0, 90, 180, 270 }.Select(Probe)), UiTheme.Text);
+                    AddRow(rows, "Down-right / down-left / up-left / up-right", string.Join(" / ", new[] { 45, 135, 225, 315 }.Select(Probe)), UiTheme.Text);
+                }
+                AddRow(rows, snapshot.Combined ? "Gain" : "X Gain", axis.Gain ? "ON" : "OFF", axis.Gain ? UiTheme.Good : UiTheme.Text);
                 AddRow(rows, "Motivity / Gamma", $"{axis.Motivity:0.###} / {axis.Gamma:0.###}", UiTheme.Text);
                 AddRow(rows, "Sync Speed", axis.SyncSpeed.ToString("0.###", Inv), UiTheme.Teal);
                 AddRow(rows, "Smooth", axis.Smooth.ToString("0.###", Inv), UiTheme.Text);
                 AddRow(rows, "Mouse Sensor DPI", latest.MouseSensorDpi.ToString(Inv), UiTheme.Text);
                 AddRow(rows, "DPI normalization / Device DPI",
                     $"{latest.DpiResolution.Normalization} / {latest.DpiResolution.RawAccelDeviceDpi?.ToString("0.###", Inv) ?? "Unknown"}", UiTheme.Text);
-                AddRow(rows, "Sync Speed reference bracket", latest.DpiResolution.Bracket is { } bracket
+                AddRow(rows, "X reference bracket before cap", latest.DpiResolution.Bracket is { } bracket
                     ? $"{bracket.Minimum:0.###} – {bracket.Maximum:0.###} · Domain ×{latest.DpiResolution.DomainScale:0.###}" : "Unknown", UiTheme.Text);
                 AddRow(rows, "Game Sensitivity", latest.GameSensitivity.ToString("0.0000000000", Inv), UiTheme.Text);
                 AddRow(rows, "Output DPI / factor",
@@ -581,7 +606,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             }
         }
 
-        body.AddChild(Paragraph(L.T("The design uses a horizontal triangular-wave target. World distance changes while angular target radius remains fixed. Angular sweep amplitude is derived from angular speed × time between reversals, so it is not a fourth independent factor. Pairwise effects are marginalized over the third factor; three-way interaction is not estimated. Direction/vertical trajectory interactions and a dedicated Tracking interaction power analysis remain future validation work. Segment transitions are intentionally unscored, so whole-session spectral measures must not be interpreted as if this were one uninterrupted sinusoidal trace."),
+        body.AddChild(Paragraph(L.T("The triangular-wave direction is fixed within each experiment group. World distance changes while angular target radius remains fixed. Angular sweep amplitude is derived from angular speed × time between reversals, so it is not a fourth independent factor. Pairwise effects are marginalized over the third factor; three-way interaction is not estimated. Direction is not a within-group factor. Tracking interactions are exploratory unless included in the 45-endpoint plan. Segment transitions are intentionally unscored, so whole-session spectral measures must not be interpreted as if this were one uninterrupted sinusoidal trace."),
             UiTheme.Body, 11, UiTheme.Dim));
         return panel;
     }

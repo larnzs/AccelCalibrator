@@ -97,6 +97,31 @@ public sealed record RawAccelSyncProfile
         return X.EvaluateMultiplier(speed, rangeWeight);
     }
 
+    /// <summary>Scalar probe for a hypothetical speed and heading in Raw Accel speed units.
+    /// Relative to the same device at neutral output DPI. Excludes smoothing and quantization.
+    /// Never reads or writes a mouse event. Positive Y points down.</summary>
+    public double StaticDirectionalResponse(double speed, double headingDegrees)
+    {
+        if (!double.IsFinite(speed) || speed <= 0 || !double.IsFinite(headingDegrees))
+            return double.NaN;
+        double angle = (headingDegrees + RotationDegrees % 360) * (Math.PI / 180);
+        double x = Math.Cos(angle), y = Math.Sin(angle);
+        double acute = Math.Atan2(Math.Abs(y), Math.Abs(x));
+        double threshold = SnapDegrees * Math.PI / 180;
+        if (acute > Math.PI / 2 - threshold) (x, y) = (0, Math.CopySign(1, y));
+        else if (acute < threshold) (x, y) = (Math.CopySign(1, x), 0);
+
+        double capped = InputSpeedCap > 0 ? Math.Min(speed, InputSpeedCap) : speed;
+        double sx = Combined ? EvaluateCombinedMultiplier(x * capped, y * capped)
+                             : EvaluateAxisMultiplier(Math.Abs(x) * capped, false);
+        double sy = Combined ? sx : EvaluateAxisMultiplier(Math.Abs(y) * capped, true);
+        x *= sx;
+        y *= sy * YxOutputDpiRatio;
+        if (x < 0) x *= LrOutputDpiRatio;
+        if (y < 0) y *= UdOutputDpiRatio;
+        return (capped / speed) * (OutputDpi / 1000) * Math.Sqrt(x * x + y * y);
+    }
+
     public static IReadOnlyList<RawAccelSyncProfile> ParseCatalog(string json)
     {
         var profiles = RawAccelSettingsService.ParseProfiles(json);
