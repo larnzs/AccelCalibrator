@@ -23,6 +23,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         value == null ? "Unavailable · fewer than 3 sessions in both conditions"
             : $"Cohen's d={value.CohenD:0.###} · baseline n={value.BaselineSessions}, candidate n={value.CandidateSessions}";
 
+    internal IReadOnlyList<RawAccelSyncSettingsRunRecord>? ReviewRecords { get; init; }
     string? selectedGroup;
     readonly HashSet<string> expanded = new(StringComparer.Ordinal);
 
@@ -73,7 +74,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         col.AddChild(header);
 
         var factorialPlans = RawAccelSyncFactorialInteraction.LoadAll();
-        var allRecords = RawAccelSyncSettingsHistory.LoadForReview()
+        var allRecords = (ReviewRecords ?? RawAccelSyncSettingsHistory.LoadForReview())
             .GroupBy(x => x.RunId, StringComparer.Ordinal)
             .Select(x => x.First()).ToList();
         var records = allRecords.Where(x => string.IsNullOrWhiteSpace(x.InteractionStudyId)).ToList();
@@ -2159,6 +2160,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
 
         return panel;
     }
+
     void AddRow(VBoxContainer rows, string label, string value, Color tint) =>
         AddDetailRow(rows, label, value, tint);
 }

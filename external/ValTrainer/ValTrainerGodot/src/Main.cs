@@ -85,7 +85,8 @@ public partial class Main : Node
         {
             Dev = true;
             int failures = Modes.RawAccelSynchronousSettingsFinderCheck.Run();
-            GetTree().Quit(failures == 0 ? 0 : 1);
+            if (Paths.DataDirOverridden) MenuLayoutCheck.Run(this, failures);
+            else GetTree().Quit(failures == 0 ? 0 : 1);
             return;
         }
         if (startArgs.Contains("--dev") && startArgs.Contains("--native-session-analysis-check"))

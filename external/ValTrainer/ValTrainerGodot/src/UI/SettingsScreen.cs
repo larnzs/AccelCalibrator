@@ -170,12 +170,12 @@ public partial class SettingsScreen : ScreenBase
                 break;
             case Page.Keybinds:
                 BuildKeybinds(cols); // SettingsKeybinds.cs
-                col.AddChild(Lbl("Click a bind, then press a key or mouse button   ·   Esc cancels   ·   Backspace / Delete — back to VALORANT's   ·   right-click — unbind",
+                col.AddChild(Paragraph("Click a bind, then press a key or mouse button   ·   Esc cancels   ·   Backspace / Delete — back to VALORANT's   ·   right-click — unbind",
                     UiTheme.Body, 13, UiTheme.Faint));
                 break;
             case Page.About:
                 BuildAbout(cols);
-                col.AddChild(Lbl("Esc — back to menu   ·   ValTrainer is free software (GPL-3.0)   ·   fan-made, not affiliated with or endorsed by Riot Games",
+                col.AddChild(Paragraph("Esc — back to menu   ·   ValTrainer is free software (GPL-3.0)   ·   fan-made, not affiliated with or endorsed by Riot Games",
                     UiTheme.Body, 13, UiTheme.Faint));
                 break;
         }

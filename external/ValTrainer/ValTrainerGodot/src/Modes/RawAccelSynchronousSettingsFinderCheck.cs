@@ -2007,6 +2007,25 @@ public static class RawAccelSynchronousSettingsFinderCheck
             18, 3, "medium", "medium", "short", "Horizontal Right",
             Clicked: clicked, ColliderHit: colliderHit);
 
+    // A small, in-memory archive for the headless menu check. Never write it to player history.
+    internal static RawAccelSyncSettingsRunRecord[] MenuRecords()
+    {
+        var dpi = RawAccelSynchronousSettingsFinder.BuildPreflight(800,
+            RawAccelSynchronousSettingsFinder.FixedGameSensitivity, CreateState(1000, 0), "default").Dpi;
+        RawAccelSyncSettingsRunRecord Preview(string name, int speed, int day, bool baseline)
+        {
+            var profile = RawAccelSyncProfile.FromSettingsProfile(CreateProfile(1000, 0, syncSpeed: speed));
+            return CreateRunRecord(name, profile, new RawAccelSyncTaskMetrics(name, ValidBlocks: 1), dpi,
+                DateTimeOffset.UnixEpoch.AddDays(day), $"layout-{day}", false, baseline) with
+            {
+                SchemaVersion = 4,
+                ProfileName = "Long profile name for a wrapped experiment summary · " + name,
+                TargetDesignId = RawAccelSyncCrossFactorDesign.DesignId,
+            };
+        }
+        return new[] { Preview("baseline", 5, 2, true), Preview("candidate", 6, 2, false), Preview("older", 4, 1, true) };
+    }
+
     static RawAccelSyncSettingsRunRecord CreateRunRecord(
         string candidateId,
         RawAccelSyncProfile profile,

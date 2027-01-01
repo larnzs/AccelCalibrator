@@ -15,6 +15,7 @@ public partial class MenuScreen : ScreenBase
 {
     /// <summary>Open the legacy training lobby instead of the Raw Accel-first landing page.</summary>
     public bool TrainingLobby { get; init; }
+    internal bool LayoutOnly { get; init; }
 
     /// <summary>Category of the per-agent drills: listed on the Agents screen, not in the menu grid.</summary>
     public const string AgentsCategory = "Agents";
@@ -78,13 +79,16 @@ public partial class MenuScreen : ScreenBase
         });
 
         // first-launch panels, one at a time: "What's new" first, then the updates opt-in, then "Support ValTrainer"
-        if (WhatsNew.Pending is { } notes)
-            AddChild(new WhatsNewPanel(notes, k, CloseWhatsNew));
-        else if (UpdatesPrompt.Pending)
-            AddChild(new UpdatesPromptPanel(k, AnswerUpdatesPrompt));
-        else ShowSupportIfDue();
-        RendererToast.ShowIfDue(this, k); // "switched to DirectX 12 after a graphics crash" once
-        LanguageToast.ShowIfDue(this, k); // "ValTrainer is now in Français …" once, when Auto picked a language
+        if (!LayoutOnly)
+        {
+            if (WhatsNew.Pending is { } notes)
+                AddChild(new WhatsNewPanel(notes, k, CloseWhatsNew));
+            else if (UpdatesPrompt.Pending)
+                AddChild(new UpdatesPromptPanel(k, AnswerUpdatesPrompt));
+            else ShowSupportIfDue();
+            RendererToast.ShowIfDue(this, k);
+            LanguageToast.ShowIfDue(this, k);
+        }
 
         if (!TrainingLobby)
         {
@@ -416,6 +420,7 @@ public partial class MenuScreen : ScreenBase
 
     public override void _Ready()
     {
+        if (LayoutOnly) { base._Ready(); return; }
         CoachData.Request(); // background: ready by the time the player looks at the header
         if (TrainingLobby) CheckMatchPrompt(false);
         ProgressToasts.Ensure(); // unlock / level-up toasts (queued while playing, shown on menus and results)
@@ -457,6 +462,7 @@ public partial class MenuScreen : ScreenBase
 
     protected override void Tick(float dt)
     {
+        if (LayoutOnly) return;
         if (!coachHintDone) UpdateCoachHint();
         if (bannerRev != UpdateCheck.Revision) RefreshBanner();
         // the menu may stay open while the player is in VALORANT: look again now and then
