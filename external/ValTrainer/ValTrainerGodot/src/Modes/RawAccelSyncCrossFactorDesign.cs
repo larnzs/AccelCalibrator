@@ -477,7 +477,9 @@ public static class RawAccelSyncCrossFactorDesign
             if (value is not { } summary) continue;
             result.Add(new SessionInteractionValue(
                 run.RunId, run.CandidateId, run.IsBaseline,
-                metric.Key, metric.Task, metric.Label, pair.A, pair.B,
+                RawAccelSyncCrossFactorPowerPlanning.BuildMetricKey(
+                    metric.Task, metric.Key, pair.A, pair.B),
+                metric.Task, metric.Label, pair.A, pair.B,
                 summary.Rms, summary.MaximumAbsolute));
         }
         return result;
