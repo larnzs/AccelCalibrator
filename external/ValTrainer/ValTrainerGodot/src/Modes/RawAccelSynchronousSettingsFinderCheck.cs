@@ -22,6 +22,17 @@ public static class RawAccelSynchronousSettingsFinderCheck
             if (!pass) failures++;
         }
 
+        Check("Missing response times are JSON-safe and cannot bias a finite median",
+            RawAccelSyncTrialAnalyzer.Median(new[] { double.NaN, double.NaN }) == null
+            && RawAccelSyncTrialAnalyzer.Median(new[] { double.NaN, 10d, 20d, double.PositiveInfinity }) == 15d);
+        Check("OA72 keeps requested pitch displacement at both floor and ceiling",
+            new[] { -80f, -3f, 0f, 16f, 80f }.All(start =>
+                new[] { -14.15f, -8f, 0f, 8f, 14.15f }.All(offset =>
+                {
+                    float anchor = RawAccelSynchronousSettingsFinderMode.FeasibleStartPitch(start, offset, -2f);
+                    return anchor >= -2f && anchor <= 16f && anchor + offset >= -2.0001f
+                        && anchor + offset <= 16.0001f;
+                })));
         var timingMode = new RawAccelSynchronousSettingsFinderMode();
         Check("Synchronous Finder is phase-completed and cannot be truncated by the generic timed-drill duration",
             !timingMode.Timed && timingMode.Done == false);

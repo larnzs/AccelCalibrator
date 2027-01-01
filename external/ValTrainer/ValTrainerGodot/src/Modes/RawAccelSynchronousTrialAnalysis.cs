@@ -1040,7 +1040,7 @@ public static class RawAccelSyncTrialAnalyzer
                 trials.Length,
                 trials.Length > 0 ? (double)trials.Count(x => x.Hit) / trials.Length : null,
                 Median(trials.Select(x => x.Analysis.NormalizedErrorMedian ?? double.NaN)),
-                Percentile(allSampleErrors, 0.95),
+                allSampleErrors.Any(double.IsFinite) ? Percentile(allSampleErrors, 0.95) : null,
                 Median(trials.Select(x => x.Analysis.FirstEntryTimeMs ?? double.NaN)),
                 Median(stable),
                 Median(overshoot),
@@ -1049,7 +1049,7 @@ public static class RawAccelSyncTrialAnalyzer
         return result;
     }
 
-    static double? Median(IEnumerable<double> source)
+    internal static double? Median(IEnumerable<double> source)
     {
         if (source == null) return null;
         var values = source.Where(double.IsFinite).OrderBy(x => x).ToArray();

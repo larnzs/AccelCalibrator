@@ -762,6 +762,11 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         Event("rawaccel_sync_run_aborted_profile_changed");
     }
 
+    // Keep the requested displacement intact. Clamping the endpoint alone can turn
+    // a down-flick into a stationary trial when the previous target was near the floor.
+    internal static float FeasibleStartPitch(float currentPitch, float offset, float floorPitch) =>
+        Mathf.Clamp(currentPitch, floorPitch - Math.Min(0f, offset), 16f - Math.Max(0f, offset));
+
     void SpawnTrial()
     {
         if (phase == Phase.Flick && attempts >= flickTargetCount)
@@ -799,8 +804,19 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         timeout = flick ? 2.5f : 2.0f;
 
         float yaw = G.View.ViewYaw + yawOffset;
-        float pitch = Mathf.Clamp(G.View.ViewPitch + pitchOffset,
-            MinPitch(G.View.Eye.Y, distance, target.Radius), 16f);
+        float floorPitch = MinPitch(G.View.Eye.Y, distance, target.Radius);
+        if (targetDesignId == RawAccelSyncCrossFactorDesign.DesignId)
+        {
+            float startPitch = FeasibleStartPitch(G.View.ViewPitch, pitchOffset, floorPitch);
+            float adjustment = startPitch - G.View.ViewPitch;
+            if (Math.Abs(adjustment) > 1e-5f)
+            {
+                // Between trials only, before any samples or timing for the new target.
+                G.View.Pitch = startPitch - G.View.RecoilPitch;
+                Event("rawaccel_sync_view_recenter", targetId + 1, adjustment);
+            }
+        }
+        float pitch = Mathf.Clamp(G.View.ViewPitch + pitchOffset, floorPitch, 16f);
         target.Position = G.View.Eye + PlayerView.Dir(yaw, pitch) * distance;
         target.SpawnTime = Now;
         target.Visible = true;
@@ -1195,6 +1211,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
     void CompleteRun()
     {
+        CheckProfileUnchanged();
+        if (profileChanged) return;
         if (!RawAccelSyncTaskExperienceValidation.Validate(humanFeedback, out string feedbackError))
         {
             phase = Phase.Blocked;
@@ -1498,15 +1516,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             TrackingAcquisitionCriteriaSessions: acquisitionPolicy != null ? 1 : 0);
     }
 
-    static double Median(IReadOnlyList<double> values)
-    {
-        if (values.Count == 0) return double.NaN;
-        var sorted = values.OrderBy(x => x).ToArray();
-        int m = sorted.Length / 2;
-        return sorted.Length % 2 == 0 ? (sorted[m - 1] + sorted[m]) / 2 : sorted[m];
-    }
-
-    void SaveAbortedStatus() { }
+    static double? Median(IEnumerable<double> values) => RawAccelSyncTrialAnalyzer.Median(values);
 
     public override IEnumerable<(string Label, string Value)> ResultLines()
     {
@@ -1535,7 +1545,13 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             yield return (L.N("Target design validation"), targetDesignValidationStatus.Length > 0
                 ? targetDesignValidationStatus : L.N("Validation pending"));
         }
-        if (metrics != null)
+        if (trackingCrossFactorSequence.Count > 0)
+            yield return (L.N("Tracking validation"), trackingCrossFactorValidationStatus);
+        if (metrics != null && orderSchedule != null)
+            yield return (L.N("Session quality"), metrics.ValidBlocks > 0
+                ? L.N("Valid capture · review results in History after fixed N")
+                : L.F($"Invalid capture · frame gaps {droppedSamples}, capture drops {droppedCaptureSamples}. Repeat this slot."));
+        if (metrics != null && orderSchedule == null)
         {
             yield return (L.N("Flick hit rate"), $"{metrics.FlickHitRate?.ToString("P1", Inv) ?? "—"} · {metrics.FlickTrials} trials");
             yield return (L.N("Flick spawn-to-click median"), metrics.MedianFlickSpawnToClickMs?.ToString("0.0 ms", Inv) ?? "—");
@@ -3602,13 +3618,13 @@ public static class RawAccelSyncSettingsHistory
             Directory.CreateDirectory(DirectoryPath);
             string path = Path.Combine(DirectoryPath,
                 $"{record.CreatedUtc.UtcDateTime:yyyyMMdd_HHmmss_fff}_{record.RunId}.json");
-            temporary = path + ".tmp";
-            using (var stream = new FileStream(temporary, FileMode.Create, System.IO.FileAccess.Write, FileShare.None))
+            temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, System.IO.FileAccess.Write, FileShare.None))
                 JsonSerializer.Serialize(stream, record, JsonOptions);
             File.Move(temporary, path, overwrite: false);
             return path;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
             try { if (temporary != null && File.Exists(temporary)) File.Delete(temporary); } catch { }
             Log.Error($"[rawaccel-sync-finder] history save failed: {ex.Message}");
