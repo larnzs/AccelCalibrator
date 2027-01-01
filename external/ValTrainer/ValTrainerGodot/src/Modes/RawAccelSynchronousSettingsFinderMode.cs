@@ -190,7 +190,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     public override string Name => L.N("Synchronous Settings Finder");
     public override string Description => L.N("A separate, read-only Raw Accel Synchronous calibration protocol. Keep the external profile fixed for each run and compare candidate snapshots between runs.");
     public override string Category => L.N("Raw Accel");
+    // This is a finite, multi-stage measurement protocol; task phases and registered fixed-N
+    // schedules determine completion. The generic 120 s drill timer must never truncate a run.
     public override float Duration => 120f;
+    public override bool Timed => false;
     public override bool ShowScore => false;
     public override bool UsesStandardRunHistory => false;
     public override Game.Skins.KillDrill KillDrill => Game.Skins.KillDrill.Measuring;
