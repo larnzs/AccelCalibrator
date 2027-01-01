@@ -42,10 +42,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         col.AddChild(header);
 
         var factorialPlans = RawAccelSyncFactorialInteraction.LoadAll();
-        var factorialSourceRecords = RawAccelSyncSettingsHistory.LoadByRunIds(
-            factorialPlans.Select(x => x.SourceBaselineRunId));
-        var allRecords = RawAccelSyncSettingsHistory.Load()
-            .Concat(factorialSourceRecords)
+        var allRecords = RawAccelSyncSettingsHistory.LoadForReview()
             .GroupBy(x => x.RunId, StringComparer.Ordinal)
             .Select(x => x.First()).ToList();
         var records = allRecords.Where(x => string.IsNullOrWhiteSpace(x.InteractionStudyId)).ToList();
@@ -91,17 +88,10 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 : Math.Max(powerPlan.PlannedSessionsPerCondition, crossFactorPowerPlan.PlannedSessionsPerCondition);
             var screeningRecords = RawAccelSyncSettingsHistory.OrderScreeningRecords(groupRecords, group.Key);
             bool fixedNScreeningComplete = powerPlan != null
-                && screeningSchedules.Select(s => s.CandidateId).ToHashSet(StringComparer.Ordinal).SetEquals(powerPlan.CandidateIds)
-                && screeningSchedules.All(s =>
-                    screeningRecords.Count(x => x.OrderScheduleId == s.ScheduleId && x.IsBaseline && x.Metrics.ValidBlocks > 0) == effectiveTargetSessions
-                    && screeningRecords.Count(x => x.OrderScheduleId == s.ScheduleId && !x.IsBaseline && x.Metrics.ValidBlocks > 0) == effectiveTargetSessions)
-                && screeningSchedules.Length == powerPlan.CandidateIds.Count
-                && screeningSchedules.All(x => RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete(x)
-                    && x.TargetSessionsPerCondition == effectiveTargetSessions
-                    && string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal)
-                    && (crossFactorPowerPlan == null
-                        ? string.IsNullOrWhiteSpace(x.CrossFactorPowerPlanId)
-                        : string.Equals(x.CrossFactorPowerPlanId, crossFactorPowerPlan.PlanId, StringComparison.Ordinal)));
+                && RawAccelSyncSettingsHistory.CompleteScreeningFamily(screeningSchedules, powerPlan, screeningRecords, effectiveTargetSessions)
+                && screeningSchedules.All(x => crossFactorPowerPlan == null
+                    ? string.IsNullOrWhiteSpace(x.CrossFactorPowerPlanId)
+                    : string.Equals(x.CrossFactorPowerPlanId, crossFactorPowerPlan.PlanId, StringComparison.Ordinal));
             bool withholdScreeningOutcomes = (usesCurrentProtocol || powerPlan != null) && !fixedNScreeningComplete;
             // Preserve the preview cards for setup. Only committed screening slots
             // may supply outcomes once the complete comparison family is unblinded.
@@ -119,14 +109,14 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             var summary = VBox(0);
             stagePanel.AddChild(summary);
             AddRow(summary, "Recommendation status", recommendation.Status,
-                recommendation.Status.Contains("confirmed", StringComparison.OrdinalIgnoreCase) ? UiTheme.Good : UiTheme.Warn);
+                recommendation.Status.Contains("non-inferiority established", StringComparison.OrdinalIgnoreCase) ? UiTheme.Good : UiTheme.Warn);
             AddRow(summary, "Baseline candidate", baseline?.CandidateId ?? "Missing",
                 baseline == null ? UiTheme.Warn : UiTheme.Teal);
-            AddRow(summary, "Screening / holdout runs",
-                $"{groupRecords.Count(x => !x.IsHoldout)} / {groupRecords.Count(x => x.IsHoldout)}", UiTheme.Text);
-            AddRow(summary, "Independent baseline / candidate / holdout sessions",
-                $"{groupRecords.Count(x => x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)} / {groupRecords.Count(x => !x.IsBaseline && !x.IsHoldout && x.Metrics.ValidBlocks > 0)} / {groupRecords.Count(x => x.IsHoldout && x.Metrics.ValidBlocks > 0)}",
-                UiTheme.Text);
+            AddRow(summary, "Preview / screening / holdout attempts",
+                $"{groupRecords.Count(x => !x.IsHoldout && string.IsNullOrEmpty(x.OrderScheduleId))} / {groupRecords.Count(x => !x.IsHoldout && !string.IsNullOrEmpty(x.OrderScheduleId))} / {groupRecords.Count(x => x.IsHoldout)}", UiTheme.Text);
+            if (screeningSchedules.Length > 0)
+                AddRow(summary, "Committed screening · baseline / candidate",
+                    $"{screeningRecords.Count(x => x.IsBaseline)} / {screeningRecords.Count(x => !x.IsBaseline)}", UiTheme.Text);
             AddRow(summary, "Uncertainty unit",
                 "Independent sessions · not frames or trials within one run", UiTheme.Dim);
             AddRow(summary, "Pareto candidates", recommendation.ParetoCandidateIds.Count.ToString(Inv), UiTheme.Text);
@@ -138,9 +128,9 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 summary.AddChild(Paragraph(L.T("· " + reason), UiTheme.Body, 13, UiTheme.Text));
             foreach (string tradeoff in recommendation.Tradeoffs)
                 summary.AddChild(Paragraph(L.T("TRADE-OFF · " + tradeoff), UiTheme.Body, 13, UiTheme.Dim));
-            stagePanel.AddChild(BuildPowerPlanPanel(group.Key, groupRecords, k));
+            stagePanel.AddChild(BuildPowerPlanPanel(group.Key, groupRecords, records, k));
             if (isOa72Group)
-                stagePanel.AddChild(BuildCrossFactorPowerPlanPanel(group.Key, groupRecords, k));
+                stagePanel.AddChild(BuildCrossFactorPowerPlanPanel(group.Key, groupRecords, records, k));
             stagePanel.AddChild(BuildTaskPriorityPolicyPanel(group.Key, groupRecords, k));
             stagePanel.AddChild(BuildAcquisitionPolicyPanel(group.Key, groupRecords, k));
             stagePanel.AddChild(BuildNonInferiorityMarginsPanel(group.Key, groupRecords, marginPolicy, k));
@@ -150,10 +140,10 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             {
                 var candidateRecords = groupRecords.Where(x => x.CandidateId == candidate.CandidateId)
                     .OrderByDescending(x => x.CreatedUtc).ToArray();
-                var latest = candidateRecords[0];
-                var axis = latest.Profile.X;
                 var validScreeningRecords = screeningRecords.Where(x => x.CandidateId == candidate.CandidateId
                     && x.Metrics.ValidBlocks > 0 && !withholdScreeningOutcomes).ToArray();
+                var latest = validScreeningRecords.FirstOrDefault() ?? candidateRecords[0];
+                var axis = latest.Profile.X;
                 var candidateCaptures = validScreeningRecords
                     .SelectMany(x => x.TrialCaptures ?? Array.Empty<RawAccelSyncTrialCapture>())
                     .ToArray();
@@ -214,6 +204,13 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     $"{latest.DefaultPollTimeLock?.ToString() ?? "unknown"} · {latest.DefaultMinimumTimeMs?.ToString("0.###", Inv) ?? "—"}–{latest.DefaultMaximumTimeMs?.ToString("0.###", Inv) ?? "—"} ms", UiTheme.Text);
                 AddRow(rows, "Matched device time lock / clamp",
                     $"{latest.MatchedPollTimeLock?.ToString() ?? "unknown"} · {latest.MatchedMinimumTimeMs?.ToString("0.###", Inv) ?? "—"}–{latest.MatchedMaximumTimeMs?.ToString("0.###", Inv) ?? "—"} ms", UiTheme.Text);
+                if (candidateRecords[0].Metrics.ValidBlocks == 0)
+                {
+                    AddRow(rows, "Last attempt", "Invalid · excluded from session counts", UiTheme.Warn);
+                    foreach (string reason in new[] { candidateRecords[0].TargetDesignValidationStatus, candidateRecords[0].TrackingCrossFactorValidationStatus })
+                        if (!string.IsNullOrWhiteSpace(reason))
+                            rows.AddChild(Paragraph(L.T(reason), UiTheme.Body, 12, UiTheme.Dim));
+                }
                 AddRow(rows, "Tracking direction", latest.TrackingDirection.ToString(), UiTheme.Teal);
                 AddRow(rows, "Trial sequence seed",
                     latest.TrialSeed.ToString(Inv), UiTheme.Text);
@@ -227,6 +224,13 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 }
                 else
                 {
+                if (validScreeningRecords.Length > 0)
+                    foreach (var finding in RawAccelSynchronousSettingsFinder.Diagnose(candidate))
+                    {
+                        AddRow(rows, "Screening hypothesis", finding.Pattern, UiTheme.Teal);
+                        rows.AddChild(Paragraph(L.T(string.Join(" ", finding.PlausibleCauses)), UiTheme.Body, 12, UiTheme.Dim));
+                        rows.AddChild(Paragraph(L.T(finding.DiscriminatingNextTest), UiTheme.Body, 12, UiTheme.Text));
+                    }
                 AddRow(rows, "Flick hit / overshoot / underreach",
                     $"{candidate.FlickHitRate?.ToString("P1", Inv) ?? "—"} / {candidate.FlickOvershootRate?.ToString("P1", Inv) ?? "—"} / {candidate.FlickUnderreachRate?.ToString("P1", Inv) ?? "—"}", UiTheme.Text);
                 AddRow(rows, "Flick first entry / movement onset",
@@ -276,9 +280,9 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 AddRow(rows, "Fitts valid sequence count",
                     candidate.FittsSequenceCount.ToString(Inv), UiTheme.Text);
                 AddRow(rows, "Saved trajectory payload · latest run",
-                    $"{latest.TrialCaptures?.Count ?? 0} discrete trials · {latest.TrialCaptures?.Sum(x => x.Samples.Count) ?? 0} frame samples · {latest.TrackingAnalysis?.Geometry.ValidSampleCount ?? 0} tracking samples", UiTheme.Text);
+                    $"{latest.TrialCaptures?.Count ?? 0} discrete trials · {latest.TrialCaptures?.Sum(x => x.ReviewSampleCount) ?? 0} frame samples · {latest.TrackingAnalysis?.Geometry.ValidSampleCount ?? 0} tracking samples", UiTheme.Text);
                 AddRow(rows, "Pooled descriptive screening trajectory payload (not independent n)",
-                    $"{candidateCaptures.Length} discrete trials · {candidateCaptures.Sum(x => x.Samples.Count)} frame samples across {validScreeningRecords.Length} valid sessions",
+                    $"{candidateCaptures.Length} discrete trials · {candidateCaptures.Sum(x => x.ReviewSampleCount)} frame samples across {validScreeningRecords.Length} valid sessions",
                     UiTheme.Text);
                 foreach (var stratum in candidateStrata.OrderBy(x => x.Task, StringComparer.Ordinal)
                              .ThenBy(x => x.SummaryDimension, StringComparer.Ordinal)
@@ -430,7 +434,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
 
                 var curveAxis = RawAccelSyncAxis.Create(axis.Gain, axis.Motivity, axis.Gamma, axis.SyncSpeed, axis.Smooth);
                 var curve = RawAccelSynchronousSettingsFinder.SummarizeCurve(curveAxis, axis.SyncSpeed, latest.Profile.RangeX);
-                AddRow(rows, "10–90% transition speed",
+                AddRow(rows, "X static 10–90% transition speed",
                     curve.TransitionStartSpeed is { } lo && curve.TransitionEndSpeed is { } hi
                         ? $"{lo:0.###} – {hi:0.###}" : "Not resolved", UiTheme.Text);
                 AddRow(rows, "Transition width ratio", curve.TransitionWidthRatio?.ToString("0.###", Inv) ?? "—", UiTheme.Text);
@@ -841,9 +845,47 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         return panel;
     }
 
+    void AddPilotHelper(VBoxContainer body, IReadOnlyList<RawAccelSyncSettingsRunRecord> history,
+        RawAccelSyncSettingsRunRecord reference, Dictionary<string, (LineEdit Sd, LineEdit Mde)> inputs,
+        LineEdit source, CheckBox? includeTracking = null)
+    {
+        var sessions = RawAccelSyncCrossFactorPowerPlanning.PilotBaselines(history, reference);
+        AddRow(body, "Matching baseline pilots", sessions.Length.ToString(Inv), UiTheme.Teal);
+        if (sessions.Length < 2)
+        {
+            body.AddChild(Paragraph(L.T("Between-session SD needs at least two separate baseline runs. For a pilot, start new groups with B using the same profile, task direction and hardware. Record candidate previews in the final group. External pilot data can also be entered manually."),
+                UiTheme.Body, 12, UiTheme.Dim));
+            return;
+        }
+        body.AddChild(Paragraph(L.T("Review pilot suitability and independence before registering. Small samples can give unstable SDs. Only blank SD fields with complete, varying observations will be filled. MDE, alpha, power and rationale remain your decisions."),
+            UiTheme.Body, 12, UiTheme.Dim));
+        var button = new Button { Text = "ESTIMATE BLANK SDs FROM MATCHING BASELINE PILOTS" };
+        var report = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        button.Pressed += () =>
+        {
+            var estimates = RawAccelSyncCrossFactorPowerPlanning.PilotDeviations(sessions, includeTracking != null);
+            var keys = includeTracking == null ? inputs.Keys.ToArray() :
+                RawAccelSyncCrossFactorPowerPlanning.DefinitionsFor(includeTracking.ButtonPressed)
+                    .Select(d => d.MetricKey).ToArray();
+            int filled = 0;
+            foreach (string key in keys)
+            {
+                if (!string.IsNullOrWhiteSpace(inputs[key].Sd.Text) || !estimates.TryGetValue(key, out double sd)) continue;
+                inputs[key].Sd.Text = sd.ToString("G15", Inv);
+                filled++;
+            }
+            if (filled > 0 && string.IsNullOrWhiteSpace(source.Text))
+                source.Text = "Baseline pilots " + string.Join(", ", sessions.Select(x => x.RunId));
+            report.Text = $"Filled {filled} of {keys.Length} fields from {sessions.Length} pilots. Check the source and add references for any manually entered SDs. Missing or constant endpoints need separate pilot evidence.";
+        };
+        body.AddChild(button);
+        body.AddChild(report);
+    }
+
     Control BuildPowerPlanPanel(
         string groupId,
         IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> history,
         float k)
     {
         var panel = new VPanel
@@ -1008,6 +1050,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             row.AddChild(inputs);
             endpointInputs[definition.MetricKey] = (sd, mde);
         }
+        AddPilotHelper(body, history, baseline!, endpointInputs, sourceInput);
         body.AddChild(endpointPanel);
 
         var summary = new Label
@@ -1076,6 +1119,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
     Control BuildCrossFactorPowerPlanPanel(
         string groupId,
         IReadOnlyList<RawAccelSyncSettingsRunRecord> groupRecords,
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> history,
         float k)
     {
         var panel = new VPanel
@@ -1227,6 +1271,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             rows.AddChild(row);
             fields[definition.MetricKey] = (sd, mde);
         }
+        AddPilotHelper(body, history, baseline, fields, sourceInput, includeTracking);
         body.AddChild(endpointPanel);
 
         body.AddChild(Paragraph(L.T("Planning uses a balanced independent two-sample normal approximation with Bonferroni correction over candidate × 30 outcomes, or candidate × 45 when Tracking is included. Matched-session covariance is not used. N is rounded to complete four-per-condition ABBA/BAAB blocks; the six-primary-endpoint Power plan remains independent."),
@@ -1409,7 +1454,9 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                             RawAccelSyncSettingsHistory.AggregateCandidates(screeningRecords),
                             powerPlan, RawAccelSyncSettingsHistory.LoadTaskPriorityPolicy(groupId))
                         : null;
-                    bool isWinner = string.Equals(provisional?.CandidateId, candidateId, StringComparison.Ordinal);
+                    bool isWinner = powerPlan != null
+                        && RawAccelSyncSettingsHistory.CompleteScreeningFamily(screeningSchedules, powerPlan, screeningRecords, effectiveTargetSessions)
+                        && string.Equals(provisional?.CandidateId, candidateId, StringComparison.Ordinal);
                     bool screeningFixedNComplete = crossFactorPowerPlan == null
                         ? screeningSchedules.All(x => string.IsNullOrWhiteSpace(x.CrossFactorPowerPlanId)
                             && x.TargetSessionsPerCondition == powerPlan?.PlannedSessionsPerCondition)

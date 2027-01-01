@@ -399,6 +399,59 @@ public static class RawAccelSyncCrossFactorPowerPlanning
         }
     }
 
+    // Pilot variability uses one unscheduled baseline per prior group plus the
+    // current preview, never candidate outcomes or committed schedule sessions.
+    internal static RawAccelSyncSettingsRunRecord[] PilotBaselines(
+        IEnumerable<RawAccelSyncSettingsRunRecord> history, RawAccelSyncSettingsRunRecord reference) =>
+        history.Where(x => x.IsBaseline && !x.IsHoldout && x.DriverProfileManuallyConfirmed
+                && x.CreatedUtc <= reference.CreatedUtc && x.Metrics.ValidBlocks > 0
+                && !string.IsNullOrWhiteSpace(x.RunId) && !string.IsNullOrWhiteSpace(x.ExperimentGroupId)
+                && string.IsNullOrWhiteSpace(x.OrderScheduleId) && string.IsNullOrWhiteSpace(x.InteractionStudyId)
+                && x.CandidateId == reference.CandidateId && x.ProfileSignature == reference.ProfileSignature
+                && x.TargetDesignId == reference.TargetDesignId && x.TargetDesignVersion == reference.TargetDesignVersion
+                && x.TrackingCrossFactorDesignId == reference.TrackingCrossFactorDesignId
+                && x.TrackingCrossFactorDesignVersion == reference.TrackingCrossFactorDesignVersion
+                && x.AcquisitionPolicy == reference.AcquisitionPolicy
+                && RawAccelSyncSettingsHistory.SameExperimentContext(reference, x, out _))
+            .OrderBy(x => x.CreatedUtc).DistinctBy(x => x.RunId).DistinctBy(x => x.ExperimentGroupId).ToArray();
+
+    internal static Dictionary<string, double> PilotDeviations(
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> sessions, bool interactions)
+    {
+        var result = new Dictionary<string, double>(StringComparer.Ordinal);
+        if (sessions.Count < 2) return result;
+        void Add(string key, IEnumerable<double> observations)
+        {
+            var values = observations.ToArray();
+            if (values.Length != sessions.Count || !values.All(double.IsFinite)) return;
+            double mean = values.Average();
+            double sd = Math.Sqrt(values.Sum(x => (x - mean) * (x - mean)) / (values.Length - 1));
+            if (sd > 0 && double.IsFinite(sd)) result[key] = sd;
+        }
+        if (!interactions)
+        {
+            foreach (var endpoint in RawAccelSyncPowerPlanning.EndpointDefinitions)
+                Add(endpoint.MetricKey, sessions.Select(x => (endpoint.MetricKey switch
+                {
+                    "FlickHitRate" => x.Metrics.FlickHitRate * 100,
+                    "MicroHitRate" => x.Metrics.MicroHitRate * 100,
+                    "FlickOvershootRate" => x.Metrics.FlickOvershootRate * 100,
+                    "FlickUnderreachRate" => x.Metrics.FlickUnderreachRate * 100,
+                    "MicroEndpointError" => x.Metrics.MedianMicroEndpointErrorRadii,
+                    "TrackingNormalizedErrorRms" => x.Metrics.TrackingNormalizedErrorRms,
+                    _ => null
+                }) ?? double.NaN));
+            return result;
+        }
+        if (sessions.Any(x => x.TargetDesignId != RawAccelSyncCrossFactorDesign.DesignId
+            || !RawAccelSyncCrossFactorDesign.ValidateRun(x.TrialCaptures, x.TargetDesignId).IsValid)) return result;
+        var values = RawAccelSyncCrossFactorDesign.ComputeSessionValues(sessions)
+            .Concat(RawAccelSyncTrackingCrossFactorDesign.SessionValues(sessions));
+        foreach (var group in values.GroupBy(x => x.MetricKey))
+            Add(group.Key, group.Select(x => x.InteractionRms));
+        return result;
+    }
+
     public static IReadOnlyList<RawAccelSyncCrossFactorPowerComparison> Compare(
         IReadOnlyList<RawAccelSyncSettingsRunRecord> records,
         RawAccelSyncCrossFactorPowerPlan plan,

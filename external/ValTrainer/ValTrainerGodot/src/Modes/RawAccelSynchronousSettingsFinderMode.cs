@@ -708,7 +708,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         orderRestElapsedSeconds = 0;
         // A completed-but-invalid attempt does not advance the slot, but it still consumes a real session
         // and must be followed by the same rest interval before retrying that slot.
-        var lastAttempt = RawAccelSyncSettingsHistory.Load()
+        var lastAttempt = RawAccelSyncSettingsHistory.LoadForReview()
             .Where(x => string.Equals(x.OrderScheduleId, orderSchedule.ScheduleId, StringComparison.Ordinal)
                 && x.OrderSlotIndex == orderSlotIndex)
             .OrderByDescending(x => x.CreatedUtc).FirstOrDefault();
@@ -1694,7 +1694,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
     bool PrepareExperimentGroup()
     {
-        var history = RawAccelSyncSettingsHistory.Load();
+        var history = RawAccelSyncSettingsHistory.LoadForReview();
 
         acquisitionPolicy = null;
         targetDesignId = "";
@@ -3373,6 +3373,11 @@ public static class RawAccelSyncSettingsHistory
             }
             var orderedScreening = OrderScreeningRecords(groupRecords, groupId)
                 .Where(x => x.Metrics.ValidBlocks > 0).ToArray();
+            if (!CompleteScreeningFamily(screeningSchedules, powerPlan, orderedScreening, effectiveTargetSessions))
+            {
+                reason = "One or more committed screening records are missing or invalid. Restore the saved records before creating a holdout.";
+                return false;
+            }
             var selectionMetrics = AggregateCandidates(orderedScreening);
             var provisional = SelectForHoldout(selectionMetrics, powerPlan, taskPriorityPolicy);
             if (!string.Equals(provisional.CandidateId, candidateId, StringComparison.Ordinal))
@@ -3554,15 +3559,40 @@ public static class RawAccelSyncSettingsHistory
         if (schedules.Length == 0)
             return groupRecords.Where(x => !x.IsHoldout).ToArray();
 
-        var committed = schedules.SelectMany(schedule => schedule.CompletedRunIds
-            .Select((runId, slot) => (schedule.ScheduleId, runId, slot))).ToHashSet();
+        var byId = schedules.ToLookup(s => s.ScheduleId, StringComparer.Ordinal);
         return groupRecords.Where(x => !x.IsHoldout && x.ExperimentGroupId == experimentGroupId
-                && x.OrderStage == RawAccelSyncProfileOrder.StageScreening
-                && committed.Contains((x.OrderScheduleId, x.RunId, x.OrderSlotIndex)))
+                && byId[x.OrderScheduleId].Any(s => MatchesCommittedSlot(s, x)))
             .GroupBy(x => x.RunId, StringComparer.Ordinal)
-            .Select(x => x.First())
-            .ToArray();
+            .Select(x => x.First()).ToArray();
     }
+
+    static bool MatchesCommittedSlot(RawAccelSyncProfileOrderSchedule schedule, RawAccelSyncSettingsRunRecord run)
+    {
+        int slot = run.OrderSlotIndex;
+        if (slot < 0 || slot >= schedule.CompletedRunIds.Count || schedule.CompletedRunIds[slot] != run.RunId)
+            return false;
+        string condition = RawAccelSyncProfileOrder.ConditionAt(schedule.OrderPattern, slot);
+        bool baseline = condition == "A";
+        return run.ExperimentGroupId == schedule.ExperimentGroupId
+            && run.ExperimentContextId == schedule.ExperimentContextId
+            && run.OrderScheduleId == schedule.ScheduleId && run.OrderStage == schedule.Stage
+            && run.OrderPairCandidateId == schedule.CandidateId
+            && run.OrderCondition == condition && run.IsBaseline == baseline
+            && run.IsHoldout == (schedule.Stage == RawAccelSyncProfileOrder.StageHoldout)
+            && run.CandidateId == (baseline ? schedule.BaselineCandidateId : schedule.CandidateId)
+            && run.ProfileSignature == (baseline ? schedule.BaselineProfileSignature : schedule.CandidateProfileSignature)
+            && run.Metrics.CandidateId == run.CandidateId && run.Metrics.ValidBlocks > 0;
+    }
+
+    internal static bool CompleteScreeningFamily(
+        IReadOnlyList<RawAccelSyncProfileOrderSchedule> schedules, RawAccelSyncPowerPlan plan,
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> committed, int target) =>
+        schedules.Count == plan.CandidateIds.Count
+        && schedules.Select(s => s.CandidateId).ToHashSet(StringComparer.Ordinal).SetEquals(plan.CandidateIds)
+        && schedules.All(s => IsProfileOrderScheduleComplete(s)
+            && s.PowerPlanId == plan.PlanId && s.TargetSessionsPerCondition == target
+            && committed.Count(x => x.OrderScheduleId == s.ScheduleId && x.IsBaseline) == target
+            && committed.Count(x => x.OrderScheduleId == s.ScheduleId && !x.IsBaseline) == target);
 
     static string NonInferiorityPolicyPath(string experimentGroupId)
     {
@@ -3681,6 +3711,8 @@ public static class RawAccelSyncSettingsHistory
         string? temporary = null;
         try
         {
+            if (record.TrialCaptures?.Any(t => t.ReviewErrors != null) == true)
+                throw new ArgumentException("A compact review record cannot replace a full session.");
             Directory.CreateDirectory(DirectoryPath);
             string path = Path.Combine(DirectoryPath,
                 $"{record.CreatedUtc.UtcDateTime:yyyyMMdd_HHmmss_fff}_{record.RunId}.json");
@@ -3698,13 +3730,33 @@ public static class RawAccelSyncSettingsHistory
         }
     }
 
-    public static IReadOnlyList<RawAccelSyncSettingsRunRecord> Load(int maximumRuns = 500)
+    // Some balanced plans exceed 500 sessions. Keep every valid record available
+    // to the scheduler, without holding every trajectory frame in the menu.
+    static readonly Dictionary<string, (long Length, DateTime Written, RawAccelSyncSettingsRunRecord Run)> ReviewCache =
+        new(StringComparer.Ordinal);
+
+    public static IReadOnlyList<RawAccelSyncSettingsRunRecord> Load(int maximumRuns = int.MaxValue) =>
+        ReadHistory(maximumRuns, false);
+
+    internal static IReadOnlyList<RawAccelSyncSettingsRunRecord> LoadForReview()
+    {
+        lock (ReviewCache) return ReadHistory(int.MaxValue, true);
+    }
+
+    static IReadOnlyList<RawAccelSyncSettingsRunRecord> ReadHistory(int maximumRuns, bool compact)
     {
         try
         {
             if (!Directory.Exists(DirectoryPath)) return Array.Empty<RawAccelSyncSettingsRunRecord>();
             var result = new List<RawAccelSyncSettingsRunRecord>();
-            foreach (string path in Directory.GetFiles(DirectoryPath, "*.json")
+            var paths = Directory.GetFiles(DirectoryPath, "*.json");
+            if (compact)
+            {
+                var present = paths.ToHashSet(StringComparer.Ordinal);
+                foreach (string gone in ReviewCache.Keys.Where(x => !present.Contains(x)).ToArray())
+                    ReviewCache.Remove(gone);
+            }
+            foreach (string path in paths
                          .Where(path =>
                          {
                              string name = Path.GetFileName(path);
@@ -3715,14 +3767,31 @@ public static class RawAccelSyncSettingsHistory
                                   && !name.StartsWith("acquisition-policy-", StringComparison.Ordinal)
                                   && !name.StartsWith("cross-factor-power-plan-", StringComparison.Ordinal);
                          })
-                         .OrderByDescending(File.GetLastWriteTimeUtc).Take(Math.Clamp(maximumRuns, 1, 5000)))
+                         .OrderByDescending(File.GetLastWriteTimeUtc))
             {
                 try
                 {
+                    if (result.Count >= Math.Max(1, maximumRuns)) break;
+                    var file = new FileInfo(path);
+                    if (compact && ReviewCache.TryGetValue(path, out var cached)
+                        && cached.Length == file.Length && cached.Written == file.LastWriteTimeUtc)
+                    {
+                        result.Add(cached.Run);
+                        continue;
+                    }
                     using var stream = File.OpenRead(path);
                     var record = JsonSerializer.Deserialize<RawAccelSyncSettingsRunRecord>(stream);
-                    if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9, DriverProfileManuallyConfirmed: true })
-                        result.Add(record);
+                    if (record is not { SchemaVersion: >= 1 and <= 9, DriverProfileManuallyConfirmed: true,
+                            Profile: { X: not null, Y: not null }, DpiResolution: not null, Metrics: not null }
+                        || string.IsNullOrWhiteSpace(record.RunId) || string.IsNullOrWhiteSpace(record.CandidateId)
+                        || record.TrialCaptures?.Any(t => t?.Analysis == null || t.Samples == null || t.Samples.Any(s => s == null)) == true)
+                        continue;
+                    if (compact)
+                    {
+                        record = record with { TrialCaptures = record.TrialCaptures?.Select(t => t.ForReview()).ToArray() };
+                        ReviewCache[path] = (file.Length, file.LastWriteTimeUtc, record);
+                    }
+                    result.Add(record);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
             }
@@ -3876,6 +3945,8 @@ public static class RawAccelSyncSettingsHistory
         if (usesCurrentProtocol && powerPlan == null)
             return Array.Empty<RawAccelSyncCandidateUncertainty>();
 
+        var screening = OrderScreeningRecords(groupRecords, latest.ExperimentGroupId)
+            .Where(x => x.Metrics.ValidBlocks > 0).ToArray();
         if (powerPlan != null)
         {
             var crossFactorPowerPlan = RawAccelSyncCrossFactorPowerPlanning.Load(latest.ExperimentGroupId);
@@ -3884,7 +3955,7 @@ public static class RawAccelSyncSettingsHistory
                 : Math.Max(powerPlan.PlannedSessionsPerCondition, crossFactorPowerPlan.PlannedSessionsPerCondition);
             var schedules = LoadProfileOrderSchedules(latest.ExperimentGroupId)
                 .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
-            if (schedules.Length != powerPlan.CandidateIds.Count
+            if (!CompleteScreeningFamily(schedules, powerPlan, screening, effectiveTarget)
                 || schedules.Any(x => !IsProfileOrderScheduleComplete(x)
                     || x.TargetSessionsPerCondition != effectiveTarget
                     || !string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal)
@@ -3894,8 +3965,6 @@ public static class RawAccelSyncSettingsHistory
                 return Array.Empty<RawAccelSyncCandidateUncertainty>();
         }
 
-        var screening = OrderScreeningRecords(groupRecords, latest.ExperimentGroupId)
-            .Where(x => x.Metrics.ValidBlocks > 0).ToArray();
         var baseline = screening.Where(x => x.IsBaseline).ToArray();
         double intervalFamilywiseAlpha = powerPlan?.FamilywiseAlpha ?? 0.05;
         int intervalComparisons = powerPlan?.SimultaneousHypotheses ?? 1;
@@ -4072,10 +4141,7 @@ public static class RawAccelSyncSettingsHistory
             : crossFactorPowerPlan == null ? powerPlan.PlannedSessionsPerCondition
             : Math.Max(powerPlan.PlannedSessionsPerCondition, crossFactorPowerPlan.PlannedSessionsPerCondition);
         if (powerPlan != null && screeningSchedules.Length > 0
-            && screeningSchedules.Any(schedule => validScreening.Count(run =>
-                run.OrderScheduleId == schedule.ScheduleId && run.IsBaseline) != requiredScreeningSessions
-                || validScreening.Count(run =>
-                    run.OrderScheduleId == schedule.ScheduleId && !run.IsBaseline) != requiredScreeningSessions))
+            && !CompleteScreeningFamily(screeningSchedules, powerPlan, validScreening, requiredScreeningSessions))
             return new("Fixed-N screening sessions required", null, previousPareto,
                 new[] { "Every scheduled pair must contain all committed baseline and candidate records." },
                 Array.Empty<string>(), "Low");
@@ -4197,12 +4263,8 @@ public static class RawAccelSyncSettingsHistory
                     new[] { $"Matched holdout order is {holdoutSchedule.CompletedRunIds.Count}/{RawAccelSyncProfileOrder.TotalSessionCount(holdoutSchedule)} sessions ({holdoutSchedule.OrderPattern}). Complete all slots before review." },
                     Array.Empty<string>(), "Low");
 
-            var committedIds = holdoutSchedule.CompletedRunIds.ToHashSet(StringComparer.Ordinal);
-            var committedHoldouts = groupRecords.Where(x => x.IsHoldout
-                && string.Equals(x.OrderScheduleId, holdoutSchedule.ScheduleId, StringComparison.Ordinal)
-                && committedIds.Contains(x.RunId)
-                && x.Metrics.ValidBlocks > 0
-                && SameExperimentContext(baseline, x, out _)).ToArray();
+            var committedHoldouts = groupRecords.Where(x => x.IsHoldout && MatchesCommittedSlot(holdoutSchedule, x)
+                && SameExperimentContext(baseline, x, out _)).DistinctBy(x => x.RunId).ToArray();
             holdoutBase = committedHoldouts.Where(x => x.IsBaseline
                 && string.Equals(x.CandidateId, baseline.CandidateId, StringComparison.Ordinal)).ToArray();
             holdoutCandidate = committedHoldouts.Where(x => !x.IsBaseline

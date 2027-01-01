@@ -469,6 +469,12 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && fitts[0].EffectiveTargetWidthDeg > 0
             && fitts[0].EffectiveIndexOfDifficultyBits > 0
             && fitts[0].ThroughputBitsPerSecond > 0);
+        var frameFixture = fittsCaptures[0] with { Samples = gapTransitionSamples };
+        var reducedFixture = frameFixture.ForReview();
+        Check("History projection preserves counts and exact pooled error percentiles without retaining full aim frames",
+            reducedFixture.Samples.Count == 0 && reducedFixture.ReviewSampleCount == gapTransitionSamples.Length
+            && RawAccelSyncTrialAnalyzer.SummarizeStrata(new[] { frameFixture }).SequenceEqual(
+                RawAccelSyncTrialAnalyzer.SummarizeStrata(new[] { reducedFixture })));
         var strata = RawAccelSyncTrialAnalyzer.SummarizeStrata(fittsCaptures);
         Check("stratum reporting distinguishes task, angular size, distance, amplitude and direction margins",
             strata.Any(x => x.SummaryDimension == "overall")
@@ -683,6 +689,26 @@ public static class RawAccelSynchronousSettingsFinderCheck
             orderBaselinePreview,
             orderCandidatePreview,
         };
+        var priorPilot = orderBaselinePreview with
+        {
+            RunId = "previous-pilot", ExperimentGroupId = "previous-pilot", CreatedUtc = orderPreviewTime.AddDays(-1),
+            Metrics = orderBaselinePreview.Metrics with { FlickTrials = 10, FlickHits = 6 }
+        };
+        var currentPilot = orderBaselinePreview with
+        {
+            Metrics = orderBaselinePreview.Metrics with { FlickTrials = 10, FlickHits = 8 }
+        };
+        var pilotRuns = RawAccelSyncCrossFactorPowerPlanning.PilotBaselines(new[]
+        {
+            currentPilot, priorPilot, orderCandidatePreview, priorPilot,
+            priorPilot with { RunId = "ordered", ExperimentGroupId = "scheduled", OrderScheduleId = "other" },
+            priorPilot with { RunId = "next", ExperimentGroupId = "future", CreatedUtc = orderPreviewTime.AddDays(1) }
+        }, currentPilot);
+        var pilotSds = RawAccelSyncCrossFactorPowerPlanning.PilotDeviations(pilotRuns, false);
+        Check("Pilot helper uses independent previews and percentage points, withholding constant or missing SDs",
+            pilotRuns.Length == 2 && pilotSds.Count == 1 && pilotSds.TryGetValue("FlickHitRate", out var pilotHitSd)
+            && Math.Abs(pilotHitSd - Math.Sqrt(200)) < 1e-8
+            && RawAccelSyncCrossFactorPowerPlanning.PilotDeviations(new[] { currentPilot }, false).Count == 0);
         var powerEndpointInputs = RawAccelSyncPowerPlanning.EndpointDefinitions
             .Select(x => new RawAccelSyncPowerEndpointInput(x.MetricKey, 0.1, 0.25))
             .ToArray();
@@ -942,6 +968,10 @@ public static class RawAccelSynchronousSettingsFinderCheck
             Check("screening uses only the fixed-N committed sessions, not exploratory previews",
                 RawAccelSyncSettingsHistory.OrderScreeningRecords(orderTestRecords, orderTestGroup).Count
                 == RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule));
+            Check("A complete schedule with a missing slot or mismatched profile cannot release intervals",
+                RawAccelSyncSettingsHistory.Uncertainty(orderTestRecords.Where(x => x.OrderSlotIndex != 0).ToArray()).Count == 0
+                && RawAccelSyncSettingsHistory.Uncertainty(orderTestRecords.Select(x => x.OrderSlotIndex == 1
+                    ? x with { ProfileSignature = "wrong" } : x).ToArray()).Count == 0);
             var completedUncertainty = RawAccelSyncSettingsHistory.Uncertainty(orderTestRecords);
             Check("inferential intervals become available only after the fixed-N order completes",
                 completedUncertainty.Count == 2

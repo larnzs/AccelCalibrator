@@ -164,6 +164,16 @@ public sealed record RawAccelSyncTrialCapture(
     IReadOnlyList<RawAccelSyncAimSample> Samples)
 {
     public string StratumKey => string.Join("|", Task, DistanceStratum, SizeStratum, AmplitudeStratum, DirectionStratum);
+    // Only compact in-memory review copies carry this projection. The on-disk
+    // record keeps all samples for replay and independent re-analysis.
+    internal double[]? ReviewErrors { get; init; }
+    internal int ReviewSampleCount => ReviewErrors?.Length ?? Samples.Count;
+    internal RawAccelSyncTrialCapture ForReview() => ReviewErrors != null ? this : this with
+    {
+        ReviewErrors = Samples.Select(x => x.NormalizedError).ToArray(),
+        Samples = Array.Empty<RawAccelSyncAimSample>()
+    };
+
     public string FittsSequenceKey => string.Join("|", Task, SizeStratum);
 
     // Versioned target-design identity is stored beside each discrete trial so histories can be
@@ -1029,7 +1039,7 @@ public static class RawAccelSyncTrialAnalyzer
                 .Where(x => x.HasValue && double.IsFinite(x.Value)).Select(x => x!.Value).ToArray();
             var overshoot = trials.Select(x => x.Analysis.AlongAxisOvershootDepthRadii ?? 0).ToArray();
             var underreach = trials.Select(x => x.Analysis.UndershootDepthRadii ?? 0).ToArray();
-            var allSampleErrors = trials.SelectMany(x => x.Samples).Select(x => x.NormalizedError).ToArray();
+            var allSampleErrors = trials.SelectMany(x => x.ReviewErrors ?? x.Samples.Select(s => s.NormalizedError)).ToArray();
             result.Add(new RawAccelSyncStratumSummary(
                 first.Task,
                 dimension == "distance" ? group.Key.Value : "all",

@@ -468,6 +468,12 @@ public static class RawAccelSyncCrossFactorDesign
             .GroupBy(x => x.RunId, StringComparer.Ordinal)
             .Select(x => x.First())
             .ToArray();
+        return ComputeSessionValues(validRuns);
+    }
+
+    internal static IReadOnlyList<SessionInteractionValue> ComputeSessionValues(
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> validRuns)
+    {
         var result = new List<SessionInteractionValue>();
         foreach (var run in validRuns)
         foreach (var metric in Metrics)

@@ -141,7 +141,7 @@ public partial class SensFinderHubScreen : ScreenBase
         var syncPreflight = RawAccelSynchronousSettingsFinder.BuildPreflight(
             settings.Dpi, Main.I.Sens, state, settings.RawAccelSelectedProfile,
             settings.MouseSensorDpiConfirmed);
-        var syncHistory = RawAccelSyncSettingsHistory.Load();
+        var syncHistory = RawAccelSyncSettingsHistory.LoadForReview();
         var syncRecommendation = RawAccelSyncSettingsHistory.Recommendation(syncHistory);
         var syncPanel = new VPanel
         {
