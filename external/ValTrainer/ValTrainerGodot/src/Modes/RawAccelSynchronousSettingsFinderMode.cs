@@ -2280,7 +2280,8 @@ public sealed record RawAccelSyncProfileOrderSchedule(
     DateTimeOffset? LastCompletedUtc = null,
     int TargetSessionsPerCondition = 4,
     string PowerPlanId = "",
-    RawAccelSyncAcquisitionPolicy? AcquisitionPolicy = null);
+    RawAccelSyncAcquisitionPolicy? AcquisitionPolicy = null,
+    string CrossFactorPowerPlanId = "");
 
 public static class RawAccelSyncSettingsHistory
 {
@@ -2813,7 +2814,8 @@ public static class RawAccelSyncSettingsHistory
             && (schedule.SchemaVersion == 1
                 ? schedule.TargetSessionsPerCondition == RawAccelSyncProfileOrder.SessionsPerConditionPerBlock
                     && string.IsNullOrWhiteSpace(schedule.PowerPlanId)
-                : schedule.SchemaVersion is 2 or 3
+                    && string.IsNullOrWhiteSpace(schedule.CrossFactorPowerPlanId)
+                : schedule.SchemaVersion is 2 or 3 or 4
                     && schedule.TargetSessionsPerCondition >= RawAccelSyncProfileOrder.SessionsPerConditionPerBlock
                     && schedule.TargetSessionsPerCondition <= int.MaxValue / 2
                     && schedule.TargetSessionsPerCondition % RawAccelSyncProfileOrder.SessionsPerConditionPerBlock == 0
@@ -2822,7 +2824,10 @@ public static class RawAccelSyncSettingsHistory
                         ? schedule.AcquisitionPolicy == null
                         : RawAccelSyncAcquisitionPolicyValidation.Validate(
                             schedule.AcquisitionPolicy, schedule.ExperimentGroupId, out _)
-                            && schedule.AcquisitionPolicy!.RegisteredUtc < schedule.CreatedUtc));
+                            && schedule.AcquisitionPolicy!.RegisteredUtc < schedule.CreatedUtc)
+                    && (schedule.SchemaVersion == 4
+                        ? !string.IsNullOrWhiteSpace(schedule.CrossFactorPowerPlanId)
+                        : string.IsNullOrWhiteSpace(schedule.CrossFactorPowerPlanId)));
         if (schedule == null
             || !scheduleSchemaValid
             || string.IsNullOrWhiteSpace(schedule.ScheduleId)
@@ -2848,7 +2853,7 @@ public static class RawAccelSyncSettingsHistory
             return false;
         }
 
-        if (schedule!.SchemaVersion is 2 or 3)
+        if (schedule!.SchemaVersion is 2 or 3 or 4)
         {
             var plan = LoadPowerPlan(schedule.ExperimentGroupId);
             int candidateIndex = plan == null
@@ -2862,8 +2867,32 @@ public static class RawAccelSyncSettingsHistory
                 && string.Equals(plan.BaselineCandidateId, schedule.BaselineCandidateId, StringComparison.Ordinal)
                 && string.Equals(plan.BaselineProfileSignature, schedule.BaselineProfileSignature, StringComparison.Ordinal)
                 && string.Equals(plan.CandidateProfileSignatures[candidateIndex], schedule.CandidateProfileSignature, StringComparison.Ordinal)
-                && schedule.TargetSessionsPerCondition == plan.PlannedSessionsPerCondition
+                && schedule.TargetSessionsPerCondition >= plan.PlannedSessionsPerCondition
                 && schedule.CreatedUtc >= plan.RegisteredUtc;
+            if (planMatches && schedule.SchemaVersion == 4)
+            {
+                var crossFactorPlan = RawAccelSyncCrossFactorPowerPlanning.Load(schedule.ExperimentGroupId);
+                int effectiveTarget = crossFactorPlan == null
+                    ? plan.PlannedSessionsPerCondition
+                    : Math.Max(plan.PlannedSessionsPerCondition, crossFactorPlan.PlannedSessionsPerCondition);
+                int candidateIndex = crossFactorPlan == null ? -1
+                    : Array.FindIndex(crossFactorPlan.CandidateIds.ToArray(), id => id == schedule.CandidateId);
+                planMatches = crossFactorPlan != null
+                    && RawAccelSyncCrossFactorPowerPlanning.Validate(crossFactorPlan, schedule.ExperimentGroupId, out _)
+                    && string.Equals(crossFactorPlan.PlanId, schedule.CrossFactorPowerPlanId, StringComparison.Ordinal)
+                    && string.Equals(crossFactorPlan.ExperimentContextId, schedule.ExperimentContextId, StringComparison.Ordinal)
+                    && string.Equals(crossFactorPlan.BaselineCandidateId, schedule.BaselineCandidateId, StringComparison.Ordinal)
+                    && string.Equals(crossFactorPlan.BaselineProfileSignature, schedule.BaselineProfileSignature, StringComparison.Ordinal)
+                    && candidateIndex >= 0
+                    && string.Equals(crossFactorPlan.CandidateProfileSignatures[candidateIndex], schedule.CandidateProfileSignature, StringComparison.Ordinal)
+                    && schedule.TargetSessionsPerCondition == effectiveTarget
+                    && schedule.CreatedUtc >= crossFactorPlan.RegisteredUtc;
+            }
+            else if (planMatches && schedule.SchemaVersion is 2 or 3)
+            {
+                planMatches = schedule.TargetSessionsPerCondition == plan.PlannedSessionsPerCondition
+                    && RawAccelSyncCrossFactorPowerPlanning.Load(schedule.ExperimentGroupId) == null;
+            }
             if (!planMatches)
             {
                 reason = "The schedule does not match its immutable, pre-registered power plan.";
@@ -2913,6 +2942,34 @@ public static class RawAccelSyncSettingsHistory
             reason = "Register the six-endpoint power analysis and fixed-N stopping plan before creating a counterbalanced order. The plan cannot be added after scheduled data collection.";
             return false;
         }
+        bool usesOa72 = groupRecords.Any(x => x.IsBaseline && !x.IsHoldout
+            && string.Equals(x.TargetDesignId, RawAccelSyncCrossFactorDesign.DesignId, StringComparison.Ordinal));
+        var crossFactorPowerPlan = RawAccelSyncCrossFactorPowerPlanning.Load(groupId);
+        if (usesOa72 && (crossFactorPowerPlan == null
+            || !RawAccelSyncCrossFactorPowerPlanning.Validate(crossFactorPowerPlan, groupId, out string crossPowerError)))
+        {
+            reason = crossFactorPowerPlan == null
+                ? "OA72 screening requires its separate 30-endpoint interaction Power/MDE plan before the first scheduled session."
+                : "The OA72 interaction Power/MDE plan is invalid: " + crossPowerError;
+            return false;
+        }
+        if (!usesOa72 && crossFactorPowerPlan != null)
+        {
+            reason = "An OA72 interaction Power/MDE plan cannot be applied to a legacy target design.";
+            return false;
+        }
+        if (crossFactorPowerPlan != null
+            && (crossFactorPowerPlan.CandidateIds.Count != powerPlan.CandidateIds.Count
+                || !crossFactorPowerPlan.CandidateIds.SequenceEqual(powerPlan.CandidateIds)
+                || !crossFactorPowerPlan.CandidateProfileSignatures.SequenceEqual(powerPlan.CandidateProfileSignatures)))
+        {
+            reason = "The OA72 interaction plan candidate family does not match the primary six-endpoint Power plan.";
+            return false;
+        }
+        int effectiveTargetSessions = crossFactorPowerPlan == null
+            ? powerPlan.PlannedSessionsPerCondition
+            : Math.Max(powerPlan.PlannedSessionsPerCondition, crossFactorPowerPlan.PlannedSessionsPerCondition);
+
         var acquisitionPolicy = LoadAcquisitionPolicy(groupId);
         if (acquisitionPolicy == null)
         {
@@ -3018,8 +3075,11 @@ public static class RawAccelSyncSettingsHistory
                 .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
             if (screeningSchedules.Length != powerPlan.CandidateIds.Count
                 || screeningSchedules.Any(x => !IsProfileOrderScheduleComplete(x)
-                    || x.TargetSessionsPerCondition != powerPlan.PlannedSessionsPerCondition
-                    || !string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal)))
+                    || x.TargetSessionsPerCondition != effectiveTargetSessions
+                    || !string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal)
+                    || (crossFactorPowerPlan != null
+                        ? !string.Equals(x.CrossFactorPowerPlanId, crossFactorPowerPlan.PlanId, StringComparison.Ordinal)
+                        : !string.IsNullOrWhiteSpace(x.CrossFactorPowerPlanId))))
             {
                 reason = "All screening schedules in this group must be complete before creating the holdout schedule.";
                 return false;
@@ -3056,7 +3116,7 @@ public static class RawAccelSyncSettingsHistory
 
         int scheduleOrdinal = LoadProfileOrderSchedules().Count;
         var schedule = new RawAccelSyncProfileOrderSchedule(
-            3,
+            crossFactorPowerPlan == null ? 3 : 4,
             Guid.NewGuid().ToString("N"),
             groupId,
             baseline.ExperimentContextId,
@@ -3071,9 +3131,10 @@ public static class RawAccelSyncSettingsHistory
             DateTimeOffset.UtcNow,
             Array.Empty<string>(),
             null,
-            powerPlan.PlannedSessionsPerCondition,
+            effectiveTargetSessions,
             powerPlan.PlanId,
-            acquisitionPolicy);
+            acquisitionPolicy,
+            crossFactorPowerPlan?.PlanId ?? "");
         if (!ValidateProfileOrderSchedule(schedule, out reason)) return false;
 
         string path = ProfileOrderSchedulePath(groupId, candidateId, stage);
@@ -3361,7 +3422,8 @@ public static class RawAccelSyncSettingsHistory
                                  && !name.StartsWith("holdout-noninferiority-", StringComparison.Ordinal)
                                   && !name.StartsWith("power-plan-", StringComparison.Ordinal)
                                   && !name.StartsWith("task-priority-", StringComparison.Ordinal)
-                                  && !name.StartsWith("acquisition-policy-", StringComparison.Ordinal);
+                                  && !name.StartsWith("acquisition-policy-", StringComparison.Ordinal)
+                                  && !name.StartsWith("cross-factor-power-plan-", StringComparison.Ordinal);
                          })
                          .OrderByDescending(File.GetLastWriteTimeUtc).Take(Math.Clamp(maximumRuns, 1, 5000)))
             {
@@ -3369,7 +3431,7 @@ public static class RawAccelSyncSettingsHistory
                 {
                     using var stream = File.OpenRead(path);
                     var record = JsonSerializer.Deserialize<RawAccelSyncSettingsRunRecord>(stream);
-                    if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6 or 7, DriverProfileManuallyConfirmed: true })
+                    if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9, DriverProfileManuallyConfirmed: true })
                         result.Add(record);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
@@ -3402,7 +3464,7 @@ public static class RawAccelSyncSettingsHistory
                     {
                         using var stream = File.OpenRead(path);
                         var record = JsonSerializer.Deserialize<RawAccelSyncSettingsRunRecord>(stream, JsonOptions);
-                        if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6 or 7, DriverProfileManuallyConfirmed: true }
+                        if (record is { SchemaVersion: 1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9, DriverProfileManuallyConfirmed: true }
                             && string.Equals(record.RunId, runId, StringComparison.Ordinal))
                             result[runId] = record;
                     }
