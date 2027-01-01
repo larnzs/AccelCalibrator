@@ -1248,12 +1248,18 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         float k)
     {
         var powerPlan = RawAccelSyncSettingsHistory.LoadPowerPlan(groupId);
+        var crossFactorPowerPlan = RawAccelSyncCrossFactorPowerPlanning.Load(groupId);
+        bool usesOa72 = groupRecords.Any(x => x.IsBaseline
+            && x.TargetDesignId == RawAccelSyncCrossFactorDesign.DesignId);
+        int effectiveTargetSessions = powerPlan == null ? 0
+            : crossFactorPowerPlan == null ? powerPlan.PlannedSessionsPerCondition
+            : Math.Max(powerPlan.PlannedSessionsPerCondition, crossFactorPowerPlan.PlannedSessionsPerCondition);
         var panel = new VPanel
         {
             Title = "COUNTERBALANCED PROFILE ORDER",
             Caption = powerPlan == null
                 ? "IMMUTABLE ABBA/BAAB ORDER · POWER PLAN REQUIRED FOR NEW COMPARISONS"
-                : $"FIXED-N · {powerPlan.PlannedSessionsPerCondition} BASELINE + {powerPlan.PlannedSessionsPerCondition} CANDIDATE SESSIONS PER COMPARISON",
+                : $"FIXED-N · {effectiveTargetSessions} BASELINE + {effectiveTargetSessions} CANDIDATE SESSIONS PER COMPARISON",
             K = k,
         };
         var body = VBox(8 * k);
@@ -1284,11 +1290,16 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 AddRow(rows, "Persisted order", schedule.OrderPattern, UiTheme.Teal);
                 AddRow(rows, "Fixed-N progress", $"{completed}/{totalSessions} valid independent sessions",
                     completed == totalSessions ? UiTheme.Good : UiTheme.Warn);
-                AddRow(rows, "Power plan",
+                AddRow(rows, "Primary power plan",
                     schedule.SchemaVersion >= 2
                         ? schedule.PowerPlanId[..Math.Min(8, schedule.PowerPlanId.Length)] + " · fixed-N"
                         : "Legacy schedule · not power planned",
                     schedule.SchemaVersion >= 2 ? UiTheme.Teal : UiTheme.Warn);
+                AddRow(rows, "OA72 interaction plan",
+                    schedule.SchemaVersion >= 4
+                        ? schedule.CrossFactorPowerPlanId[..Math.Min(8, schedule.CrossFactorPowerPlanId.Length)] + " · 30 endpoints"
+                        : "Not registered for this schedule · interaction report stays exploratory",
+                    schedule.SchemaVersion >= 4 ? UiTheme.Good : UiTheme.Warn);
                 AddRow(rows, "Planned N per condition",
                     $"{schedule.TargetSessionsPerCondition} baseline + {schedule.TargetSessionsPerCondition} candidate",
                     UiTheme.Text);
@@ -1324,15 +1335,22 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                         && string.Equals(x.CandidateId, candidateId, StringComparison.Ordinal));
                     bool planIncludesCandidate = powerPlan != null
                         && powerPlan.CandidateIds.Contains(candidateId, StringComparer.Ordinal);
+                    bool crossFactorPlanReady = !usesOa72 || crossFactorPowerPlan != null
+                        && RawAccelSyncCrossFactorPowerPlanning.Validate(crossFactorPowerPlan, groupId, out _)
+                        && crossFactorPowerPlan.CandidateIds.Contains(candidateId, StringComparer.Ordinal);
                     eligible = hasBaseline && hasPreview && !groupRecords.Any(x => x.IsHoldout)
-                        && planIncludesCandidate;
+                        && planIncludesCandidate && crossFactorPlanReady;
                     explanation = eligible
-                        ? $"Power plan locked at N={powerPlan!.PlannedSessionsPerCondition} per condition. Create this candidate's screening order; exploratory previews are not included in the analysis."
+                        ? $"Primary and interaction Power/MDE plans are locked. Effective fixed N={effectiveTargetSessions} per condition; exploratory previews are not included in the analysis."
                         : !hasBaseline || !hasPreview
                             ? "A valid exploratory baseline and one valid run for this candidate are required first. These previews are not included in the analysis."
                             : powerPlan == null
-                                ? "Register and lock the power analysis and fixed-N stopping plan above before creating any candidate order."
-                                : "This candidate is not part of the immutable pre-registered comparison family. Start a new baseline group to add it.";
+                                ? "Register and lock the six-primary-endpoint Power plan first."
+                                : usesOa72 && !crossFactorPlanReady
+                                    ? "Register the separate 30-endpoint OA72 interaction Power/MDE plan before starting any scheduled run."
+                                    : !planIncludesCandidate
+                                        ? "This candidate is not part of the immutable primary comparison family. Start a new baseline group to add it."
+                                        : "This candidate cannot be scheduled under the current immutable plans.";
                 }
                 else
                 {
@@ -1346,15 +1364,20 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                             RawAccelSyncSettingsHistory.AggregateCandidates(screeningRecords), holdoutConfirmed: false)
                         : null;
                     bool isWinner = string.Equals(provisional?.CandidateId, candidateId, StringComparison.Ordinal);
+                    bool screeningFixedNComplete = crossFactorPowerPlan == null
+                        ? screeningSchedules.All(x => string.IsNullOrWhiteSpace(x.CrossFactorPowerPlanId)
+                            && x.TargetSessionsPerCondition == powerPlan?.PlannedSessionsPerCondition)
+                        : screeningSchedules.All(x => x.TargetSessionsPerCondition == effectiveTargetSessions
+                            && string.Equals(x.CrossFactorPowerPlanId, crossFactorPowerPlan.PlanId, StringComparison.Ordinal));
                     eligible = powerPlan != null
                         && screeningSchedules.Length == powerPlan.CandidateIds.Count
                         && screeningSchedules.All(RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete)
-                        && screeningSchedules.All(x => x.TargetSessionsPerCondition == powerPlan.PlannedSessionsPerCondition
-                            && string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal))
+                        && screeningSchedules.All(x => string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal))
+                        && screeningFixedNComplete
                         && margins != null
                         && isWinner;
                     explanation = eligible
-                        ? $"This candidate is the current provisional screening winner. The six holdout margins are registered; create its separate fixed-N holdout order (N={powerPlan!.PlannedSessionsPerCondition} per condition)."
+                        ? $"This candidate is the current provisional screening winner. The six holdout margins are registered; create its separate fixed-N holdout order (N={effectiveTargetSessions} per condition)."
                         : powerPlan == null
                             ? "Register the power analysis and fixed-N stopping plan before order collection."
                             : margins == null
