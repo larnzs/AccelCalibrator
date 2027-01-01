@@ -1748,7 +1748,8 @@ public static class RawAccelSynchronousSettingsFinderCheck
         Check("15.8 every Tracking condition validates observed distance, angular size, speed, timestamps and reversals",
             trackingSessionValidation.IsValid
             && trackingSessionValidation.Cells.Count == RawAccelSyncTrackingCrossFactorDesign.RowsPerSession
-            && trackingSessionValidation.Cells.All(x => x.SampleCount == 160 && x.ReversalCount >= 2));
+            && trackingSessionValidation.Cells.All(x => x.SampleCount == 160
+                && x.ReversalCount >= 2 && x.JitterResidualRmsRadii.HasValue));
         var trackingRecords = new List<RawAccelSyncSettingsRunRecord>();
         for (int session = 0; session < 3; session++)
         {
