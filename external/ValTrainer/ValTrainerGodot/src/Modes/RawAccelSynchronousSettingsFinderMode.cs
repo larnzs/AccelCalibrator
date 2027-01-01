@@ -32,7 +32,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
     const int LegacyFlickTargetCount = 18;
     const int LegacyMicroTargetCount = 24;
-    const float TrackingDuration = 20f;
+    const float LegacyTrackingDuration = 20f;
+    float trackingDuration = LegacyTrackingDuration;
     int flickTargetCount = LegacyFlickTargetCount;
     int microTargetCount = LegacyMicroTargetCount;
     string targetDesignId = "";
@@ -161,6 +162,14 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     float trackingPreviousError;
     bool trackingHasPrevious;
     int trackingSampleIndex;
+    IReadOnlyList<RawAccelSyncTrackingCrossFactorDesign.Condition> trackingCrossFactorSequence =
+        Array.Empty<RawAccelSyncTrackingCrossFactorDesign.Condition>();
+    IReadOnlyList<RawAccelSyncTrackingCrossFactorDesign.CellSummary> trackingCrossFactorCells =
+        Array.Empty<RawAccelSyncTrackingCrossFactorDesign.CellSummary>();
+    string trackingCrossFactorValidationStatus = "not-applicable";
+    int trackingCurrentSequenceIndex = -1;
+    float trackingPreviousYawOffset;
+    float trackingRowTransitionStartOffset;
 
     RawAccelSyncTaskMetrics? metrics;
     RawAccelSyncAcquisitionPolicy? acquisitionPolicy;
@@ -478,7 +487,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (phase == Phase.Tracking)
         {
             UpdateTracking(dt);
-            if (Now - trackingStartTime >= TrackingDuration)
+            if (Now - trackingStartTime >= trackingDuration)
                 BeginHumanFeedback("Tracking");
         }
     }
