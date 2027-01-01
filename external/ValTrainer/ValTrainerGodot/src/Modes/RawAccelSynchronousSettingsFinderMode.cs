@@ -1023,7 +1023,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         Event("rawaccel_sync_stage_start", 2);
         Event("rawaccel_sync_tracking_start", targetId,
             trackingCrossFactorSequence.Count > 0
-                ? trackingCrossFactorSequence[0].WorldDistance
+                ? (float)trackingCrossFactorSequence[0].WorldDistance
                 : trackingTargetDistance);
     }
 
@@ -3081,7 +3081,7 @@ public static class RawAccelSyncSettingsHistory
                 int effectiveTarget = crossFactorPlan == null
                     ? plan.PlannedSessionsPerCondition
                     : Math.Max(plan.PlannedSessionsPerCondition, crossFactorPlan.PlannedSessionsPerCondition);
-                int candidateIndex = crossFactorPlan == null ? -1
+                int crossFactorCandidateIndex = crossFactorPlan == null ? -1
                     : Array.FindIndex(crossFactorPlan.CandidateIds.ToArray(), id => id == schedule.CandidateId);
                 planMatches = crossFactorPlan != null
                     && RawAccelSyncCrossFactorPowerPlanning.Validate(crossFactorPlan, schedule.ExperimentGroupId, out _)
@@ -3089,8 +3089,8 @@ public static class RawAccelSyncSettingsHistory
                     && string.Equals(crossFactorPlan.ExperimentContextId, schedule.ExperimentContextId, StringComparison.Ordinal)
                     && string.Equals(crossFactorPlan.BaselineCandidateId, schedule.BaselineCandidateId, StringComparison.Ordinal)
                     && string.Equals(crossFactorPlan.BaselineProfileSignature, schedule.BaselineProfileSignature, StringComparison.Ordinal)
-                    && candidateIndex >= 0
-                    && string.Equals(crossFactorPlan.CandidateProfileSignatures[candidateIndex], schedule.CandidateProfileSignature, StringComparison.Ordinal)
+                    && crossFactorCandidateIndex >= 0
+                    && string.Equals(crossFactorPlan.CandidateProfileSignatures[crossFactorCandidateIndex], schedule.CandidateProfileSignature, StringComparison.Ordinal)
                     && schedule.TargetSessionsPerCondition == effectiveTarget
                     && schedule.CreatedUtc >= crossFactorPlan.RegisteredUtc;
             }
