@@ -1736,7 +1736,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
             });
         }
         var trackingInteractions = RawAccelSyncTrackingCrossFactorDesign.Analyze(trackingRecords);
-        Check("15.8 Tracking history aggregates 12 metric × factor-pair summaries at independent-session level",
+        Check("15.8 Tracking history aggregates 15 metric × factor-pair summaries at independent-session level",
             trackingInteractions.Count == 15
             && trackingInteractions.Where(x => x.MetricKey is "NormalizedErrorRms" or "NormalizedErrorP95" or "JitterResidualRmsRadii")
                 .All(x => x.ValidSessions == 3)
