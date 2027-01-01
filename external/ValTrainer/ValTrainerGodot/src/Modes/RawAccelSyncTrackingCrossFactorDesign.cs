@@ -194,6 +194,8 @@ public static class RawAccelSyncTrackingCrossFactorDesign
             return new(false, Array.Empty<CellSummary>(), new[] { "The Tracking target angular radius differs from the registered anchor." });
         var expectedByIndex = Build(sequence[0].TargetAngularRadiusDeg)
             .ToDictionary(x => x.RowIndex);
+        var sequenceSlotByRow = sequence.Select((condition, slot) => (condition.RowIndex, slot))
+            .ToDictionary(x => x.RowIndex, x => x.slot);
         var observed = samples?.Where(x => x.TrackingDesignRowIndex >= 0)
             .GroupBy(x => x.TrackingDesignRowIndex)
             .ToDictionary(x => x.Key, x => x.OrderBy(s => s.TimeSeconds).ToArray())
@@ -233,6 +235,15 @@ public static class RawAccelSyncTrackingCrossFactorDesign
             if (!identityValid)
             {
                 errors.Add($"Tracking row {condition.RowIndex} has a planned/observed geometry or velocity mismatch.");
+                continue;
+            }
+            int expectedSlot = sequenceSlotByRow[condition.RowIndex];
+            double expectedSegmentStart = expectedSlot * SegmentSeconds + TransitionSecondsPerRow;
+            double expectedSegmentEnd = (expectedSlot + 1) * SegmentSeconds;
+            if (rowSamples.Any(x => x.TimeSeconds < expectedSegmentStart - 0.05
+                || x.TimeSeconds > expectedSegmentEnd + 0.05))
+            {
+                errors.Add($"Tracking row {condition.RowIndex} samples do not belong to its registered sequence slot.");
                 continue;
             }
 
@@ -328,7 +339,8 @@ public static class RawAccelSyncTrackingCrossFactorDesign
                 && !string.IsNullOrWhiteSpace(x.OrderScheduleId)
                 && x.OrderStage == RawAccelSyncProfileOrder.StageScreening
                 && x.TrackingCrossFactorDesignId == DesignId
-                && x.TrackingCrossFactorValidationStatus.StartsWith("PASS", StringComparison.Ordinal)
+                && x.TrackingCrossFactorDesignVersion == Version
+                && (x.TrackingCrossFactorValidationStatus ?? "").StartsWith("PASS", StringComparison.Ordinal)
                 && x.TrackingCrossFactorCells is { Count: RowsPerSession })
             .GroupBy(x => x.RunId, StringComparer.Ordinal)
             .Select(x => x.First()).ToArray();
