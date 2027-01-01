@@ -1080,7 +1080,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             AddRow(body, "Sample-size method", plan.SampleSizeMethod, UiTheme.Dim);
             AddRow(body, "Stopping rule", plan.StoppingRule, UiTheme.Dim);
             AddRow(body, "Registration time", plan.RegisteredUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", Inv), UiTheme.Dim);
-            body.AddChild(Paragraph(L.T("This plan estimates independent-session variability of the per-session interaction RMS. It plans the two-sample difference between candidate and baseline, not whether a single profile's interaction RMS is different from zero. It uses a conservative independent-groups approximation and does not use within-pair covariance. The primary six-endpoint plan remains separate; the actual schedule N is the larger of the two plans."),
+            body.AddChild(Paragraph(L.T("This plan estimates independent-session variability of the per-session interaction RMS. It plans the two-sample difference between candidate and baseline, not whether a single profile's interaction RMS is different from zero. It uses an independent-groups normal approximation and does not model within-pair covariance; this is not guaranteed to be conservative when repeated-session covariance is unknown. The primary six-endpoint plan remains separate; the actual schedule N is the larger of the two plans."),
                 UiTheme.Body, 11, UiTheme.Warn));
             return panel;
         }
@@ -1107,6 +1107,8 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             return panel;
         }
 
+        body.AddChild(Paragraph(L.T("For rate outcomes, the unit is a proportion: 0.01 means one percentage point. For Micro endpoint error, the unit is target radii. MDE is an absolute candidate-minus-baseline difference in the mean session-level interaction RMS."),
+            UiTheme.Body, 11, UiTheme.Text));
         var definitions = RawAccelSyncCrossFactorPowerPlanning.EndpointDefinitions;
         AddRow(body, "Target design",
             $"{RawAccelSyncCrossFactorDesign.DesignId} · {definitions.Count} interaction outcomes",
