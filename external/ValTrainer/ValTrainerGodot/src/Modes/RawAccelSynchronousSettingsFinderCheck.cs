@@ -1671,6 +1671,12 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 double velocity = (leg & 1) == 0
                     ? condition.AngularSpeedDegPerSecond
                     : -condition.AngularSpeedDegPerSecond;
+                double legPosition = localTime % (2.0 * condition.ReversalIntervalSeconds);
+                double halfSweep = condition.SweepAmplitudeDeg / 2.0;
+                double observedTargetYaw = legPosition < condition.ReversalIntervalSeconds
+                    ? -halfSweep + condition.AngularSpeedDegPerSecond * legPosition
+                    : halfSweep - condition.AngularSpeedDegPerSecond
+                        * (legPosition - condition.ReversalIntervalSeconds);
                 double normalizedError = 0.15 + condition.DistanceLevel * 0.015
                     + condition.SpeedLevel * 0.01 + condition.ReversalLevel * 0.012
                     + (condition.DistanceLevel == condition.SpeedLevel ? 0.08 : 0.0);
@@ -1692,6 +1698,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
                     TrackingPlannedWorldDistance = condition.WorldDistance,
                     TrackingPlannedAngularSpeed = condition.AngularSpeedDegPerSecond,
                     TrackingPlannedReversalInterval = condition.ReversalIntervalSeconds,
+                    TrackingObservedTargetYawDeg = observedTargetYaw,
                 });
             }
         }
