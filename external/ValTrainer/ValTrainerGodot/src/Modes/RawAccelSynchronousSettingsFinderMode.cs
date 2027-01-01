@@ -3488,11 +3488,11 @@ public static class RawAccelSyncSettingsHistory
         if (schedules.Length == 0)
             return groupRecords.Where(x => !x.IsHoldout).ToArray();
 
-        var completedRunIds = schedules.SelectMany(x => x.CompletedRunIds).ToHashSet(StringComparer.Ordinal);
-        return groupRecords.Where(x => !x.IsHoldout
+        var committed = schedules.SelectMany(schedule => schedule.CompletedRunIds
+            .Select((runId, slot) => (schedule.ScheduleId, runId, slot))).ToHashSet();
+        return groupRecords.Where(x => !x.IsHoldout && x.ExperimentGroupId == experimentGroupId
                 && x.OrderStage == RawAccelSyncProfileOrder.StageScreening
-                && completedRunIds.Contains(x.RunId)
-                && schedules.Any(schedule => schedule.ScheduleId == x.OrderScheduleId))
+                && committed.Contains((x.OrderScheduleId, x.RunId, x.OrderSlotIndex)))
             .GroupBy(x => x.RunId, StringComparer.Ordinal)
             .Select(x => x.First())
             .ToArray();

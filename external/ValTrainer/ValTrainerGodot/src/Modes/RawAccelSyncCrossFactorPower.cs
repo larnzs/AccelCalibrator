@@ -71,6 +71,8 @@ public static class RawAccelSyncCrossFactorPowerPlanning
 {
     public const string SampleSizeMethod =
         "Balanced independent-session two-sample normal approximation with Bonferroni correction over candidate × 30 interaction hypotheses. Matched-session covariance is not used.";
+    public const string JointSampleSizeMethod =
+        "Balanced two-sample normal approximation with Bonferroni correction over candidate × 45 interactions (30 OA72 and 15 Tracking). Matched-session covariance is not used.";
     public const string FixedNStoppingRule =
         "Fixed N: no interim efficacy looks and no early stopping. Stop only after the planned number of valid independent sessions per condition; invalid attempts do not count. An inconclusive completed result remains inconclusive; retrospective sample extension is not permitted.";
     public const string MdeEstimand =
@@ -103,6 +105,10 @@ public static class RawAccelSyncCrossFactorPowerPlanning
                 BuildMetricKey(metric.Task, metric.Metric, pair.A, pair.B),
                 metric.Task, metric.Metric, pair.A, pair.B, metric.Unit)))
             .ToArray();
+
+    public static IReadOnlyList<EndpointDefinition> DefinitionsFor(bool includeTracking) =>
+        includeTracking ? EndpointDefinitions.Concat(RawAccelSyncTrackingCrossFactorDesign.PowerEndpoints).ToArray()
+            : EndpointDefinitions;
 
     public static string BuildMetricKey(string task, string metric, string factorA, string factorB) =>
         string.Join("|", task, metric, factorA, factorB);
@@ -144,8 +150,9 @@ public static class RawAccelSyncCrossFactorPowerPlanning
         out string reason)
     {
         reason = "";
-        var definitions = EndpointDefinitions;
-        if (plan == null || plan.SchemaVersion != 1
+        bool includeTracking = plan?.SchemaVersion == 2;
+        var definitions = DefinitionsFor(includeTracking);
+        if (plan == null || plan.SchemaVersion is not (1 or 2)
             || string.IsNullOrWhiteSpace(expectedGroupId)
             || !string.Equals(plan.ExperimentGroupId, expectedGroupId, StringComparison.Ordinal)
             || string.IsNullOrWhiteSpace(plan.PlanId)
@@ -167,11 +174,11 @@ public static class RawAccelSyncCrossFactorPowerPlanning
             || !double.IsFinite(plan.FamilywiseAlpha) || plan.FamilywiseAlpha <= 0 || plan.FamilywiseAlpha >= 0.5
             || !double.IsFinite(plan.TargetPower) || plan.TargetPower <= 0.5 || plan.TargetPower >= 1
             || plan.SimultaneousHypotheses != plan.CandidateIds.Count * definitions.Count
-            || plan.Endpoints == null || plan.Endpoints.Count != definitions.Count
+            || plan.Endpoints == null || plan.Endpoints.Count != definitions.Count || plan.Endpoints.Any(x => x == null)
             || plan.Endpoints.Select(x => x.MetricKey).Distinct(StringComparer.Ordinal).Count() != definitions.Count
             || string.IsNullOrWhiteSpace(plan.PilotDataSource)
             || string.IsNullOrWhiteSpace(plan.MdeRationale)
-            || !string.Equals(plan.SampleSizeMethod, SampleSizeMethod, StringComparison.Ordinal)
+            || !string.Equals(plan.SampleSizeMethod, includeTracking ? JointSampleSizeMethod : SampleSizeMethod, StringComparison.Ordinal)
             || !string.Equals(plan.StoppingRule, FixedNStoppingRule, StringComparison.Ordinal))
         {
             reason = "The cross-factor power plan failed schema, OA72 identity, multiplicity, fixed-N or required-input validation.";
@@ -226,7 +233,8 @@ public static class RawAccelSyncCrossFactorPowerPlanning
         string mdeRationale,
         IReadOnlyList<RawAccelSyncCrossFactorPowerEndpointInput> endpointInputs,
         out RawAccelSyncCrossFactorPowerPlan? savedPlan,
-        out string reason)
+        out string reason,
+        bool includeTracking = false)
     {
         savedPlan = null;
         reason = "";
@@ -308,13 +316,20 @@ public static class RawAccelSyncCrossFactorPowerPlanning
             }
         }
 
-        var definitions = EndpointDefinitions;
+        if (includeTracking && groupRecords.Any(x => x.Metrics.ValidBlocks > 0
+            && (x.IsBaseline || primaryPlan.CandidateIds.Contains(x.CandidateId))
+            && !RawAccelSyncTrackingCrossFactorDesign.HasValidCells(x)))
+        {
+            reason = "Tracking power requires the same complete, validated 27-condition design for every preview.";
+            return false;
+        }
+        var definitions = DefinitionsFor(includeTracking);
         if (endpointInputs == null || endpointInputs.Count != definitions.Count
             || endpointInputs.Any(x => x == null)
             || endpointInputs.Select(x => x.MetricKey).Distinct(StringComparer.Ordinal).Count() != definitions.Count
             || definitions.Any(x => !endpointInputs.Any(input => input.MetricKey == x.MetricKey)))
         {
-            reason = "Enter exactly one pilot session-level SD and one practical MDE for all 30 task × metric × factor-pair interaction outcomes.";
+            reason = $"Enter one session-level pilot SD and one practical MDE for each of the {definitions.Count} interaction outcomes.";
             return false;
         }
 
@@ -356,13 +371,13 @@ public static class RawAccelSyncCrossFactorPowerPlanning
         }
 
         var plan = new RawAccelSyncCrossFactorPowerPlan(
-            1, Guid.NewGuid().ToString("N"), groupId, baseline.ExperimentContextId,
+            includeTracking ? 2 : 1, Guid.NewGuid().ToString("N"), groupId, baseline.ExperimentContextId,
             RawAccelSyncCrossFactorDesign.DesignId, RawAccelSyncCrossFactorDesign.Version,
             baseline.CandidateId, baseline.ProfileSignature,
             primaryPlan.CandidateIds.ToArray(), primaryPlan.CandidateProfileSignatures.ToArray(),
             DateTimeOffset.UtcNow, familywiseAlpha, targetPower, hypotheses,
             endpointPlans, maximumRequired, planned.Value,
-            pilotDataSource.Trim(), mdeRationale.Trim(), SampleSizeMethod, FixedNStoppingRule);
+            pilotDataSource.Trim(), mdeRationale.Trim(), includeTracking ? JointSampleSizeMethod : SampleSizeMethod, FixedNStoppingRule);
 
         if (!Validate(plan, groupId, out reason)) return false;
         string? temporary = null;
@@ -387,16 +402,19 @@ public static class RawAccelSyncCrossFactorPowerPlanning
     public static IReadOnlyList<RawAccelSyncCrossFactorPowerComparison> Compare(
         IReadOnlyList<RawAccelSyncSettingsRunRecord> records,
         RawAccelSyncCrossFactorPowerPlan plan,
-        string candidateId)
+        string candidateId,
+        int effectiveTarget = 0)
     {
-        int candidateIndex = plan == null ? -1
-            : Array.FindIndex(plan.CandidateIds.ToArray(), x => string.Equals(x, candidateId, StringComparison.Ordinal));
-        if (!Validate(plan, plan?.ExperimentGroupId ?? "", out _)
-            || candidateIndex < 0)
+        if (plan == null || !Validate(plan, plan.ExperimentGroupId, out _))
             return Array.Empty<RawAccelSyncCrossFactorPowerComparison>();
+        int candidateIndex = Array.IndexOf(plan.CandidateIds.ToArray(), candidateId);
+        if (candidateIndex < 0) return Array.Empty<RawAccelSyncCrossFactorPowerComparison>();
+        int target = Math.Max(effectiveTarget, plan.PlannedSessionsPerCondition);
         string candidateSignature = plan.CandidateProfileSignatures[candidateIndex];
 
-        var candidateRuns = records.Where(x => x.OrderStage == RawAccelSyncProfileOrder.StageScreening
+        var candidateRuns = records.Where(x => x.ExperimentGroupId == plan.ExperimentGroupId
+            && !x.IsHoldout && x.DriverProfileManuallyConfirmed && string.IsNullOrWhiteSpace(x.InteractionStudyId)
+            && x.OrderStage == RawAccelSyncProfileOrder.StageScreening
             && x.OrderPairCandidateId == candidateId
             && !string.IsNullOrWhiteSpace(x.OrderScheduleId)
             && x.TargetDesignId == plan.TargetDesignId
@@ -410,12 +428,16 @@ public static class RawAccelSyncCrossFactorPowerPlanning
             && RawAccelSyncCrossFactorDesign.ValidateRun(x.TrialCaptures, x.TargetDesignId).IsValid)
             .ToArray();
         if (candidateRuns.Length == 0) return Array.Empty<RawAccelSyncCrossFactorPowerComparison>();
-        string scheduleId = candidateRuns[0].OrderScheduleId;
-        candidateRuns = candidateRuns.Where(x => x.OrderScheduleId == scheduleId).ToArray();
-        var sessionValues = RawAccelSyncCrossFactorDesign.GetSessionInteractionValues(candidateRuns);
-        var results = new List<RawAccelSyncCrossFactorPowerComparison>(EndpointDefinitions.Count);
+        if (candidateRuns.Select(x => x.OrderScheduleId).Distinct(StringComparer.Ordinal).Count() != 1)
+            return Array.Empty<RawAccelSyncCrossFactorPowerComparison>();
+        candidateRuns = candidateRuns.DistinctBy(x => x.RunId).ToArray();
+        var sessionValues = RawAccelSyncCrossFactorDesign.GetSessionInteractionValues(candidateRuns).ToList();
+        if (plan.SchemaVersion == 2)
+            sessionValues.AddRange(RawAccelSyncTrackingCrossFactorDesign.SessionValues(candidateRuns));
+        var definitions = DefinitionsFor(plan.SchemaVersion == 2);
+        var results = new List<RawAccelSyncCrossFactorPowerComparison>(definitions.Count);
 
-        foreach (var definition in EndpointDefinitions)
+        foreach (var definition in definitions)
         {
             var baseline = sessionValues.Where(x => x.MetricKey == definition.MetricKey && x.IsBaseline)
                 .Select(x => x.InteractionRms).ToArray();
@@ -425,15 +447,14 @@ public static class RawAccelSyncCrossFactorPowerPlanning
             var endpoint = plan.Endpoints.First(x => x.MetricKey == definition.MetricKey);
             // Fixed-N inference is intentionally unavailable until both independent arms
             // have reached the pre-registered count. No interim efficacy looks are reported.
-            bool fixedNReached = baseline.Count(double.IsFinite) >= plan.PlannedSessionsPerCondition
-                && candidate.Count(double.IsFinite) >= plan.PlannedSessionsPerCondition;
+            bool fixedNReached = baseline.Count(double.IsFinite) == target && candidate.Count(double.IsFinite) == target;
             var interval = fixedNReached
                 ? RawAccelSyncStatistics.IndependentMeanDifferenceConfidenceInterval(
                     baseline, candidate, plan.FamilywiseAlpha, plan.SimultaneousHypotheses)
                 : null;
 
             string status = !fixedNReached
-                ? $"INCONCLUSIVE · fixed-N incomplete (need {plan.PlannedSessionsPerCondition} per condition)"
+                ? $"INCONCLUSIVE · fixed-N incomplete (need {target} per condition)"
                 : interval == null ? "INCONCLUSIVE · insufficient independent sessions or estimable variance"
                 : interval.LowerBound > endpoint.SmallestMeaningfulDifference
                     || interval.UpperBound < -endpoint.SmallestMeaningfulDifference

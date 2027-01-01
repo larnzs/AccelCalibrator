@@ -17,7 +17,11 @@ public enum RawAccelSyncFactor
 public enum RawAccelSyncFactorPair
 {
     SyncSpeedMotivity,
-    GammaSmooth
+    GammaSmooth,
+    MotivityGamma,
+    SyncSpeedGamma,
+    SyncSpeedSmooth,
+    MotivitySmooth
 }
 
 public sealed record RawAccelSyncFactorialCell(
@@ -103,12 +107,24 @@ public static class RawAccelSyncFactorialInteraction
     public static IReadOnlyList<(string MetricKey, string DisplayName, string Unit, bool HigherIsBetter)> Endpoints =>
         RawAccelSyncPowerPlanning.EndpointDefinitions;
 
-    public static string PairLabel(RawAccelSyncFactorPair pair) => pair switch
+    // Keep the first two persisted enum values stable. Use one mapping for setup,
+    // UI and validation so a saved pair can never be interpreted as another pair.
+    public static (RawAccelSyncFactor A, RawAccelSyncFactor B) Factors(RawAccelSyncFactorPair pair) => pair switch
     {
-        RawAccelSyncFactorPair.SyncSpeedMotivity => "Sync Speed × Motivity",
-        RawAccelSyncFactorPair.GammaSmooth => "Gamma × Smooth",
-        _ => pair.ToString()
+        RawAccelSyncFactorPair.SyncSpeedMotivity => (RawAccelSyncFactor.SyncSpeed, RawAccelSyncFactor.Motivity),
+        RawAccelSyncFactorPair.GammaSmooth => (RawAccelSyncFactor.Gamma, RawAccelSyncFactor.Smooth),
+        RawAccelSyncFactorPair.MotivityGamma => (RawAccelSyncFactor.Motivity, RawAccelSyncFactor.Gamma),
+        RawAccelSyncFactorPair.SyncSpeedGamma => (RawAccelSyncFactor.SyncSpeed, RawAccelSyncFactor.Gamma),
+        RawAccelSyncFactorPair.SyncSpeedSmooth => (RawAccelSyncFactor.SyncSpeed, RawAccelSyncFactor.Smooth),
+        RawAccelSyncFactorPair.MotivitySmooth => (RawAccelSyncFactor.Motivity, RawAccelSyncFactor.Smooth),
+        _ => throw new ArgumentOutOfRangeException(nameof(pair))
     };
+
+    public static string PairLabel(RawAccelSyncFactorPair pair)
+    {
+        var (a, b) = Factors(pair);
+        return $"{a} × {b}".Replace("SyncSpeed", "Sync Speed");
+    }
 
     public static bool TryCreate(
         RawAccelSyncSettingsRunRecord source,
@@ -142,15 +158,12 @@ public static class RawAccelSyncFactorialInteraction
             return false;
         }
 
-        RawAccelSyncFactor factorA = pair == RawAccelSyncFactorPair.SyncSpeedMotivity
-            ? RawAccelSyncFactor.SyncSpeed : RawAccelSyncFactor.Gamma;
-        RawAccelSyncFactor factorB = pair == RawAccelSyncFactorPair.SyncSpeedMotivity
-            ? RawAccelSyncFactor.Motivity : RawAccelSyncFactor.Smooth;
-        if (pair is not (RawAccelSyncFactorPair.SyncSpeedMotivity or RawAccelSyncFactorPair.GammaSmooth))
+        if (!Enum.IsDefined(pair))
         {
-            reason = "Only the two first-line interaction pairs are supported.";
+            reason = "Unknown interaction factor pair.";
             return false;
         }
+        var (factorA, factorB) = Factors(pair);
 
         string sourceSignature = RawAccelSynchronousSettingsFinderMode.BuildProfileSignature(source, source.Profile);
         if (!string.Equals(source.ProfileSignature, sourceSignature, StringComparison.Ordinal)
@@ -173,7 +186,7 @@ public static class RawAccelSyncFactorialInteraction
             reason = "The selected axis must be enabled and use Synchronous mode.";
             return false;
         }
-        if (pair == RawAccelSyncFactorPair.SyncSpeedMotivity)
+        if (factorA == RawAccelSyncFactor.SyncSpeed)
         {
             bool neutral = baseline.Combined
                 ? NearOne(baseline.DomainX) && NearOne(baseline.DomainY)
@@ -182,7 +195,7 @@ public static class RawAccelSyncFactorialInteraction
                     && NearOne(axis == RawAccelSyncTuningAxis.X ? baseline.RangeX : baseline.RangeY);
             if (!neutral)
             {
-                reason = "Sync Speed × Motivity requires Domain = 1 and Range = 1 on the tested curve.";
+                reason = $"{PairLabel(pair)} requires Domain = 1 and Range = 1 on the tested curve.";
                 return false;
             }
         }
@@ -379,9 +392,7 @@ public static class RawAccelSyncFactorialInteraction
             || string.IsNullOrWhiteSpace(p.SourceExperimentGroupId) || string.IsNullOrWhiteSpace(p.SourceBaselineRunId)
             || string.IsNullOrWhiteSpace(p.ExperimentContextId) || string.IsNullOrWhiteSpace(p.BaselineCandidateId)
             || string.IsNullOrWhiteSpace(p.BaselineProfileSignature)
-            || p.FactorPair is not (RawAccelSyncFactorPair.SyncSpeedMotivity or RawAccelSyncFactorPair.GammaSmooth)
-            || p.FactorA != (p.FactorPair == RawAccelSyncFactorPair.SyncSpeedMotivity ? RawAccelSyncFactor.SyncSpeed : RawAccelSyncFactor.Gamma)
-            || p.FactorB != (p.FactorPair == RawAccelSyncFactorPair.SyncSpeedMotivity ? RawAccelSyncFactor.Motivity : RawAccelSyncFactor.Smooth)
+            || !Enum.IsDefined(p.FactorPair) || Factors(p.FactorPair) != (p.FactorA, p.FactorB)
             || p.Axis is not (RawAccelSyncTuningAxis.X or RawAccelSyncTuningAxis.Y)
             || (p.Cells != null && p.Cells.Count > 0 && p.Cells[0]?.Profile?.Combined == true
                 && p.Axis != RawAccelSyncTuningAxis.X)

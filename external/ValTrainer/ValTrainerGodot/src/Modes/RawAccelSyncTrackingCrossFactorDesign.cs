@@ -105,6 +105,34 @@ public static class RawAccelSyncTrackingCrossFactorDesign
             x => x.ResponseLagMs),
     };
 
+    static readonly (int A, int B)[] FactorPairs = { (0, 1), (0, 2), (1, 2) };
+
+    internal static IEnumerable<RawAccelSyncCrossFactorPowerPlanning.EndpointDefinition> PowerEndpoints =>
+        from metric in Metrics
+        from pair in FactorPairs
+        let first = FactorNames[pair.A]
+        let second = FactorNames[pair.B]
+        select new RawAccelSyncCrossFactorPowerPlanning.EndpointDefinition(
+            RawAccelSyncCrossFactorPowerPlanning.BuildMetricKey("Tracking", metric.Key, first, second),
+            "Tracking", metric.Key, first, second, metric.Unit);
+
+    internal static IEnumerable<RawAccelSyncCrossFactorDesign.SessionInteractionValue> SessionValues(
+        IEnumerable<RawAccelSyncSettingsRunRecord> runs)
+    {
+        foreach (var run in runs.Where(HasValidCells))
+        foreach (var metric in Metrics)
+        foreach (var pair in FactorPairs)
+        {
+            var result = ComputeInteraction(run.TrackingCrossFactorCells!, metric, pair);
+            if (result is not { } value) continue;
+            string first = FactorNames[pair.A], second = FactorNames[pair.B];
+            yield return new RawAccelSyncCrossFactorDesign.SessionInteractionValue(
+                run.RunId, run.CandidateId, run.IsBaseline,
+                RawAccelSyncCrossFactorPowerPlanning.BuildMetricKey("Tracking", metric.Key, first, second),
+                "Tracking", metric.Label, first, second, value.Rms, value.MaximumAbsolute);
+        }
+    }
+
     public static IReadOnlyList<Condition> Build(double referenceAngularRadiusDeg)
     {
         if (!double.IsFinite(referenceAngularRadiusDeg) || referenceAngularRadiusDeg <= 0
@@ -208,10 +236,14 @@ public static class RawAccelSyncTrackingCrossFactorDesign
             .ToDictionary(x => x.RowIndex);
         var sequenceSlotByRow = sequence.Select((condition, slot) => (condition.RowIndex, slot))
             .ToDictionary(x => x.RowIndex, x => x.slot);
-        var observed = samples?.Where(x => x.TrackingDesignRowIndex >= 0)
+        if (samples == null || samples.Count == 0
+            || samples.Any(x => x == null || x.Task != "Tracking" || x.TrackingDesignRowIndex < 0
+                || !double.IsFinite(x.TimeSeconds) || !double.IsFinite(x.NormalizedError))
+            || samples.Zip(samples.Skip(1), (previous, next) => next.TimeSeconds <= previous.TimeSeconds).Any(x => x))
+            return new(false, Array.Empty<CellSummary>(), new[] { "Tracking requires finite samples in strictly increasing capture order." });
+        var observed = samples
             .GroupBy(x => x.TrackingDesignRowIndex)
-            .ToDictionary(x => x.Key, x => x.OrderBy(s => s.TimeSeconds).ToArray())
-            ?? new Dictionary<int, RawAccelSyncAimSample[]>();
+            .ToDictionary(x => x.Key, x => x.ToArray());
         if (observed.Count != RowsPerSession)
             errors.Add($"Only {observed.Count}/{RowsPerSession} planned Tracking segments contain samples.");
 
@@ -274,7 +306,10 @@ public static class RawAccelSyncTrackingCrossFactorDesign
                 continue;
             }
             double medianInterval = Median(intervals);
-            if (!double.IsFinite(medianInterval) || intervals.Any(x => x > Math.Max(0.05, medianInterval * 3.0)))
+            double maximumGap = Math.Max(0.05, medianInterval * 3.0);
+            if (!double.IsFinite(medianInterval) || intervals.Any(x => x > maximumGap)
+                || rowSamples[0].TimeSeconds - expectedSegmentStart > maximumGap
+                || expectedSegmentEnd - rowSamples[^1].TimeSeconds > maximumGap)
             {
                 errors.Add($"Tracking row {condition.RowIndex} contains a scored-sample gap beyond the integrity limit.");
                 continue;
@@ -350,6 +385,29 @@ public static class RawAccelSyncTrackingCrossFactorDesign
         return new(complete && errors.Count == 0, summaries, errors);
     }
 
+    internal static bool HasValidCells(RawAccelSyncSettingsRunRecord run)
+    {
+        if (run.TrackingCrossFactorDesignId != DesignId || run.TrackingCrossFactorDesignVersion != Version
+            || !(run.TrackingCrossFactorValidationStatus ?? "").StartsWith("PASS", StringComparison.Ordinal)
+            || run.TrackingCrossFactorCells is not { Count: RowsPerSession } cells)
+            return false;
+
+        var indices = new HashSet<int>();
+        foreach (var cell in cells)
+        {
+            if (cell == null || cell.RowIndex is < 0 or >= RowsPerSession || !indices.Add(cell.RowIndex)
+                || cell.DistanceLevel != cell.RowIndex / 9 || cell.SpeedLevel != cell.RowIndex / 3 % 3
+                || cell.ReversalLevel != cell.RowIndex % 3 || cell.SampleCount < 120 || cell.ReversalCount < 2
+                || cell.WorldDistance != Distances[cell.DistanceLevel]
+                || cell.AngularSpeedDegPerSecond != AngularSpeeds[cell.SpeedLevel]
+                || cell.ReversalIntervalSeconds != ReversalIntervals[cell.ReversalLevel]
+                || cell.SweepAmplitudeDeg != cell.AngularSpeedDegPerSecond * cell.ReversalIntervalSeconds
+                || cell.NormalizedErrorRms is not { } rms || !double.IsFinite(rms) || rms < 0)
+                return false;
+        }
+        return true;
+    }
+
     public static IReadOnlyList<InteractionSummary> Analyze(
         IReadOnlyList<RawAccelSyncSettingsRunRecord> records)
     {
@@ -358,16 +416,14 @@ public static class RawAccelSyncTrackingCrossFactorDesign
                 && x.Metrics.ValidBlocks > 0
                 && !string.IsNullOrWhiteSpace(x.OrderScheduleId)
                 && x.OrderStage == RawAccelSyncProfileOrder.StageScreening
-                && x.TrackingCrossFactorDesignId == DesignId
-                && x.TrackingCrossFactorDesignVersion == Version
-                && (x.TrackingCrossFactorValidationStatus ?? "").StartsWith("PASS", StringComparison.Ordinal)
-                && x.TrackingCrossFactorCells is { Count: RowsPerSession })
+                && HasValidCells(x))
             .GroupBy(x => x.RunId, StringComparer.Ordinal)
             .Select(x => x.First()).ToArray();
 
+        if (valid.Length == 0) return Array.Empty<InteractionSummary>();
         var output = new List<InteractionSummary>();
         foreach (var metric in Metrics)
-        foreach (var pair in new[] { (A: 0, B: 1), (A: 0, B: 2), (A: 1, B: 2) })
+        foreach (var pair in FactorPairs)
         {
             var values = valid.Select(run => ComputeInteraction(run.TrackingCrossFactorCells!, metric, pair))
                 .Where(x => x.HasValue).Select(x => x!.Value).ToArray();

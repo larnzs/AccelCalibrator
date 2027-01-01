@@ -82,7 +82,6 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             bool usesCurrentProtocol = groupRecords.Any(x => x.SchemaVersion >= 4
                 || !string.IsNullOrWhiteSpace(x.OrderScheduleId));
             var recommendation = RawAccelSyncSettingsHistory.Recommendation(groupRecords, marginPolicy);
-            var candidates = RawAccelSyncSettingsHistory.AggregateCandidates(groupRecords);
             var uncertaintyByCandidate = RawAccelSyncSettingsHistory.Uncertainty(groupRecords)
                 .ToDictionary(x => x.CandidateId, StringComparer.Ordinal);
             var screeningSchedules = RawAccelSyncSettingsHistory.LoadProfileOrderSchedules(group.Key)
@@ -99,6 +98,11 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                         ? string.IsNullOrWhiteSpace(x.CrossFactorPowerPlanId)
                         : string.Equals(x.CrossFactorPowerPlanId, crossFactorPowerPlan.PlanId, StringComparison.Ordinal)));
             bool withholdScreeningOutcomes = (usesCurrentProtocol || powerPlan != null) && !fixedNScreeningComplete;
+            // Preserve the preview cards for setup. Only committed screening slots
+            // may supply outcomes once the complete comparison family is unblinded.
+            var screeningRecords = RawAccelSyncSettingsHistory.OrderScreeningRecords(groupRecords, group.Key);
+            var candidates = RawAccelSyncSettingsHistory.AggregateCandidates(
+                fixedNScreeningComplete ? screeningRecords : groupRecords);
             string parameter = recommendation.Reasons.FirstOrDefault(x => x.StartsWith("Controlled parameter:", StringComparison.Ordinal))
                 ?? "Parameter not identified yet";
 
@@ -144,7 +148,8 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     .OrderByDescending(x => x.CreatedUtc).ToArray();
                 var latest = candidateRecords[0];
                 var axis = latest.Profile.X;
-                var validScreeningRecords = candidateRecords.Where(x => !x.IsHoldout && x.Metrics.ValidBlocks > 0).ToArray();
+                var validScreeningRecords = screeningRecords.Where(x => x.CandidateId == candidate.CandidateId
+                    && x.Metrics.ValidBlocks > 0 && !withholdScreeningOutcomes).ToArray();
                 var candidateCaptures = validScreeningRecords
                     .SelectMany(x => x.TrialCaptures ?? Array.Empty<RawAccelSyncTrialCapture>())
                     .ToArray();
@@ -247,7 +252,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 AddRow(rows, "Saved trajectory payload · latest run",
                     $"{latest.TrialCaptures?.Count ?? 0} discrete trials · {latest.TrialCaptures?.Sum(x => x.Samples.Count) ?? 0} frame samples · {latest.TrackingAnalysis?.Geometry.ValidSampleCount ?? 0} tracking samples", UiTheme.Text);
                 AddRow(rows, "Pooled descriptive screening trajectory payload (not independent n)",
-                    $"{candidateCaptures.Length} discrete trials · {candidateCaptures.Sum(x => x.Samples.Count)} frame samples across {candidateRecords.Count(x => !x.IsHoldout && x.Metrics.ValidBlocks > 0)} valid sessions",
+                    $"{candidateCaptures.Length} discrete trials · {candidateCaptures.Sum(x => x.Samples.Count)} frame samples across {validScreeningRecords.Length} valid sessions",
                     UiTheme.Text);
                 foreach (var stratum in candidateStrata.OrderBy(x => x.Task, StringComparer.Ordinal)
                              .ThenBy(x => x.SummaryDimension, StringComparer.Ordinal)
@@ -405,12 +410,12 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 AddRow(rows, "Transition width ratio", curve.TransitionWidthRatio?.ToString("0.###", Inv) ?? "—", UiTheme.Text);
                 AddRow(rows, "Steepest transition speed", curve.SteepestTransitionSpeed?.ToString("0.###", Inv) ?? "—", UiTheme.Text);
                 AddRow(rows, "Maximum response elasticity", curve.MaximumResponseElasticity?.ToString("0.###", Inv) ?? "—", UiTheme.Text);
-                if (string.Equals(latest.TargetDesignId, RawAccelSyncCrossFactorDesign.DesignId, StringComparison.Ordinal))
+                if (!withholdScreeningOutcomes && string.Equals(latest.TargetDesignId, RawAccelSyncCrossFactorDesign.DesignId, StringComparison.Ordinal))
                     card.AddChild(BuildCrossFactorAnalysisPanel(
-                        groupRecords, candidate.CandidateId, crossFactorPowerPlan, powerPlan?.FamilywiseAlpha, k));
-                if (string.Equals(latest.TrackingCrossFactorDesignId,
+                        screeningRecords, candidate.CandidateId, crossFactorPowerPlan, powerPlan?.FamilywiseAlpha, effectiveTargetSessions, k));
+                if (!withholdScreeningOutcomes && string.Equals(latest.TrackingCrossFactorDesignId,
                     RawAccelSyncTrackingCrossFactorDesign.DesignId, StringComparison.Ordinal))
-                    card.AddChild(BuildTrackingCrossFactorPanel(candidateRecords, k));
+                    card.AddChild(BuildTrackingCrossFactorPanel(validScreeningRecords, crossFactorPowerPlan?.SchemaVersion == 2, k));
                 body.AddChild(card);
             }
 
@@ -424,6 +429,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         string candidateId,
         RawAccelSyncCrossFactorPowerPlan? powerPlan,
         double? primaryFamilywiseAlpha,
+        int effectiveTargetSessions,
         float k)
     {
         var panel = new VPanel
@@ -440,7 +446,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         var summaries = RawAccelSyncCrossFactorDesign.Analyze(candidateRecords, familywiseAlpha);
         var confirmatoryComparisons = powerPlan == null
             ? Array.Empty<RawAccelSyncCrossFactorPowerComparison>()
-            : RawAccelSyncCrossFactorPowerPlanning.Compare(groupRecords, powerPlan, candidateId).ToArray();
+            : RawAccelSyncCrossFactorPowerPlanning.Compare(groupRecords, powerPlan, candidateId, effectiveTargetSessions).ToArray();
         int independentSessions = candidateRecords
             .Where(x => !x.IsHoldout && x.Metrics.ValidBlocks > 0
                 && !string.IsNullOrWhiteSpace(x.OrderScheduleId)
@@ -518,6 +524,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
 
     Control BuildTrackingCrossFactorPanel(
         IReadOnlyList<RawAccelSyncSettingsRunRecord> candidateRecords,
+        bool trackingRegistered,
         float k)
     {
         var panel = new VPanel
@@ -533,9 +540,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             .Where(x => !x.IsHoldout && x.Metrics.ValidBlocks > 0
                 && !string.IsNullOrWhiteSpace(x.OrderScheduleId)
                 && x.OrderStage == RawAccelSyncProfileOrder.StageScreening
-                && x.TrackingCrossFactorDesignId == RawAccelSyncTrackingCrossFactorDesign.DesignId
-                && x.TrackingCrossFactorValidationStatus.StartsWith("PASS", StringComparison.Ordinal)
-                && x.TrackingCrossFactorCells is { Count: RawAccelSyncTrackingCrossFactorDesign.RowsPerSession })
+                && RawAccelSyncTrackingCrossFactorDesign.HasValidCells(x))
             .Select(x => x.RunId).Distinct(StringComparer.Ordinal).Count();
 
         AddRow(body, "Design / independent screening sessions",
@@ -551,8 +556,10 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             "Tracking error and sample-count-weighted jitter RMS are preserved across valid scored segments; per-cell P95/reversal/reacquisition summaries are rolled up at session level; spectra remain unavailable for this segmented trace.",
             UiTheme.Text);
         AddRow(body, "Interpretation",
-            "Exploratory per-session interaction RMS; no Tracking-specific interaction Power/MDE plan is registered.",
-            UiTheme.Warn);
+            trackingRegistered
+                ? "Tracking is registered. See adjusted candidate contrasts in the interaction panel. Missing outcomes stay inconclusive."
+                : "Exploratory per-session interaction RMS. Tracking interactions were not pre-registered.",
+            trackingRegistered ? UiTheme.Text : UiTheme.Warn);
 
         if (summaries.Count == 0)
         {
@@ -676,8 +683,9 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             UiTheme.Body, 13, UiTheme.Dim));
 
         var pair = new OptionButton { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        pair.AddItem("Sync Speed × Motivity");
-        pair.AddItem("Gamma × Smooth");
+        foreach (var option in Enum.GetValues<RawAccelSyncFactorPair>())
+            pair.AddItem(RawAccelSyncFactorialInteraction.PairLabel(option), (int)option);
+        pair.Selected = 0;
         body.AddChild(Paragraph(L.T("Factor pair"), UiTheme.Body, 12, UiTheme.Dim));
         body.AddChild(pair);
 
@@ -785,8 +793,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 endpointInputs.Add(new(definition.MetricKey, sd, mde));
             }
 
-            var selectedPair = pair.Selected == 0
-                ? RawAccelSyncFactorPair.SyncSpeedMotivity : RawAccelSyncFactorPair.GammaSmooth;
+            var selectedPair = (RawAccelSyncFactorPair)pair.GetSelectedId();
             var selectedAxis = axis.Selected == 1 ? RawAccelSyncTuningAxis.Y : RawAccelSyncTuningAxis.X;
             if (!RawAccelSyncFactorialInteraction.TryCreate(
                     sourceBaseline, selectedPair, selectedAxis, a1, b1,
@@ -1048,7 +1055,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         var panel = new VPanel
         {
             Title = "15.7 · INTERACTION POWER / MDE PRE-REGISTRATION",
-            Caption = "30 OA72 SESSION-LEVEL OUTCOMES · CANDIDATE × ENDPOINT MULTIPLICITY · FIXED-N",
+            Caption = "OA72 AND OPTIONAL TRACKING · SESSION-LEVEL INTERACTION OUTCOMES",
             K = k,
         };
         var body = VBox(6 * k);
@@ -1110,11 +1117,14 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         body.AddChild(Paragraph(L.T("For rate outcomes, the unit is a proportion: 0.01 means one percentage point. For Micro endpoint error, the unit is target radii. MDE is an absolute candidate-minus-baseline difference in the mean session-level interaction RMS."),
             UiTheme.Body, 11, UiTheme.Text));
         var definitions = RawAccelSyncCrossFactorPowerPlanning.EndpointDefinitions;
+        var combinedDefinitions = RawAccelSyncCrossFactorPowerPlanning.DefinitionsFor(true);
+        var includeTracking = new CheckBox { Text = "Pre-register all 15 Tracking interactions with OA72" };
+        body.AddChild(includeTracking);
         AddRow(body, "Target design",
             $"{RawAccelSyncCrossFactorDesign.DesignId} · {definitions.Count} interaction outcomes",
             UiTheme.Teal);
-        AddRow(body, "Candidate comparisons / hypotheses",
-            $"{primaryPlan.CandidateIds.Count} / {primaryPlan.CandidateIds.Count * definitions.Count}",
+        AddRow(body, "Hypotheses · OA72 / with Tracking",
+            $"{primaryPlan.CandidateIds.Count * definitions.Count} / {primaryPlan.CandidateIds.Count * combinedDefinitions.Count}",
             UiTheme.Text);
         body.AddChild(Paragraph(L.T("For every outcome, enter the standard deviation across independent pilot sessions and the smallest practically meaningful absolute candidate-minus-baseline change in the mean session-level interaction RMS. Do not use the within-session model residual as the pilot SD. Use pilot sessions that match the current target design, task and analysis pipeline; do not substitute trial/frame counts."),
             UiTheme.Body, 12, UiTheme.Text));
@@ -1151,16 +1161,21 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
 
         var endpointPanel = new VPanel
         {
-            Title = "30 PRE-DECLARED INTERACTION ENDPOINTS",
+            Title = "INTERACTION ENDPOINTS",
             Caption = "Pilot SD and absolute MDE in the native unit of each interaction RMS",
             K = k,
         };
         var rows = VBox(4 * k);
         endpointPanel.AddChild(rows);
         var fields = new Dictionary<string, (LineEdit Sd, LineEdit Mde)>(StringComparer.Ordinal);
-        foreach (var definition in definitions)
+        foreach (var definition in combinedDefinitions)
         {
             var row = new VBoxContainer();
+            if (definition.Task == "Tracking")
+            {
+                row.Visible = false;
+                includeTracking.Toggled += visible => row.Visible = visible;
+            }
             row.AddChild(new Label
             {
                 Text = $"{definition.Task} · {definition.Metric} · {definition.FactorA} × {definition.FactorB} · {definition.Unit}",
@@ -1188,7 +1203,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         }
         body.AddChild(endpointPanel);
 
-        body.AddChild(Paragraph(L.T("Planning uses a balanced independent two-sample normal approximation with Bonferroni correction over candidate × 30 outcomes. Matched-session covariance is not used. N is rounded to complete four-per-condition ABBA/BAAB blocks; the six-primary-endpoint Power plan remains independent."),
+        body.AddChild(Paragraph(L.T("Planning uses a balanced independent two-sample normal approximation with Bonferroni correction over candidate × 30 outcomes, or candidate × 45 when Tracking is included. Matched-session covariance is not used. N is rounded to complete four-per-condition ABBA/BAAB blocks; the six-primary-endpoint Power plan remains independent."),
             UiTheme.Body, 11, UiTheme.Dim));
         var save = new Button
         {
@@ -1197,7 +1212,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         };
         var status = new Label
         {
-            Text = "All 30 pilot SD/MDE pairs, alpha, power, pilot source and rationale are required. No defaults are supplied.",
+            Text = "Enter a pilot SD and MDE for each visible outcome, alpha, power, pilot source and rationale. Tracking registration locks with OA72.",
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
@@ -1220,8 +1235,9 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 status.Text = "Enter the independent-session pilot source and practical MDE rationale.";
                 return;
             }
-            var endpointInputs = new List<RawAccelSyncCrossFactorPowerEndpointInput>(definitions.Count);
-            foreach (var definition in definitions)
+            var selectedDefinitions = includeTracking.ButtonPressed ? combinedDefinitions : definitions;
+            var endpointInputs = new List<RawAccelSyncCrossFactorPowerEndpointInput>(selectedDefinitions.Count);
+            foreach (var definition in selectedDefinitions)
             {
                 var pair = fields[definition.MetricKey];
                 if (!Parse(pair.Sd, out double sd) || sd <= 0
@@ -1235,7 +1251,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
 
             if (RawAccelSyncCrossFactorPowerPlanning.TrySave(
                 groupRecords, alpha, power, sourceInput.Text, rationaleInput.Text,
-                endpointInputs, out _, out string reason))
+                endpointInputs, out _, out string reason, includeTracking.ButtonPressed))
                 Main.I.ShowRawAccelSyncSettingsHistory();
             else status.Text = reason;
         };
@@ -1300,7 +1316,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     schedule.SchemaVersion >= 2 ? UiTheme.Teal : UiTheme.Warn);
                 AddRow(rows, "OA72 interaction plan",
                     schedule.SchemaVersion >= 4
-                        ? schedule.CrossFactorPowerPlanId[..Math.Min(8, schedule.CrossFactorPowerPlanId.Length)] + " · 30 endpoints"
+                        ? schedule.CrossFactorPowerPlanId[..Math.Min(8, schedule.CrossFactorPowerPlanId.Length)] + $" · {crossFactorPowerPlan?.Endpoints.Count} endpoints"
                         : "Not registered for this schedule · interaction report stays exploratory",
                     schedule.SchemaVersion >= 4 ? UiTheme.Good : UiTheme.Warn);
                 AddRow(rows, "Planned N per condition",

@@ -1282,6 +1282,25 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 factorialAcquisitionPolicy with { MicroStableDwellMs = 140 },
                 out _)
             && RawAccelSyncSettingsHistory.LoadAcquisitionPolicy(factorialGroupId) == factorialAcquisitionPolicy);
+        foreach (var pairOption in Enum.GetValues<RawAccelSyncFactorPair>())
+        {
+            var (factorA, factorB) = RawAccelSyncFactorialInteraction.Factors(pairOption);
+            double Alternative(RawAccelSyncFactor factor) => factor switch
+            {
+                RawAccelSyncFactor.SyncSpeed => factorialProfile.X.SyncSpeed + 1,
+                RawAccelSyncFactor.Motivity => factorialProfile.X.Motivity + 0.2,
+                RawAccelSyncFactor.Gamma => factorialProfile.X.Gamma + 0.1,
+                _ => factorialProfile.X.Smooth < 0.5 ? 0.8 : 0.2
+            };
+            Check($"15.6 all four cells preserve the registered factors for {pairOption}",
+                RawAccelSyncFactorialInteraction.TryCreate(
+                    factorialBaseline, pairOption, RawAccelSyncTuningAxis.X,
+                    Alternative(factorA), Alternative(factorB), 0.05, 0.8,
+                    factorialInputs, "synthetic pilot", "synthetic effects", 1, 1,
+                    out var pairPlan, out _)
+                && RawAccelSyncFactorialInteraction.Validate(pairPlan, out _)
+                && !RawAccelSyncFactorialInteraction.Validate(pairPlan! with { FactorA = factorB }, out _));
+        }
         string? schemaSevenPath = null;
         var schemaSevenRun = factorialBaseline with
         {
@@ -1767,6 +1786,12 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && trackingSessionValidation.Cells.Count == RawAccelSyncTrackingCrossFactorDesign.RowsPerSession
             && trackingSessionValidation.Cells.All(x => x.SampleCount == 160
                 && x.ReversalCount >= 2 && x.JitterResidualRmsRadii.HasValue));
+        var outOfOrder = trackingSyntheticSamples.ToArray();
+        (outOfOrder[1], outOfOrder[2]) = (outOfOrder[2], outOfOrder[1]);
+        Check("15.8 invalid capture order and truncated row edges cannot be repaired by sorting",
+            !RawAccelSyncTrackingCrossFactorDesign.ValidateAndSummarize(outOfOrder, trackingSequenceA).IsValid
+            && !RawAccelSyncTrackingCrossFactorDesign.ValidateAndSummarize(
+                trackingSyntheticSamples.Skip(18).ToArray(), trackingSequenceA).IsValid);
         var trackingRecords = new List<RawAccelSyncSettingsRunRecord>();
         for (int session = 0; session < 3; session++)
         {
@@ -1800,6 +1825,41 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && trackingInteractions.Where(x => x.MetricKey is "NormalizedErrorRms" or "NormalizedErrorP95" or "JitterResidualRmsRadii")
                 .All(x => x.ValidSessions == 3)
             && trackingInteractions.Any(x => x.MeanInteractionRms is > 0));
+
+        var invalidCells = trackingRecords[0].TrackingCrossFactorCells!.ToArray();
+        invalidCells[1] = invalidCells[0];
+        Check("Tracking duplicate cells fail validation without corrupting History",
+            !RawAccelSyncTrackingCrossFactorDesign.HasValidCells(trackingRecords[0] with { TrackingCrossFactorCells = invalidCells }));
+        var jointDefinitions = RawAccelSyncCrossFactorPowerPlanning.DefinitionsFor(true);
+        int jointHypotheses = jointDefinitions.Count * interactionPlan.CandidateIds.Count;
+        int jointN = RawAccelSyncStatistics.RequiredSessionsPerCondition(
+            interactionPilotSd, interactionMde, interactionAlpha, interactionPower, jointHypotheses)!.Value;
+        var jointPlan = interactionPlan with
+        {
+            SchemaVersion = 2,
+            SampleSizeMethod = RawAccelSyncCrossFactorPowerPlanning.JointSampleSizeMethod,
+            SimultaneousHypotheses = jointHypotheses,
+            Endpoints = jointDefinitions.Select(d => new RawAccelSyncCrossFactorPowerEndpointPlan(
+                d.MetricKey, d.Task, d.Metric, d.FactorA, d.FactorB, d.Unit,
+                interactionPilotSd, interactionMde, jointN)).ToArray(),
+            MaximumRequiredSessionsPerCondition = jointN,
+            PlannedSessionsPerCondition = RawAccelSyncCrossFactorPowerPlanning.RoundToBalancedSessionsPerCondition(jointN)!.Value,
+        };
+        var jointRecords = powerComparisonRecords.Select(record => record with
+        {
+            TrackingCrossFactorDesignId = RawAccelSyncTrackingCrossFactorDesign.DesignId,
+            TrackingCrossFactorDesignVersion = RawAccelSyncTrackingCrossFactorDesign.Version,
+            TrackingCrossFactorValidationStatus = trackingSessionValidation.Status,
+            TrackingCrossFactorCells = trackingSessionValidation.Cells
+        }).ToArray();
+        var jointResults = RawAccelSyncCrossFactorPowerPlanning.Compare(jointRecords, jointPlan, "cross-factor-a");
+        Check("Joint registration locks 30 OA72 and 15 Tracking outcomes with a 45 × candidate family",
+            jointHypotheses == 135 && jointN >= interactionRequired
+            && RawAccelSyncCrossFactorPowerPlanning.Validate(jointPlan, jointPlan.ExperimentGroupId, out _)
+            && !RawAccelSyncCrossFactorPowerPlanning.Validate(jointPlan with { SchemaVersion = 1 }, jointPlan.ExperimentGroupId, out _)
+            && jointResults.Count == 45 && jointResults.Count(x => x.Task == "Tracking") == 15
+            && jointResults.Any(x => x.Task == "Tracking" && x.BaselineSessions == 3 && x.CandidateSessions == 3)
+            && jointResults.All(x => x.Estimate == null));
 
         Console.WriteLine(failures == 0
             ? "[rawaccel-sync-check] RESULT: PASS"
