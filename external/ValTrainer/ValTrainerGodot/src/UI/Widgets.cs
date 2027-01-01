@@ -388,7 +388,7 @@ public abstract partial class ScreenBase : Control
 
     public override void _Process(double delta)
     {
-        if (GetViewportRect().Size != builtFor) Rebuild();
+        if (GetViewportRect().Size != builtFor) ResizeLayout();
         Tick((float)delta);
     }
 
@@ -398,6 +398,8 @@ public abstract partial class ScreenBase : Control
     void OnLanguageChanged() => Callable.From(() => { if (IsInsideTree()) Rebuild(); }).CallDeferred();
 
     protected virtual void Tick(float dt) { }
+
+    protected virtual void ResizeLayout() => Rebuild();
 
     protected void Rebuild()
     {
@@ -431,7 +433,12 @@ public abstract partial class ScreenBase : Control
 
     protected VButton Btn(string label, VButton.Look look, Action onClick, float w = 0, float h = 52, float fontPx = 20)
     {
-        var b = new VButton { Label = label, Kind = look, K = K, FontPx = fontPx, CustomMinimumSize = new Vector2(w * K, h * K) };
+        var b = new VButton
+        {
+            Label = label, Kind = look, K = K, FontPx = fontPx,
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+            CustomMinimumSize = new Vector2(w * K, Math.Max(26, h * K)),
+        };
         b.Pressed += onClick;
         return b;
     }

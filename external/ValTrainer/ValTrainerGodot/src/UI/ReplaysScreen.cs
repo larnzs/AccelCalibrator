@@ -126,16 +126,17 @@ public partial class ReplaysScreen : ScreenBase
         var body = VBox(10 * k);
         panel.AddChild(body);
 
-        var toolbar = HBox(8 * k);
+        var toolbar = new HFlowContainer();
+        toolbar.AddThemeConstantOverride("h_separation", (int)(8 * k));
+        toolbar.AddThemeConstantOverride("v_separation", (int)(8 * k));
         toolbar.AddChild(FilterButton("ALL", Filter.All));
         toolbar.AddChild(FilterButton("3D WORLD", Filter.ThreeD));
         toolbar.AddChild(FilterButton("TIMELINE", Filter.Timeline));
-        toolbar.AddChild(Spacer(8 * k, 0));
         search = new LineEdit
         {
             PlaceholderText = L.T("Search mode, map, weapon or session ID…"),
             Text = searchText,
-            CustomMinimumSize = new Vector2(300 * k, 34 * k),
+            CustomMinimumSize = new Vector2(Math.Max(210, 300 * k), Math.Max(26, 36 * k)),
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             ClearButtonEnabled = true,
         };
@@ -153,7 +154,7 @@ public partial class ReplaysScreen : ScreenBase
         }, 104, 34, 13));
         body.AddChild(toolbar);
 
-        countLabel = Lbl("", UiTheme.Body, 12, UiTheme.Faint);
+        countLabel = Paragraph("", UiTheme.Body, 12, UiTheme.Faint);
         body.AddChild(countLabel);
 
         var scroll = new ScrollContainer
@@ -384,9 +385,9 @@ public partial class ReplaysScreen : ScreenBase
             countLabel.Text = L.F($"SHOWING {pageCount} OF {visible.Count} MATCHING REPLAYS · {entries.Count} SAVED TOTAL");
         if (visible.Count == 0)
         {
-            rows.AddChild(Lbl(entries.Count == 0 ? "NO SAVED REPLAYS YET" : "NO REPLAYS MATCH THIS FILTER",
+            rows.AddChild(Paragraph(entries.Count == 0 ? "NO SAVED REPLAYS YET" : "NO REPLAYS MATCH THIS FILTER",
                 UiTheme.Display, 22, UiTheme.Faint));
-            rows.AddChild(Lbl("Complete a drill or a Sens Finder test. New live runs are added automatically.",
+            rows.AddChild(Paragraph("Complete a drill or a Sens Finder test. New live runs are added automatically.",
                 UiTheme.Body, 14, UiTheme.Dim));
             return;
         }
@@ -401,35 +402,38 @@ public partial class ReplaysScreen : ScreenBase
                 Fill = new Color(0.055f, 0.085f, 0.12f, index++ % 2 == 0 ? 0.9f : 0.72f),
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
             };
-            var row = HBox(14 * K);
+            bool compact = GetViewportRect().Size.X < 1050;
+            BoxContainer row = compact ? VBox(10 * K) : HBox(14 * K);
             row.CustomMinimumSize = new Vector2(0, 50 * K);
             panel.AddChild(row);
 
-            var mode = Lbl(ModeTitle(entry.Run.Mode), UiTheme.Display, 18, UiTheme.Text);
-            mode.CustomMinimumSize = new Vector2(220 * K, 0);
+            var mode = Paragraph(ModeTitle(entry.Run.Mode), UiTheme.Display, 18, UiTheme.Text);
+            mode.VerticalAlignment = VerticalAlignment.Center;
+            mode.CustomMinimumSize = new Vector2(180 * K, 0);
             mode.SizeFlagsHorizontal = SizeFlags.ExpandFill;
             row.AddChild(mode);
 
             var details = VBox(3 * K);
             details.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            details.SizeFlagsStretchRatio = 1.7f;
             string when = entry.Run.When.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
             string dpi = entry.Run.Dpi > 0 ? $"{entry.Run.Dpi} DPI" : "DPI —";
             string sensLabel = entry.Run.Mode == "rawaccel_sensfinder" ? "BASE SENS" : "SENS";
             string sens = entry.Run.Sens > 0 ? $"{sensLabel} {entry.Run.Sens:0.000}" : $"{sensLabel} —";
             string duration = $"{entry.Run.Duration:0.0}s";
             details.AddChild(Lbl(when, UiTheme.Body, 13, UiTheme.Text));
-            details.AddChild(Lbl($"{sens} · {dpi} · {entry.Run.Weapon} · {entry.Run.Map} · {duration}",
+            details.AddChild(Paragraph($"{sens} · {dpi} · {entry.Run.Weapon} · {entry.Run.Map} · {duration}",
                 UiTheme.Body, 11.5f, UiTheme.Faint));
             if (entry.AimAccuracy?.OnTargetTimePercent is { } accuracy)
             {
-                var accuracyLabel = Lbl($"AIM ACCURACY {accuracy:0.0}% · {entry.AimAccuracy.TaskKind.ToUpperInvariant()}",
+                var accuracyLabel = Paragraph($"AIM ACCURACY {accuracy:0.0}% · {entry.AimAccuracy.TaskKind.ToUpperInvariant()}",
                     UiTheme.HudWide, 10.5f, accuracy >= 80 ? UiTheme.Good : accuracy >= 60 ? UiTheme.Warn : UiTheme.Text);
                 accuracyLabel.TooltipText = L.T("Time-weighted share of valid same-target Replay intervals where the recorded aim-ray centre was inside the target's angular hitbox. It is not pixel overlap of the crosshair artwork.");
                 details.AddChild(accuracyLabel);
             }
             else
             {
-                var accuracyLabel = Lbl(metricsReady ? "AIM ACCURACY —" : "AIM ACCURACY LOADING…",
+                var accuracyLabel = Paragraph(metricsReady ? "AIM ACCURACY —" : "AIM ACCURACY LOADING…",
                     UiTheme.HudWide, 10.5f, UiTheme.Faint);
                 accuracyLabel.TooltipText = metricsReady
                     ? L.T("No time-weighted target-hitbox accuracy report is available for this Replay, usually because it predates this metric or has no valid target-focused intervals.")
@@ -438,21 +442,25 @@ public partial class ReplaysScreen : ScreenBase
             }
             row.AddChild(details);
 
+            var actions = HBox(12 * K);
+            row.AddChild(actions);
             var availability = Lbl(entry.Has3D ? "3D REPLAY" : "TIMELINE",
                 UiTheme.HudWide, 12, entry.Has3D ? UiTheme.Good : UiTheme.Teal);
             availability.CustomMinimumSize = new Vector2(112 * K, 0);
             availability.VerticalAlignment = VerticalAlignment.Center;
-            row.AddChild(availability);
+            availability.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            actions.AddChild(availability);
 
             var sizeMb = Lbl(entry.Bytes > 0 ? $"{entry.Bytes / (1024d * 1024d):0.0} MB" : "—",
                 UiTheme.Body, 11, UiTheme.Dim);
             sizeMb.CustomMinimumSize = new Vector2(62 * K, 0);
             sizeMb.VerticalAlignment = VerticalAlignment.Center;
-            row.AddChild(sizeMb);
+            actions.AddChild(sizeMb);
 
             var open = Btn("OPEN REPLAY", VButton.Look.Secondary, () => OpenEntry(entry), 142, 38, 13);
             open.SizeFlagsVertical = SizeFlags.ShrinkCenter;
-            row.AddChild(open);
+            open.CustomMinimumSize = new Vector2(Math.Max(104, 142 * K), Math.Max(26, 38 * K));
+            actions.AddChild(open);
             rows.AddChild(panel);
         }
 

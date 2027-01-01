@@ -90,7 +90,7 @@ public partial class ProfileScreen : ScreenBase
         if (!testLogOnly) CoachData.Request();
         profile = CoachData.Ready;
         if (!testLogOnly) RequestArchiveData();
-        if (StandaloneSensitivity || (showSensHistory && showSensTestLog))
+        if (StandaloneSensitivity)
             RequestSensFinderHistory();
         base._Ready();
     }
@@ -253,24 +253,18 @@ public partial class ProfileScreen : ScreenBase
         var col = (VBoxContainer)root.GetChild(0);
         col.AddChild(StandaloneSensitivity ? SensitivityHeaderRow() : HeaderRow());
 
+        // The explicit test log must not depend on Coach readiness or the last drill's mode.
+        if (StandaloneSensitivity && showSensHistory && showSensTestLog)
+        {
+            col.AddChild(SensFinderTestHistoryPanel());
+            return;
+        }
         if (profile == null)
         {
-            if (StandaloneSensitivity && showSensHistory && showSensTestLog)
-            {
-                col.AddChild(SensFinderTestHistoryPanel());
-                return;
-            }
             col.AddChild(Loading(StandaloneSensitivity ? "LOADING SENSITIVITY DATA…" : "ANALYSING YOUR RUNS…"));
             return;
         }
         var p = profile;
-        if (StandaloneSensitivity)
-        {
-            var sensitivity = SensPanel(p, archiveData?.RecentMetrics.FirstOrDefault());
-            sensitivity.SizeFlagsVertical = SizeFlags.ExpandFill;
-            col.AddChild(sensitivity);
-            return;
-        }
         var pageScroll = new ScrollContainer
         {
             SizeFlagsVertical = SizeFlags.ExpandFill,
@@ -278,6 +272,13 @@ public partial class ProfileScreen : ScreenBase
             VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
         };
         col.AddChild(pageScroll);
+        if (StandaloneSensitivity)
+        {
+            var sensitivity = SensPanel(p, archiveData?.RecentMetrics.FirstOrDefault());
+            sensitivity.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            pageScroll.AddChild(sensitivity);
+            return;
+        }
         // Keep both Coach columns readable. At compact desktop widths, stack the columns instead
         // of squeezing the right-side guidance cards into a narrow strip.
         bool stackedColumns = GetViewportRect().Size.X < 1320f;
@@ -903,8 +904,7 @@ public partial class ProfileScreen : ScreenBase
 
         panelRows.AddChild(Para("Counts, angles, rates and normalized errors have hover definitions. Full frame-by-frame values remain in the Replay report.",
             UiTheme.Body, 12.5f, UiTheme.Faint));
-        var actionRow = HBox(8 * k);
-        actionRow.AddChild(Expander());
+        var actionRow = new HFlowContainer { Alignment = FlowContainer.AlignmentMode.End };
         var replay = Btn("VIEW ALL METRICS IN REPLAY", VButton.Look.Secondary,
             () => OpenLatestMetricsReplay(latest.ReplayFile), 230, 36, 12);
         replay.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
@@ -942,8 +942,7 @@ public partial class ProfileScreen : ScreenBase
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
         var panelRows = panel.Stack();
-        var profile = latest?.RawAccelProfile;
-        if (profile == null)
+        if (latest?.RawAccelProfile is not { } profile)
         {
             panelRows.AddChild(Para(latest?.RawAccelProfileStatus ?? "No run profile snapshot is available yet.",
                 UiTheme.Body, 13, UiTheme.Dim));
@@ -1082,16 +1081,15 @@ public partial class ProfileScreen : ScreenBase
 
     Control SensPanel(SkillProfile p, RunMetricsOverview? latestRun)
     {
-        if (latestRun?.Mode == "rawaccel_sensfinder")
+        if (showSensHistory && !showSensTestLog)
+            return p.SensHistory == null ? SensHistoryEmptyPanel()
+                : SensHistoryPanel(p.SensHistoryBy?.GetValueOrDefault(historyBy) ?? p.SensHistory);
+        if (!StandaloneSensitivity && latestRun?.Mode == "rawaccel_sensfinder")
             return RawAccelBaseSensPanel(latestRun);
-
 
         float k = K;
         var a = p.Sens;
         bool has = a != null && a.RecommendedSens > 0;
-        if (showSensHistory && showSensTestLog) return SensFinderTestHistoryPanel();
-        if (showSensHistory && p.SensHistory != null) return SensHistoryPanel(p.SensHistoryBy?.GetValueOrDefault(historyBy) ?? p.SensHistory);
-        if (showSensHistory) return SensHistoryEmptyPanel();
         var panel = new VPanel
         {
             Title = "SENSITIVITY",
@@ -1109,7 +1107,9 @@ public partial class ProfileScreen : ScreenBase
         if (StandaloneSensitivity && RawAccelRecommendationPanel() is { } rawAccelRecommendation)
             v.AddChild(rawAccelRecommendation);
 
-        var row = HBox(12 * k);
+        var row = new HFlowContainer();
+        row.AddThemeConstantOverride("h_separation", (int)(12 * k));
+        row.AddThemeConstantOverride("v_separation", (int)(6 * k));
         v.AddChild(row);
         if (has && a!.Direction != "keep")
         {
@@ -1125,7 +1125,7 @@ public partial class ProfileScreen : ScreenBase
         var note = Para(L.T("ValTrainer can't change Valorant's settings — set it in Valorant: Settings → General → Mouse → Sensitivity."),
             UiTheme.Body, 12.5f, UiTheme.Faint);
         note.SizeFlagsVertical = SizeFlags.ShrinkCenter;
-        row.AddChild(note);
+        v.AddChild(note);
         return panel;
     }
 
@@ -1141,6 +1141,7 @@ public partial class ProfileScreen : ScreenBase
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
         var panelRows = panel.Stack();
+        panelRows.AddChild(SensTabs(false));
         var grid = new GridContainer
         {
             Columns = GetViewportRect().Size.X < 920f ? 1 : 2,
@@ -1222,8 +1223,7 @@ public partial class ProfileScreen : ScreenBase
         note.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         note.TooltipText = "The active kernel-driver profile is not programmatically verified. Configured DPI / polling values are not hardware read-back, and game-observed mouse deltas are not guaranteed raw HID counts.";
         panelRows.AddChild(note);
-        var footer = HBox(8 * k);
-        footer.AddChild(Expander());
+        var footer = new HFlowContainer { Alignment = FlowContainer.AlignmentMode.End };
         var replay = Btn("OPEN THIS RUN IN REPLAY", VButton.Look.Secondary,
             () => OpenLatestMetricsReplay(latestRun.ReplayFile), 190, 36, 12);
         replay.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
@@ -1266,11 +1266,11 @@ public partial class ProfileScreen : ScreenBase
             var row = HBox(10 * k);
             var info = VBox(2 * k);
             info.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-            var summary = Lbl($"{run.When.ToLocalTime():yyyy-MM-dd HH:mm} · BASE {search.StartingBaseSens:0.000} → {search.RecommendedBaseSens:0.000} · {search.Confidence}",
+            var summary = Para($"{run.When.ToLocalTime():yyyy-MM-dd HH:mm} · BASE {search.StartingBaseSens:0.000} → {search.RecommendedBaseSens:0.000} · {search.Confidence}",
                 UiTheme.HudWide, 11, UiTheme.Text);
             summary.TooltipText = "Starting and recommended Base Sens from the saved Raw Accel Sens Finder report. This is the game's base value before the velocity-dependent curve.";
             info.AddChild(summary);
-            var detail = Lbl($"BEST {search.BestObservedBaseSens:0.000} · RANGE {search.NearBestRangeMinBaseSens:0.000}–{search.NearBestRangeMaxBaseSens:0.000} · {search.TestedBaseSens.Count} CANDIDATES · {(search.Confirmed ? "CONFIRMED" : "UNCONFIRMED")}",
+            var detail = Para($"BEST {search.BestObservedBaseSens:0.000} · RANGE {search.NearBestRangeMinBaseSens:0.000}–{search.NearBestRangeMaxBaseSens:0.000} · {search.TestedBaseSens.Count} CANDIDATES · {(search.Confirmed ? "CONFIRMED" : "UNCONFIRMED")}",
                 UiTheme.Body, 10.5f, UiTheme.Dim);
             detail.TooltipText = "Best observed candidate, near-best tested interval, number of unique candidates, and whether the final recommendation passed confirmation.";
             info.AddChild(detail);

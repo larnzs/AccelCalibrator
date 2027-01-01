@@ -41,16 +41,28 @@ public partial class ProfileScreen
     Control SensTabs(bool history, bool testLog = false)
     {
         float k = K;
-        var row = HBox(8 * k);
+        var row = new HFlowContainer();
+        row.AddThemeConstantOverride("h_separation", (int)(8 * k));
+        row.AddThemeConstantOverride("v_separation", (int)(6 * k));
         VButton Tab(string label, bool on, bool toHistory, bool toTestLog, float w)
         {
             var b = new VButton { Label = label, Kind = VButton.Look.Select, Selected = on, K = k, FontPx = 14, CustomMinimumSize = new Vector2(w * k, 34 * k) };
             b.Pressed += () =>
             {
+                if (toTestLog && !StandaloneSensitivity)
+                {
+                    OpenSensTestHistory();
+                    return;
+                }
                 if (showSensHistory == toHistory && showSensTestLog == toTestLog) return;
                 showSensHistory = toHistory;
                 showSensTestLog = toTestLog;
                 if (toTestLog) RequestSensFinderHistory();
+                else if (StandaloneSensitivity)
+                {
+                    if (profile == null) CoachData.Request();
+                    if (archiveData == null && archiveDataTask == null) RequestArchiveData();
+                }
                 Rebuild();
             };
             return b;
@@ -69,7 +81,9 @@ public partial class ProfileScreen
     Control HistoryByRow()
     {
         float k = K;
-        var row = HBox(6 * k);
+        var row = new HFlowContainer();
+        row.AddThemeConstantOverride("h_separation", (int)(6 * k));
+        row.AddThemeConstantOverride("v_separation", (int)(6 * k));
         var cap = Lbl(L.T("COMPARE BY"), UiTheme.HudWide, 11, UiTheme.Dim);
         cap.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         row.AddChild(cap);
@@ -103,7 +117,7 @@ public partial class ProfileScreen
         v.AddChild(HistoryByRow());
 
         var (head, col) = HistoryHeadline(h);
-        v.AddChild(Lbl(head, UiTheme.Display, 24, col));
+        v.AddChild(Para(head, UiTheme.Display, 24, col));
         if (HistoryText(h) is { Length: > 0 } text) v.AddChild(Para(text, UiTheme.Body, 15, new Color(UiTheme.Text, 0.85f)));
 
         var rows = HistoryRowsOf(h, StandaloneSensitivity);
@@ -163,13 +177,19 @@ public partial class ProfileScreen
         var body = VBox(8 * k);
         panel.AddChild(body);
 
-        var metrics = HBox(20 * k);
+        var metrics = new GridContainer
+        {
+            Columns = GetViewportRect().Size.X < 1100 || !StandaloneSensitivity ? 2 : 4,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        metrics.AddThemeConstantOverride("h_separation", (int)(16 * k));
+        metrics.AddThemeConstantOverride("v_separation", (int)(12 * k));
         void Metric(string title, string value, Color tint)
         {
             var block = VBox(2 * k);
             block.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-            block.AddChild(Lbl(L.N(title), UiTheme.HudWide, 10.5f, UiTheme.Dim));
-            block.AddChild(Lbl(value, UiTheme.Display, 25, tint));
+            block.AddChild(Para(L.N(title), UiTheme.HudWide, 10.5f, UiTheme.Dim));
+            block.AddChild(Para(value, UiTheme.Display, 25, tint));
             metrics.AddChild(block);
         }
 
@@ -189,7 +209,9 @@ public partial class ProfileScreen
             UiTheme.Body, 12, UiTheme.Warn);
         body.AddChild(note);
 
-        var actions = HBox(10 * k);
+        var actions = new HFlowContainer();
+        actions.AddThemeConstantOverride("h_separation", (int)(10 * k));
+        actions.AddThemeConstantOverride("v_separation", (int)(6 * k));
         VButton? use = null;
         use = Btn("USE AS SAVED BASE SENS", VButton.Look.Secondary, () =>
         {
@@ -264,7 +286,7 @@ public partial class ProfileScreen
             v.AddChild(TestLogFilterRow());
         }
         if (!sensFinderHistoryComplete)
-            v.AddChild(Lbl("CHECKING LEGACY TEST REPORTS IN THE BACKGROUND · NEWER INDEXED TESTS ARE ALREADY AVAILABLE",
+            v.AddChild(Para("CHECKING LEGACY TEST REPORTS IN THE BACKGROUND · NEWER INDEXED TESTS ARE ALREADY AVAILABLE",
                 UiTheme.Body, 11, UiTheme.Dim));
         string testGuidance = SensFinderHistoryScopeFilter switch
         {
@@ -278,11 +300,15 @@ public partial class ProfileScreen
         v.AddChild(Para(L.T(testGuidance), UiTheme.Body, 13, UiTheme.Dim));
         if (SensFinderHistoryScopeFilter is null or ProfileScreen.SensFinderHistoryScope.RawAccel)
         {
-            var archiveRow = HBox(8 * k);
+            var archiveRow = new HFlowContainer();
+            archiveRow.AddThemeConstantOverride("h_separation", (int)(8 * k));
+            archiveRow.AddThemeConstantOverride("v_separation", (int)(6 * k));
             var archive = Btn("FULL RAW ACCEL TEST ARCHIVE", VButton.Look.Secondary,
                 Main.I.ShowRawAccelHistory, 270, 38, 14);
             archive.TooltipText = L.T("Open every saved Raw Accel Sens Finder session with full profile, search, stage, block, trial, movement and event details.");
             archiveRow.AddChild(archive);
+            archiveRow.AddChild(Btn("SYNCHRONOUS HISTORY", VButton.Look.Secondary,
+                Main.I.ShowRawAccelSyncSettingsHistory, 220, 38, 14));
             v.AddChild(archiveRow);
         }
 
@@ -307,7 +333,6 @@ public partial class ProfileScreen
         // Every captured field is retained, but grouped by session and by the task that produced it.
         var historyScroll = new ScrollContainer
         {
-            CustomMinimumSize = new Vector2(0, Mathf.Max(420 * k, GetViewportRect().Size.Y - 380 * k)),
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill,
             HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
@@ -638,7 +663,7 @@ public partial class ProfileScreen
 
         v.AddChild(Para(L.F($"{reports.Count} sessions · {rowIndex} candidate cards shown · {replayCount} Replay links · newest first."),
             UiTheme.Body, 12.5f, UiTheme.Faint));
-        v.AddChild(Para(L.T("Flick and Micro Replay over/undershoots are calculated from the full-rate target-relative aim path. TARGET OVER/UNDER remain session-level proxies. Raw Accel Micro Undershoot is a directional target-geometry proxy, not physical hand movement; unclassifiable misses are excluded from its denominator. MICRO EXITS counts exits from the Micro target before the scored result. Raw Accel profile details are read-only settings snapshots, not independent verification of the active kernel-driver profile. Blank values mean the corresponding metric or snapshot was not captured."),
+        historyList.AddChild(Para(L.T("Flick and Micro Replay over/undershoots are calculated from the full-rate target-relative aim path. TARGET OVER/UNDER remain session-level proxies. Raw Accel Micro Undershoot is a directional target-geometry proxy, not physical hand movement; unclassifiable misses are excluded from its denominator. MICRO EXITS counts exits from the Micro target before the scored result. Raw Accel profile details are read-only settings snapshots, not independent verification of the active kernel-driver profile. Blank values mean the corresponding metric or snapshot was not captured."),
             UiTheme.Body, 12, UiTheme.Warn));
         return panel;
     }
@@ -660,6 +685,8 @@ public partial class ProfileScreen
     {
         showSensHistory = true;
         showSensTestLog = true;
+        sensTestFilter = SensTestFilter.All;
+        sensTestRowsLimit = SensTestRowsPageSize;
         Main.I.ShowSensFinderHistory();
     }
 
@@ -667,14 +694,16 @@ public partial class ProfileScreen
     {
         showSensHistory = true;
         showSensTestLog = true;
-        sensTestFilter = SensTestFilter.Standard;
+        sensTestRowsLimit = SensTestRowsPageSize;
         Main.I.ShowSensFinderHistory(ProfileScreen.SensFinderHistoryScope.Standard);
     }
 
     Control TestLogFilterRow()
     {
         float k = K;
-        var row = HBox(7 * k);
+        var row = new HFlowContainer();
+        row.AddThemeConstantOverride("h_separation", (int)(7 * k));
+        row.AddThemeConstantOverride("v_separation", (int)(6 * k));
         var caption = Lbl(L.T("TEST TYPE"), UiTheme.HudWide, 11, UiTheme.Dim);
         caption.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         row.AddChild(caption);
@@ -786,7 +815,7 @@ public partial class ProfileScreen
     static string HzText(int hz) => hz.ToString(Inv) + " Hz";
 
     /// <summary>The bucket's name in sentences: "0.350", "800 DPI", "1000 Hz", "0.350 · 800 DPI · 1000 Hz".</summary>
-    static string Name(SensHistory h, SensHistory.Bucket b) => h.Grouping switch
+    static string BucketName(SensHistory h, SensHistory.Bucket b) => h.Grouping switch
     {
         SensHistory.By.Dpi => L.F($"{b.Dpi} DPI"),
         SensHistory.By.Polling => HzText(b.PollingHz),
@@ -796,7 +825,7 @@ public partial class ProfileScreen
 
     /// <summary>The big label of a table row (a setup shows its sens; DPI and polling rate go in the line under it).</summary>
     static string RowName(SensHistory h, SensHistory.Bucket b) =>
-        b.Unknown ? L.T("UNKNOWN") : h.Grouping == SensHistory.By.Setup ? SensText(b) : Name(h, b).ToUpperInvariant();
+        b.Unknown ? L.T("UNKNOWN") : h.Grouping == SensHistory.By.Setup ? SensText(b) : BucketName(h, b).ToUpperInvariant();
 
     /// <summary>"0.350" or "0.300–0.400" (a DPI or polling bucket mixes the sens played at it).</summary>
     static string SensRange(SensHistory.Bucket b) =>
@@ -840,7 +869,7 @@ public partial class ProfileScreen
 
     static (string Text, Color Color) HistoryHeadline(SensHistory h) => h.Result switch
     {
-        SensHistory.Verdict.Best => (L.F($"YOU SCORE BEST AT {Name(h, h.Top!).ToUpperInvariant()}"), UiTheme.Good),
+        SensHistory.Verdict.Best => (L.F($"YOU SCORE BEST AT {BucketName(h, h.Top!).ToUpperInvariant()}"), UiTheme.Good),
         SensHistory.Verdict.NoClearDifference => (L.T("NO CLEAR DIFFERENCE YET"), UiTheme.Text),
         SensHistory.Verdict.NotEnough => (L.T("NOT ENOUGH RUNS TO COMPARE YET"), UiTheme.Warn),
         SensHistory.Verdict.OneSens => (h.Grouping switch
@@ -876,7 +905,7 @@ public partial class ProfileScreen
             case SensHistory.Verdict.OneSens:
             {
                 var b = h.Buckets.First(x => !x.Unknown);
-                string n = Name(h, b);
+                string n = BucketName(h, b);
                 if (bySens)
                     return L.P(b.AllRuns, $"Your {b.AllRuns} run is at {SensText(b)}, so there's nothing to compare yet.",
                                $"All your {b.AllRuns} runs are at {SensText(b)}, so there's nothing to compare yet.")
@@ -902,8 +931,8 @@ public partial class ProfileScreen
                     string line = bySens
                         ? L.P(need, $"Not enough runs at {SensText(b)} yet: play {need} more drill at that sens.",
                             $"Not enough runs at {SensText(b)} yet: play {need} more drills at that sens.")
-                        : L.P(need, $"Not enough runs at {Name(h, b)} yet: play {need} more drill with it.",
-                            $"Not enough runs at {Name(h, b)} yet: play {need} more drills with it.");
+                        : L.P(need, $"Not enough runs at {BucketName(h, b)} yet: play {need} more drill with it.",
+                            $"Not enough runs at {BucketName(h, b)} yet: play {need} more drills with it.");
                     if (b.NeedDrills > 0)
                         line += " " + L.P(b.NeedDrills, $"Make it at least {b.NeedDrills} more different drill.", $"Make it at least {b.NeedDrills} more different drills.");
                     parts.Add(line);
@@ -915,7 +944,7 @@ public partial class ProfileScreen
             case SensHistory.Verdict.NoClearDifference:
             {
                 var a = h.Top!; var b = h.RunnerUp!;
-                string an = Name(h, a), bn = Name(h, b);
+                string an = BucketName(h, a), bn = BucketName(h, b);
                 float d = (a.Rel - b.Rel) * 100;
                 return (d >= 1
                         ? L.F($"{an} scores {d:0}% higher than {bn} on average, but that's within your normal run-to-run variation, so it could be luck.")
@@ -925,7 +954,7 @@ public partial class ProfileScreen
             case SensHistory.Verdict.Best:
             {
                 var a = h.Top!; var b = h.RunnerUp!;
-                string an = Name(h, a), bn = Name(h, b);
+                string an = BucketName(h, a), bn = BucketName(h, b);
                 var s = new List<string>
                 {
                     L.F($"At {an} you score {a.Rel * 100:+0;-0;0}% vs your average over {a.Runs} runs in {a.Drills} drills: clearly better than {bn}, not just luck (95% confidence)."),

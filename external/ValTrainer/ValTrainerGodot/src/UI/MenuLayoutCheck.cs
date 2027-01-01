@@ -24,11 +24,16 @@ internal static class MenuLayoutCheck
         yield return ("standard", new SensFinderHubScreen());
         foreach (var study in Enum.GetValues<SensFinderHubScreen.Study>())
             yield return (study.ToString(), new SensFinderHubScreen { RawAccel = true, ActiveStudy = study });
-        foreach (var page in new[] { SettingsScreen.Page.General, SettingsScreen.Page.Aim, SettingsScreen.Page.RawAccel, SettingsScreen.Page.Video })
+        foreach (var page in Enum.GetValues<SettingsScreen.Page>())
         {
             SettingsScreen.StartPage = page;
             yield return ("settings-" + page, new SettingsScreen());
         }
+        yield return ("stats", new StatsScreen());
+        yield return ("replays", new ReplaysScreen());
+        yield return ("issues", new IssuesScreen());
+        yield return ("coach", new ProfileScreen());
+        yield return ("sensitivity", new ProfileScreen { StandaloneSensitivity = true });
         yield return ("analysis", new SessionAnalysisScreen());
         yield return ("base-history", new RawAccelSensHistoryScreen());
         yield return ("history", new RawAccelSyncSettingsHistoryScreen
@@ -55,7 +60,7 @@ internal static class MenuLayoutCheck
             await Settle();
             var viewport = new SubViewport { Disable3D = true };
             app.AddChild(viewport);
-            foreach (var size in new[] { new Vector2I(800, 600), new Vector2I(1280, 720), new Vector2I(1920, 1080) })
+            foreach (var size in new[] { new Vector2I(800, 600), new Vector2I(1024, 768), new Vector2I(1280, 720), new Vector2I(1920, 1080), new Vector2I(2560, 1080) })
             {
                 viewport.Size = size;
                 foreach (var (name, screen) in Screens())
@@ -80,6 +85,23 @@ internal static class MenuLayoutCheck
                             toggle.Click();
                         }
                         await Settle();
+                        var draft = VisibleChildren(screen).OfType<LineEdit>().First(field => field.Editable);
+                        draft.Text = "0.03125";
+                        var picker = VisibleChildren(screen).OfType<OptionButton>().First();
+                        Check(picker.ItemCount == 2, "experiment picker missing");
+                        picker.Select(1);
+                        picker.EmitSignal(OptionButton.SignalName.ItemSelected, 1L);
+                        await Settle();
+                        Check(!draft.IsVisibleInTree(), "previous experiment still visible");
+                        picker.Select(0);
+                        picker.EmitSignal(OptionButton.SignalName.ItemSelected, 0L);
+                        await Settle();
+                        Check(draft.IsVisibleInTree() && draft.Text == "0.03125", "lost draft on experiment switch");
+                        viewport.Size = new Vector2I(1190, 740);
+                        await Settle();
+                        viewport.Size = size;
+                        await Settle();
+                        Check(VisibleChildren(screen).OfType<LineEdit>().Any(field => field.Text == "0.03125"), "lost draft on resize");
                         Check(VisibleChildren(screen).OfType<LineEdit>().Count() >= 6, "margin inputs missing");
                         Check(VisibleChildren(screen).OfType<Button>().Any(b => b.Text == "PREVIEW N"), "margin actions missing");
                     }

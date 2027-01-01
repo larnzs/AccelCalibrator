@@ -27,8 +27,48 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
     string? selectedGroup;
     readonly HashSet<string> expanded = new(StringComparer.Ordinal);
 
+    readonly Dictionary<string, Control> sections = new(StringComparer.Ordinal);
+    readonly HashSet<string> visited = new(StringComparer.Ordinal);
+    ScrollContainer? reportScroll;
+
+    protected override void ResizeLayout()
+    {
+        // ScreenBase defers freeing the old tree until frame end. Copy drafts only
+        // between matching editable forms during a resize, never on save or reload.
+        var previous = sections.ToArray();
+        int scrollTop = reportScroll?.ScrollVertical ?? 0;
+        Rebuild();
+        foreach (var (key, oldSection) in previous)
+            if (sections.TryGetValue(key, out var section)) RestoreDraft(oldSection, section);
+        reportScroll?.SetDeferred(ScrollContainer.PropertyName.ScrollVertical, scrollTop);
+    }
+
+    static void RestoreDraft(Node before, Node after)
+    {
+        if (before.GetType() != after.GetType()) return;
+        switch (before, after)
+        {
+            case (LineEdit { Editable: true } a, LineEdit { Editable: true } b) when a.PlaceholderText == b.PlaceholderText:
+                b.Text = a.Text;
+                return;
+            case (TextEdit { Editable: true } a, TextEdit { Editable: true } b):
+                b.Text = a.Text;
+                return;
+            case (OptionButton { Disabled: false } a, OptionButton { Disabled: false } b) when a.ItemCount == b.ItemCount:
+                b.Select(a.Selected);
+                return;
+            case (CheckBox { Disabled: false } a, CheckBox { Disabled: false } b) when a.Text == b.Text:
+                b.ButtonPressed = a.ButtonPressed;
+                return;
+        }
+        if (before.GetChildCount() != after.GetChildCount()) return;
+        for (int i = 0; i < before.GetChildCount(); i++)
+            RestoreDraft(before.GetChild(i), after.GetChild(i));
+    }
+
     Control Disclosure(string key, string title, Control section)
     {
+        sections[key] = section;
         var box = VBox(6 * K);
         section.Visible = expanded.Contains(key);
         var toggle = new VButton
@@ -57,6 +97,8 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
 
     protected override void Build()
     {
+        sections.Clear();
+        reportScroll = null;
         float k = K;
         var root = Margins(VBox(14 * k), 44 * k, 26 * k, 44 * k, 28 * k);
         root.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
@@ -90,6 +132,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             SizeFlagsVertical = SizeFlags.ExpandFill,
             HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
         };
+        reportScroll = scroll;
         var picker = new OptionButton
         {
             SizeFlagsHorizontal = SizeFlags.ExpandFill, FitToLongestItem = false, ClipText = true,
@@ -105,26 +148,48 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             .OrderByDescending(g => g.Where(x => x.IsBaseline).Select(x => x.CreatedUtc).DefaultIfEmpty(DateTimeOffset.MinValue).Max())
             .ToArray();
 
+        if (groups.Length == 0)
+        {
+            picker.Visible = false;
+            pages.AddChild(Paragraph("No baseline groups are available for the saved interaction plans.",
+                UiTheme.Body, 15, UiTheme.Dim));
+            return;
+        }
         int selectedIndex = Math.Max(0, Array.FindIndex(groups, g => g.Key == selectedGroup));
+        selectedGroup = groups[selectedIndex].Key;
+        visited.Add(selectedGroup);
         picker.Visible = groups.Length > 1;
         picker.ItemSelected += index =>
         {
             pages.GetChild<Control>(selectedIndex).Visible = false;
             selectedIndex = (int)index;
             selectedGroup = groups[selectedIndex].Key;
-            pages.GetChild<Control>(selectedIndex).Visible = true;
+            var body = pages.GetChild<VBoxContainer>(selectedIndex);
+            if (visited.Add(selectedGroup)) Populate(selectedIndex, body);
+            body.Visible = true;
             scroll.ScrollVertical = 0;
         };
-        foreach (var group in groups)
+
+        // Only prepare reports for groups opened during this visit. Switching back
+        // keeps their current fields, including any unregistered draft values.
+        for (int i = 0; i < groups.Length; i++)
         {
-            var body = VBox(10 * k);
-            body.Visible = pages.GetChildCount() == selectedIndex;
-            pages.AddChild(body);
+            var group = groups[i];
+            var baseline = group.Where(x => x.IsBaseline).MinBy(x => x.CreatedUtc);
+            string date = (baseline ?? group.First()).CreatedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", Inv);
+            picker.AddItem($"{date}   ·   {baseline?.ProfileName ?? "Unknown profile"}   ·   {group.Key[..Math.Min(8, group.Key.Length)]}");
+            var page = VBox(10 * k);
+            page.Visible = i == selectedIndex;
+            pages.AddChild(page);
+            if (visited.Contains(group.Key)) Populate(i, page);
+        }
+        picker.Select(selectedIndex);
+
+        void Populate(int pageIndex, VBoxContainer body)
+        {
+            var group = groups[pageIndex];
             var groupRecords = group.OrderBy(x => x.CreatedUtc).ToArray();
             var baseline = groupRecords.FirstOrDefault(x => x.IsBaseline);
-            string date = (baseline ?? groupRecords[0]).CreatedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", Inv);
-            picker.AddItem($"{date}   ·   {baseline?.ProfileName ?? "Unknown profile"}   ·   {group.Key[..Math.Min(8, group.Key.Length)]}");
-            if (body.Visible) picker.Select(picker.ItemCount - 1);
             var marginPolicy = RawAccelSyncSettingsHistory.LoadNonInferiorityMargins(group.Key);
             var powerPlan = RawAccelSyncSettingsHistory.LoadPowerPlan(group.Key);
             var crossFactorPowerPlan = RawAccelSyncCrossFactorPowerPlanning.Load(group.Key);

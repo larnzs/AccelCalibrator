@@ -33,7 +33,7 @@ public partial class StatsScreen : ScreenBase
         return Weapons.All.Select(w => w.Kind).Where(used.Contains).ToList();
     }
 
-    void AddGunChip(HBoxContainer row, WeaponKind? gun, string label)
+    void AddGunChip(HFlowContainer row, WeaponKind? gun, string label)
     {
         int n = Main.I.Stats.Runs.Count(r => r != null && (gun == null || DrillGuns.GunOf(r) == gun));
         var b = new VButton
@@ -93,7 +93,9 @@ public partial class StatsScreen : ScreenBase
         if (selGun is { } sg && !guns.Contains(sg)) selGun = null;
         if (guns.Count > 1)
         {
-            var gunRow = HBox(6 * k);
+            var gunRow = new HFlowContainer();
+            gunRow.AddThemeConstantOverride("h_separation", (int)(6 * k));
+            gunRow.AddThemeConstantOverride("v_separation", (int)(6 * k));
             gunRow.AddChild(new SectionLabel { Text = "GUN", K = k, CustomMinimumSize = new Vector2(70 * k, 34 * k) });
             AddGunChip(gunRow, null, L.T("ALL GUNS"));
             foreach (var g in guns) AddGunChip(gunRow, g, L.Raw(GunPicker.GunName(g).ToUpperInvariant())); // gun names stay English
@@ -194,7 +196,7 @@ public partial class StatsScreen : ScreenBase
             // centred in its third (translated tier names and captions can be longer)
             float cx = cw * i + 4 * k, cmax = cw - 8 * k;
             Gfx.TextFit(d, UiTheme.Display, items[i].V, cx, cy + 4 * k, vs, items[i].C, cmax, HorizontalAlignment.Center);
-            Gfx.TextFit(d, UiTheme.HudWide, items[i].Cap, cx, cy + 24 * k, ls, UiTheme.Dim, cmax, HorizontalAlignment.Center);
+            Gfx.TextFit(d, UiTheme.HudWide, items[i].Cap, cx, cy + Math.Max(15, 24 * k), ls, UiTheme.Dim, cmax, HorizontalAlignment.Center);
             if (i > 0) d.DrawRect(new Rect2(cw * i, cy - 26 * k, 1, 52 * k), new Color(UiTheme.Text, 0.1f));
         }
     }
