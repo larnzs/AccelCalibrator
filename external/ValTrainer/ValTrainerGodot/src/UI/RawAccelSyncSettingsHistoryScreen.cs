@@ -410,6 +410,9 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 if (string.Equals(latest.TargetDesignId, RawAccelSyncCrossFactorDesign.DesignId, StringComparison.Ordinal))
                     card.AddChild(BuildCrossFactorAnalysisPanel(
                         groupRecords, candidate.CandidateId, crossFactorPowerPlan, powerPlan?.FamilywiseAlpha, k));
+                if (string.Equals(latest.TrackingCrossFactorDesignId,
+                    RawAccelSyncTrackingCrossFactorDesign.DesignId, StringComparison.Ordinal))
+                    card.AddChild(BuildTrackingCrossFactorPanel(candidateRecords, k));
                 body.AddChild(card);
             }
 
@@ -512,6 +515,65 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 "Each row estimates the RMS of the two-factor interaction residuals after subtracting both marginal main effects, calculated separately within each independent session. The interval is across independent scheduled-screening session-level RMS summaries, with Bonferroni adjustment over the six pairwise factor families for each task/metric. It is not a confidence interval for each model coefficient. Without the separate 30-endpoint Power/MDE plan, these are exploratory diagnostics only; no pass/fail, practical-resolution or profile-selection claim is allowed. Preview runs, holdout runs, trials and frames are not counted as independent n. Three- and four-factor interactions are not estimated; Tracking remains a separate continuous task."),
                 UiTheme.Body, 11, UiTheme.Dim));
         }
+        return panel;
+    }
+
+    Control BuildTrackingCrossFactorPanel(
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> candidateRecords,
+        float k)
+    {
+        var panel = new VPanel
+        {
+            Title = "15.8 · CONTINUOUS TRACKING CROSS-FACTOR DESIGN",
+            Caption = "27 CONDITIONS · WORLD DISTANCE × ANGULAR SPEED × REVERSAL INTERVAL",
+            K = k,
+        };
+        var body = VBox(6 * k);
+        panel.AddChild(body);
+        var summaries = RawAccelSyncTrackingCrossFactorDesign.Analyze(candidateRecords);
+        int independentSessions = candidateRecords
+            .Where(x => !x.IsHoldout && x.Metrics.ValidBlocks > 0
+                && !string.IsNullOrWhiteSpace(x.OrderScheduleId)
+                && x.OrderStage == RawAccelSyncProfileOrder.StageScreening
+                && x.TrackingCrossFactorDesignId == RawAccelSyncTrackingCrossFactorDesign.DesignId
+                && x.TrackingCrossFactorValidationStatus.StartsWith("PASS", StringComparison.Ordinal)
+                && x.TrackingCrossFactorCells is { Count: RawAccelSyncTrackingCrossFactorDesign.RowsPerSession })
+            .Select(x => x.RunId).Distinct(StringComparer.Ordinal).Count();
+
+        AddRow(body, "Design / independent screening sessions",
+            $"{RawAccelSyncTrackingCrossFactorDesign.DesignId} · {independentSessions}",
+            UiTheme.Teal);
+        AddRow(body, "Condition matrix",
+            $"{RawAccelSyncTrackingCrossFactorDesign.RowsPerSession} rows · 19-column pairwise model · 8 residual df/session",
+            UiTheme.Text);
+        AddRow(body, "Scored duration",
+            $"{RawAccelSyncTrackingCrossFactorDesign.ScoredSecondsPerRow:0.#} s/row + {RawAccelSyncTrackingCrossFactorDesign.TransitionSecondsPerRow:0.#} s transition · {RawAccelSyncTrackingCrossFactorDesign.SessionDurationSeconds:0.#} s total",
+            UiTheme.Text);
+        AddRow(body, "Interpretation",
+            "Exploratory per-session interaction RMS; no Tracking-specific interaction Power/MDE plan is registered.",
+            UiTheme.Warn);
+
+        if (summaries.Count == 0)
+        {
+            body.AddChild(Paragraph(L.T("No complete valid Tracking cross-factor sessions are available. Every session must retain all 27 unique conditions, at least 20 scored samples per condition and at least two observed reversals per condition."),
+                UiTheme.Body, 12, UiTheme.Dim));
+        }
+        else
+        {
+            foreach (var metricGroup in summaries.GroupBy(x => (x.MetricKey, x.MetricLabel, x.Unit)))
+            {
+                var first = metricGroup.First();
+                body.AddChild(Paragraph(L.T($"{first.MetricLabel} · {first.Unit}"),
+                    UiTheme.Body, 12, UiTheme.Teal));
+                foreach (var item in metricGroup)
+                    AddRow(body, $"{item.FactorA} × {item.FactorB} · n={item.ValidSessions}",
+                        $"interaction RMS {item.MeanInteractionRms?.ToString("0.0000", Inv) ?? "—"} · mean max |effect| {item.MeanMaximumAbsoluteInteraction?.ToString("0.0000", Inv) ?? "—"}",
+                        UiTheme.Text);
+            }
+        }
+
+        body.AddChild(Paragraph(L.T("The design uses a horizontal triangular-wave target. World distance changes while angular target radius remains fixed. Angular sweep amplitude is derived from angular speed × time between reversals, so it is not a fourth independent factor. Pairwise effects are marginalized over the third factor; three-way interaction is not estimated. Direction/vertical trajectory interactions and a dedicated Tracking interaction power analysis remain future validation work. Segment transitions are intentionally unscored, so whole-session spectral measures must not be interpreted as if this were one uninterrupted sinusoidal trace."),
+            UiTheme.Body, 11, UiTheme.Dim));
         return panel;
     }
 
