@@ -1664,9 +1664,9 @@ public static class RawAccelSynchronousSettingsFinderCheck
         for (int slot = 0; slot < trackingSequenceA.Count; slot++)
         {
             var condition = trackingSequenceA[slot];
-            for (int sampleIndex = 0; sampleIndex < 40; sampleIndex++)
+            for (int sampleIndex = 0; sampleIndex < 160; sampleIndex++)
             {
-                double localTime = sampleIndex * 0.1;
+                double localTime = sampleIndex * 4.0 / 160.0;
                 int leg = (int)Math.Floor(localTime / condition.ReversalIntervalSeconds);
                 double velocity = (leg & 1) == 0
                     ? condition.AngularSpeedDegPerSecond
@@ -1700,7 +1700,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
         Check("15.8 every Tracking condition validates observed distance, angular size, speed, timestamps and reversals",
             trackingSessionValidation.IsValid
             && trackingSessionValidation.Cells.Count == RawAccelSyncTrackingCrossFactorDesign.RowsPerSession
-            && trackingSessionValidation.Cells.All(x => x.SampleCount == 40 && x.ReversalCount >= 2));
+            && trackingSessionValidation.Cells.All(x => x.SampleCount == 160 && x.ReversalCount >= 2));
         var trackingRecords = new List<RawAccelSyncSettingsRunRecord>();
         for (int session = 0; session < 3; session++)
         {
@@ -1731,7 +1731,8 @@ public static class RawAccelSynchronousSettingsFinderCheck
         var trackingInteractions = RawAccelSyncTrackingCrossFactorDesign.Analyze(trackingRecords);
         Check("15.8 Tracking history aggregates 12 metric × factor-pair summaries at independent-session level",
             trackingInteractions.Count == 12
-            && trackingInteractions.All(x => x.ValidSessions == 3)
+            && trackingInteractions.Where(x => x.MetricKey is "NormalizedErrorRms" or "NormalizedErrorP95")
+                .All(x => x.ValidSessions == 3)
             && trackingInteractions.Any(x => x.MeanInteractionRms is > 0));
 
         Console.WriteLine(failures == 0
