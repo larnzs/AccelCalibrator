@@ -990,9 +990,33 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         trackingSampleIndex = 0;
         trackingAimSamples.Clear();
         trackingAnalysis = null;
+        trackingCrossFactorCells = Array.Empty<RawAccelSyncTrackingCrossFactorDesign.CellSummary>();
+        trackingCrossFactorValidationStatus = "not-applicable";
+        trackingCurrentSequenceIndex = -1;
+        trackingPreviousYawOffset = 0;
+        trackingRowTransitionStartOffset = 0;
         previousTrackingError = Vector2.Zero;
         previousTrackingPreviousError = Vector2.Zero;
         currentTaskInterrupted = false;
+
+        if (string.Equals(targetDesignId, RawAccelSyncCrossFactorDesign.DesignId, StringComparison.Ordinal))
+        {
+            double referenceRadius = AimPlusMath.RadiusDeg(0.14f, 18f);
+            trackingCrossFactorSequence = RawAccelSyncTrackingCrossFactorDesign.BuildSequence(
+                referenceRadius, new Random(trialSeed ^ 0x4f1bbcdc));
+            trackingDuration = (float)(trackingCrossFactorSequence.Count
+                * RawAccelSyncTrackingCrossFactorDesign.SegmentSeconds);
+            trackingCrossFactorValidationStatus = "pending";
+            Event("rawaccel_sync_tracking_cross_factor_start",
+                RawAccelSyncTrackingCrossFactorDesign.Version,
+                RawAccelSyncTrackingCrossFactorDesign.RowsPerSession);
+        }
+        else
+        {
+            trackingCrossFactorSequence = Array.Empty<RawAccelSyncTrackingCrossFactorDesign.Condition>();
+            trackingDuration = LegacyTrackingDuration;
+        }
+
         Event("rawaccel_sync_stage_start", 2);
         Event("rawaccel_sync_tracking_start", targetId, trackingTargetDistance);
     }
@@ -1000,6 +1024,16 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     void UpdateTracking(float dt)
     {
         float elapsed = Now - trackingStartTime;
+        if (trackingCrossFactorSequence.Count > 0)
+        {
+            UpdateTrackingCrossFactor(elapsed);
+            return;
+        }
+        UpdateLegacyTracking(elapsed);
+    }
+
+    void UpdateLegacyTracking(float elapsed)
+    {
         const float frequency = 0.55f;
         float phaseAngle = elapsed * Mathf.Tau * frequency;
         float yawOffset = 12f * Mathf.Sin(phaseAngle);
@@ -1023,6 +1057,97 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 yawVelocity, pitchVelocity, G.View.ViewYaw, G.View.ViewPitch));
         }
         else droppedCaptureSamples++;
+        AccumulateTrackingJitterAndReversal(error, normalized, yawVelocity);
+    }
+
+    void UpdateTrackingCrossFactor(float elapsed)
+    {
+        double segment = RawAccelSyncTrackingCrossFactorDesign.SegmentSeconds;
+        int sequenceIndex = (int)Math.Floor(elapsed / segment);
+        if (sequenceIndex < 0 || sequenceIndex >= trackingCrossFactorSequence.Count) return;
+        var condition = trackingCrossFactorSequence[sequenceIndex];
+        double withinSegment = elapsed - sequenceIndex * segment;
+
+        if (sequenceIndex != trackingCurrentSequenceIndex)
+        {
+            trackingCurrentSequenceIndex = sequenceIndex;
+            trackingRowTransitionStartOffset = trackingPreviousYawOffset;
+            if (sequenceIndex == 0) trackingRowTransitionStartOffset = 0;
+            targetId++;
+            trackingTargetDistance = (float)condition.WorldDistance;
+            trackingTargetRadius = (float)condition.TargetRadiusWorld;
+            target.SetRadius(trackingTargetRadius);
+            target.SpawnTime = Now;
+            trackingSampleIndex = 0;
+            trackingHasPrevious = false;
+            previousTargetVelocity = 0;
+            previousTrackingError = Vector2.Zero;
+            previousTrackingPreviousError = Vector2.Zero;
+        }
+
+        double halfSweep = condition.SweepAmplitudeDeg / 2.0;
+        double yawOffset;
+        double yawVelocity = 0;
+        bool scored = withinSegment >= RawAccelSyncTrackingCrossFactorDesign.TransitionSecondsPerRow;
+        if (!scored)
+        {
+            double progress = withinSegment / RawAccelSyncTrackingCrossFactorDesign.TransitionSecondsPerRow;
+            yawOffset = trackingRowTransitionStartOffset
+                + (-halfSweep - trackingRowTransitionStartOffset) * progress;
+        }
+        else
+        {
+            double scoredTime = withinSegment - RawAccelSyncTrackingCrossFactorDesign.TransitionSecondsPerRow;
+            double legPosition = scoredTime % (2.0 * condition.ReversalIntervalSeconds);
+            if (legPosition < condition.ReversalIntervalSeconds)
+            {
+                yawOffset = -halfSweep + condition.AngularSpeedDegPerSecond * legPosition;
+                yawVelocity = condition.AngularSpeedDegPerSecond;
+            }
+            else
+            {
+                yawOffset = halfSweep - condition.AngularSpeedDegPerSecond
+                    * (legPosition - condition.ReversalIntervalSeconds);
+                yawVelocity = -condition.AngularSpeedDegPerSecond;
+            }
+        }
+
+        trackingPreviousYawOffset = (float)yawOffset;
+        float yaw = trackingCentreYaw + (float)yawOffset;
+        target.Position = G.View.Eye + PlayerView.Dir(yaw, trackingStartPitch) * trackingTargetDistance;
+        if (!scored) return;
+
+        Vector2 error = AimPlusMath.CrossMinus(G.View, target.Position);
+        double angularRadius = Math.Max(AimPlusMath.RadiusDeg(target.Radius, trackingTargetDistance), 1e-6f);
+        double normalized = error.Length() / angularRadius;
+        trackingErrorSquared.Add(normalized * normalized);
+
+        if (trackingAimSamples.Count < 50_000)
+        {
+            var sample = new RawAccelSyncAimSample(
+                targetId, "Tracking", elapsed, error.X, error.Y,
+                angularRadius, trackingTargetDistance, condition.SweepAmplitudeDeg,
+                $"distance {condition.DistanceLevel + 1}", "constant angular radius",
+                $"sweep {condition.SweepAmplitudeDeg:0.###} deg", "horizontal triangular sweep",
+                yawVelocity, 0, G.View.ViewYaw, G.View.ViewPitch)
+            {
+                TrackingDesignId = RawAccelSyncTrackingCrossFactorDesign.DesignId,
+                TrackingDesignRowIndex = condition.RowIndex,
+                TrackingPlannedDistanceLevel = condition.DistanceLevel,
+                TrackingPlannedSpeedLevel = condition.SpeedLevel,
+                TrackingPlannedReversalLevel = condition.ReversalLevel,
+                TrackingPlannedWorldDistance = condition.WorldDistance,
+                TrackingPlannedAngularSpeed = condition.AngularSpeedDegPerSecond,
+                TrackingPlannedReversalInterval = condition.ReversalIntervalSeconds,
+            };
+            trackingAimSamples.Add(sample);
+        }
+        else droppedCaptureSamples++;
+        AccumulateTrackingJitterAndReversal(error, normalized, yawVelocity);
+    }
+
+    void AccumulateTrackingJitterAndReversal(Vector2 error, double normalized, double yawVelocity)
+    {
         if (trackingHasPrevious)
         {
             // Second difference removes much of the low-frequency pursuit trend. This remains a
@@ -1040,7 +1165,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         }
         previousTrackingPreviousError = previousTrackingError;
         previousTrackingError = error;
-        previousTargetVelocity = yawVelocity;
+        previousTargetVelocity = (float)yawVelocity;
         trackingHasPrevious = true;
         trackingSampleIndex++;
     }
