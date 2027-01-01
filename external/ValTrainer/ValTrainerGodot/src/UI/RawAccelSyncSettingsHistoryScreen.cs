@@ -90,9 +90,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             int effectiveTargetSessions = powerPlan == null ? 0
                 : crossFactorPowerPlan == null ? powerPlan.PlannedSessionsPerCondition
                 : Math.Max(powerPlan.PlannedSessionsPerCondition, crossFactorPowerPlan.PlannedSessionsPerCondition);
-            bool crossFactorPlanReady = !isOa72Group || crossFactorPowerPlan != null
-                && RawAccelSyncCrossFactorPowerPlanning.Validate(crossFactorPowerPlan, group.Key, out _);
-            bool fixedNScreeningComplete = powerPlan != null && crossFactorPlanReady
+            bool fixedNScreeningComplete = powerPlan != null
                 && screeningSchedules.Length == powerPlan.CandidateIds.Count
                 && screeningSchedules.All(x => RawAccelSyncSettingsHistory.IsProfileOrderScheduleComplete(x)
                     && x.TargetSessionsPerCondition == effectiveTargetSessions
