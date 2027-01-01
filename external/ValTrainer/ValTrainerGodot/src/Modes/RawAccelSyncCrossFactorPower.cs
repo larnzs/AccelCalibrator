@@ -282,7 +282,9 @@ public static class RawAccelSyncCrossFactorPowerPlanning
         if (baselineRecords.Any(x => !string.Equals(x.ProfileSignature, baseline.ProfileSignature, StringComparison.Ordinal)
             || !string.Equals(x.CandidateId, baseline.CandidateId, StringComparison.Ordinal)
             || x.TargetDesignId != RawAccelSyncCrossFactorDesign.DesignId
-            || !string.Equals(x.ExperimentContextId, baseline.ExperimentContextId, StringComparison.Ordinal)))
+            || x.TargetDesignVersion != RawAccelSyncCrossFactorDesign.Version
+            || !string.Equals(x.ExperimentContextId, baseline.ExperimentContextId, StringComparison.Ordinal)
+            || !RawAccelSyncCrossFactorDesign.ValidateRun(x.TrialCaptures, x.TargetDesignId).IsValid))
         {
             reason = "Exploratory baseline runs do not share one OA72 identity, profile signature and experiment context.";
             return false;
