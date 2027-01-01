@@ -1177,6 +1177,16 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         trackingSampleIndex++;
     }
 
+    static double? WeightedRms(IEnumerable<(double? Value, int Weight)> values)
+    {
+        var valid = values.Where(x => x.Value is { } value && double.IsFinite(value) && x.Weight > 0)
+            .Select(x => (Value: x.Value!.Value, x.Weight)).ToArray();
+        int totalWeight = valid.Sum(x => x.Weight);
+        return totalWeight > 0
+            ? Math.Sqrt(valid.Sum(x => x.Value * x.Value * x.Weight) / totalWeight)
+            : null;
+    }
+
     Vector2 previousTrackingError;
     Vector2 previousTrackingPreviousError;
 
@@ -1210,6 +1220,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 trackingAnalysis = trackingAnalysis! with
                 {
                     TargetReversalCount = trackingCrossFactorCells.Sum(x => x.ReversalCount),
+                    JitterResidualRmsRadii = WeightedRms(trackingCrossFactorCells
+                        .Select(x => (x.JitterResidualRmsRadii, x.SampleCount))),
+                    JitterResidualRmsDeg = WeightedRms(trackingCrossFactorCells
+                        .Select(x => (x.JitterResidualRmsDeg, x.SampleCount))),
                     MedianReversalErrorAfterRadii = Median(trackingCrossFactorCells
                         .Select(x => x.ReversalErrorAfterRadii ?? double.NaN).ToArray()),
                     MedianReversalOverrunRadii = Median(trackingCrossFactorCells
