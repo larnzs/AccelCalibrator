@@ -547,6 +547,9 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         AddRow(body, "Scored duration",
             $"{RawAccelSyncTrackingCrossFactorDesign.ScoredSecondsPerRow:0.#} s/row + {RawAccelSyncTrackingCrossFactorDesign.TransitionSecondsPerRow:0.#} s transition · {RawAccelSyncTrackingCrossFactorDesign.SessionDurationSeconds:0.#} s total",
             UiTheme.Text);
+        AddRow(body, "Primary endpoint preservation",
+            "Tracking normalized-error RMS and high-frequency jitter RMS are aggregated across valid scored segments; spectra remain unavailable for this segmented trace.",
+            UiTheme.Text);
         AddRow(body, "Interpretation",
             "Exploratory per-session interaction RMS; no Tracking-specific interaction Power/MDE plan is registered.",
             UiTheme.Warn);
