@@ -22,6 +22,10 @@ public static class RawAccelSynchronousSettingsFinderCheck
             if (!pass) failures++;
         }
 
+        var timingMode = new RawAccelSynchronousSettingsFinderMode();
+        Check("Synchronous Finder is phase-completed and cannot be truncated by the generic timed-drill duration",
+            !timingMode.Timed && timingMode.Done == false);
+
         var baseState = CreateState(outputDpi: 1000, defaultDpi: 0);
         foreach (var (dpi, min, max) in new[]
         {
