@@ -427,10 +427,14 @@ public static class RawAccelSyncTrialAnalyzer
         double progressEfficiency = pathLength > 1e-9
             ? (initialNorm - radial[endpointIndex]) / (pathLength / radiusEnd) : 0;
 
+        // The threshold is constant within a trace. Recomputing both peaks on
+        // every frame made long high-refresh Tracking sessions quadratic.
+        double alongThreshold = alongSpeeds.Select(Math.Abs).DefaultIfEmpty(0).Max() * 0.05;
+        double crossThreshold = crossSpeeds.Select(Math.Abs).DefaultIfEmpty(0).Max() * 0.05;
         for (int i = 2; i < n; i++)
         {
-            if (HasMeaningfulSignChange(alongSpeeds, i)) movementDirectionChanges++;
-            if (HasMeaningfulSignChange(crossSpeeds, i)) orthogonalDirectionChanges++;
+            if (HasMeaningfulSignChange(alongSpeeds, i, alongThreshold)) movementDirectionChanges++;
+            if (HasMeaningfulSignChange(crossSpeeds, i, crossThreshold)) orthogonalDirectionChanges++;
         }
         int corrections = movementDirectionChanges + orthogonalDirectionChanges;
         double? peakTime = null;
@@ -685,10 +689,8 @@ public static class RawAccelSyncTrialAnalyzer
         return -1;
     }
 
-    static bool HasMeaningfulSignChange(IReadOnlyList<double> values, int index)
+    static bool HasMeaningfulSignChange(IReadOnlyList<double> values, int index, double threshold)
     {
-        double peak = values.Select(Math.Abs).DefaultIfEmpty(0).Max();
-        double threshold = peak * 0.05;
         int a = Math.Abs(values[index - 1]) >= threshold ? Math.Sign(values[index - 1]) : 0;
         int b = Math.Abs(values[index]) >= threshold ? Math.Sign(values[index]) : 0;
         return a != 0 && b != 0 && a != b;
@@ -698,26 +700,21 @@ public static class RawAccelSyncTrialAnalyzer
     {
         var result = new double[samples.Count];
         double half = Math.Max(0.05, windowSeconds / 2);
+        int left = 0, right = 0;
+        double sx = 0, sy = 0;
         for (int i = 0; i < samples.Count; i++)
         {
-            double sx = 0, sy = 0;
-            int count = 0;
-            int j = i;
-            while (j >= 0 && samples[j].TimeSeconds >= samples[i].TimeSeconds - half)
+            while (right < samples.Count && samples[right].TimeSeconds <= samples[i].TimeSeconds + half)
             {
-                sx += samples[j].ErrorYawDeg;
-                sy += samples[j].ErrorPitchDeg;
-                count++;
-                j--;
+                sx += samples[right].ErrorYawDeg;
+                sy += samples[right++].ErrorPitchDeg;
             }
-            j = i + 1;
-            while (j < samples.Count && samples[j].TimeSeconds <= samples[i].TimeSeconds + half)
+            while (left < right && samples[left].TimeSeconds < samples[i].TimeSeconds - half)
             {
-                sx += samples[j].ErrorYawDeg;
-                sy += samples[j].ErrorPitchDeg;
-                count++;
-                j++;
+                sx -= samples[left].ErrorYawDeg;
+                sy -= samples[left++].ErrorPitchDeg;
             }
+            int count = right - left;
             double trendX = count > 0 ? sx / count : samples[i].ErrorYawDeg;
             double trendY = count > 0 ? sy / count : samples[i].ErrorPitchDeg;
             double rx = samples[i].ErrorYawDeg - trendX;
@@ -773,7 +770,7 @@ public static class RawAccelSyncTrialAnalyzer
         for (int k = 1; k <= count / 2; k++)
         {
             double frequency = k * sampleRate / count;
-            double power = (real[k] * real[k] + imaginary[k] * imaginary[k]) / (count * count);
+            double power = (real[k] * real[k] + imaginary[k] * imaginary[k]) / ((double)count * count);
             bins.Add(new RawAccelSyncSpectrumBin(frequency, power));
             total += power;
             if (frequency >= 0.2 && power > maxPower)

@@ -124,6 +124,21 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 recommendation.CandidateId == null ? UiTheme.Warn : UiTheme.Good);
             AddRow(summary, "Confidence", recommendation.Confidence,
                 recommendation.Confidence == "High" ? UiTheme.Good : UiTheme.Warn);
+            if (fixedNScreeningComplete && baseline != null && recommendation.CandidateId is { } selectedId
+                && recommendation.Status == "Holdout reviewed · non-inferiority established"
+                && screeningRecords.FirstOrDefault(x => x.CandidateId == selectedId) is { } chosen
+                && RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(baseline.Profile, chosen.Profile, out var testedName))
+            {
+                var before = RawAccelSynchronousSettingsFinder.NumericLevel(baseline.Profile, testedName);
+                var after = RawAccelSynchronousSettingsFinder.NumericLevel(chosen.Profile, testedName);
+                AddRow(summary, "Reviewed change", before.HasValue && after.HasValue
+                    ? $"{testedName} · {before:G7} → {after:G7}" : $"{testedName} · see profile {selectedId}", UiTheme.Teal);
+                var local = RawAccelSynchronousSettingsFinder.LocalAlternatives(
+                    chosen.Profile, testedName, screeningRecords.Select(x => x.Profile));
+                if (local.Count > 0)
+                    summary.AddChild(Paragraph(L.T($"Optional next study for {testedName}. Start a new baseline at {after:G7} and compare with {string.Join(" or ", local.Select(x => x.ToString("G7", Inv)))}. These are untested midpoints inside the observed range. Register a fresh plan before collecting new data."),
+                        UiTheme.Body, 13, UiTheme.Text));
+            }
             foreach (string reason in recommendation.Reasons)
                 summary.AddChild(Paragraph(L.T("· " + reason), UiTheme.Body, 13, UiTheme.Text));
             foreach (string tradeoff in recommendation.Tradeoffs)
@@ -668,8 +683,8 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             }
             else
             {
-                var factorialRunIds = new[] { plan.SourceBaselineRunId }.Concat(plan.CompletedRunIds);
-                var factorialRecords = RawAccelSyncSettingsHistory.LoadByRunIds(factorialRunIds);
+                var factorialRunIds = new[] { plan.SourceBaselineRunId }.Concat(plan.CompletedRunIds).ToHashSet(StringComparer.Ordinal);
+                var factorialRecords = allRecords.Where(x => factorialRunIds.Contains(x.RunId)).ToArray();
                 var analysis = RawAccelSyncFactorialInteraction.Analyze(plan, factorialRecords);
                 if (analysis == null)
                 {
@@ -1470,7 +1485,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                         && margins != null
                         && isWinner;
                     explanation = eligible
-                        ? $"This candidate is the current provisional screening winner. The six holdout margins are registered; create its separate fixed-N holdout order (N={effectiveTargetSessions} per condition)."
+                        ? $"This candidate is the current provisional screening winner. The six holdout margins are registered; create its separate fixed-N holdout order (N={Math.Max(effectiveTargetSessions, margins?.NiSessionsPerCondition ?? 0)} per condition)."
                         : powerPlan == null
                             ? "Register the power analysis and fixed-N stopping plan before order collection."
                             : margins == null
@@ -1981,6 +1996,18 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             Disabled = !editable,
         };
         panel.AddChild(laterDay);
+        var primary = RawAccelSyncSettingsHistory.LoadPowerPlan(groupId);
+        var planNi = new CheckBox
+        {
+            Text = "Plan holdout N for all six non-inferiority margins",
+            ButtonPressed = registered?.NiSessionsPerCondition != null,
+            Disabled = !editable || primary == null,
+        };
+        panel.AddChild(planNi);
+        panel.AddChild(Paragraph(L.T(registered?.NiSessionsPerCondition is { } n
+            ? $"NI planning target {n} per condition. Holdout uses the larger of this and screening N."
+            : "Optional after primary registration. Assumes equal true means and the registered session SDs. Uses the six adjusted intervals, splitting the allowed power shortfall across all six. Requires positive margins. Preview the resulting N before locking."),
+            UiTheme.Body, 12, UiTheme.Dim));
         if (registered?.RequireLaterDay == true
             && RawAccelSyncSettingsHistory.EarliestHoldout(groupRecords, groupId) is { } earliest)
             panel.AddChild(Paragraph(L.T($"Earliest start based on completed screening sessions: {earliest.ToLocalTime():yyyy-MM-dd HH:mm} local time."),
@@ -2011,7 +2038,8 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 AutowrapMode = TextServer.AutowrapMode.WordSmart,
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
             };
-            save.Pressed += () =>
+            var preview = new Button { Text = "PREVIEW N" };
+            void ReadPolicy(bool persist)
             {
                 bool ReadMargin(LineEdit input, out double value) =>
                     double.TryParse(input.Text, NumberStyles.Float, Inv, out value) && double.IsFinite(value);
@@ -2031,11 +2059,38 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     laterDay.ButtonPressed ? 2 : 1, groupId, DateTimeOffset.UtcNow,
                     flickHitValue, microHitValue, flickOverValue, flickUnderValue,
                     microEndpointValue, trackingErrorValue, laterDay.ButtonPressed);
+                if (!RawAccelSyncSettingsHistory.ValidateNonInferiorityMargins(policy, groupId, out string validation))
+                {
+                    status.Text = validation;
+                    return;
+                }
+                if (planNi.ButtonPressed)
+                {
+                    int? required = primary == null ? null : RawAccelSyncNonInferiority.PlanSessions(primary, policy);
+                    if (required == null)
+                    {
+                        status.Text = "Cannot estimate NI power. Check the registered pilot SDs and use positive margins supported by your study.";
+                        return;
+                    }
+                    policy = policy with { SchemaVersion = 3, NiSessionsPerCondition = required };
+                }
+                if (!persist)
+                {
+                    int primaryN = primary?.PlannedSessionsPerCondition ?? 0;
+                    int interactionN = RawAccelSyncCrossFactorPowerPlanning.Load(groupId)?.PlannedSessionsPerCondition ?? 0;
+                    int target = Math.Max(Math.Max(primaryN, interactionN), policy.NiSessionsPerCondition ?? 0);
+                    status.Text = primaryN == 0 ? "Register the primary power plan first."
+                        : $"Holdout N per profile with current plans = {target}. A later interaction registration may raise this target.";
+                    return;
+                }
                 if (RawAccelSyncSettingsHistory.TrySaveNonInferiorityMargins(groupRecords, policy, out string reason))
                     Main.I.ShowRawAccelSyncSettingsHistory();
                 else
                     status.Text = reason;
-            };
+            }
+            preview.Pressed += () => ReadPolicy(false);
+            save.Pressed += () => ReadPolicy(true);
+            actions.AddChild(preview);
             actions.AddChild(save);
             actions.AddChild(status);
             panel.AddChild(actions);

@@ -1186,6 +1186,41 @@ public static class RawAccelSynchronousSettingsFinder
         return changes.Count == 1;
     }
 
+    // Only interpolate inside measured brackets. A proposal always requires a
+    // fresh independent study and cannot change an existing fixed-N family.
+    internal static double? NumericLevel(RawAccelSyncProfile p, string parameter)
+    {
+        var axis = parameter.StartsWith("Y ", StringComparison.Ordinal) ? p.Y : p.X;
+        return parameter switch
+        {
+            "X Sync Speed" or "Y Sync Speed" => axis.SyncSpeed,
+            "X Motivity" or "Y Motivity" => axis.Motivity,
+            "X Gamma" or "Y Gamma" => axis.Gamma,
+            "X Smooth" or "Y Smooth" => axis.Smooth,
+            "X Domain" or "Domain" => p.DomainX, "Y Domain" => p.DomainY,
+            "X Range" or "Range" => p.RangeX, "Y Range" => p.RangeY,
+            "Y/X Output Ratio" => p.YxOutputDpiRatio, "L/R Output Ratio" => p.LrOutputDpiRatio,
+            "U/D Output Ratio" => p.UdOutputDpiRatio, "Angle Snapping" => p.SnapDegrees,
+            "Input Speed Cap" => p.InputSpeedCap, "Lp Norm" => p.LpNorm,
+            _ => null
+        };
+    }
+
+    internal static IReadOnlyList<double> LocalAlternatives(
+        RawAccelSyncProfile winner, string parameter, IEnumerable<RawAccelSyncProfile> tested)
+    {
+        if (NumericLevel(winner, parameter) is not { } centre || !double.IsFinite(centre)) return Array.Empty<double>();
+        var levels = tested.Select(p => NumericLevel(p, parameter) ?? double.NaN)
+            .Where(x => double.IsFinite(x) && !Same(x, centre))
+            // A zero cap disables the clamp. It is not a continuous lower anchor.
+            .Where(x => parameter != "Input Speed Cap" || (centre > 0 && x > 0))
+            .GroupBy(x => x < centre);
+        return levels.Select(g => g.OrderBy(x => Math.Abs(x - centre)).First())
+            .Select(neighbor => (Neighbor: neighbor, Mid: centre + (neighbor - centre) / 2))
+            .Where(x => double.IsFinite(x.Mid) && !Same(x.Mid, centre) && !Same(x.Mid, x.Neighbor))
+            .Select(x => x.Mid).OrderBy(x => x).ToArray();
+    }
+
     static void CompareAxis(RawAccelSyncAxis a, RawAccelSyncAxis b, string prefix, List<string> changes)
     {
         if (a.Mode != b.Mode) changes.Add(prefix + " Mode");

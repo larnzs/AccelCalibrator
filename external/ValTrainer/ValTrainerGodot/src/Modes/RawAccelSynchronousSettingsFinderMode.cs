@@ -298,7 +298,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         Phase.HumanRest => L.N("Rest as long as needed. Press P when you are ready; press I once to mark an interruption."),
         Phase.Blocked => L.N("Preflight or profile-order validation failed. Return to Synchronous History and resolve the listed requirements."),
         Phase.Aborted => L.N("The Raw Accel settings changed during the run. This result is discarded."),
-        Phase.Complete => L.N("The run is saved. Continue with the next scheduled profile-order slot from Synchronous History."),
+        Phase.Complete when savedRecordPath == null => L.N("History could not be written. The run does not count."),
+        Phase.Complete when metrics?.ValidBlocks == 0 => L.N("Capture invalid. Review the validation details before repeating the session."),
+        Phase.Complete => message,
         _ => null,
     };
 
@@ -1029,8 +1031,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         trackingCentreYaw = G.View.ViewYaw;
         // The largest vertical half-sweep is six degrees. Keep the entire path
         // above the floor and inside the same pitch limits as the discrete trials.
+        float pitchMargin = 6f * (float)Math.Abs(RawAccelSyncTrackingCrossFactorDesign.DirectionVector(trackingDirection).Pitch);
         trackingStartPitch = targetDesignId == RawAccelSyncCrossFactorDesign.DesignId
-            ? Mathf.Clamp(G.View.ViewPitch, 6f, 10f) : G.View.ViewPitch;
+            ? Mathf.Clamp(G.View.ViewPitch, pitchMargin, 16f - pitchMargin) : G.View.ViewPitch;
         phaseStarted = Now;
         target.SetRadius(trackingTargetRadius);
         target.Visible = true;
@@ -1178,7 +1181,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         double normalized = error.Length() / angularRadius;
         trackingErrorSquared.Add(normalized * normalized);
 
-        if (trackingAimSamples.Count < 50_000)
+        // 108 scored seconds can exceed 50,000 frames on a 480 Hz display.
+        if (trackingAimSamples.Count < 216_000)
         {
             var sample = new RawAccelSyncAimSample(
                 targetId, "Tracking", elapsed, error.X, error.Y,
@@ -1428,7 +1432,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         else if (orderSchedule == null)
         {
             string runRole = repeatBaselineRun ? "Baseline repeat" : baselineRun ? "Baseline" : holdoutRun ? "Holdout" : "Candidate";
-            message = L.F($"{runRole} exploratory/legacy run saved. For a new comparison, create a counterbalanced order schedule in Synchronous History.");
+            message = metrics.ValidBlocks == 0
+                ? L.F($"{runRole} capture saved for diagnostics only. Resolve the validation issue and repeat.")
+                : L.F($"{runRole} run saved. Review your previews and study settings in Synchronous History.");
         }
 
         Event("rawaccel_sync_run_complete", metrics.FlickTrials, metrics.MicroTrials);
@@ -2315,7 +2321,8 @@ public sealed record RawAccelSyncNonInferiorityMargins(
     double FlickUnderreachIncreasePercentagePoints,
     double MicroEndpointErrorIncreaseRadii,
     double TrackingNormalizedErrorIncreaseRadii,
-    bool RequireLaterDay = false);
+    bool RequireLaterDay = false,
+    int? NiSessionsPerCondition = null);
 
 public enum RawAccelSyncNonInferiorityDecision
 {
@@ -2327,6 +2334,34 @@ public enum RawAccelSyncNonInferiorityDecision
 
 public static class RawAccelSyncNonInferiority
 {
+    // Planning scenario for the actual two-sided Bonferroni intervals used below.
+    // At equal true means the distance to the harmful boundary is the NI margin.
+    // Split beta across six guardrails because success requires all six to pass.
+    public static int? PlanSessions(RawAccelSyncPowerPlan primary, RawAccelSyncNonInferiorityMargins margins)
+    {
+        if (primary.ExperimentGroupId != margins.ExperimentGroupId || primary.Endpoints.Count != 6) return null;
+        int largest = 0;
+        foreach (var endpoint in primary.Endpoints)
+        {
+            double margin = endpoint.MetricKey switch
+            {
+                "FlickHitRate" => margins.FlickHitRateDropPercentagePoints,
+                "MicroHitRate" => margins.MicroHitRateDropPercentagePoints,
+                "FlickOvershootRate" => margins.FlickOvershootIncreasePercentagePoints,
+                "FlickUnderreachRate" => margins.FlickUnderreachIncreasePercentagePoints,
+                "MicroEndpointError" => margins.MicroEndpointErrorIncreaseRadii,
+                "TrackingNormalizedErrorRms" => margins.TrackingNormalizedErrorIncreaseRadii,
+                _ => double.NaN
+            };
+            int? n = RawAccelSyncStatistics.RequiredSessionsPerCondition(
+                endpoint.PilotStandardDeviation, margin, primary.FamilywiseAlpha,
+                1.0 - (1.0 - primary.TargetPower) / 6.0, 6);
+            if (n == null) return null;
+            largest = Math.Max(largest, n.Value);
+        }
+        return RawAccelSyncPowerPlanning.RoundToBalancedSessionsPerCondition(largest);
+    }
+
     /// <summary>Evaluates an adjusted CI against a pre-registered one-sided NI boundary.</summary>
     public static RawAccelSyncNonInferiorityDecision Evaluate(
         double lower95, double upper95, bool higherIsBetter, double margin)
@@ -3144,6 +3179,8 @@ public static class RawAccelSyncSettingsHistory
                 && string.Equals(plan.CandidateProfileSignatures[candidateIndex], schedule.CandidateProfileSignature, StringComparison.Ordinal)
                 && schedule.TargetSessionsPerCondition >= plan.PlannedSessionsPerCondition
                 && schedule.CreatedUtc >= plan.RegisteredUtc;
+            int holdoutMinimum = schedule.Stage == RawAccelSyncProfileOrder.StageHoldout
+                ? LoadNonInferiorityMargins(schedule.ExperimentGroupId)?.NiSessionsPerCondition ?? 0 : 0;
             if (planMatches && schedule.SchemaVersion == 4)
             {
                 var crossFactorPlan = RawAccelSyncCrossFactorPowerPlanning.Load(schedule.ExperimentGroupId);
@@ -3160,12 +3197,12 @@ public static class RawAccelSyncSettingsHistory
                     && string.Equals(crossFactorPlan.BaselineProfileSignature, schedule.BaselineProfileSignature, StringComparison.Ordinal)
                     && crossFactorCandidateIndex >= 0
                     && string.Equals(crossFactorPlan.CandidateProfileSignatures[crossFactorCandidateIndex], schedule.CandidateProfileSignature, StringComparison.Ordinal)
-                    && schedule.TargetSessionsPerCondition == effectiveTarget
+                    && schedule.TargetSessionsPerCondition == Math.Max(effectiveTarget, holdoutMinimum)
                     && schedule.CreatedUtc >= crossFactorPlan.RegisteredUtc;
             }
             else if (planMatches && schedule.SchemaVersion is 2 or 3)
             {
-                planMatches = schedule.TargetSessionsPerCondition == plan.PlannedSessionsPerCondition
+                planMatches = schedule.TargetSessionsPerCondition == Math.Max(plan.PlannedSessionsPerCondition, holdoutMinimum)
                     && RawAccelSyncCrossFactorPowerPlanning.Load(schedule.ExperimentGroupId) == null;
             }
             if (!planMatches)
@@ -3387,6 +3424,8 @@ public static class RawAccelSyncSettingsHistory
             }
         }
 
+        if (stage == RawAccelSyncProfileOrder.StageHoldout)
+            effectiveTargetSessions = Math.Max(effectiveTargetSessions, LoadNonInferiorityMargins(groupId)?.NiSessionsPerCondition ?? 0);
         int scheduleOrdinal = LoadProfileOrderSchedules().Count;
         var schedule = new RawAccelSyncProfileOrderSchedule(
             crossFactorPowerPlan == null ? 3 : 4,
@@ -3610,7 +3649,7 @@ public static class RawAccelSyncSettingsHistory
             reason = "No pre-registered non-inferiority margins were supplied.";
             return false;
         }
-        if (margins.SchemaVersion != (margins.RequireLaterDay ? 2 : 1)
+        if (margins.SchemaVersion != (margins.NiSessionsPerCondition != null ? 3 : margins.RequireLaterDay ? 2 : 1)
             || string.IsNullOrWhiteSpace(expectedExperimentGroupId)
             || !string.Equals(margins.ExperimentGroupId, expectedExperimentGroupId, StringComparison.Ordinal))
         {
@@ -3633,6 +3672,16 @@ public static class RawAccelSyncSettingsHistory
         {
             reason = "All six margins must be finite and non-negative; rate margins must be within 0–100 percentage points.";
             return false;
+        }
+        if (margins.NiSessionsPerCondition is { } planned)
+        {
+            var primary = LoadPowerPlan(expectedExperimentGroupId);
+            if (primary == null || margins.RegisteredUtc < primary.RegisteredUtc
+                || RawAccelSyncNonInferiority.PlanSessions(primary, margins) != planned)
+            {
+                reason = "The holdout sample size does not match the locked primary pilot SDs and margins.";
+                return false;
+            }
         }
         return true;
     }
@@ -4301,6 +4350,7 @@ public static class RawAccelSyncSettingsHistory
         int requiredHoldoutSessions = powerPlan == null ? 3
             : holdoutCrossFactorPowerPlan == null ? powerPlan.PlannedSessionsPerCondition
             : Math.Max(powerPlan.PlannedSessionsPerCondition, holdoutCrossFactorPowerPlan.PlannedSessionsPerCondition);
+        requiredHoldoutSessions = Math.Max(requiredHoldoutSessions, registeredMargins.NiSessionsPerCondition ?? 0);
         if (holdoutBase.Length < requiredHoldoutSessions || holdoutCandidate.Length < requiredHoldoutSessions)
             return provisional with
             {
@@ -4432,6 +4482,9 @@ public static class RawAccelSyncSettingsHistory
             Reasons = new[]
             {
                 $"Controlled parameter: {testedParameter}.",
+                registeredMargins.NiSessionsPerCondition is { } niTarget
+                    ? $"Holdout NI planning target {niTarget} per profile under equal true means. The larger locked target governs collection."
+                    : "Holdout size followed the screening plan without a separate NI power calculation.",
                 $"Validated profile {winner} against baseline {baseline.CandidateId} in {holdoutBase.Length} + {holdoutCandidate.Length} independent holdout sessions.",
                 registeredMargins.RequireLaterDay
                     ? "Later-day check passed on a new target layout at least 24 hours after screening."

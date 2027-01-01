@@ -304,6 +304,12 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 baseline with { DomainX = 2, DomainY = 3 }, out _)
             && !RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(baseline,
                 baseline with { LrOutputDpiRatio = 1.1, UdOutputDpiRatio = 0.8 }, out _));
+        Check("Local follow-up selects the nearest tested level on each side and avoids extrapolation",
+            RawAccelSynchronousSettingsFinder.LocalAlternatives(baseline, "X Sync Speed",
+                new[] { baseline, changed, baseline with { X = baseline.X with { SyncSpeed = 3 } },
+                    baseline with { X = baseline.X with { SyncSpeed = 9 } } }).SequenceEqual(new[] { 4.0, 5.5 })
+            && RawAccelSynchronousSettingsFinder.LocalAlternatives(baseline, "Input Speed Cap",
+                new[] { baseline with { InputSpeedCap = 7 } }).Count == 0);
         var snapChanged = baseline with { SnapDegrees = 5 };
         Check("Angle Snapping is recognized as a single controlled parameter",
             RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
@@ -806,6 +812,17 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && powerPlan.MdeRationale.Contains("synthetic values", StringComparison.Ordinal));
         if (powerPlan != null)
         {
+            var niFixture = new RawAccelSyncNonInferiorityMargins(1, orderTestGroup, DateTimeOffset.UtcNow,
+                0.1, 0.1, 0.1, 0.1, 0.1, 0.1);
+            int? niTarget = RawAccelSyncNonInferiority.PlanSessions(powerPlan, niFixture);
+            Check("NI planning uses the strictest of six margins, balances N and rejects a zero distance to the boundary",
+                niTarget is > 0 && niTarget % 4 == 0
+                && RawAccelSyncNonInferiority.PlanSessions(powerPlan, niFixture with { MicroEndpointErrorIncreaseRadii = 0.05 }) > niTarget
+                && RawAccelSyncNonInferiority.PlanSessions(powerPlan, niFixture with { FlickHitRateDropPercentagePoints = 0 }) == null
+                && RawAccelSyncSettingsHistory.ValidateNonInferiorityMargins(
+                    niFixture with { SchemaVersion = 3, NiSessionsPerCondition = niTarget }, orderTestGroup, out _)
+                && !RawAccelSyncSettingsHistory.ValidateNonInferiorityMargins(
+                    niFixture with { SchemaVersion = 3, NiSessionsPerCondition = niTarget + 4 }, orderTestGroup, out _));
             var changedPlan = powerPlan with { PlannedSessionsPerCondition = powerPlan.PlannedSessionsPerCondition + 4 };
             Check("power plan rejects a modified fixed-N target after registration",
                 !RawAccelSyncPowerPlanning.Validate(changedPlan, orderTestGroup, out _));

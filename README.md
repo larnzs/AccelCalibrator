@@ -6,7 +6,8 @@ AccelCalibrator is the Godot-based aim-training and analysis game. The Python Ra
 
 The playable project is under `external/ValTrainer/ValTrainerGodot`. It includes:
 
-- Standard Sens Finder and Raw Accel Sens Finder.
+- Standard Sens Finder and Raw Accel Base Sens Finder.
+- [Synchronous Settings Finder and Directional Lab](docs/sensfinder-rawaccel-syncronous.md) for controlled profile comparisons. See Section 15.11 for the Windows playtest checklist.
 - Read-only Raw Accel settings import and per-run profile snapshots.
 - Jump and Synchronous curve evaluation, including Whole / By Component, Domain / Range, output ratios and temporal smoothing.
 - Replay recording, per-frame aim telemetry, Native Session Analysis and persistent per-run metrics.
