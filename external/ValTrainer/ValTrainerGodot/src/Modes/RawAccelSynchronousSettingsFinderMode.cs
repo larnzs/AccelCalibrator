@@ -1021,7 +1021,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         }
 
         Event("rawaccel_sync_stage_start", 2);
-        Event("rawaccel_sync_tracking_start", targetId, trackingTargetDistance);
+        Event("rawaccel_sync_tracking_start", targetId,
+            trackingCrossFactorSequence.Count > 0
+                ? trackingCrossFactorSequence[0].WorldDistance
+                : trackingTargetDistance);
     }
 
     void UpdateTracking(float dt)
@@ -1142,6 +1145,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 TrackingPlannedWorldDistance = condition.WorldDistance,
                 TrackingPlannedAngularSpeed = condition.AngularSpeedDegPerSecond,
                 TrackingPlannedReversalInterval = condition.ReversalIntervalSeconds,
+                TrackingObservedTargetYawDeg = yaw,
             };
             trackingAimSamples.Add(sample);
         }
@@ -1203,7 +1207,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 // The whole segmented trace intentionally contains unscored transition gaps.
                 // Derive reversal and response-lag metrics from the independently analyzed cells,
                 // never from synthetic reversals across those gaps.
-                trackingAnalysis = trackingAnalysis with
+                trackingAnalysis = trackingAnalysis! with
                 {
                     TargetReversalCount = trackingCrossFactorCells.Sum(x => x.ReversalCount),
                     MedianReversalErrorAfterRadii = Median(trackingCrossFactorCells
@@ -3118,11 +3122,12 @@ public static class RawAccelSyncSettingsHistory
             && string.Equals(x.TargetDesignId, RawAccelSyncCrossFactorDesign.DesignId, StringComparison.Ordinal));
         var crossFactorPowerPlan = RawAccelSyncCrossFactorPowerPlanning.Load(groupId);
         if (usesOa72 && (crossFactorPowerPlan == null
-            || !RawAccelSyncCrossFactorPowerPlanning.Validate(crossFactorPowerPlan, groupId, out string crossPowerError)))
+            || crossFactorPowerPlan != null
+                && !RawAccelSyncCrossFactorPowerPlanning.Validate(crossFactorPowerPlan, groupId, out _)))
         {
             reason = crossFactorPowerPlan == null
                 ? "OA72 screening requires its separate 30-endpoint interaction Power/MDE plan before the first scheduled session."
-                : "The OA72 interaction Power/MDE plan is invalid: " + crossPowerError;
+                : "The OA72 interaction Power/MDE plan is invalid.";
             return false;
         }
         if (!usesOa72 && crossFactorPowerPlan != null)
