@@ -3563,7 +3563,7 @@ public static class RawAccelSyncSettingsHistory
             reason = "No pre-registered non-inferiority margins were supplied.";
             return false;
         }
-        if (margins.SchemaVersion != (margins.RequireLaterDay ? 2 : 1))
+        if (margins.SchemaVersion != (margins.RequireLaterDay ? 2 : 1)
             || string.IsNullOrWhiteSpace(expectedExperimentGroupId)
             || !string.Equals(margins.ExperimentGroupId, expectedExperimentGroupId, StringComparison.Ordinal))
         {
