@@ -2055,7 +2055,7 @@ The OA72 per-session model produces 30 interaction-RMS outcomes: five task/metri
 
 ### 15.8 — Continuous Tracking cross-factor target design (first stage implemented)
 
-The discrete OA72 design cannot represent Tracking trajectory dynamics. New OA72 sessions now run a separate, seeded 27-condition continuous Tracking sequence. The legacy 20-second sinusoidal Tracking path remains unchanged for older target-design histories.
+The discrete OA72 design cannot represent Tracking trajectory dynamics. New OA72 sessions now run a separate, seeded 27-condition continuous Tracking sequence. The legacy 20-second sinusoidal Tracking path remains unchanged for older target-design histories. The Synchronous Finder is explicitly untimed at the GameSession layer; its phase machine and registered fixed-N schedule control completion, so the 121.5-second Tracking segment sequence cannot be truncated by the generic 120-second drill timer.
 
 - **Factors:** World distance = 12 / 18 / 24 m; horizontal yaw angular speed = 4 / 8 / 12 degrees/s at the session's fixed pitch; time between target-velocity sign reversals = 0.50 / 0.75 / 1.00 s. All 27 combinations are included once (3×3×3 full factorial).
 - **Controlled target size:** The apparent angular target radius is held at the radius of a 0.14-world-unit target at 18 m. The world-space target radius is rescaled as `tan(reference angular radius) × world distance`; distance therefore changes without also changing apparent target size.
