@@ -3744,12 +3744,23 @@ public static class RawAccelSyncSettingsHistory
 
         if (powerPlan != null)
         {
+            var crossFactorPowerPlan = RawAccelSyncCrossFactorPowerPlanning.Load(latest.ExperimentGroupId);
+            int effectiveTarget = crossFactorPowerPlan == null
+                ? powerPlan.PlannedSessionsPerCondition
+                : Math.Max(powerPlan.PlannedSessionsPerCondition, crossFactorPowerPlan.PlannedSessionsPerCondition);
+            bool requiresCrossFactorPlan = groupRecords.Any(x => x.IsBaseline
+                && x.TargetDesignId == RawAccelSyncCrossFactorDesign.DesignId);
+            if (requiresCrossFactorPlan && crossFactorPowerPlan == null)
+                return Array.Empty<RawAccelSyncCandidateUncertainty>();
             var schedules = LoadProfileOrderSchedules(latest.ExperimentGroupId)
                 .Where(x => x.Stage == RawAccelSyncProfileOrder.StageScreening).ToArray();
             if (schedules.Length != powerPlan.CandidateIds.Count
                 || schedules.Any(x => !IsProfileOrderScheduleComplete(x)
-                    || x.TargetSessionsPerCondition != powerPlan.PlannedSessionsPerCondition
-                    || !string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal)))
+                    || x.TargetSessionsPerCondition != effectiveTarget
+                    || !string.Equals(x.PowerPlanId, powerPlan.PlanId, StringComparison.Ordinal)
+                    || (crossFactorPowerPlan == null
+                        ? !string.IsNullOrWhiteSpace(x.CrossFactorPowerPlanId)
+                        : !string.Equals(x.CrossFactorPowerPlanId, crossFactorPowerPlan.PlanId, StringComparison.Ordinal))))
                 return Array.Empty<RawAccelSyncCandidateUncertainty>();
         }
 
@@ -3925,7 +3936,11 @@ public static class RawAccelSyncSettingsHistory
             .Where(x => !x.IsHoldout && x.Metrics.ValidBlocks > 0).ToArray();
         var baselineSessions = validScreening.Where(x => x.IsBaseline
             && string.Equals(x.CandidateId, baseline.CandidateId, StringComparison.Ordinal)).ToArray();
-        int requiredScreeningSessions = powerPlan?.PlannedSessionsPerCondition ?? 3;
+        var crossFactorPowerPlan = powerPlan == null ? null
+            : RawAccelSyncCrossFactorPowerPlanning.Load(baseline.ExperimentGroupId);
+        int requiredScreeningSessions = powerPlan == null ? 3
+            : crossFactorPowerPlan == null ? powerPlan.PlannedSessionsPerCondition
+            : Math.Max(powerPlan.PlannedSessionsPerCondition, crossFactorPowerPlan.PlannedSessionsPerCondition);
         if (baselineSessions.Length < requiredScreeningSessions)
             return new("More baseline sessions required", null, previousPareto,
                 new[] { $"Only {baselineSessions.Length} valid baseline sessions are available; the pre-registered plan requires at least {requiredScreeningSessions} per condition for every candidate comparison. Frames and trials inside one session do not increase this count." },
@@ -4081,7 +4096,11 @@ public static class RawAccelSyncSettingsHistory
                 new[] { "Baseline and winner holdout sessions do not share a single target-layout seed. Re-run matched holdouts using the same saved holdout layout." },
                 Array.Empty<string>(), "Low");
 
-        int requiredHoldoutSessions = powerPlan?.PlannedSessionsPerCondition ?? 3;
+        var holdoutCrossFactorPowerPlan = powerPlan == null ? null
+            : RawAccelSyncCrossFactorPowerPlanning.Load(baseline.ExperimentGroupId);
+        int requiredHoldoutSessions = powerPlan == null ? 3
+            : holdoutCrossFactorPowerPlan == null ? powerPlan.PlannedSessionsPerCondition
+            : Math.Max(powerPlan.PlannedSessionsPerCondition, holdoutCrossFactorPowerPlan.PlannedSessionsPerCondition);
         if (holdoutBase.Length < requiredHoldoutSessions || holdoutCandidate.Length < requiredHoldoutSessions)
             return provisional with
             {
