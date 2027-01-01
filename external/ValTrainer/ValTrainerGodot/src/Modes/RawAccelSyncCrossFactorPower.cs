@@ -273,7 +273,8 @@ public static class RawAccelSyncCrossFactorPowerPlanning
             || baseline.TargetDesignVersion != RawAccelSyncCrossFactorDesign.Version
             || !string.Equals(baseline.CandidateId, primaryPlan.BaselineCandidateId, StringComparison.Ordinal)
             || !string.Equals(baseline.ProfileSignature, primaryPlan.BaselineProfileSignature, StringComparison.Ordinal)
-            || !string.Equals(baseline.ExperimentContextId, primaryPlan.ExperimentContextId, StringComparison.Ordinal))
+            || !string.Equals(baseline.ExperimentContextId, primaryPlan.ExperimentContextId, StringComparison.Ordinal)
+            || !RawAccelSyncCrossFactorDesign.ValidateRun(baseline.TrialCaptures, baseline.TargetDesignId).IsValid)
         {
             reason = "A valid OA72 baseline matching the primary Power plan is required.";
             return false;
