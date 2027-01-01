@@ -436,6 +436,52 @@ public static class RawAccelSyncCrossFactorDesign
         return new(errors.Count == 0, counts[0], counts[1], errors);
     }
 
+    public sealed record SessionInteractionValue(
+        string RunId,
+        string CandidateId,
+        bool IsBaseline,
+        string MetricKey,
+        string Task,
+        string MetricLabel,
+        string FactorA,
+        string FactorB,
+        double InteractionRms,
+        double MaximumAbsoluteInteraction);
+
+    /// <summary>
+    /// Returns one independent session-level interaction summary per metric and factor pair.
+    /// The caller must preserve schedule pairing and must not treat the 72 target rows as n.
+    /// </summary>
+    public static IReadOnlyList<SessionInteractionValue> GetSessionInteractionValues(
+        IReadOnlyList<RawAccelSyncSettingsRunRecord> records)
+    {
+        if (records == null || records.Count == 0) return Array.Empty<SessionInteractionValue>();
+        var validRuns = records
+            .Where(x => !x.IsHoldout
+                && x.Metrics.ValidBlocks > 0
+                && !string.IsNullOrWhiteSpace(x.OrderScheduleId)
+                && string.Equals(x.OrderStage, RawAccelSyncProfileOrder.StageScreening, StringComparison.Ordinal)
+                && string.IsNullOrWhiteSpace(x.InteractionStudyId)
+                && string.Equals(x.TargetDesignId, DesignId, StringComparison.Ordinal)
+                && ValidateRun(x.TrialCaptures, x.TargetDesignId).IsValid)
+            .GroupBy(x => x.RunId, StringComparer.Ordinal)
+            .Select(x => x.First())
+            .ToArray();
+        var result = new List<SessionInteractionValue>();
+        foreach (var run in validRuns)
+        foreach (var metric in Metrics)
+        foreach (var pair in Pairs)
+        {
+            var value = ComputeInteraction(run.TrialCaptures!, metric, pair);
+            if (value is not { } summary) continue;
+            result.Add(new SessionInteractionValue(
+                run.RunId, run.CandidateId, run.IsBaseline,
+                metric.Key, metric.Task, metric.Label, pair.A, pair.B,
+                summary.Rms, summary.MaximumAbsolute));
+        }
+        return result;
+    }
+
     public static IReadOnlyList<InteractionSummary> Analyze(
         IReadOnlyList<RawAccelSyncSettingsRunRecord> records,
         double? familywiseAlpha)
