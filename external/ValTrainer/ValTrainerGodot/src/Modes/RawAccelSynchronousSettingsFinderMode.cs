@@ -1188,6 +1188,14 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             trackingAimSamples,
             acquisitionPolicy?.TrackingStableDwellMs / 1000.0,
             acquisitionPolicy?.TrackingReacquisitionDwellMs / 1000.0);
+        if (trackingCrossFactorSequence.Count > 0)
+        {
+            var trackingValidation = RawAccelSyncTrackingCrossFactorDesign.ValidateAndSummarize(
+                trackingAimSamples, trackingCrossFactorSequence,
+                acquisitionPolicy?.TrackingStableDwellMs / 1000.0);
+            trackingCrossFactorCells = trackingValidation.Cells;
+            trackingCrossFactorValidationStatus = trackingValidation.Status;
+        }
         stratumSummaries = RawAccelSyncTrialAnalyzer.SummarizeStrata(trialCaptures);
         fittsThroughput = RawAccelSyncTrialAnalyzer.AnalyzeFittsSequences(trialCaptures);
         metrics = BuildMetrics();
@@ -1198,7 +1206,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         {
             var record = new RawAccelSyncSettingsRunRecord(
                 targetDesignId == RawAccelSyncCrossFactorDesign.DesignId
-                    ? 8 : acquisitionPolicy != null ? 7 : interactionPlan != null ? 6 : 5,
+                    ? 9 : acquisitionPolicy != null ? 7 : interactionPlan != null ? 6 : 5,
                 runId,
                 createdUtc,
                 candidateId,
@@ -1254,7 +1262,11 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 targetDesignId,
                 targetDesignId == RawAccelSyncCrossFactorDesign.DesignId ? RawAccelSyncCrossFactorDesign.Version : 0,
                 targetDesignId == RawAccelSyncCrossFactorDesign.DesignId ? RawAccelSyncCrossFactorDesign.RowsPerTask : 0,
-                targetDesignValidationStatus);
+                targetDesignValidationStatus,
+                trackingCrossFactorSequence.Count > 0 ? RawAccelSyncTrackingCrossFactorDesign.DesignId : "",
+                trackingCrossFactorSequence.Count > 0 ? RawAccelSyncTrackingCrossFactorDesign.Version : 0,
+                trackingCrossFactorValidationStatus,
+                trackingCrossFactorCells);
             savedRecordPath = RawAccelSyncSettingsHistory.Save(record);
 
             if (savedRecordPath != null && interactionPlan != null && orderSchedule != null)
@@ -1380,7 +1392,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 && (targetDesignId != RawAccelSyncCrossFactorDesign.DesignId
                     || RawAccelSyncCrossFactorDesign.ValidateRun(trialCaptures, targetDesignId).IsValid)
                 && trackingAimSamples.Count >= 120
-                && trackingAnalysis is { Geometry.TimestampGapCount: <= 3 }
+                && (trackingCrossFactorSequence.Count > 0
+                    ? trackingCrossFactorCells.Count == RawAccelSyncTrackingCrossFactorDesign.RowsPerSession
+                        && trackingCrossFactorValidationStatus.StartsWith("PASS", StringComparison.Ordinal)
+                    : trackingAnalysis is { Geometry.TimestampGapCount: <= 3 })
                 && droppedSamples <= 3
                 && droppedCaptureSamples == 0 ? 1 : 0,
             DroppedSamples: droppedSamples + droppedCaptureSamples,
@@ -2163,7 +2178,11 @@ public sealed record RawAccelSyncSettingsRunRecord(
     string TargetDesignId = "",
     int TargetDesignVersion = 0,
     int TargetDesignRowsPerTask = 0,
-    string TargetDesignValidationStatus = "");
+    string TargetDesignValidationStatus = "",
+    string TrackingCrossFactorDesignId = "",
+    int TrackingCrossFactorDesignVersion = 0,
+    string TrackingCrossFactorValidationStatus = "",
+    IReadOnlyList<RawAccelSyncTrackingCrossFactorDesign.CellSummary>? TrackingCrossFactorCells = null);
 
 public sealed record RawAccelSyncNonInferiorityMargins(
     int SchemaVersion,
