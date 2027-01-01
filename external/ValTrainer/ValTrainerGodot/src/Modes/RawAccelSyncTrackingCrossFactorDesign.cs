@@ -177,12 +177,10 @@ public static class RawAccelSyncTrackingCrossFactorDesign
         var errors = new List<string>();
         if (sequence == null || sequence.Count != RowsPerSession)
             return new(false, Array.Empty<CellSummary>(), new[] { "The planned Tracking sequence must contain exactly 27 rows." });
-        if (sequence.Select(x => x.RowIndex).Distinct().Count() != RowsPerSession
-            || !ValidateDesign(out string designError))
-            return new(false, Array.Empty<CellSummary>(), new[]
-            {
-                string.IsNullOrWhiteSpace(designError) ? "The Tracking sequence has duplicate row identities." : designError
-            });
+        if (sequence.Select(x => x.RowIndex).Distinct().Count() != RowsPerSession)
+            return new(false, Array.Empty<CellSummary>(), new[] { "The Tracking sequence has duplicate row identities." });
+        if (!ValidateDesign(out string designError))
+            return new(false, Array.Empty<CellSummary>(), new[] { designError });
 
         var expectedByIndex = Build(Math.Atan2(0.14, 18.0) * 180.0 / Math.PI)
             .ToDictionary(x => x.RowIndex);
