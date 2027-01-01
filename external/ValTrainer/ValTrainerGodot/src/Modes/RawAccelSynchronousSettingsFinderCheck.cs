@@ -1833,48 +1833,62 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && trackingSequenceA.Select(x => x.RowIndex).Distinct().Count() == 27
             && Math.Abs(RawAccelSyncTrackingCrossFactorDesign.SessionDurationSeconds - 121.5) < 1e-9);
 
-        var trackingSyntheticSamples = new List<RawAccelSyncAimSample>();
-        for (int slot = 0; slot < trackingSequenceA.Count; slot++)
+        List<RawAccelSyncAimSample> TrackingFixture(int samplesPerRow)
         {
-            var condition = trackingSequenceA[slot];
-            for (int sampleIndex = 0; sampleIndex < 160; sampleIndex++)
+            var samples = new List<RawAccelSyncAimSample>();
+            for (int slot = 0; slot < trackingSequenceA.Count; slot++)
             {
-                double localTime = sampleIndex * 4.0 / 160.0;
-                int leg = (int)Math.Floor(localTime / condition.ReversalIntervalSeconds);
-                double velocity = (leg & 1) == 0
-                    ? condition.AngularSpeedDegPerSecond
-                    : -condition.AngularSpeedDegPerSecond;
-                double legPosition = localTime % (2.0 * condition.ReversalIntervalSeconds);
-                double halfSweep = condition.SweepAmplitudeDeg / 2.0;
-                double observedTargetYaw = legPosition < condition.ReversalIntervalSeconds
-                    ? -halfSweep + condition.AngularSpeedDegPerSecond * legPosition
-                    : halfSweep - condition.AngularSpeedDegPerSecond
-                        * (legPosition - condition.ReversalIntervalSeconds);
-                double normalizedError = 0.15 + condition.DistanceLevel * 0.015
-                    + condition.SpeedLevel * 0.01 + condition.ReversalLevel * 0.012
-                    + (condition.DistanceLevel == condition.SpeedLevel ? 0.08 : 0.0);
-                trackingSyntheticSamples.Add(new RawAccelSyncAimSample(
-                    500 + condition.RowIndex, "Tracking",
-                    slot * RawAccelSyncTrackingCrossFactorDesign.SegmentSeconds
-                        + RawAccelSyncTrackingCrossFactorDesign.TransitionSecondsPerRow + localTime,
-                    normalizedError * trackingReferenceRadius, 0,
-                    condition.TargetAngularRadiusDeg, condition.WorldDistance,
-                    condition.SweepAmplitudeDeg, $"distance {condition.DistanceLevel + 1}",
-                    "constant angular radius", $"sweep {condition.SweepAmplitudeDeg:0.###} deg",
-                    "horizontal triangular sweep", velocity, 0, 0, 0)
+                var condition = trackingSequenceA[slot];
+                for (int sampleIndex = 0; sampleIndex < samplesPerRow; sampleIndex++)
                 {
-                    TrackingDesignId = RawAccelSyncTrackingCrossFactorDesign.DesignId,
-                    TrackingDesignRowIndex = condition.RowIndex,
-                    TrackingPlannedDistanceLevel = condition.DistanceLevel,
-                    TrackingPlannedSpeedLevel = condition.SpeedLevel,
-                    TrackingPlannedReversalLevel = condition.ReversalLevel,
-                    TrackingPlannedWorldDistance = condition.WorldDistance,
-                    TrackingPlannedAngularSpeed = condition.AngularSpeedDegPerSecond,
-                    TrackingPlannedReversalInterval = condition.ReversalIntervalSeconds,
-                    TrackingObservedTargetYawDeg = observedTargetYaw,
-                });
+                    double localTime = sampleIndex * 4.0 / samplesPerRow;
+                    int leg = (int)Math.Floor(localTime / condition.ReversalIntervalSeconds);
+                    double velocity = (leg & 1) == 0
+                        ? condition.AngularSpeedDegPerSecond
+                        : -condition.AngularSpeedDegPerSecond;
+                    double legPosition = localTime % (2.0 * condition.ReversalIntervalSeconds);
+                    double halfSweep = condition.SweepAmplitudeDeg / 2.0;
+                    double observedTargetYaw = legPosition < condition.ReversalIntervalSeconds
+                        ? -halfSweep + condition.AngularSpeedDegPerSecond * legPosition
+                        : halfSweep - condition.AngularSpeedDegPerSecond
+                            * (legPosition - condition.ReversalIntervalSeconds);
+                    double normalizedError = 0.15 + condition.DistanceLevel * 0.015
+                        + condition.SpeedLevel * 0.01 + condition.ReversalLevel * 0.012
+                        + (condition.DistanceLevel == condition.SpeedLevel ? 0.08 : 0.0);
+                    samples.Add(new RawAccelSyncAimSample(
+                        500 + condition.RowIndex, "Tracking",
+                        slot * RawAccelSyncTrackingCrossFactorDesign.SegmentSeconds
+                            + RawAccelSyncTrackingCrossFactorDesign.TransitionSecondsPerRow + localTime,
+                        normalizedError * trackingReferenceRadius, 0,
+                        condition.TargetAngularRadiusDeg, condition.WorldDistance,
+                        condition.SweepAmplitudeDeg, $"distance {condition.DistanceLevel + 1}",
+                        "constant angular radius", $"sweep {condition.SweepAmplitudeDeg:0.###} deg",
+                        "horizontal triangular sweep", velocity, 0, 0, 0)
+                    {
+                        TrackingDesignId = RawAccelSyncTrackingCrossFactorDesign.DesignId,
+                        TrackingDesignRowIndex = condition.RowIndex,
+                        TrackingPlannedDistanceLevel = condition.DistanceLevel,
+                        TrackingPlannedSpeedLevel = condition.SpeedLevel,
+                        TrackingPlannedReversalLevel = condition.ReversalLevel,
+                        TrackingPlannedWorldDistance = condition.WorldDistance,
+                        TrackingPlannedAngularSpeed = condition.AngularSpeedDegPerSecond,
+                        TrackingPlannedReversalInterval = condition.ReversalIntervalSeconds,
+                        TrackingObservedTargetYawDeg = observedTargetYaw,
+                    });
+                }
             }
+            return samples;
         }
+        var trackingSyntheticSamples = TrackingFixture(160);
+        var highRefresh = TrackingFixture(4 * 480);
+        var highRefreshAnalysis = RawAccelSyncTrialAnalyzer.AnalyzeTracking(highRefresh);
+        var highRefreshValidation = RawAccelSyncTrackingCrossFactorDesign.ValidateAndSummarize(highRefresh, trackingSequenceA);
+        Check("480 Hz full Tracking trace fits in capture memory and preserves all 27 segments",
+            highRefresh.Count == 51_840 && highRefresh.Count < RawAccelSynchronousSettingsFinderMode.CrossFactorTrackingSampleLimit
+            && highRefreshAnalysis.Geometry.ValidSampleCount == highRefresh.Count
+            && !highRefreshAnalysis.SpectrumValid && highRefreshValidation.IsValid
+            && highRefreshValidation.Cells.Count == 27
+            && highRefreshValidation.Cells.All(x => x.SampleCount == 1920 && x.JitterResidualRmsRadii is >= 0 and < 1e-9));
         var trackingSessionValidation = RawAccelSyncTrackingCrossFactorDesign.ValidateAndSummarize(
             trackingSyntheticSamples, trackingSequenceA);
         Check("15.8 every Tracking condition validates observed distance, angular size, speed, timestamps and reversals",
@@ -1942,6 +1956,13 @@ public static class RawAccelSynchronousSettingsFinderCheck
         invalidCells[1] = invalidCells[0];
         Check("Tracking duplicate cells fail validation without corrupting History",
             !RawAccelSyncTrackingCrossFactorDesign.HasValidCells(trackingRecords[0] with { TrackingCrossFactorCells = invalidCells }));
+        var alteredRadius = trackingRecords[0].TrackingCrossFactorCells!.ToArray();
+        alteredRadius[0] = alteredRadius[0] with { TargetAngularRadiusDeg = 2 * trackingReferenceRadius };
+        Check("Tracking rejects an altered angular radius or non-finite view samples",
+            !RawAccelSyncTrackingCrossFactorDesign.HasValidCells(trackingRecords[0] with { TrackingCrossFactorCells = alteredRadius })
+            && !RawAccelSyncTrackingCrossFactorDesign.ValidateAndSummarize(
+                trackingSyntheticSamples.Select((s, i) => i == 100 ? s with { ViewPitchDeg = double.NaN } : s).ToArray(),
+                trackingSequenceA).IsValid);
         var jointDefinitions = RawAccelSyncCrossFactorPowerPlanning.DefinitionsFor(true);
         int jointHypotheses = jointDefinitions.Count * interactionPlan.CandidateIds.Count;
         int jointN = RawAccelSyncStatistics.RequiredSessionsPerCondition(

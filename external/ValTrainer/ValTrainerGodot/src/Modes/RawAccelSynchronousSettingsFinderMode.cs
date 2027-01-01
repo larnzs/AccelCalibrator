@@ -110,35 +110,13 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     float spawnTime;
     float timeout;
     float angularRadius;
-    Vector2 initialError;
-    Vector2 flickDirection;
-    Vector2 previousError;
-    Vector2 previousMovement;
-    bool hasPreviousError;
-    bool overshot;
-    double maximumPastEdge;
-    double pathLength;
-    double directDistance;
-    int corrections;
     int attempts;
-    int successfulShots;
 
     int flickTrials;
     int flickHits;
-    int flickOvershootCount;
-    int flickUnderreachCount;
     int microTrials;
     int microHits;
     readonly List<double> flickTimes = new();
-    readonly List<double> flickStableAcquisitionTimes = new();
-    readonly List<double> flickOvershootDepth = new();
-    readonly List<double> flickUnderreachDepth = new();
-    readonly List<double> microEndpointError = new();
-    readonly List<double> microCorrections = new();
-    readonly List<double> microPathEfficiency = new();
-    readonly List<double> trackingErrorSquared = new();
-    readonly List<double> trackingJitterSquared = new();
-    readonly List<double> trackingReversalErrors = new();
 
     TrialCondition[] flickConditions = Array.Empty<TrialCondition>();
     TrialCondition[] microConditions = Array.Empty<TrialCondition>();
@@ -160,12 +138,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     float trackingCentreYaw;
     float trackingStartPitch;
     float trackingStartTime;
-    float previousTargetVelocity;
     float trackingTargetDistance = 18f;
     float trackingTargetRadius = 0.14f;
-    float trackingPreviousError;
-    bool trackingHasPrevious;
-    int trackingSampleIndex;
     IReadOnlyList<RawAccelSyncTrackingCrossFactorDesign.Condition> trackingCrossFactorSequence =
         Array.Empty<RawAccelSyncTrackingCrossFactorDesign.Condition>();
     IReadOnlyList<RawAccelSyncTrackingCrossFactorDesign.CellSummary> trackingCrossFactorCells =
@@ -851,8 +825,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         targetId++;
         spawnTime = Now;
         angularRadius = AimPlusMath.RadiusDeg(target.Radius, distance);
-        initialError = AimPlusMath.CrossMinus(G.View, target.Position);
-        flickDirection = initialError.Length() > 1e-4f ? -initialError.Normalized() : Vector2.Zero;
+        Vector2 initialError = AimPlusMath.CrossMinus(G.View, target.Position);
         currentTargetWorldDistance = distance;
         currentTargetAmplitude = initialError.Length();
         currentDistanceStratum = condition.DistanceStratum;
@@ -866,14 +839,6 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         currentDirectionStratum = ClassifyDirectionStratum(-initialError);
         currentTrialSamples = new List<RawAccelSyncAimSample>(256);
         CaptureStaticAimSample();
-        previousError = initialError;
-        previousMovement = Vector2.Zero;
-        hasPreviousError = true;
-        overshot = false;
-        maximumPastEdge = double.NegativeInfinity;
-        pathLength = 0;
-        directDistance = initialError.Length();
-        corrections = 0;
         Event("rawaccel_sync_target_spawn", targetId, angularRadius);
         Event(phase == Phase.Flick ? "rawaccel_sync_flick_start" : "rawaccel_sync_micro_start",
             targetId, initialError.Length() / Math.Max(angularRadius, 1e-6f));
@@ -881,26 +846,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
     void SampleStaticTarget()
     {
-        if (target == null || !GodotObject.IsInstanceValid(target)) return;
-        Vector2 error = AimPlusMath.CrossMinus(G.View, target.Position);
-        Vector2 movement = error - previousError;
-        if (hasPreviousError)
-        {
-            pathLength += movement.Length();
-            if (movement.LengthSquared() > 1e-5f && previousMovement.LengthSquared() > 1e-5f
-                && movement.Dot(previousMovement) < -1e-5f)
-                corrections++;
-            if (flickDirection != Vector2.Zero)
-            {
-                double pastEdge = error.Dot(flickDirection) - angularRadius;
-                maximumPastEdge = Math.Max(maximumPastEdge, pastEdge);
-                if (pastEdge > 0.1) overshot = true;
-            }
-        }
-        previousMovement = movement;
-        previousError = error;
-        hasPreviousError = true;
-        CaptureStaticAimSample();
+        if (target != null && GodotObject.IsInstanceValid(target)) CaptureStaticAimSample();
     }
 
     void CaptureStaticAimSample(bool clicked = false, bool? colliderHit = null)
@@ -962,32 +908,19 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             PlannedAmplitudeMinimumDeg = completedCondition?.AmplitudeMinimum,
             PlannedAmplitudeMaximumDeg = completedCondition?.AmplitudeMaximum,
         });
-        Vector2 endpointError = AimPlusMath.CrossMinus(G.View, target.Position);
         double normalizedEndpoint = analysis.ClickNormalizedError ?? analysis.EndpointNormalizedError ?? double.NaN;
         double efficiency = analysis.PathEfficiency ?? 0;
         double overshootDepth = analysis.AlongAxisOvershootDepthRadii ?? 0;
-        double underreachDepth = analysis.UndershootDepthRadii ?? 0;
 
         if (phase == Phase.Flick)
         {
             attempts++;
             flickTrials++;
-            if (overshootDepth > 0)
-            {
-                flickOvershootCount++;
-                flickOvershootDepth.Add(overshootDepth);
-            }
-            if (!hit && underreachDepth > 0)
-            {
-                flickUnderreachCount++;
-                flickUnderreachDepth.Add(underreachDepth);
-            }
             if (hit)
             {
                 flickHits++;
                 Hits++;
                 Kills++;
-                successfulShots++;
                 flickTimes.Add((Now - spawnTime) * 1000.0);
                 MarkHit();
                 target.Hit();
@@ -1005,17 +938,14 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 microHits++;
                 Hits++;
                 Kills++;
-                successfulShots++;
                 MarkHit();
                 target.Hit();
                 G.Sound("head", 0.6f);
             }
-            microEndpointError.Add(double.IsFinite(normalizedEndpoint) ? normalizedEndpoint : 0);
-            microCorrections.Add(analysis.CorrectionCount);
-            microPathEfficiency.Add(efficiency);
             Event("rawaccel_sync_micro_result", targetId, hit ? 1 : 0);
-            Event("rawaccel_sync_micro_endpoint_error_radii", targetId, (float)normalizedEndpoint);
-            Event("rawaccel_sync_micro_corrections", targetId, (float)corrections);
+            if (double.IsFinite(normalizedEndpoint))
+                Event("rawaccel_sync_micro_endpoint_error_radii", targetId, (float)normalizedEndpoint);
+            Event("rawaccel_sync_micro_corrections", targetId, analysis.CorrectionCount);
             Event("rawaccel_sync_micro_path_efficiency", targetId, (float)efficiency);
         }
 
@@ -1039,9 +969,6 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         target.Visible = true;
         target.SpawnTime = Now;
         targetId++;
-        previousTargetVelocity = 0;
-        trackingHasPrevious = false;
-        trackingSampleIndex = 0;
         trackingAimSamples.Clear();
         trackingAnalysis = null;
         trackingCrossFactorCells = Array.Empty<RawAccelSyncTrackingCrossFactorDesign.CellSummary>();
@@ -1049,8 +976,6 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         trackingCurrentSequenceIndex = -1;
         trackingPreviousYawOffset = 0;
         trackingRowTransitionStartOffset = 0;
-        previousTrackingError = Vector2.Zero;
-        previousTrackingPreviousError = Vector2.Zero;
         currentTaskInterrupted = false;
 
         if (string.Equals(targetDesignId, RawAccelSyncCrossFactorDesign.DesignId, StringComparison.Ordinal))
@@ -1101,8 +1026,6 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         target.Position = G.View.Eye + PlayerView.Dir(yaw, pitch) * trackingTargetDistance;
 
         Vector2 error = AimPlusMath.CrossMinus(G.View, target.Position);
-        double normalized = error.Length() / Math.Max(AimPlusMath.RadiusDeg(target.Radius, trackingTargetDistance), 1e-6f);
-        trackingErrorSquared.Add(normalized * normalized);
         if (trackingAimSamples.Count < 50_000)
         {
             float pitchOffset = 2.2f * Mathf.Sin(phaseAngle * 0.63f);
@@ -1114,8 +1037,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 yawVelocity, pitchVelocity, G.View.ViewYaw, G.View.ViewPitch));
         }
         else droppedCaptureSamples++;
-        AccumulateTrackingJitterAndReversal(error, normalized, yawVelocity);
     }
+
+    internal const int CrossFactorTrackingSampleLimit = 216_000;
 
     void UpdateTrackingCrossFactor(float elapsed)
     {
@@ -1135,11 +1059,6 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             trackingTargetRadius = (float)condition.TargetRadiusWorld;
             target.SetRadius(trackingTargetRadius);
             target.SpawnTime = Now;
-            trackingSampleIndex = 0;
-            trackingHasPrevious = false;
-            previousTargetVelocity = 0;
-            previousTrackingError = Vector2.Zero;
-            previousTrackingPreviousError = Vector2.Zero;
         }
 
         var (yawUnit, pitchUnit) = RawAccelSyncTrackingCrossFactorDesign.DirectionVector(trackingDirection);
@@ -1178,11 +1097,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
         Vector2 error = AimPlusMath.CrossMinus(G.View, target.Position);
         double angularRadius = Math.Max(AimPlusMath.RadiusDeg(target.Radius, trackingTargetDistance), 1e-6f);
-        double normalized = error.Length() / angularRadius;
-        trackingErrorSquared.Add(normalized * normalized);
 
         // 108 scored seconds can exceed 50,000 frames on a 480 Hz display.
-        if (trackingAimSamples.Count < 216_000)
+        if (trackingAimSamples.Count < CrossFactorTrackingSampleLimit)
         {
             var sample = new RawAccelSyncAimSample(
                 targetId, "Tracking", elapsed, error.X, error.Y,
@@ -1205,31 +1122,6 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             trackingAimSamples.Add(sample);
         }
         else droppedCaptureSamples++;
-        AccumulateTrackingJitterAndReversal(error, normalized, yawVelocity);
-    }
-
-    void AccumulateTrackingJitterAndReversal(Vector2 error, double normalized, double yawVelocity)
-    {
-        if (trackingHasPrevious)
-        {
-            // Second difference removes much of the low-frequency pursuit trend. This remains a
-            // game-observed target-relative jitter proxy, not pre-driver physical hand jitter.
-            if (trackingSampleIndex >= 2)
-            {
-                Vector2 highFrequencyResidual = error - previousTrackingError * 2f + previousTrackingPreviousError;
-                double radius = Math.Max(AimPlusMath.RadiusDeg(target.Radius, trackingTargetDistance), 1e-6f);
-                double jitter = highFrequencyResidual.Length() / radius;
-                trackingJitterSquared.Add(jitter * jitter);
-            }
-            if (Math.Sign(yawVelocity) != Math.Sign(previousTargetVelocity)
-                && Math.Abs(previousTargetVelocity) > 0.1f)
-                trackingReversalErrors.Add(normalized);
-        }
-        previousTrackingPreviousError = previousTrackingError;
-        previousTrackingError = error;
-        previousTargetVelocity = (float)yawVelocity;
-        trackingHasPrevious = true;
-        trackingSampleIndex++;
     }
 
     static double? WeightedRms(IEnumerable<(double? Value, int Weight)> values)
@@ -1242,8 +1134,6 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             : null;
     }
 
-    Vector2 previousTrackingError;
-    Vector2 previousTrackingPreviousError;
 
     void CompleteRun()
     {
@@ -1460,8 +1350,6 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             .Where(x => x.HasValue && double.IsFinite(x.Value)).Select(x => x!.Value).ToArray();
         var trackingGeometry = trackingAnalysis?.Geometry;
         int stableTrackingReacquisitions = trackingAnalysis?.StableReacquisitionCount ?? 0;
-        flickStableAcquisitionTimes.Clear();
-        flickStableAcquisitionTimes.AddRange(stableTimes);
         var flickResults = trialCaptures.Where(x => x.Task == "Flick").Select(x => x.Analysis).ToArray();
         var microResults = trialCaptures.Where(x => x.Task == "Micro").Select(x => x.Analysis).ToArray();
         double? overshootRate = flickResults.Length > 0
@@ -1510,7 +1398,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 && droppedCaptureSamples == 0 ? 1 : 0,
             DroppedSamples: droppedSamples + droppedCaptureSamples,
             MedianFlickStableAcquisitionMs: medianStableAcquisition,
-            FlickStableAcquisitionCount: flickStableAcquisitionTimes.Count,
+            FlickStableAcquisitionCount: stableTimes.Length,
             FlickFirstEntryTimeMs: Median(flickResults.Select(x => x.FirstEntryTimeMs ?? double.NaN).ToArray()),
             FlickMovementOnsetLatencyMs: Median(flickResults.Select(x => x.MovementOnsetLatencyMs ?? double.NaN).ToArray()),
             FlickMovementToFirstEntryMs: Median(flickResults.Select(x => x.MovementTimeToFirstEntryMs ?? double.NaN).ToArray()),
@@ -3166,12 +3054,14 @@ public static class RawAccelSyncSettingsHistory
         if (schedule!.SchemaVersion is 2 or 3 or 4)
         {
             var plan = LoadPowerPlan(schedule.ExperimentGroupId);
-            int candidateIndex = plan == null
-                ? -1
-                : Array.FindIndex(plan.CandidateIds.ToArray(), id =>
-                    string.Equals(id, schedule.CandidateId, StringComparison.Ordinal));
-            bool planMatches = plan != null
-                && string.Equals(plan.PlanId, schedule.PowerPlanId, StringComparison.Ordinal)
+            if (plan == null)
+            {
+                reason = "The schedule requires a valid pre-registered power plan.";
+                return false;
+            }
+            int candidateIndex = Array.FindIndex(plan.CandidateIds.ToArray(), id =>
+                string.Equals(id, schedule.CandidateId, StringComparison.Ordinal));
+            bool planMatches = string.Equals(plan.PlanId, schedule.PowerPlanId, StringComparison.Ordinal)
                 && candidateIndex >= 0
                 && string.Equals(plan.ExperimentContextId, schedule.ExperimentContextId, StringComparison.Ordinal)
                 && string.Equals(plan.BaselineCandidateId, schedule.BaselineCandidateId, StringComparison.Ordinal)
@@ -3535,7 +3425,7 @@ public static class RawAccelSyncSettingsHistory
                 && double.IsFinite(elapsed) && elapsed >= schedule.MinimumRestSeconds
                 && schedule.LastCompletedUtc is { } previousCompleted
                 && (completedUtc - previousCompleted).TotalSeconds >= schedule.MinimumRestSeconds));
-        if (!valid)
+        if (!valid || run == null)
         {
             reason = "The run does not match the next scheduled profile/condition, manual confirmation, rest acknowledgement, or valid-session gate. The slot remains due.";
             return false;
@@ -3575,7 +3465,7 @@ public static class RawAccelSyncSettingsHistory
 
     public static DateTimeOffset? EarliestHoldout(
         IReadOnlyList<RawAccelSyncSettingsRunRecord> records, string groupId) =>
-        OrderScreeningRecords(records, groupId).Where(x => x.Metrics.ValidBlocks > 0)
+        OrderScreeningRecords(records, groupId).Where(x => x.Metrics.ValidBlocks > 0 && !string.IsNullOrWhiteSpace(x.OrderScheduleId))
             .Max(x => (DateTimeOffset?)x.CreatedUtc)?.AddDays(1);
 
     internal static RawAccelSyncRecommendation SelectForHoldout(

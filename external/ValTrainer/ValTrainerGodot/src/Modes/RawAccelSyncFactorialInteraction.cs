@@ -698,7 +698,7 @@ public static class RawAccelSyncFactorialInteraction
             && (slot == 0 || run.OrderRestElapsedSeconds is { } rest
                 && double.IsFinite(rest) && rest >= plan.MinimumRestSeconds)
             && !string.IsNullOrWhiteSpace(run.RunId) && !plan.CompletedRunIds.Contains(run.RunId, StringComparer.Ordinal);
-        if (!valid) { reason = "Run failed the next-cell, profile, manual-confirmation, warm-up/rest or valid-data gate. The slot remains due."; return false; }
+        if (!valid || run == null) { reason = "Run failed the next-cell, profile, manual-confirmation, warm-up/rest or valid-data gate. The slot remains due."; return false; }
         if (plan.LastCompletedUtc is { } previous && (completedUtc - previous).TotalSeconds < plan.MinimumRestSeconds)
         { reason = "Minimum rest since the previous valid session has not elapsed."; return false; }
 

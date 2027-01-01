@@ -240,7 +240,7 @@ public static class RawAccelSyncTrackingCrossFactorDesign
             return new(false, Array.Empty<CellSummary>(), new[] { "Unknown tracking direction." });
         var (yawUnit, pitchUnit) = DirectionVector(direction);
         var errors = new List<string>();
-        if (sequence == null || sequence.Count != RowsPerSession)
+        if (sequence == null || sequence.Count != RowsPerSession || sequence.Any(x => x == null))
             return new(false, Array.Empty<CellSummary>(), new[] { "The planned Tracking sequence must contain exactly 27 rows." });
         if (sequence.Select(x => x.RowIndex).Distinct().Count() != RowsPerSession)
             return new(false, Array.Empty<CellSummary>(), new[] { "The Tracking sequence has duplicate row identities." });
@@ -257,7 +257,9 @@ public static class RawAccelSyncTrackingCrossFactorDesign
             .ToDictionary(x => x.RowIndex, x => x.slot);
         if (samples == null || samples.Count == 0
             || samples.Any(x => x == null || x.Task != "Tracking" || x.TrackingDesignRowIndex < 0
-                || !double.IsFinite(x.TimeSeconds) || !double.IsFinite(x.NormalizedError))
+                || !double.IsFinite(x.TimeSeconds) || !double.IsFinite(x.NormalizedError)
+                || !double.IsFinite(x.ViewYawDeg) || !double.IsFinite(x.ViewPitchDeg)
+                || (x.TrackingObservedTargetPitchDeg.HasValue && !double.IsFinite(x.TrackingObservedTargetPitchDeg.Value)))
             || samples.Zip(samples.Skip(1), (previous, next) => next.TimeSeconds <= previous.TimeSeconds).Any(x => x))
             return new(false, Array.Empty<CellSummary>(), new[] { "Tracking requires finite samples in strictly increasing capture order." });
         var observed = samples
@@ -437,6 +439,7 @@ public static class RawAccelSyncTrackingCrossFactorDesign
             || run.TrackingCrossFactorCells is not { Count: RowsPerSession } cells)
             return false;
 
+        double referenceRadius = Math.Atan2(0.14, 18.0) * 180.0 / Math.PI;
         var indices = new HashSet<int>();
         foreach (var cell in cells)
         {
@@ -447,6 +450,10 @@ public static class RawAccelSyncTrackingCrossFactorDesign
                 || cell.AngularSpeedDegPerSecond != AngularSpeeds[cell.SpeedLevel]
                 || cell.ReversalIntervalSeconds != ReversalIntervals[cell.ReversalLevel]
                 || cell.SweepAmplitudeDeg != cell.AngularSpeedDegPerSecond * cell.ReversalIntervalSeconds
+                || !double.IsFinite(cell.TargetAngularRadiusDeg)
+                || Math.Abs(cell.TargetAngularRadiusDeg - referenceRadius) > 1e-4
+                || cell.NormalizedErrorP95 is not { } p95 || !double.IsFinite(p95) || p95 < 0
+                || cell.JitterResidualRmsRadii is not { } jitter || !double.IsFinite(jitter) || jitter < 0
                 || cell.NormalizedErrorRms is not { } rms || !double.IsFinite(rms) || rms < 0)
                 return false;
         }
