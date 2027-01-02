@@ -43,8 +43,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     bool previousConfirm;
     bool previousHoldout;
     bool previousBaseline;
-    bool previousDirectionKey;
-    RawAccelTrackingDirection trackingDirection;
+    RawAccelTrackingDirection trackingDirection = RawAccelTrackingDirection.BothAxes;
     bool previousRepeatBaseline;
     bool holdoutRun;
     bool baselineRun;
@@ -124,6 +123,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     TrialCondition? activeTrialCondition;
     List<RawAccelSyncAimSample> currentTrialSamples = new();
     readonly List<RawAccelSyncTrialCapture> trialCaptures = new();
+    readonly List<RawAccelAxisError> axisErrors = new();
     readonly List<RawAccelSyncAimSample> trackingAimSamples = new();
     RawAccelSyncTrackingAnalysis? trackingAnalysis;
     IReadOnlyList<RawAccelSyncFittsThroughput> fittsThroughput = Array.Empty<RawAccelSyncFittsThroughput>();
@@ -147,8 +147,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         Array.Empty<RawAccelSyncTrackingCrossFactorDesign.CellSummary>();
     string trackingCrossFactorValidationStatus = "not-applicable";
     int trackingCurrentSequenceIndex = -1;
-    float trackingPreviousYawOffset;
-    float trackingRowTransitionStartOffset;
+    Vector2 trackingPreviousOffset;
+    Vector2 trackingRowTransitionStart;
 
     RawAccelSyncTaskMetrics? metrics;
     RawAccelSyncAcquisitionPolicy? acquisitionPolicy;
@@ -167,7 +167,11 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
     public override string Key => "rawaccel_sync_settings_finder";
     public override string Name => L.N("Synchronous Settings Finder");
-    public override string Description => L.N("A separate, read-only Raw Accel Synchronous calibration protocol. Keep the external profile fixed for each run and compare candidate snapshots between runs.");
+    static string DescribeAxis(string label, RawAccelSyncAxis axis) => axis.Enabled
+        ? L.F($"{label} · Gain {(axis.Gain ? "ON" : "OFF")} · Speed {axis.SyncSpeed:0.###} · Motivity {axis.Motivity:0.###} · Gamma {axis.Gamma:0.###} · Smooth {axis.Smooth:0.###}")
+        : L.F($"{label} · NoAccel");
+
+    public override string Description => L.N("Test both axes with Raw Accel Synchronous. Use Edit / Test / Restore between runs and keep the active profile fixed while recording.");
     public override string Category => L.N("Raw Accel");
     // This is a finite, multi-stage measurement protocol; task phases and registered fixed-N
     // schedules determine completion. The generic 120 s drill timer must never truncate a run.
@@ -204,23 +208,23 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                     yield return L.F($"REFERENCE X {bracket.Minimum:0.###}–{bracket.Maximum:0.###} · Y {vertical.Minimum:0.###}–{vertical.Maximum:0.###}");
                 else yield return L.F($"SYNC SPEED RANGE  {bracket.Minimum:0.###} – {bracket.Maximum:0.###}");
             }
-            yield return L.F($"OUTPUT DPI  {preflight.OutputDpi:0.###} / 1000");
+            yield return L.F($"OUTPUT DPI  {preflight.OutputDpi:0.###} · SENS {preflight.OutputDpi / 1000:0.####}×");
             if (profile != null)
-                yield return L.F($"PROFILE  {rawProfile?.Name} · {(profile.X.Gain ? "GAIN ON" : "GAIN OFF")}");
-            if (profile != null)
-                yield return L.F($"SYNCHRONOUS  Speed {profile.X.SyncSpeed:0.###} · Motivity {profile.X.Motivity:0.###} · Gamma {profile.X.Gamma:0.###} · Smooth {profile.X.Smooth:0.###}");
-            if (profile is { Combined: false })
-                yield return L.F($"Y · Speed {profile.Y.SyncSpeed:0.###} · Motivity {profile.Y.Motivity:0.###} · Gamma {profile.Y.Gamma:0.###} · Smooth {profile.Y.Smooth:0.###}");
+            {
+                yield return L.F($"PROFILE  {rawProfile?.Name} · {(profile.Combined ? "WHOLE" : "BY COMPONENT")}");
+                yield return DescribeAxis(profile.Combined ? "X/Y" : "X", profile.X);
+                if (!profile.Combined) yield return DescribeAxis("Y", profile.Y);
+            }
         }
         if (phase == Phase.AwaitConfirmation && baselineRun && orderSchedule == null)
-            yield return L.F($"V · TRACKING DIRECTION  {trackingDirection} · locks for this group");
+            yield return L.N("TRACKING · HORIZONTAL + VERTICAL · 27 EACH");
         if (phase == Phase.Flick) yield return L.F($"FLICK  {Math.Min(attempts, flickTargetCount)} / {flickTargetCount}");
         if (phase == Phase.Micro) yield return L.F($"MICRO  {Math.Min(attempts, microTargetCount)} / {microTargetCount}");
         if (targetDesignId == RawAccelSyncCrossFactorDesign.DesignId)
             yield return L.N("TARGET DESIGN · OA72 PAIRWISE BALANCED");
         if (phase == Phase.Tracking)
             yield return trackingCrossFactorSequence.Count > 0
-                ? L.F($"TRACKING CROSS-FACTOR · {Math.Max(0, trackingCurrentSequenceIndex + 1)} / {trackingCrossFactorSequence.Count}")
+                ? L.F($"TRACKING {CurrentTrackingAxis()} · {Math.Max(0, trackingCurrentSequenceIndex + 1)} / {trackingCrossFactorSequence.Count}")
                 : L.N("TRACKING · FOLLOW THE MOVING TARGET");
         if (phase == Phase.HumanFeedback)
             yield return L.F($"PLAYER FEEDBACK · {humanFeedbackTask.ToUpperInvariant()} · {Math.Min(humanFeedbackRatingIndex, HumanFeedbackLabels.Length)}/{HumanFeedbackLabels.Length}");
@@ -292,7 +296,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         startSensitivity = G.CurrentSens;
         sourceControls = Main.I.Settings.SourceControls;
         string? scheduledContext = interactionPlan?.ExperimentContextId ?? orderSchedule?.ExperimentContextId;
-        bool legacy = scheduledContext != null && !scheduledContext.StartsWith("directional-v2-", StringComparison.Ordinal);
+        bool previousVersion = scheduledContext?.StartsWith("directional-v2-", StringComparison.Ordinal) == true;
+        bool legacy = scheduledContext != null && !previousVersion && !scheduledContext.StartsWith("directional-v3-", StringComparison.Ordinal);
         bool directionalStudy = !legacy || scheduledContext!.StartsWith(DirectionalPrefix, StringComparison.Ordinal);
         preflight = RawAccelSynchronousSettingsFinder.BuildPreflight(
             sensorDpi, Main.I.Sens, settingsState, Main.I.Settings.RawAccelSelectedProfile,
@@ -329,6 +334,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         // enforce the exact profile per slot and the one-parameter comparison guard.
         var contextProfile = directionalStudy ? profile with
         {
+            // Output scale can change between trials, but its exact value stays in the slot signature.
+            OutputDpi = legacy || previousVersion ? profile.OutputDpi : RawAccelSynchronousSettingsFinder.StandardOutputDpi,
             LpNorm = profile.Combined ? 2 : profile.LpNorm,
             YxOutputDpiRatio = 1, LrOutputDpiRatio = 1, UdOutputDpiRatio = 1,
             RotationDegrees = 0, SnapDegrees = 0, InputSpeedCap = 0
@@ -339,7 +346,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             matchedPollTimeLock, matchedMinimumTimeMs, matchedMaximumTimeMs,
             mousepadWidthCm, mousepadHeightCm, playstyle);
         if (!legacy)
-            experimentContextId = "directional-v2-" + CandidateId(FormattableString.Invariant(
+            experimentContextId = (previousVersion ? "directional-v2-" : "directional-v3-") + CandidateId(FormattableString.Invariant(
                 $"{experimentContextId}|{startSensitivity:R}|{G.View.VerticalRatio:R}|{G.View.BaseFov:R}|{sourceControls}"));
         else if (sourceControls || G.View.VerticalRatio != 1 || !RawAccelSyncSettingsHistory.LoadForReview()
             .Any(r => r.ExperimentContextId == scheduledContext && r.IsBaseline && Math.Abs(r.GameSensitivity - startSensitivity) < 1e-6))
@@ -359,7 +366,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 ? L.N("The fixed-N factorial interaction study is complete. Review its contrasts in Synchronous History.")
                 : orderSchedule == null && requestedOrderScheduleId.Length > 0
                     ? L.N("The requested profile-order schedule is missing or invalid. Open Synchronous History.")
-                    : L.N("Read-only profile loaded. No driver settings have been changed.");
+                    : L.N("Profile loaded. Check the active Raw Accel settings before pressing P.");
         Event("rawaccel_sync_preflight_ready", sensorDpi, (float)(preflight.Dpi.SyncSpeedMinimum ?? 0));
     }
 
@@ -422,11 +429,6 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         {
             if (requestedOrderScheduleId.Length == 0 && requestedInteractionStudyId.Length == 0)
             {
-                bool directionKey = Input.IsKeyPressed(Godot.Key.V);
-                if (baselineRun && directionKey && !previousDirectionKey)
-                    trackingDirection = (RawAccelTrackingDirection)(((int)trackingDirection + 1)
-                        % Enum.GetValues<RawAccelTrackingDirection>().Length);
-                previousDirectionKey = directionKey;
                 if (baseline && !previousBaseline)
                 {
                     baselineRun = !baselineRun;
@@ -970,7 +972,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         trackingCentreYaw = G.View.ViewYaw;
         // The largest vertical half-sweep is six degrees. Keep the entire path
         // above the floor and inside the same pitch limits as the discrete trials.
-        float pitchMargin = 6f * (float)Math.Abs(RawAccelSyncTrackingCrossFactorDesign.DirectionVector(trackingDirection).Pitch);
+        float pitchMargin = trackingDirection == RawAccelTrackingDirection.BothAxes ? 6f : 6f * (float)Math.Abs(RawAccelSyncTrackingCrossFactorDesign.DirectionVector(trackingDirection).Pitch);
         trackingStartPitch = targetDesignId == RawAccelSyncCrossFactorDesign.DesignId
             ? Mathf.Clamp(G.View.ViewPitch, pitchMargin, 16f - pitchMargin) : G.View.ViewPitch;
         phaseStarted = Now;
@@ -983,21 +985,21 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         trackingCrossFactorCells = Array.Empty<RawAccelSyncTrackingCrossFactorDesign.CellSummary>();
         trackingCrossFactorValidationStatus = "not-applicable";
         trackingCurrentSequenceIndex = -1;
-        trackingPreviousYawOffset = 0;
-        trackingRowTransitionStartOffset = 0;
+        trackingPreviousOffset = Vector2.Zero;
+        trackingRowTransitionStart = Vector2.Zero;
         currentTaskInterrupted = false;
 
         if (string.Equals(targetDesignId, RawAccelSyncCrossFactorDesign.DesignId, StringComparison.Ordinal))
         {
             double referenceRadius = AimPlusMath.RadiusDeg(0.14f, 18f);
             trackingCrossFactorSequence = RawAccelSyncTrackingCrossFactorDesign.BuildSequence(
-                referenceRadius, new Random(trialSeed ^ 0x4f1bbcdc));
+                referenceRadius, new Random(trialSeed ^ 0x4f1bbcdc), trackingDirection);
             trackingDuration = (float)(trackingCrossFactorSequence.Count
                 * RawAccelSyncTrackingCrossFactorDesign.SegmentSeconds);
             trackingCrossFactorValidationStatus = "pending";
             Event("rawaccel_sync_tracking_cross_factor_start",
                 RawAccelSyncTrackingCrossFactorDesign.Version,
-                RawAccelSyncTrackingCrossFactorDesign.RowsPerSession);
+                trackingCrossFactorSequence.Count);
         }
         else
         {
@@ -1048,7 +1050,12 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         else droppedCaptureSamples++;
     }
 
-    internal const int CrossFactorTrackingSampleLimit = 216_000;
+    internal const int CrossFactorTrackingSampleLimit = 432_000;
+
+    RawAccelTrackingDirection CurrentTrackingAxis() =>
+        trackingCurrentSequenceIndex < 0 ? trackingDirection :
+        RawAccelSyncTrackingCrossFactorDesign.RowDirection(trackingDirection,
+            trackingCrossFactorSequence[trackingCurrentSequenceIndex].RowIndex);
 
     void UpdateTrackingCrossFactor(float elapsed)
     {
@@ -1061,8 +1068,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (sequenceIndex != trackingCurrentSequenceIndex)
         {
             trackingCurrentSequenceIndex = sequenceIndex;
-            trackingRowTransitionStartOffset = trackingPreviousYawOffset;
-            if (sequenceIndex == 0) trackingRowTransitionStartOffset = 0;
+            trackingRowTransitionStart = trackingPreviousOffset;
+            if (sequenceIndex == 0) trackingRowTransitionStart = Vector2.Zero;
             targetId++;
             trackingTargetDistance = (float)condition.WorldDistance;
             trackingTargetRadius = (float)condition.TargetRadiusWorld;
@@ -1070,7 +1077,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             target.SpawnTime = Now;
         }
 
-        var (yawUnit, pitchUnit) = RawAccelSyncTrackingCrossFactorDesign.DirectionVector(trackingDirection);
+        var activeAxis = CurrentTrackingAxis();
+        var (yawUnit, pitchUnit) = RawAccelSyncTrackingCrossFactorDesign.DirectionVector(activeAxis);
+        var unit = new Vector2((float)yawUnit, (float)pitchUnit);
         double halfSweep = condition.SweepAmplitudeDeg / 2.0;
         double yawOffset;
         double yawVelocity = 0;
@@ -1078,8 +1087,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         if (!scored)
         {
             double progress = withinSegment / RawAccelSyncTrackingCrossFactorDesign.TransitionSecondsPerRow;
-            yawOffset = trackingRowTransitionStartOffset
-                + (-halfSweep - trackingRowTransitionStartOffset) * progress;
+            trackingPreviousOffset = trackingRowTransitionStart.Lerp(unit * -(float)halfSweep, (float)progress);
+            target.Position = G.View.Eye + PlayerView.Dir(trackingCentreYaw + trackingPreviousOffset.X,
+                trackingStartPitch + trackingPreviousOffset.Y) * trackingTargetDistance;
+            return;
         }
         else
         {
@@ -1098,23 +1109,22 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             }
         }
 
-        trackingPreviousYawOffset = (float)yawOffset;
+        trackingPreviousOffset = unit * (float)yawOffset;
         float yaw = trackingCentreYaw + (float)(yawOffset * yawUnit);
         float pitch = trackingStartPitch + (float)(yawOffset * pitchUnit);
         target.Position = G.View.Eye + PlayerView.Dir(yaw, pitch) * trackingTargetDistance;
-        if (!scored) return;
 
         Vector2 error = AimPlusMath.CrossMinus(G.View, target.Position);
         double angularRadius = Math.Max(AimPlusMath.RadiusDeg(target.Radius, trackingTargetDistance), 1e-6f);
 
-        // 108 scored seconds can exceed 50,000 frames on a 480 Hz display.
+        // 216 scored seconds can exceed 100,000 frames on a 480 Hz display.
         if (trackingAimSamples.Count < CrossFactorTrackingSampleLimit)
         {
             var sample = new RawAccelSyncAimSample(
                 targetId, "Tracking", elapsed, error.X, error.Y,
                 angularRadius, trackingTargetDistance, condition.SweepAmplitudeDeg,
                 $"distance {condition.DistanceLevel + 1}", "constant angular radius",
-                $"sweep {condition.SweepAmplitudeDeg:0.###} deg", $"{trackingDirection} triangular sweep",
+                $"sweep {condition.SweepAmplitudeDeg:0.###} deg", $"{activeAxis} triangular sweep",
                 yawVelocity * yawUnit, yawVelocity * pitchUnit, G.View.ViewYaw, G.View.ViewPitch)
             {
                 TrackingDesignId = RawAccelSyncTrackingCrossFactorDesign.DesignId,
@@ -1206,6 +1216,21 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         stratumSummaries = RawAccelSyncTrialAnalyzer.SummarizeStrata(trialCaptures);
         fittsThroughput = RawAccelSyncTrialAnalyzer.AnalyzeFittsSequences(trialCaptures);
         metrics = BuildMetrics();
+        axisErrors.Clear();
+        foreach (var task in new[] { "Flick", "Micro" })
+        {
+            var endpoints = trialCaptures.Where(c => c.Task == task && c.Samples.Count != 0)
+                .Select(c => c.Samples[^1]);
+            if (RawAccelAxisError.Measure(task + " endpoint", endpoints) is { } error) axisErrors.Add(error);
+        }
+        if (RawAccelAxisError.Measure("Tracking", trackingAimSamples) is { } trackingError) axisErrors.Add(trackingError);
+        if (trackingDirection == RawAccelTrackingDirection.BothAxes && trackingCrossFactorSequence.Count > 0)
+            foreach (var axis in new[] { RawAccelTrackingDirection.Horizontal, RawAccelTrackingDirection.Vertical })
+            {
+                var samples = trackingAimSamples.Where(s =>
+                    RawAccelSyncTrackingCrossFactorDesign.RowDirection(trackingDirection, s.TrackingDesignRowIndex) == axis);
+                if (RawAccelAxisError.Measure("Tracking · " + axis, samples) is { } error) axisErrors.Add(error);
+            }
 
         string runId = Guid.NewGuid().ToString("N");
         DateTimeOffset createdUtc = DateTimeOffset.UtcNow;
@@ -1273,7 +1298,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 trackingCrossFactorSequence.Count > 0 ? RawAccelSyncTrackingCrossFactorDesign.DesignId : "",
                 trackingCrossFactorSequence.Count > 0 ? RawAccelSyncTrackingCrossFactorDesign.Version : 0,
                 trackingCrossFactorValidationStatus,
-                trackingCrossFactorCells, trackingDirection, G.View.VerticalRatio, G.View.BaseFov, sourceControls);
+                trackingCrossFactorCells, trackingDirection, G.View.VerticalRatio, G.View.BaseFov, sourceControls, axisErrors.ToArray());
             savedRecordPath = RawAccelSyncSettingsHistory.Save(record);
 
             if (savedRecordPath != null && interactionPlan != null && orderSchedule != null)
@@ -1400,7 +1425,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                     || RawAccelSyncCrossFactorDesign.ValidateRun(trialCaptures, targetDesignId).IsValid)
                 && trackingAimSamples.Count >= 120
                 && (trackingCrossFactorSequence.Count > 0
-                    ? trackingCrossFactorCells.Count == RawAccelSyncTrackingCrossFactorDesign.RowsPerSession
+                    ? trackingCrossFactorCells.Count == RawAccelSyncTrackingCrossFactorDesign.RowCount(trackingDirection)
                         && trackingCrossFactorValidationStatus.StartsWith("PASS", StringComparison.Ordinal)
                     : trackingAnalysis is { Geometry.TimestampGapCount: <= 3 })
                 && droppedSamples <= 3
@@ -1456,7 +1481,9 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     public override IEnumerable<(string Label, string Value)> ResultLines()
     {
         yield return (L.N("Experiment"), L.N("Raw Accel Synchronous Settings Finder"));
-        yield return (L.N("Game X sensitivity (VAL units)"), Main.I.Sens.ToString("0.0000000000", Inv));
+        float xSens = PlayerView.DisplaySens(startSensitivity, sourceControls);
+        yield return (L.N(sourceControls ? "CS2 / Source X · Y" : "VALORANT X · Y"),
+            $"{xSens:0.######} · {xSens * G.View.VerticalRatio:0.######}");
         yield return (L.N("Mouse Sensor DPI"), sensorDpi.ToString(Inv));
         yield return (L.N("Output DPI"), preflight?.OutputDpi?.ToString("0.###", Inv) ?? "—");
         yield return (L.N("Output DPI factor"), preflight?.OutputDpi is { } outputDpi
@@ -1488,6 +1515,8 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 : L.F($"Invalid capture · frame gaps {droppedSamples}, capture drops {droppedCaptureSamples}. Repeat this slot."));
         if (metrics != null && orderSchedule == null)
         {
+            foreach (var axis in axisErrors)
+                yield return (axis.Task + " RMS · X / Y", $"{axis.XRms:0.###} R / {axis.YRms:0.###} R");
             yield return (L.N("Flick hit rate"), $"{metrics.FlickHitRate?.ToString("P1", Inv) ?? "—"} · {metrics.FlickTrials} trials");
             yield return (L.N("Flick spawn-to-click median"), metrics.MedianFlickSpawnToClickMs?.ToString("0.0 ms", Inv) ?? "—");
             yield return (L.N("Flick stable acquisition median · 80 ms dwell"), metrics.MedianFlickStableAcquisitionMs?.ToString("0.0 ms", Inv) ?? "—");
@@ -1518,11 +1547,10 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             yield return (L.N("Tracking first re-entry latency after reversal"), metrics.TrackingReacquisitionMs?.ToString("0.0 ms", Inv) ?? "—");
             yield return (L.N("Fitts sequence throughput"), metrics.FittsMeanThroughputBitsPerSecond?.ToString("0.00 bits/s", Inv) ?? "—");
             yield return (L.N("Fitts valid sequences"), metrics.FittsSequenceCount.ToString(Inv));
-            RawAccelSyncCurveSummary? activeCurveSummary = profile is { } activeProfile
-                ? RawAccelSynchronousSettingsFinder.SummarizeCurve(
-                    RawAccelSyncAxis.Create(activeProfile.X.Gain, activeProfile.X.Motivity,
-                        activeProfile.X.Gamma, activeProfile.X.SyncSpeed, activeProfile.X.Smooth),
-                    activeProfile.X.SyncSpeed, activeProfile.RangeX)
+            var activeAxis = profile is { X.Enabled: true } ? profile.X : profile?.Y;
+            RawAccelSyncCurveSummary? activeCurveSummary = profile != null && activeAxis is { Enabled: true }
+                ? RawAccelSynchronousSettingsFinder.SummarizeCurve(activeAxis, activeAxis.SyncSpeed,
+                    profile.X.Enabled ? profile.RangeX : profile.RangeY)
                 : null;
             foreach (var diagnosis in RawAccelSynchronousSettingsFinder.Diagnose(
                          metrics, profile, preflight, activeCurveSummary))
@@ -2207,7 +2235,30 @@ public sealed record RawAccelSyncSettingsRunRecord(
     string TrackingCrossFactorValidationStatus = "",
     IReadOnlyList<RawAccelSyncTrackingCrossFactorDesign.CellSummary>? TrackingCrossFactorCells = null,
     RawAccelTrackingDirection TrackingDirection = RawAccelTrackingDirection.Horizontal,
-    float VerticalRatio = 1, float HorizontalFov = 103, bool SourceControls = false);
+    float VerticalRatio = 1, float HorizontalFov = 103, bool SourceControls = false,
+    IReadOnlyList<RawAccelAxisError>? AxisErrors = null);
+
+/// <summary>Per-axis target-relative error in target radii. Separate from primary inference.</summary>
+public sealed record RawAccelAxisError(string Task, int SampleCount, double XRms, double YRms)
+{
+    internal static RawAccelAxisError? Measure(string task, IEnumerable<RawAccelSyncAimSample> samples)
+    {
+        double sumX = 0, sumY = 0;
+        int count = 0;
+        foreach (var sample in samples)
+        {
+            if (!(sample.TargetRadiusDeg > 0) || !double.IsFinite(sample.TargetRadiusDeg)) continue;
+            double x = sample.ErrorYawDeg / sample.TargetRadiusDeg;
+            double y = sample.ErrorPitchDeg / sample.TargetRadiusDeg;
+            if (!double.IsFinite(x) || !double.IsFinite(y)) continue;
+            sumX += x * x;
+            sumY += y * y;
+            count++;
+        }
+        return count == 0 || !double.IsFinite(sumX + sumY) ? null :
+            new(task, count, Math.Sqrt(sumX / count), Math.Sqrt(sumY / count));
+    }
+}
 
 public sealed record RawAccelSyncNonInferiorityMargins(
     int SchemaVersion,

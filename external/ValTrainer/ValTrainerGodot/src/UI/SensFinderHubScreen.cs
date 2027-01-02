@@ -179,15 +179,23 @@ public partial class SensFinderHubScreen : ScreenBase
         var syncPanel = new VPanel
         {
             Title = "SYNCHRONOUS SETTINGS FINDER",
-            Caption = "WHOLE OR BY COMPONENT · X / Y CALIBRATION",
+            Caption = "SYNC V3  ·  HORIZONTAL + VERTICAL  ·  WHOLE / BY COMPONENT",
             K = k,
         };
         var syncRows = VBox(0);
         syncPanel.AddChild(syncRows);
+        string? version = typeof(SensFinderHubScreen).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion;
+        string revision = version?.Split('+').Last() ?? "source";
+        AddDetailRow(syncRows, "Build", $"SYNC V3 · {revision[..Math.Min(8, revision.Length)]}", UiTheme.Teal);
+        AddDetailRow(syncRows, "Profile", syncPreflight.Profile is { } p
+            ? $"{p.Name} · {(p.CombinedInput != false ? "Whole" : "By Component")}" : "No profile", UiTheme.Text);
+        AddDetailRow(syncRows, "Tracking", "27 horizontal + 27 vertical · 4 min 03 s", UiTheme.Teal);
         AddDetailRow(syncRows, "Finder preflight", syncPreflight.CanRun ? "READY" : "BLOCKED",
             syncPreflight.CanRun ? UiTheme.Good : UiTheme.Warn);
         float x = Game.PlayerView.DisplaySens(Main.I.Sens, settings.SourceControls);
-        AddDetailRow(syncRows, settings.SourceControls ? "Source X / Y" : "VALORANT X / Y",
+        AddDetailRow(syncRows, settings.SourceControls ? "CS2 / Source X / Y" : "VALORANT X / Y",
             $"{x:0.######} / {x * Main.I.VerticalRatio:0.######}", UiTheme.Good);
         AddDetailRow(syncRows, "Mouse Sensor DPI", settings.MouseSensorDpiConfirmed
             ? settings.Dpi.ToString(Inv) + " · confirmed"
@@ -202,9 +210,15 @@ public partial class SensFinderHubScreen : ScreenBase
         AddDetailRow(syncRows, "Output DPI / factor", syncPreflight.OutputDpi is { } syncOutput
             ? $"{syncOutput:0.###} / {(syncOutput / RawAccelSynchronousSettingsFinder.StandardOutputDpi):0.###}"
             : "Unknown",
-            syncPreflight.OutputDpiIsStandard ? UiTheme.Good : UiTheme.Warn);
+            syncPreflight.OutputDpi is > 0 ? UiTheme.Good : UiTheme.Warn);
         AddDetailRow(syncRows, "Saved Synchronous runs", syncHistory.Count.ToString(Inv), UiTheme.Accent);
         AddDetailRow(syncRows, "Latest experiment status", syncRecommendation.Status, UiTheme.Text);
+        body.AddChild(RawAccelEditor.Create(this, Rebuild));
+        body.AddChild(Btn("AIM SETTINGS  ·  CS2 / VALORANT  ·  X / Y  ·  FOV", VButton.Look.Secondary, () =>
+        {
+            SettingsScreen.StartPage = SettingsScreen.Page.Aim;
+            Main.I.ShowSettings();
+        }, 0, 42, 15));
         body.AddChild(syncPanel);
         if (!settings.MouseSensorDpiConfirmed)
             body.AddChild(Paragraph(L.T("Confirm the actual hardware sensor DPI in Game Settings. ValTrainer's legacy default (800) is not treated as a hardware reading."), 
@@ -221,10 +235,9 @@ public partial class SensFinderHubScreen : ScreenBase
         actions.AddChild(Btn("SYNCHRONOUS HISTORY", VButton.Look.Secondary,
             Main.I.ShowRawAccelSyncSettingsHistory, 260, 54, 16));
 
-        body.AddChild(RawAccelEditor.Create(this, Rebuild));
         body.AddChild(Paragraph("Keep Whole or By Component fixed within a group. Change one active parameter at a time. Verify the applied profile before confirming. The file cannot prove which profile the driver uses.",
             UiTheme.Body, 14, UiTheme.Warn));
-        body.AddChild(Paragraph("B   Select baseline      ·      V   Cycle tracking direction      ·      P   Confirm active profile",
+        body.AddChild(Paragraph("B   Select baseline      ·      P   Confirm profile      ·      Both axes run automatically",
             UiTheme.Body, 15, UiTheme.Teal));
 
         var guide = VBox(8 * k);

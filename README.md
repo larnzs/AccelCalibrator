@@ -15,6 +15,14 @@ The playable project is under `external/ValTrainer/ValTrainerGodot`. It includes
 
 Build and run the game using the Godot project and workflow documented under `external/ValTrainer`.
 
+### Test Synchronous on Windows
+
+Close any running ValTrainer, then run [Run-Synchronous.cmd](Run-Synchronous.cmd) from this checkout. It builds with the .NET 8 SDK, imports assets and opens Synchronous using Godot 4.7.2 .NET. Set `GODOT` to the engine executable or select it when prompted. Check the **SYNC V3** build row. An older installed executable stays unchanged.
+
+In **Aim Settings**, choose VALORANT or CS2 / SOURCE, set horizontal and vertical sensitivity and adjust the FOV slider. Confirm the mouse sensor DPI and select the live Raw Accel profile in Settings. Start a fresh baseline with **B**, then confirm with **P**. New runs measure both axes automatically.
+
+**Raw Accel · Edit / Test / Restore** changes one driver parameter between tests. Select the installed Raw Accel `writer.exe` and review the file and profile before applying. Changes affect Windows and persist after exit. Use **Restore original settings** to reapply the backup.
+
 ## Retained Raw Accel math reference
 
 Pure calculation / analysis modules remain in `src/adaptive_jump_recorder`, particularly:

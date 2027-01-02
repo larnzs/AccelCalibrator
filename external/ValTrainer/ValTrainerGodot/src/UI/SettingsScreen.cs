@@ -82,7 +82,7 @@ public partial class SettingsScreen : ScreenBase
         {
             Page.General => L.N("APPLICATION LANGUAGE AND GENERAL PREFERENCES"),
             Page.Aim => L.N("MOUSE · SENSITIVITY · MOUSEPAD · PLAYSTYLE"),
-            Page.RawAccel => L.N("EXTERNAL DRIVER · READ-ONLY PROFILE · CURVE ANALYSIS"),
+            Page.RawAccel => L.N("EXTERNAL DRIVER · PROFILE IMPORT · CURVE ANALYSIS"),
             Page.Crosshair => L.N("BUILT-IN CROSSHAIR · SAVED PROFILES · VALORANT IMPORTS"),
             Page.Video => L.N("DISPLAY · GRAPHICS · GAMEPLAY"),
             Page.ValorantImport => L.N("READ-ONLY VALORANT ACCOUNT AND CONFIGURATION"),
@@ -248,14 +248,16 @@ public partial class SettingsScreen : ScreenBase
         float k = K;
         v.AddChild(Spacer(0, 6 * k));
         v.AddChild(new SectionLabel { Text = "SENSITIVITY", K = k });
-        v.AddChild(Segmented("Sensitivity source", new[] { "VALORANT", L.N("CUSTOM") }, () => St.UseSensOverride ? 1 : 0, i =>
+        v.AddChild(Segmented("Sensitivity input", new[] { "IMPORT", L.N("CUSTOM") }, () => St.UseSensOverride ? 1 : 0, i =>
         {
             bool custom = i == 1;
             if (custom && !St.UseSensOverride) St.SensOverride = App.Valorant.Sensitivity;
             St.UseSensOverride = custom;
         }));
-        v.AddChild(Segmented("Sensitivity units & FOV", new[] { "VALORANT", "SOURCE" },
-            () => St.SourceControls ? 1 : 0, i => St.SourceControls = i == 1));
+        v.AddChild(Segmented("Game", new[] { "VALORANT", "CS2 / SOURCE" },
+            () => St.SourceControls ? 1 : 0, i => St.SourceControls = i == 1,
+            note: () => St.SourceControls ? "Enter your CS2 sensitivity directly · 0.022° per count at 1"
+                : "VALORANT units · 0.07° per count at 1"));
         v.AddChild(SensRow());
         float DisplayY() => PlayerView.DisplaySens(App.Sens * App.VerticalRatio, St.SourceControls);
         string ShowY() => St.VerticalSens > 0 ? DisplayY().ToString("0.######", Inv) : "0";
@@ -268,12 +270,47 @@ public partial class SettingsScreen : ScreenBase
             "Set an independent vertical sensitivity. Finder trials preserve the Y/X ratio.", "--settings-type-vertical",
             ShowY, ShowY, t => { if (float.TryParse(t.Replace(',', '.'), NumberStyles.Float, Inv, out float y)) Vertical(y); },
             d => Vertical(Math.Max(0, DisplayY() + d * 0.01f))));
-        string Fov() => St.SourceFov.ToString("0.##", Inv);
-        v.AddChild(TypedRow("Source FOV", () => St.SourceControls ? "Horizontal at 4:3 · 60–120°" : "Inactive · VALORANT uses 103°",
-            "Source expands horizontal FOV for wide screens", "--settings-type-source-fov", Fov, Fov,
-            t => { if (float.TryParse(t.Replace(',', '.'), NumberStyles.Float, Inv, out float f) && f is >= 60 and <= 120) St.SourceFov = f; },
-            d => St.SourceFov = Math.Clamp(St.SourceFov + d, 60, 120)));
-
+        float CurrentFov() => St.SourceControls ? St.SourceFov : St.ValorantFov;
+        var fovRow = new SettingRow
+        {
+            K = k, Label = "Field of view (FOV)", Stacked = stacked,
+            Note = () => St.SourceControls ? "CS2 / Source · 4:3 reference · default 90°"
+                : "Horizontal FOV · VALORANT default 103°"
+        };
+        var controls = HBox(8 * k);
+        controls.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        controls.SizeFlagsStretchRatio = 1.15f;
+        var slider = new HSlider
+        {
+            Name = "GameFov", MinValue = 60, MaxValue = 120, Step = 1, Value = CurrentFov(),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(84 * k, 36 * k)
+        };
+        var readout = Lbl("", UiTheme.Body, 14, UiTheme.Teal);
+        readout.CustomMinimumSize = new Vector2(92 * k, 0);
+        controls.AddChild(slider);
+        controls.AddChild(readout);
+        controls.AddChild(Btn("RESET", VButton.Look.Secondary, () => slider.Value = St.SourceControls ? 90 : 103, 78, 36, 13));
+        fovRow.AddChild(controls);
+        v.AddChild(fovRow);
+        slider.ValueChanged += value =>
+        {
+            if (St.SourceControls) St.SourceFov = (float)value;
+            else St.ValorantFov = (float)value;
+            RefreshAll();
+        };
+        slider.DragEnded += _ => St.Save();
+        slider.FocusExited += St.Save;
+        slider.TreeExiting += St.Save;
+        void RefreshFov()
+        {
+            slider.SetValueNoSignal(CurrentFov());
+            var size = GetViewportRect().Size;
+            float actual = PlayerView.HorizontalFov(true, CurrentFov(), size.X / Math.Max(1, size.Y));
+            readout.Text = St.SourceControls ? $"{CurrentFov():0}° → {actual:0.#}°" : $"{CurrentFov():0}°";
+            fovRow.Refresh();
+        }
+        refreshers.Add(RefreshFov);
+        RefreshFov();
         v.AddChild(DpiRow());
         v.AddChild(PollingRow());
         v.AddChild(Spacer(0, 6 * k));
@@ -1127,7 +1164,8 @@ public partial class SettingsScreen : ScreenBase
         var row = new SettingRow
         {
             K = k, Label = "Horizontal sensitivity", Stacked = stacked,
-            Note = () => St.UseSensOverride ? L.N("Custom · type a value or use the arrows (Shift ±0.001)") : L.N("From VALORANT · type a value or use the arrows to set your own"),
+            Note = () => St.SourceControls ? "CS2 sensitivity · type your console value and press Enter"
+                : St.UseSensOverride ? L.N("Custom · type a value or use the arrows (Shift ±0.001)") : L.N("Imported from VALORANT · edit to override"),
         };
         var sel = HBox(6 * k);
         sel.CustomMinimumSize = new Vector2(stacked ? 0 : 250 * k, 0);
@@ -1137,7 +1175,7 @@ public partial class SettingsScreen : ScreenBase
         var r = new VButton { Kind = VButton.Look.Arrow, Dir = 1, K = k, CustomMinimumSize = new Vector2(36 * k, 36 * k), SizeFlagsVertical = SizeFlags.ShrinkCenter };
         var edit = new LineEdit
         {
-            MaxLength = 8, Alignment = HorizontalAlignment.Center, SelectAllOnFocus = true, CustomMinimumSize = new Vector2(0, 36 * k),
+            MaxLength = 16, Alignment = HorizontalAlignment.Center, SelectAllOnFocus = true, CustomMinimumSize = new Vector2(0, 36 * k),
             SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ShrinkCenter,
             TooltipText = L.T("Click, type your sensitivity (e.g. 0.35), press Enter"),
         };

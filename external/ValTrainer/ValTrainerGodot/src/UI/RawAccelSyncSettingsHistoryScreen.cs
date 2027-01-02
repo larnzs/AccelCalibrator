@@ -315,7 +315,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     if (latest.DpiResolution.Bracket is { } xRange && RawAccelSynchronousSettingsFinder.VerticalBracket(
                             xRange, snapshot.DomainX, snapshot.DomainY) is { } yRange)
                         AddRow(rows, "Y reference before cap", $"{yRange.Minimum:0.###} – {yRange.Maximum:0.###}", UiTheme.Teal);
-                    double reference = (baseline?.Profile.X.SyncSpeed ?? axis.SyncSpeed) / (baseline?.Profile.DomainX ?? snapshot.DomainX);
+                    double reference = (baseline?.Profile ?? snapshot).ReferenceInputSpeed();
                     AddRow(rows, "Static speed probe · no smoothing", $"{reference:0.###} {latest.DpiResolution.Unit}", UiTheme.Dim);
                     string Probe(int heading) => snapshot.StaticDirectionalResponse(reference, heading).ToString("0.000×", Inv);
                     AddRow(rows, "Right / down / left / up", string.Join(" / ", new[] { 0, 90, 180, 270 }.Select(Probe)), UiTheme.Text);
@@ -350,7 +350,19 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                         if (!string.IsNullOrWhiteSpace(reason))
                             rows.AddChild(Paragraph(L.T(reason), UiTheme.Body, 12, UiTheme.Dim));
                 }
-                AddRow(rows, "Tracking direction", latest.TrackingDirection.ToString(), UiTheme.Teal);
+                AddRow(rows, "Tracking direction", latest.TrackingDirection == RawAccelTrackingDirection.BothAxes
+                    ? "Horizontal + vertical" : latest.TrackingDirection.ToString(), UiTheme.Teal);
+                var axisRun = withholdScreeningOutcomes
+                    ? candidateRecords.FirstOrDefault(r => string.IsNullOrEmpty(r.OrderScheduleId) && !r.IsHoldout
+                        && string.IsNullOrEmpty(r.InteractionStudyId) && r.Metrics.ValidBlocks > 0)
+                    : validScreeningRecords.OrderByDescending(r => r.CreatedUtc).FirstOrDefault();
+                if (axisRun?.AxisErrors is { Count: > 0 } errors)
+                {
+                    AddRow(rows, "X / Y error · target radii", withholdScreeningOutcomes
+                        ? "Exploratory preview only" : "Latest valid screening session", UiTheme.Dim);
+                    foreach (var error in errors)
+                        AddRow(rows, error.Task + " RMS", $"X {error.XRms:0.###} R · Y {error.YRms:0.###} R", UiTheme.Teal);
+                }
                 AddRow(rows, "Trial sequence seed",
                     latest.TrialSeed.ToString(Inv), UiTheme.Text);
                 if (withholdScreeningOutcomes)
@@ -568,14 +580,24 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     AddRow(rows, "Statistical uncertainty", uncertaintyStatus, UiTheme.Dim);
                 }
 
-                var curveAxis = RawAccelSyncAxis.Create(axis.Gain, axis.Motivity, axis.Gamma, axis.SyncSpeed, axis.Smooth);
-                var curve = RawAccelSynchronousSettingsFinder.SummarizeCurve(curveAxis, axis.SyncSpeed, latest.Profile.RangeX);
-                AddRow(rows, "X static 10–90% transition speed",
-                    curve.TransitionStartSpeed is { } lo && curve.TransitionEndSpeed is { } hi
-                        ? $"{lo:0.###} – {hi:0.###}" : "Not resolved", UiTheme.Text);
-                AddRow(rows, "Transition width ratio", curve.TransitionWidthRatio?.ToString("0.###", Inv) ?? "—", UiTheme.Text);
-                AddRow(rows, "Steepest transition speed", curve.SteepestTransitionSpeed?.ToString("0.###", Inv) ?? "—", UiTheme.Text);
-                AddRow(rows, "Maximum response elasticity", curve.MaximumResponseElasticity?.ToString("0.###", Inv) ?? "—", UiTheme.Text);
+                void ShowCurve(RawAccelSyncAxis active, string label, double range)
+                {
+                    if (!active.Enabled)
+                    {
+                        AddRow(rows, label + " curve", "No acceleration", UiTheme.Dim);
+                        return;
+                    }
+                    var curveAxis = RawAccelSyncAxis.Create(active.Gain, active.Motivity, active.Gamma, active.SyncSpeed, active.Smooth);
+                    var curve = RawAccelSynchronousSettingsFinder.SummarizeCurve(curveAxis, active.SyncSpeed, range);
+                    AddRow(rows, label + " static 10–90% transition speed",
+                        curve.TransitionStartSpeed is { } lo && curve.TransitionEndSpeed is { } hi
+                            ? $"{lo:0.###} – {hi:0.###}" : "Not resolved", UiTheme.Text);
+                    AddRow(rows, label + " transition width ratio", curve.TransitionWidthRatio?.ToString("0.###", Inv) ?? "—", UiTheme.Text);
+                    AddRow(rows, label + " steepest transition speed", curve.SteepestTransitionSpeed?.ToString("0.###", Inv) ?? "—", UiTheme.Text);
+                    AddRow(rows, label + " maximum response elasticity", curve.MaximumResponseElasticity?.ToString("0.###", Inv) ?? "—", UiTheme.Text);
+                }
+                ShowCurve(axis, "X", snapshot.RangeX);
+                ShowCurve(snapshot.Y, "Y", snapshot.RangeY);
                 string candidateKey = group.Key + "/" + candidate.CandidateId;
                 if (!isBaseline)
                     body.AddChild(Disclosure(candidateKey + "/order", "SESSION ORDER  ·  " + candidate.CandidateId,
@@ -718,10 +740,10 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             $"{RawAccelSyncTrackingCrossFactorDesign.DesignId} · {independentSessions}",
             UiTheme.Teal);
         AddRow(body, "Condition matrix",
-            $"{RawAccelSyncTrackingCrossFactorDesign.RowsPerSession} rows · 19-column pairwise model · 8 residual df/session",
+            "27 rows per axis · 19-column model · 8 residual df per axis",
             UiTheme.Text);
         AddRow(body, "Scored duration",
-            $"{RawAccelSyncTrackingCrossFactorDesign.ScoredSecondsPerRow:0.#} s/row + {RawAccelSyncTrackingCrossFactorDesign.TransitionSecondsPerRow:0.#} s transition · {RawAccelSyncTrackingCrossFactorDesign.SessionDurationSeconds:0.#} s total",
+            $"{RawAccelSyncTrackingCrossFactorDesign.ScoredSecondsPerRow:0.#} s/row + {RawAccelSyncTrackingCrossFactorDesign.TransitionSecondsPerRow:0.#} s transition · {RawAccelSyncTrackingCrossFactorDesign.SessionDurationSeconds:0.#} s per axis",
             UiTheme.Text);
         AddRow(body, "Primary endpoint preservation",
             "Tracking error and sample-count-weighted jitter RMS are preserved across valid scored segments; per-cell P95/reversal/reacquisition summaries are rolled up at session level; spectra remain unavailable for this segmented trace.",
@@ -751,7 +773,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             }
         }
 
-        body.AddChild(Paragraph(L.T("The triangular-wave direction is fixed within each experiment group. World distance changes while angular target radius remains fixed. Angular sweep amplitude is derived from angular speed × time between reversals, so it is not a fourth independent factor. Pairwise effects are marginalized over the third factor; three-way interaction is not estimated. Direction is not a within-group factor. Tracking interactions are exploratory unless included in the 45-endpoint plan. Segment transitions are intentionally unscored, so whole-session spectral measures must not be interpreted as if this were one uninterrupted sinusoidal trace."),
+        body.AddChild(Paragraph(L.T("New groups test each condition horizontally and vertically. World distance changes while angular target radius remains fixed. Each session contributes one estimate across both axes. Tracking interactions are exploratory unless included in the 45-endpoint plan. Segment transitions are intentionally unscored, so whole-session spectral measures must not be interpreted as if this were one uninterrupted sinusoidal trace."),
             UiTheme.Body, 11, UiTheme.Dim));
         return panel;
     }

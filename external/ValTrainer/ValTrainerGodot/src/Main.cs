@@ -371,6 +371,8 @@ public partial class Main : Node
         // dev "--gun Name" plays that gun instead of the drill's (GameSession.DevGun); dev "--free-play" starts it in free play
         if (make != null) StartMode(make, freePlay: Dev && CmdLine.Has("--free-play"));
         else if (updating) SetScreen(new UpdatingScreen());
+        else if (args.Contains("--synchronous")) SetScreen(new SensFinderHubScreen
+            { RawAccel = true, ActiveStudy = SensFinderHubScreen.Study.Synchronous });
         else ShowMenu();
         long msScreen = startupClock.ElapsedMilliseconds;
         if (loading != null)

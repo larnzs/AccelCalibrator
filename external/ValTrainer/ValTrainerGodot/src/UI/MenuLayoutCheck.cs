@@ -75,6 +75,41 @@ internal static class MenuLayoutCheck
                     }
                     viewport.AddChild(screen);
                     await Settle();
+                    if (name == "settings-Aim")
+                    {
+                        var aim = VisibleChildren(screen).ToArray();
+                        var game = aim.OfType<VButton>().Single(b => b.Label == "CS2 / SOURCE");
+                        var slider = aim.OfType<HSlider>().Single(b => b.Name == "GameFov");
+                        Check(slider.Size.X >= 50 && slider.Size.Y > 0, "missing FOV slider hit area");
+                        game.Silent = true;
+                        game.Click();
+                        slider.Value = 94;
+                        var horizontal = aim.OfType<SettingRow>().Single(r => r.Label == "Horizontal sensitivity");
+                        var field = VisibleChildren(horizontal).OfType<LineEdit>().Single();
+                        field.Text = "1.65";
+                        field.EmitSignal(LineEdit.SignalName.TextSubmitted, field.Text);
+                        Check(app.Settings.SourceControls && app.Settings.SourceFov == 94 &&
+                            Math.Abs(app.Sens * 0.07 - 1.65 * 0.022) < 1e-6, "CS2 units / slider not applied");
+                        var units = aim.OfType<SettingRow>().Single(r => r.Label == "Game");
+                        var valorant = VisibleChildren(units).OfType<VButton>().First();
+                        valorant.Silent = true;
+                        valorant.Click();
+                        Check(!app.Settings.SourceControls && slider.Value == 103, "VALORANT FOV not restored");
+                        slider.Value = 99;
+                        game.Click();
+                        Check(slider.Value == 94 && app.Settings.ValorantFov == 99, "FOV profiles are linked");
+                        app.Settings.SourceFov = 90;
+                        app.Settings.ValorantFov = 103;
+                        app.Settings.SourceControls = false;
+                        app.Settings.UseSensOverride = false;
+                    }
+                    if (name == "Synchronous")
+                    {
+                        Check(VisibleChildren(screen).OfType<Button>().Any(b => b.Text.Contains("EDIT / TEST")),
+                            "missing Raw Accel trial editor");
+                        Check(VisibleChildren(screen).OfType<VPanel>().Any(p => p.Caption?.Contains("SYNC V3") == true),
+                            "wrong Finder build");
+                    }
                     if (screen is RawAccelSyncSettingsHistoryScreen)
                     {
                         var toggles = VisibleChildren(screen).OfType<VButton>().Where(b => b.Label.StartsWith("+   ")).ToArray();

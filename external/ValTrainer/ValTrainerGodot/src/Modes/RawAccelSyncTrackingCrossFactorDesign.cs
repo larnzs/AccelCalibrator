@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace ValTrainer.Modes;
 
-public enum RawAccelTrackingDirection { Horizontal, Vertical, DiagonalUp, DiagonalDown }
+public enum RawAccelTrackingDirection { Horizontal, Vertical, DiagonalUp, DiagonalDown, BothAxes }
 
 /// <summary>
 /// Versioned 3×3×3 continuous Tracking trajectory design. It crosses world distance,
@@ -22,6 +22,15 @@ public static class RawAccelSyncTrackingCrossFactorDesign
     public const double SegmentSeconds = ScoredSecondsPerRow + TransitionSecondsPerRow;
     public const double SessionDurationSeconds = RowsPerSession * SegmentSeconds;
     public const int ModelColumnCount = 19;
+
+    // Rows 0..26 retain the original layout. Rows 27..53 repeat the same
+    // condition table vertically. Historical single-direction groups keep their IDs.
+    public static int RowCount(RawAccelTrackingDirection direction) =>
+        direction == RawAccelTrackingDirection.BothAxes ? RowsPerSession * 2 : RowsPerSession;
+
+    public static RawAccelTrackingDirection RowDirection(RawAccelTrackingDirection direction, int row) =>
+        direction != RawAccelTrackingDirection.BothAxes ? direction
+            : row < RowsPerSession ? RawAccelTrackingDirection.Horizontal : RawAccelTrackingDirection.Vertical;
 
     public static (double Yaw, double Pitch) DirectionVector(RawAccelTrackingDirection direction)
     {
@@ -86,7 +95,7 @@ public static class RawAccelSyncTrackingCrossFactorDesign
         IReadOnlyList<string> Errors)
     {
         public string Status => IsValid
-            ? $"PASS · {Cells.Count}/{RowsPerSession} Tracking conditions validated"
+            ? $"PASS · {Cells.Count} Tracking conditions validated"
             : $"FAIL · {string.Join("; ", Errors.Take(4))}";
     }
 
@@ -173,7 +182,7 @@ public static class RawAccelSyncTrackingCrossFactorDesign
 
     public static IReadOnlyList<Condition> BuildSequence(
         double referenceAngularRadiusDeg,
-        Random random)
+        Random random, RawAccelTrackingDirection direction = RawAccelTrackingDirection.Horizontal)
     {
         if (random == null) throw new ArgumentNullException(nameof(random));
         var rows = Build(referenceAngularRadiusDeg).ToArray();
@@ -182,7 +191,14 @@ public static class RawAccelSyncTrackingCrossFactorDesign
             int j = random.Next(i + 1);
             (rows[i], rows[j]) = (rows[j], rows[i]);
         }
-        return rows;
+        if (direction != RawAccelTrackingDirection.BothAxes) return rows;
+        // Match conditions across axes and alternate which axis leads each pair.
+        bool yFirst = random.Next(2) == 0;
+        return rows.SelectMany((row, i) =>
+        {
+            var vertical = row with { RowIndex = row.RowIndex + RowsPerSession };
+            return (i % 2 == 0) == yFirst ? new[] { vertical, row } : new[] { row, vertical };
+        }).ToArray();
     }
 
     public static bool ValidateDesign(out string reason)
@@ -238,11 +254,11 @@ public static class RawAccelSyncTrackingCrossFactorDesign
     {
         if (!Enum.IsDefined(direction))
             return new(false, Array.Empty<CellSummary>(), new[] { "Unknown tracking direction." });
-        var (yawUnit, pitchUnit) = DirectionVector(direction);
+        int expectedRows = RowCount(direction);
         var errors = new List<string>();
-        if (sequence == null || sequence.Count != RowsPerSession || sequence.Any(x => x == null))
-            return new(false, Array.Empty<CellSummary>(), new[] { "The planned Tracking sequence must contain exactly 27 rows." });
-        if (sequence.Select(x => x.RowIndex).Distinct().Count() != RowsPerSession)
+        if (sequence == null || sequence.Count != expectedRows || sequence.Any(x => x == null))
+            return new(false, Array.Empty<CellSummary>(), new[] { "The planned Tracking sequence must contain the registered number of rows." });
+        if (sequence.Select(x => x.RowIndex).Distinct().Count() != expectedRows)
             return new(false, Array.Empty<CellSummary>(), new[] { "The Tracking sequence has duplicate row identities." });
         if (!ValidateDesign(out string designError))
             return new(false, Array.Empty<CellSummary>(), new[] { designError });
@@ -251,8 +267,10 @@ public static class RawAccelSyncTrackingCrossFactorDesign
         if (!double.IsFinite(sequence[0].TargetAngularRadiusDeg)
             || Math.Abs(sequence[0].TargetAngularRadiusDeg - canonicalRadius) > 1e-4)
             return new(false, Array.Empty<CellSummary>(), new[] { "The Tracking target angular radius differs from the registered anchor." });
-        var expectedByIndex = Build(sequence[0].TargetAngularRadiusDeg)
-            .ToDictionary(x => x.RowIndex);
+        var expectedByIndex = Build(sequence[0].TargetAngularRadiusDeg).ToDictionary(x => x.RowIndex);
+        if (direction == RawAccelTrackingDirection.BothAxes)
+            foreach (var row in expectedByIndex.Values.ToArray())
+                expectedByIndex.Add(row.RowIndex + RowsPerSession, row with { RowIndex = row.RowIndex + RowsPerSession });
         var sequenceSlotByRow = sequence.Select((condition, slot) => (condition.RowIndex, slot))
             .ToDictionary(x => x.RowIndex, x => x.slot);
         if (samples == null || samples.Count == 0
@@ -265,10 +283,10 @@ public static class RawAccelSyncTrackingCrossFactorDesign
         var observed = samples
             .GroupBy(x => x.TrackingDesignRowIndex)
             .ToDictionary(x => x.Key, x => x.ToArray());
-        if (observed.Count != RowsPerSession)
-            errors.Add($"Only {observed.Count}/{RowsPerSession} planned Tracking segments contain samples.");
+        if (observed.Count != expectedRows)
+            errors.Add($"Only {observed.Count}/{expectedRows} planned Tracking segments contain samples.");
 
-        var summaries = new List<CellSummary>(RowsPerSession);
+        var summaries = new List<CellSummary>(expectedRows);
         foreach (var condition in sequence)
         {
             if (!expectedByIndex.TryGetValue(condition.RowIndex, out var expected)
@@ -283,6 +301,7 @@ public static class RawAccelSyncTrackingCrossFactorDesign
                 continue;
             }
 
+            var (yawUnit, pitchUnit) = DirectionVector(RowDirection(direction, condition.RowIndex));
             bool identityValid = rowSamples.All(x =>
                 x.TrackingDesignId == DesignId
                 && x.TrackingDesignRowIndex == condition.RowIndex
@@ -426,9 +445,9 @@ public static class RawAccelSyncTrackingCrossFactorDesign
                 rowAnalysis.StableReacquisitionCount));
         }
 
-        bool complete = summaries.Count == RowsPerSession
-            && summaries.Select(x => x.RowIndex).Distinct().Count() == RowsPerSession;
-        if (!complete && errors.Count == 0) errors.Add("The Tracking session did not produce all 27 unique valid condition summaries.");
+        bool complete = summaries.Count == expectedRows
+            && summaries.Select(x => x.RowIndex).Distinct().Count() == expectedRows;
+        if (!complete && errors.Count == 0) errors.Add("The Tracking session did not produce all required unique valid condition summaries.");
         return new(complete && errors.Count == 0, summaries, errors);
     }
 
@@ -436,15 +455,15 @@ public static class RawAccelSyncTrackingCrossFactorDesign
     {
         if (!Enum.IsDefined(run.TrackingDirection) || run.TrackingCrossFactorDesignId != DesignId || run.TrackingCrossFactorDesignVersion != Version
             || !(run.TrackingCrossFactorValidationStatus ?? "").StartsWith("PASS", StringComparison.Ordinal)
-            || run.TrackingCrossFactorCells is not { Count: RowsPerSession } cells)
+            || run.TrackingCrossFactorCells is not { } cells || cells.Count != RowCount(run.TrackingDirection))
             return false;
 
         double referenceRadius = Math.Atan2(0.14, 18.0) * 180.0 / Math.PI;
         var indices = new HashSet<int>();
         foreach (var cell in cells)
         {
-            if (cell == null || cell.RowIndex is < 0 or >= RowsPerSession || !indices.Add(cell.RowIndex)
-                || cell.DistanceLevel != cell.RowIndex / 9 || cell.SpeedLevel != cell.RowIndex / 3 % 3
+            if (cell == null || cell.RowIndex < 0 || cell.RowIndex >= cells.Count || !indices.Add(cell.RowIndex)
+                || cell.DistanceLevel != cell.RowIndex % RowsPerSession / 9 || cell.SpeedLevel != cell.RowIndex / 3 % 3
                 || cell.ReversalLevel != cell.RowIndex % 3 || cell.SampleCount < 120 || cell.ReversalCount < 2
                 || cell.WorldDistance != Distances[cell.DistanceLevel]
                 || cell.AngularSpeedDegPerSecond != AngularSpeeds[cell.SpeedLevel]
@@ -494,6 +513,14 @@ public static class RawAccelSyncTrackingCrossFactorDesign
         MetricDefinition metric,
         (int A, int B) pair)
     {
+        // Each dual session contributes one estimate, never two independent samples.
+        if (cells.Count == 2 * RowsPerSession)
+        {
+            var horizontal = ComputeInteraction(cells.Where(c => c.RowIndex < RowsPerSession).ToArray(), metric, pair);
+            var vertical = ComputeInteraction(cells.Where(c => c.RowIndex >= RowsPerSession).ToArray(), metric, pair);
+            if (horizontal is not { } x || vertical is not { } y) return null;
+            return (Math.Sqrt((x.Rms * x.Rms + y.Rms * y.Rms) / 2), Math.Max(x.MaximumAbsolute, y.MaximumAbsolute));
+        }
         var values = cells.Select(x => (Cell: x, Value: metric.Select(x)))
             .Where(x => x.Value is { } value && double.IsFinite(value))
             .ToArray();

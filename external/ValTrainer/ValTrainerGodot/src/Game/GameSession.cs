@@ -316,8 +316,9 @@ public partial class GameSession : Node3D, IGame
         if (!Demo && DevGun is { } devGun) { Mode.Pick = devGun; Mode.ForcePick = true; }
         if (!Demo) Main.I.LastModeKey = Mode.Key; // bug reports say which drill ran last
         var viewport = GetViewport().GetVisibleRect().Size;
-        View.BaseFov = PlayerView.HorizontalFov(Main.I.Settings.SourceControls, Main.I.Settings.SourceFov,
-            viewport.X / Math.Max(1, viewport.Y));
+        View.BaseFov = Main.I.Settings.SourceControls
+            ? PlayerView.HorizontalFov(true, Main.I.Settings.SourceFov, viewport.X / Math.Max(1, viewport.Y))
+            : Math.Clamp(Main.I.Settings.ValorantFov, 60, 120);
         View.VerticalRatio = Main.I.VerticalRatio;
         Mode.Attach(this); // ExtraSolids / Map below already follow the session tier
         if (Adaptive is { Trials: > 0 } stair) Adaptive = stair.Fresh(); // a restarted run adapts from the start level again

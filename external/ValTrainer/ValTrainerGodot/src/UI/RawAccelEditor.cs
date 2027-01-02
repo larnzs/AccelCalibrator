@@ -33,6 +33,7 @@ internal static class RawAccelEditor
             "X Gain" => target.X.Gain ? 1 : 0,
             "Y Gain" => target.Y.Gain ? 1 : 0,
             "Rotation" => target.RotationDegrees,
+            "Output DPI" => target.OutputDpi / 1000.0,
             _ => RawAccelSynchronousSettingsFinder.NumericLevel(target, change)
                 ?? throw new InvalidOperationException("Cannot edit " + change + " within a group.")
         };
@@ -73,8 +74,10 @@ internal static class RawAccelEditor
         owner.AddChild(dialog);
         dialog.Confirmed += dialog.QueueFree;
         dialog.CloseRequested += dialog.QueueFree;
-        var col = new VBoxContainer();
-        dialog.AddChild(col);
+        var scroll = new ScrollContainer { HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
+        dialog.AddChild(scroll);
+        var col = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        scroll.AddChild(col);
         Label Info(string text)
         {
             var label = new Label { Text = text, AutowrapMode = TextServer.AutowrapMode.WordSmart };
@@ -109,7 +112,8 @@ internal static class RawAccelEditor
             foreach (Node child in candidates.GetChildren()) child.QueueFree();
             var f = trial.Fields[index];
             edit.Text = f.Value.ToString("G", Inv);
-            hints.Text = $"Current {edit.Text} · choose a trial or type a value";
+            hints.Text = f.Key == "Output DPI" ? $"Current {edit.Text}× · stored as Output DPI = 1000 × multiplier"
+                : $"Current {edit.Text} · choose a trial or type a value";
             if (f.Key != "syncSpeed" || pre.Dpi.Bracket is not { } x) return;
             var bracket = f.Label.StartsWith("Y ", StringComparison.Ordinal)
                 ? RawAccelSynchronousSettingsFinder.VerticalBracket(x, selected.DomainX ?? 1, selected.DomainY ?? 1) : x;
@@ -143,7 +147,7 @@ internal static class RawAccelEditor
                 Filters = new[] { "writer.exe ; Raw Accel writer" }, CurrentDir = Path.GetDirectoryName(trial.FilePath)!
             };
             dialog.AddChild(file);
-            file.FileSelected += path => { writer = status.Text = path; file.QueueFree(); };
+            file.FileSelected += path => { writer = path; status.Text = path; file.QueueFree(); };
             file.Canceled += file.QueueFree;
             file.PopupCenteredRatio(0.8f);
         });
@@ -167,6 +171,8 @@ internal static class RawAccelEditor
                     RawAccelSyncProfile.FromSettingsProfile(selected), RawAccelSyncProfile.FromSettingsProfile(candidate), out var reason))
                     throw new InvalidOperationException(reason);
                 summary = $"{selected.Name} · {field.Label}    {field.Value:G} → {n:G}";
+                if (field.Key == "Output DPI")
+                    summary += $"\nOutput DPI   {selected.OutputDpi:G} → {candidate.OutputDpi:G}";
             }
             var confirm = new ConfirmationDialog
             {
@@ -183,6 +189,11 @@ internal static class RawAccelEditor
                 try
                 {
                     await trial.Apply(next, path => RawAccelTrial.Activate(exe, path));
+                    // The Raw Accel UI may have been closed before invoking writer.
+                    // Keep using the file that was approved, even if PID discovery now fails.
+                    settings.RawAccelSettingsPath = trial.FilePath;
+                    settings.RawAccelSelectedProfile = selected.Name;
+                    settings.Save();
                     if (!GodotObject.IsInstanceValid(owner) || !owner.IsInsideTree()) return;
                     if (GodotObject.IsInstanceValid(dialog)) dialog.QueueFree();
                     if (launch) Main.I.StartMode(() => new RawAccelSynchronousSettingsFinderMode());

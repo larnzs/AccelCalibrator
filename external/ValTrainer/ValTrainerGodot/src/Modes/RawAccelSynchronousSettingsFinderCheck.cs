@@ -52,14 +52,27 @@ public static class RawAccelSynchronousSettingsFinderCheck
         {
             string file = Path.Combine(temp.FullName, "settings.json");
             const string fixture = """
-                {"profiles":[{"name":"p","Whole or horizontal accel parameters":{"mode":"synchronous","syncSpeed":4},
-                "Vertical accel parameters":{"mode":"synchronous","syncSpeed":6},
+                {"profiles":[{"name":"p","Output DPI":750,"Whole or horizontal accel parameters":{"mode":"synchronous","syncSpeed":4,"gamma":1,"motivity":1.5,"smooth":0.5},
+                "Vertical accel parameters":{"mode":"synchronous","syncSpeed":6,"gamma":1,"motivity":1.5,"smooth":0.5},
                 "Input speed calculation parameters":{"Whole/combined accel (set false for 'by component' mode)":false}},
                 {"name":"keep","custom":123}],"deviceExtra":"preserve"}
                 """;
             File.WriteAllText(file, fixture);
             var trial = new RawAccelTrial(file, "p");
             var axisY = trial.Fields.Single(f => f.Label == "Y · syncSpeed");
+            var scale = trial.Fields.Single(f => f.Key == "Output DPI");
+            var scaled = RawAccelSettingsService.ParseProfiles(Encoding.UTF8.GetString(trial.Preview(scale, 1.25))).First();
+            Check("Sensitivity 1.25 writes Output DPI 1250 while preserving both axes",
+                scale.Value == 0.75 && scaled.OutputDpi == 1250 && scaled.Horizontal.SyncSpeed == 4 && scaled.Vertical.SyncSpeed == 6);
+            foreach (string key in new[] { "motivity", "gamma", "syncSpeed" })
+            {
+                var field = trial.Fields.Single(f => f.Key == key && f.Label.StartsWith("X "));
+                var changedProfile = RawAccelSettingsService.ParseProfiles(Encoding.UTF8.GetString(trial.Preview(field, 2.5))).First();
+                Check($"One-field {key} preview round-trips into the loader",
+                    (key == "motivity" ? changedProfile.Horizontal.Motivity :
+                        key == "gamma" ? changedProfile.Horizontal.Gamma : changedProfile.Horizontal.SyncSpeed) == 2.5
+                    && changedProfile.Vertical.SyncSpeed == 6 && changedProfile.OutputDpi == 750);
+            }
             var bytes = trial.Preview(axisY, 7);
             Check("Preview leaves live profile untouched", File.ReadAllText(file) == fixture);
             bool rejected = false;
@@ -163,12 +176,24 @@ public static class RawAccelSynchronousSettingsFinderCheck
             !ambiguous.CanRun && !ambiguous.Dpi.IsKnown
             && ambiguous.Dpi.Normalization == RawAccelDpiNormalizationState.Unknown);
 
-        var wrongOutput = RawAccelSynchronousSettingsFinder.BuildPreflight(
-            800, 0.41,
-            CreateState(outputDpi: 1200, defaultDpi: 0), "default");
-        Check("Output DPI other than the fixed 1000 reference blocks the Finder",
-            !wrongOutput.CanRun && !wrongOutput.OutputDpiIsStandard
-            && wrongOutput.BlockingReasons.Any(x => x.Contains("Output DPI", StringComparison.OrdinalIgnoreCase)));
+        foreach (var output in new[] { 250d, 750d, 1000d, 1200d, 2400d })
+        {
+            var component = CreateState(outputDpi: output, defaultDpi: 0, combinedInput: false);
+            var componentProfile = component.Profiles.Single();
+            var custom = RawAccelSynchronousSettingsFinder.BuildPreflight(
+                800, Game.PlayerView.CanonicalSens(1.4f, true), component, "default");
+            Check($"Component mode accepts CS2 1.4 and Output DPI {output}", custom.CanRun);
+            foreach (var xActive in new[] { true, false })
+            {
+                var mixed = xActive ? componentProfile with { Vertical = componentProfile.Vertical with { Mode = "noaccel" } }
+                    : componentProfile with { Horizontal = componentProfile.Horizontal with { Mode = "noaccel" } };
+                Check($"One active component (X active {xActive}) at {output} supports both tracking axes",
+                    RawAccelSynchronousSettingsFinder.BuildPreflight(800, 0.33, component with
+                        { Profiles = new[] { mixed } }, "default").CanRun);
+            }
+        }
+        Check("Invalid output scale stays blocked", !RawAccelSynchronousSettingsFinder.BuildPreflight(
+            800, 0.41, CreateState(outputDpi: 0, defaultDpi: 0), "default").CanRun);
 
         var invalidTimeClampState = CreateState(outputDpi: 1000, defaultDpi: 0)
             with { DefaultMinimumTimeMs = 0.0, DefaultMaximumTimeMs = 100.0 };
@@ -1938,7 +1963,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
             && trackingSessionValidation.Cells.Count == RawAccelSyncTrackingCrossFactorDesign.RowsPerSession
             && trackingSessionValidation.Cells.All(x => x.SampleCount == 160
                 && x.ReversalCount >= 2 && x.JitterResidualRmsRadii.HasValue));
-        foreach (var direction in Enum.GetValues<RawAccelTrackingDirection>())
+        foreach (var direction in Enum.GetValues<RawAccelTrackingDirection>().Where(d => d != RawAccelTrackingDirection.BothAxes))
         {
             var (vx, vy) = RawAccelSyncTrackingCrossFactorDesign.DirectionVector(direction);
             var rotatedSamples = trackingSyntheticSamples.Select(x => x with
@@ -1994,6 +2019,44 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 .All(x => x.ValidSessions == 3)
             && trackingInteractions.Any(x => x.MeanInteractionRms is > 0));
 
+        var dual = RawAccelSyncTrackingCrossFactorDesign.BuildSequence(trackingReferenceRadius, new Random(731),
+            RawAccelTrackingDirection.BothAxes);
+        var originalRow = trackingSequenceA.Select((r, slot) => (r.RowIndex, slot)).ToDictionary(r => r.RowIndex, r => r.slot);
+        var byRow = trackingSyntheticSamples.ToLookup(s => s.TrackingDesignRowIndex);
+        var dualTrace = dual.SelectMany((row, slot) =>
+        {
+            var direction = RawAccelSyncTrackingCrossFactorDesign.RowDirection(RawAccelTrackingDirection.BothAxes, row.RowIndex);
+            var (vx, vy) = RawAccelSyncTrackingCrossFactorDesign.DirectionVector(direction);
+            int index = row.RowIndex % 27;
+            return byRow[index].Select(s => s with
+            {
+                TrackingDesignRowIndex = row.RowIndex,
+                TimeSeconds = s.TimeSeconds + (slot - originalRow[index]) * RawAccelSyncTrackingCrossFactorDesign.SegmentSeconds,
+                TargetYawVelocityDegPerSecond = vx * s.TargetYawVelocityDegPerSecond,
+                TargetPitchVelocityDegPerSecond = vy * s.TargetYawVelocityDegPerSecond,
+                TrackingObservedTargetYawDeg = vx * s.TrackingObservedTargetYawDeg,
+                TrackingObservedTargetPitchDeg = 8 + vy * s.TrackingObservedTargetYawDeg,
+                ErrorYawDeg = vx * s.ErrorYawDeg, ErrorPitchDeg = 2 * vy * s.ErrorYawDeg
+            });
+        }).ToArray();
+        var both = RawAccelSyncTrackingCrossFactorDesign.ValidateAndSummarize(dualTrace, dual,
+            direction: RawAccelTrackingDirection.BothAxes);
+        Check("Every condition runs on both axes in one session", both.IsValid && both.Cells.Count == 54
+            && dual.Chunk(2).All(p => Math.Abs(p[0].RowIndex - p[1].RowIndex) == 27));
+        var errorXY = RawAccelAxisError.Measure("Tracking", dualTrace);
+        Check("Measured vertical error is independent of horizontal error", errorXY is { XRms: > 0 }
+            && Math.Abs(errorXY.YRms - 2 * errorXY.XRms) < 1e-7);
+        Check("Horizontal-only trace cannot pass both-axis validation",
+            !RawAccelSyncTrackingCrossFactorDesign.ValidateAndSummarize(
+                dualTrace.Where(s => s.TrackingDesignRowIndex < 27).ToArray(), dual,
+                direction: RawAccelTrackingDirection.BothAxes).IsValid);
+        var pairedRun = trackingRecords[0] with { TrackingDirection = RawAccelTrackingDirection.BothAxes,
+            TrackingCrossFactorCells = both.Cells, TrackingCrossFactorValidationStatus = both.Status };
+        var combinedInteractions = RawAccelSyncTrackingCrossFactorDesign.Analyze(new[] { pairedRun });
+        Check("Both axes produce one independent session per interaction", combinedInteractions.Count == 15
+            && combinedInteractions.Any(i => i.ValidSessions == 1) && combinedInteractions.All(i => i.ValidSessions <= 1));
+        Check("A dual-axis record cannot reuse one axis twice", !RawAccelSyncTrackingCrossFactorDesign.HasValidCells(pairedRun with
+            { TrackingCrossFactorCells = trackingSessionValidation.Cells.Concat(trackingSessionValidation.Cells).ToArray() }));
         var invalidCells = trackingRecords[0].TrackingCrossFactorCells!.ToArray();
         invalidCells[1] = invalidCells[0];
         Check("Tracking duplicate cells fail validation without corrupting History",

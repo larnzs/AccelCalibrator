@@ -74,6 +74,9 @@ internal sealed class RawAccelTrial
         bool whole = selected.CombinedInput ?? true;
         Curve(whole ? "Whole" : "X", "Whole or horizontal accel parameters", selected.Horizontal);
         if (!whole) Curve("Y", "Vertical accel parameters", selected.Vertical);
+        // The 1.7 JSON stores the driver's global sensitivity as Output DPI.
+        if (selected.OutputDpi is double dpi && double.IsFinite(dpi))
+            Fields.Add(new("Sensitivity multiplier (×)", "", "Output DPI", dpi / 1000.0));
         foreach (string axis in new[] { "x", "y" })
         {
             Add("Domain " + axis, "Stretches domain for horizontal vs vertical inputs", axis);
@@ -96,6 +99,7 @@ internal sealed class RawAccelTrial
                 "Gain / Velocity" => value is 0 or 1,
                 "smooth" => value is >= 0 and <= 1,
                 "motivity" => value > 1,
+                "Output DPI" => value > 0 && double.IsFinite(value * 1000),
                 "Degrees of angle snapping" => value is >= 0 and <= 45,
                 "Degrees of rotation" => Math.Abs(value) <= 360,
                 "lpNorm" => value is >= 1 and <= 16,
@@ -106,7 +110,7 @@ internal sealed class RawAccelTrial
         var profile = Profile(root);
         var parent = field.Section == "" ? profile : profile[field.Section]!.AsObject();
         if (field.Key == "Gain / Velocity") parent[field.Key] = value == 1;
-        else parent[field.Key] = value;
+        else parent[field.Key] = field.Key == "Output DPI" ? value * 1000.0 : value;
         return JsonSerializer.SerializeToUtf8Bytes(root, new JsonSerializerOptions { WriteIndented = true });
     }
 

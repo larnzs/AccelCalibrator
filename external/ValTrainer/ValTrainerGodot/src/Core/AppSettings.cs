@@ -9,6 +9,7 @@ public sealed class AppSettings
     public string? AccountId;          // null = Valorant's last used account
     public bool SourceControls;
     public float SourceFov = 90;
+    public float ValorantFov = 103;
     // Stored in VALORANT units, like SensOverride. Zero links Y to X.
     public float VerticalSens;
     public bool UseSensOverride;
@@ -31,7 +32,7 @@ public sealed class AppSettings
     public float SensCompare2 = 0f;
     /// <summary>Raw Accel-only profile selection. Kept separate from normal Sens Finder preferences.</summary>
     public string? RawAccelSelectedProfile;
-    /// <summary>Optional manually imported Raw Accel settings.json path. Null means use automatic PID/path discovery; the file is always read-only.</summary>
+    /// <summary>Optional manually imported Raw Accel settings.json path. Null means automatic PID/path discovery. Only explicit editor actions can write a trial.</summary>
     public string? RawAccelSettingsPath;
     /// <summary>Raw Accel-only Base Sens recommendation; 0 = start from the imported VALORANT sens.</summary>
     public float RawAccelBaseSens = 0f;

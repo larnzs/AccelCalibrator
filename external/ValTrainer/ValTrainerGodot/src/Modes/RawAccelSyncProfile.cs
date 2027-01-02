@@ -33,6 +33,7 @@ public sealed record RawAccelSyncProfile
         InputSmoothHalfLife > 0 || ScaleSmoothHalfLife > 0 || OutputSmoothHalfLife > 0;
 
     public bool IsCombined => Combined;
+    public double ReferenceInputSpeed() => X.Enabled ? X.SyncSpeed / DomainX : Y.SyncSpeed / DomainY;
 
     /// <summary>
     /// Raw Accel's instantaneous curve multiplier for one axis. Input speed uses the device's configured Raw Accel
