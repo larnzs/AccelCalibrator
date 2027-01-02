@@ -1,0 +1,203 @@
+using System.Text.Json;
+
+using ValTrainer.Core;
+using ValTrainer.Game;
+
+namespace ValTrainer.Modes;
+
+internal sealed record SearchField(string Name, double Start, double Low, double High, bool Switch = false)
+{
+    public const string GameX = "Game X", GameY = "Game Y";
+    public bool Game => Name is GameX or GameY;
+    public double Value(double u) => Switch ? (u >= .5 ? 1 : 0) : Low + (High - Low) * u;
+    public double Normalize(double v) => (v - Low) / (High - Low);
+    public static SearchField Range(string name, double v, int width)
+    {
+        if (width is < 1 or > 30 || !double.IsFinite(v)) throw new ArgumentOutOfRangeException();
+        if (name.EndsWith("Gain (0/1)")) return new(name, v, 0, 1, true);
+        double span = Math.Abs(v) * width / 100, min = 0, max = double.MaxValue;
+        if (name.EndsWith("· motivity")) min = Math.Min(v, 1.00001);
+        if (name.EndsWith("· smooth")) { span = width / 100d; max = 1; }
+        if (name.Contains("half-life")) span = Math.Max(span, width / 10d);
+        if (name.StartsWith("Range ")) span = Math.Max(span, width / 100d);
+        if (name == "Lp norm") { min = 1; max = 16; }
+        if (name is GameX or GameY) { min = SensInput.Min; max = SensInput.Max; }
+        var result = new SearchField(name, v, Math.Max(min, v - span), Math.Min(max, v + span));
+        if (!(result.High > result.Low && result.Low <= v && result.High >= v))
+            throw new InvalidOperationException("No valid search range for " + name);
+        return result;
+    }
+}
+
+internal sealed record CalibrationStep(string Stage, double[] Values, int Seed, double? Sigma = null,
+    double? Gain = null);
+
+internal sealed record CalibrationBlock(CalibrationStep Step, MotorReport Report, int Comfort, int Fatigue,
+    DateTimeOffset Time, bool Accepted)
+{
+    public double Score(double[] weights) => Report.Loss.Zip(weights).Sum(p => p.First * p.Second);
+}
+
+internal sealed class CalibrationStudy
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Context { get; set; } = "";
+    public string Profile { get; set; } = "";
+    public string Original { get; set; } = "";
+    public string Current { get; set; } = "";
+    public bool Advanced { get; set; }
+    public int Budget { get; set; }
+    public SearchField[] Fields { get; set; } = Array.Empty<SearchField>();
+    public double[] Weights { get; set; } = new double[] { .34, .33, .33 };
+    public List<CalibrationBlock> Blocks { get; set; } = new();
+    public bool Adopted { get; set; }
+    public bool NeedsRest { get; set; }
+    public int Cycle { get; set; }
+    public int ValidationFrom { get; set; }
+    public string Focus { get; set; } = "Balanced";
+    public string? Note { get; set; }
+    public static string Folder => Paths.DataSubDir("rawaccel/intelligent-v4");
+    static string Active => Path.Combine(Folder, "active.json");
+    public static CalibrationStudy? Load() => !File.Exists(Active) ? null :
+        JsonSerializer.Deserialize<CalibrationStudy>(File.ReadAllBytes(Active))
+            ?? throw new InvalidDataException("Empty V4 history.");
+    public void Save()
+    {
+        if (!Main.I.SavesData) return;
+        string tmp = Active + "." + Guid.NewGuid().ToString("N");
+        File.WriteAllBytes(tmp, JsonSerializer.SerializeToUtf8Bytes(this));
+        File.Move(tmp, Active, true);
+    }
+    public static void Archive()
+    {
+        if (File.Exists(Active)) File.Move(Active, Path.Combine(Folder, Guid.NewGuid().ToString("N") + ".json"));
+    }
+
+    public static string SetupKey(string path)
+    {
+        var app = Main.I;
+        var s = app.Settings;
+        var size = app.GetViewport().GetVisibleRect().Size;
+        return FormattableString.Invariant($"{path}|{s.SourceControls}|{app.Sens:R}|{app.VerticalRatio:R}|{s.Dpi}|{s.PollingHz}|{s.SourceFov:R}|{s.ValorantFov:R}|{size.X / size.Y:R}|{s.AccountId}");
+    }
+
+    public double[] Initial() => Fields.Select(f => f.Start).ToArray();
+    public CalibrationBlock[] Search() => Blocks.Where(b => b.Accepted && b.Step.Stage is "Baseline" or "Search" or "Reference").ToArray();
+    public CalibrationBlock[] Validation() => Blocks.Skip(ValidationFrom).Where(b => b.Accepted && b.Step.Stage.StartsWith("Check")).ToArray();
+    public static bool Safe(double[] a, double[] b) =>
+        a.Zip(b).All(p => p.First <= p.Second + .045);
+    public CalibrationBlock? Leader()
+    {
+        var rows = Search();
+        if (rows.Length == 0) return null;
+        return rows.Where(b => b.Step.Stage != "Reference" && Safe(b.Report.Loss, rows[0].Report.Loss)
+            && b.Comfort >= rows[0].Comfort - 1)
+            .OrderBy(b => b.Score(Weights)).FirstOrDefault();
+    }
+
+    // A directional hypothesis for one isolated first trial. Subsequent points can
+    // change several coordinates together. Terminal error alone is not causal.
+    double[]? Probe(MotorReport report)
+    {
+        var endpoints = report.Samples.Where(s => !s.Probe && s.Task == "Flick").ToArray();
+        if (endpoints.Length < 8) return null;
+        var options = Fields.Select((f, i) => (f, i)).Where(x => x.f.Name.EndsWith("· syncSpeed")
+            || x.f.Game || x.f.Name.StartsWith("Sensitivity multiplier")).ToList();
+        double strength = .20;
+        double[]? result = null;
+        foreach (var (field, i) in options)
+        {
+            bool vertical = field.Name.StartsWith("Y ·") || field.Name == SearchField.GameY;
+            bool horizontal = field.Name.StartsWith("X ·") || field.Name == SearchField.GameX;
+            var rows = endpoints.Where(s => vertical ? s.Direction is 2 or 6 : horizontal ?
+                s.Direction is 0 or 4 : true).ToArray();
+            if (rows.Length < 2) continue;
+            double bias = rows.Average(s => Math.Clamp(s.Along, -1, 1));
+            if (Math.Abs(bias) <= strength) continue;
+            bool increase = field.Name.EndsWith("· syncSpeed") ? bias > 0 : bias < 0;
+            double trial = (field.Start + (increase ? field.High : field.Low)) / 2;
+            if (trial == field.Start) continue;
+            strength = Math.Abs(bias); result = Initial(); result[i] = trial;
+        }
+        return result;
+    }
+
+    public CalibrationStep? Next()
+    {
+        var rows = Search();
+        int n = rows.Count(b => b.Step.Stage == "Search");
+        if (rows.Length == 0) return new("Baseline", Initial(), 17);
+        if (n == 0 && Probe(rows[0].Report) is { } probe)
+            return new("Search", probe, 17);
+        var leader = Leader()!;
+        if (n > 0 && n % 3 == 0 && rows[^1].Step.Stage != "Reference")
+            return new("Reference", Initial(), 17);
+        if (n < Budget)
+        {
+            double[] Scale(double[] a) => Fields.Select((f, i) => f.Normalize(a[i])).ToArray();
+            double[] Snap(double[] p) => Fields.Select((f, i) => f.Switch ? f.Value(p[i]) : p[i]).ToArray();
+            var proposal = CalibrationSearch.Propose(rows.Select(b => Scale(b.Step.Values)).ToArray(),
+                rows.Select(b => b.Report.Loss).ToArray(), n, Scale(leader.Step.Values), Snap);
+            return new("Search", Fields.Select((f, i) => f.Value(proposal.Point[i])).ToArray(),
+                17, proposal.Sigma, proposal.Improvement);
+        }
+        int j = Validation().Length;
+        if (leader == rows[0] || j >= (Advanced ? 4 : 2)) return null;
+        bool original = j is 0 or 3;
+        return new(original ? "Check A" : "Check B", original ? Initial() : leader.Step.Values, 401 + Cycle * 29 + j / 2);
+    }
+
+    public bool Confirmed()
+    {
+        var validation = Validation();
+        if (NeedsRest || validation.Length != (Advanced ? 4 : 2)) return false;
+        var a = validation.Where(b => b.Step.Stage == "Check A").ToArray();
+        var b = validation.Where(b => b.Step.Stage == "Check B").ToArray();
+        return a.Length == b.Length && a.OrderBy(t => t.Step.Seed).Zip(b.OrderBy(t => t.Step.Seed)).All(pair =>
+            pair.First.Step.Seed == pair.Second.Step.Seed &&
+            pair.Second.Step.Values.SequenceEqual(Leader()!.Step.Values) &&
+            Safe(pair.Second.Report.Loss, pair.First.Report.Loss) &&
+            pair.Second.Comfort >= pair.First.Comfort - 1 &&
+            pair.Second.Score(Weights) + .005 < pair.First.Score(Weights));
+    }
+
+    public void Record(CalibrationStep step, MotorReport report, int comfort, int fatigue)
+    {
+        bool drift = step.Stage is "Reference" or "Check A" &&
+            report.Loss.Zip(Search()[0].Report.Loss).Count(p => p.First > p.Second + .10) >= 2;
+        NeedsRest = drift || fatigue >= 6;
+        Note = NeedsRest ? "Fatigue or performance drift. Rest and repeat this block. It is excluded." : null;
+        Blocks.Add(new(step, report, comfort, fatigue, DateTimeOffset.UtcNow, !NeedsRest));
+        if (step.Stage == "Baseline" && !NeedsRest) Focus = report.Priority();
+    }
+
+    public (float X, float Y) Controls(double[] values)
+    {
+        double Read(string name, float fallback)
+        {
+            int i = Array.FindIndex(Fields, f => f.Name == name);
+            return i < 0 ? fallback : values[i];
+        }
+        var app = Main.I;
+        return ((float)Read(SearchField.GameX, app.Sens), (float)Read(SearchField.GameY, app.Sens * app.VerticalRatio));
+    }
+
+    public byte[]? Preview(RawAccelTrial trial, double[] values)
+    {
+        if (Fields.Length is < 1 or > 6 || values.Length != Fields.Length || trial.ProfileName != Profile
+            || trial.OriginalHash != Original || trial.CurrentHash != Current || !trial.Unchanged())
+            throw new IOException("Profile or settings changed. Restore or archive before restarting.");
+        var edits = new List<(RawAccelTrial.Field, double)>();
+        for (int i = 0; i < Fields.Length; i++)
+        {
+            var field = Fields[i];
+            double v = values[i];
+            if (!double.IsFinite(v) || v < field.Low - 1e-10 || v > field.High + 1e-10)
+                throw new InvalidDataException("Outside approved range: " + field.Name);
+            if (field.Game) continue;
+            var target = trial.Fields.Single(f => f.Label == field.Name);
+            if (target.Value != v) edits.Add((target, v));
+        }
+        return edits.Count == 0 ? null : trial.PreviewMany(edits);
+    }
+}

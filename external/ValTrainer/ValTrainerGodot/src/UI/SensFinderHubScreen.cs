@@ -13,7 +13,7 @@ namespace ValTrainer.UI;
 public partial class SensFinderHubScreen : ScreenBase
 {
     public bool RawAccel { get; init; }
-    internal enum Study { BaseSens, Synchronous }
+    internal enum Study { BaseSens, Synchronous, Intelligent }
     internal Study ActiveStudy { get; set; }
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -43,7 +43,8 @@ public partial class SensFinderHubScreen : ScreenBase
             foreach (var (study, label) in new[]
             {
                 (Study.BaseSens, "BASE SENS"),
-                (Study.Synchronous, "SYNCHRONOUS"),
+                (Study.Synchronous, "SYNCHRONOUS · RESEARCH"),
+                (Study.Intelligent, "V4 · QUICK / ADVANCED"),
             })
             {
                 var tab = Btn(label, VButton.Look.Select, () =>
@@ -117,6 +118,7 @@ public partial class SensFinderHubScreen : ScreenBase
         float k = K;
         var settings = Main.I.Settings;
         var state = RawAccelSettingsService.Load(settings.RawAccelSettingsPath);
+        if (ActiveStudy == Study.Intelligent) { BuildIntelligent(body,state); return; }
         if (ActiveStudy != Study.BaseSens)
         {
             BuildSynchronous(body, actions, state);
@@ -179,7 +181,7 @@ public partial class SensFinderHubScreen : ScreenBase
         var syncPanel = new VPanel
         {
             Title = "SYNCHRONOUS SETTINGS FINDER",
-            Caption = "SYNC V3  ·  HORIZONTAL + VERTICAL  ·  WHOLE / BY COMPONENT",
+            Caption = "SYNC V4  ·  HORIZONTAL + VERTICAL  ·  WHOLE / BY COMPONENT",
             K = k,
         };
         var syncRows = VBox(0);
@@ -188,7 +190,7 @@ public partial class SensFinderHubScreen : ScreenBase
             .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
             .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion;
         string revision = version?.Split('+').Last() ?? "source";
-        AddDetailRow(syncRows, "Build", $"SYNC V3 · {revision[..Math.Min(8, revision.Length)]}", UiTheme.Teal);
+        AddDetailRow(syncRows, "Build", $"SYNC V4 · {revision[..Math.Min(8, revision.Length)]}", UiTheme.Teal);
         AddDetailRow(syncRows, "Profile", syncPreflight.Profile is { } p
             ? $"{p.Name} · {(p.CombinedInput != false ? "Whole" : "By Component")}" : "No profile", UiTheme.Text);
         AddDetailRow(syncRows, "Tracking", "27 horizontal + 27 vertical · 4 min 03 s", UiTheme.Teal);

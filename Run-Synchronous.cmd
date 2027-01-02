@@ -2,7 +2,7 @@
 setlocal EnableExtensions DisableDelayedExpansion
 pushd "%~dp0" || exit /b 1
 set "GAME=%CD%\external\ValTrainer\ValTrainerGodot"
-echo AccelCalibrator - SYNC V3
+echo AccelCalibrator - SYNC V4
 git log -1 --format=oneline --abbrev-commit 2>nul
 rem A normal launch forwards focus to any running copy. Stop here instead.
 powershell.exe -NoProfile -NonInteractive -Command "$m=$null; if ([Threading.Mutex]::TryOpenExisting('Local\ValTrainer-8BC1A72E-9D6C-4649-AE20-032F14D7A1F5',[ref]$m)) { $m.Dispose(); exit 2 }"
@@ -26,7 +26,7 @@ if errorlevel 1 goto failed
 echo Importing game assets...
 "%GODOT%" --headless --path "%GAME%" --import
 if errorlevel 1 goto failed
-echo Opening Synchronous Finder. Check SYNC V3 and the revision in the Build row.
+echo Opening Synchronous Finder. Check SYNC V4 and the revision in the Build row.
 "%GODOT%" --path "%GAME%" -- --synchronous
 if errorlevel 1 goto failed
 popd

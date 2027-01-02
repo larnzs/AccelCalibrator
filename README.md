@@ -6,6 +6,7 @@ AccelCalibrator is the Godot-based aim-training and analysis game. The Python Ra
 
 The playable project is under `external/ValTrainer/ValTrainerGodot`. It includes:
 
+- [V4 Quick and Advanced calibration](docs/intelligent-calibration-v4.md) with directional diagnostics, bounded offline search, independent checks and driver restore.
 - Standard Sens Finder and Raw Accel Base Sens Finder.
 - [Synchronous Settings Finder with integrated X/Y calibration](docs/sensfinder-rawaccel-syncronous.md) for controlled profile comparisons. See Section 15.11 for the Windows playtest checklist.
 - VALORANT and Source controls, per-run snapshots and an optional Raw Accel trial editor with restore.
@@ -17,11 +18,13 @@ Build and run the game using the Godot project and workflow documented under `ex
 
 ### Test Synchronous on Windows
 
-Close any running ValTrainer, then run [Run-Synchronous.cmd](Run-Synchronous.cmd) from this checkout. It builds with the .NET 8 SDK, imports assets and opens Synchronous using Godot 4.7.2 .NET. Set `GODOT` to the engine executable or select it when prompted. Check the **SYNC V3** build row. An older installed executable stays unchanged.
+Close any running ValTrainer, then run [Run-Synchronous.cmd](Run-Synchronous.cmd) from this checkout. It builds with the .NET 8 SDK, imports assets and opens V4 using Godot 4.7.2 .NET. Set `GODOT` to the engine executable or select it when prompted. Check the **SYNC V4** build row. An older installed executable stays unchanged.
 
-In **Aim Settings**, choose VALORANT or CS2 / SOURCE, set horizontal and vertical sensitivity and adjust the FOV slider. Confirm the mouse sensor DPI and select the live Raw Accel profile in Settings. Start a fresh baseline with **B**, then confirm with **P**. New runs measure both axes automatically.
+In **Aim Settings**, choose VALORANT or CS2 / SOURCE, set horizontal and vertical sensitivity and adjust the FOV slider. Confirm the mouse sensor DPI and select the live Raw Accel profile in Settings. Open **V4 · Quick / Advanced**, select 1–6 parameters, review the ranges and choose **Set up Quick**. Click **Review and start round**. Verify the active profile and press **P**. Return to the centre between clicks and follow moving targets without firing in Tracking. Rate comfort and fatigue after every round.
 
-**Raw Accel · Edit / Test / Restore** changes one driver parameter between tests. Select the installed Raw Accel `writer.exe` and review the file and profile before applying. Changes affect Windows and persist after exit. Use **Restore original settings** to reapply the backup.
+For the longer registered protocol choose **Synchronous · Research**, start a fresh baseline with **B** and confirm with **P**. The two histories are independent.
+
+Research and Profile have a one-field editor. V4 can apply a set of bounded changes in one write between rounds. Select the installed Raw Accel `writer.exe` and review the file and profile before applying. Changes affect Windows and persist after exit. Use **Restore original settings** to reapply the backup.
 
 ## Retained Raw Accel math reference
 

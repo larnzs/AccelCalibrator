@@ -59,6 +59,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
                 """;
             File.WriteAllText(file, fixture);
             var trial = new RawAccelTrial(file, "p");
+            CalibrationChecks.Run(Check,trial);
             var axisY = trial.Fields.Single(f => f.Label == "Y · syncSpeed");
             var scale = trial.Fields.Single(f => f.Key == "Output DPI");
             var scaled = RawAccelSettingsService.ParseProfiles(Encoding.UTF8.GetString(trial.Preview(scale, 1.25))).First();

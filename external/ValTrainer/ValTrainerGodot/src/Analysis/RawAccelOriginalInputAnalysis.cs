@@ -332,6 +332,9 @@ public static class RawAccelOriginalInputAnalyzer
                 {
                     Task = x.Key,
                     Speed = taskSpeed,
+                    Motion = dpiKnown && session.OriginalInputConsentGranted && !session.OriginalInputConsentRevoked
+                        ? MeasureMotion(x.Value.Select(s => (s.Sample, s.DeltaMilliseconds)), device.DeviceDpi!.Value)
+                        : null,
                     CurveExposure = BuildCurveExposure(session, device, x.Value)
                 };
             }).ToList();
@@ -356,6 +359,34 @@ public static class RawAccelOriginalInputAnalyzer
             Tasks = taskSummaries,
             CurveExposure = BuildCurveExposure(session, device, device.Samples)
         };
+    }
+
+    // Per-axis absolute travel and speeds use the same timed, trusted packet pairs as the task histogram.
+    // Ratios of total travels avoid dividing by individual zero or rounded deltas.
+    internal static OriginalAxisMotion? MeasureMotion(
+        IEnumerable<(RawInputMouseSample Sample, double Dt)> pairs, double deviceDpi)
+    {
+        if (!double.IsFinite(deviceDpi) || deviceDpi < 0 || deviceDpi > 100_000) return null;
+        double ix = 0, iy = 0, ox = 0, oy = 0, ms = 0, peakX = 0, peakY = 0;
+        int n = 0;
+        foreach (var (sample, dt) in pairs)
+        {
+            if (!sample.OriginalInputTrusted || !sample.OriginalInputConsentActive ||
+                sample.OriginalDx is not int dx || sample.OriginalDy is not int dy ||
+                !double.IsFinite(dt) || dt <= 0) continue;
+            ms += dt;
+            ix += Math.Abs((double)dx);
+            iy += Math.Abs((double)dy);
+            ox += Math.Abs((double)sample.OutputDx);
+            oy += Math.Abs((double)sample.OutputDy);
+            peakX = Math.Max(peakX, Math.Abs(dx / dt));
+            peakY = Math.Max(peakY, Math.Abs(dy / dt));
+            n++;
+        }
+        if (n == 0) return null;
+        double scale = deviceDpi > 0 ? 1000 / deviceDpi : 1;
+        return new(n, ix / ms * scale, iy / ms * scale, peakX * scale, peakY * scale,
+            ox / ms, oy / ms, ix > 0 ? ox / ix : null, iy > 0 ? oy / iy : null);
     }
 
     static RawAccelOriginalInputSpeedDistribution BuildDistribution(
@@ -686,8 +717,13 @@ public sealed class RawAccelOriginalInputDeviceSummary
     public RawAccelOriginalInputCurveExposure CurveExposure { get; init; } = new();
 }
 
+public sealed record OriginalAxisMotion(int Pairs, double InputMeanX, double InputMeanY,
+    double InputPeakX, double InputPeakY, double OutputCountsPerMsX, double OutputCountsPerMsY,
+    double? TravelRatioX, double? TravelRatioY);
+
 public sealed class RawAccelOriginalInputTaskSummary
 {
+    public OriginalAxisMotion? Motion { get; init; }
     public string Task { get; init; } = "";
     public RawAccelOriginalInputSpeedDistribution Speed { get; init; } = new();
     public RawAccelOriginalInputCurveExposure CurveExposure { get; init; } = new();

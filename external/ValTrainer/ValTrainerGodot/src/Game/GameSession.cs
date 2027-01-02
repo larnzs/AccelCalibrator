@@ -512,14 +512,14 @@ public partial class GameSession : Node3D, IGame
     string CurrentRawInputTaskLabel() =>
         Mode is RawAccelSynchronousSettingsFinderMode synchronous
             ? synchronous.CurrentInputTaskLabel
-            : Mode.Key;
+            : Mode is IntelligentCalibrationMode adaptiveCalibration ? adaptiveCalibration.InputTask : Mode.Key;
 
     void UpdateOriginalInputConsentPrompt()
     {
         if (originalInputConsentPrompt == null) return;
         bool visible = !Demo
             && Main.I.SavesData
-            && Mode is RawAccelSynchronousSettingsFinderMode
+            && Mode is (RawAccelSynchronousSettingsFinderMode or IntelligentCalibrationMode)
             && State is St.Countdown or St.Running;
         originalInputConsentPrompt.Visible = visible;
         if (!visible) return;
@@ -598,7 +598,7 @@ public partial class GameSession : Node3D, IGame
         if (State == St.Buying) return; // the buy menu (GunPicker) owns them: its Esc / bind closes it, never pauses
         if (e is InputEventKey { Pressed: true, Echo: false, Keycode: Key.F9 }
             && State is St.Countdown or St.Running
-            && Mode is RawAccelSynchronousSettingsFinderMode
+            && Mode is (RawAccelSynchronousSettingsFinderMode or IntelligentCalibrationMode)
             && sessionAnalysis != null)
         {
             if (rawAccelSettingsSnapshot?.HasAnySetExtraInfoEnabled == true)
@@ -704,6 +704,7 @@ public partial class GameSession : Node3D, IGame
             DismissBuyMenu(); // back to the state it was opened from
             if (State is not (St.Countdown or St.Running)) return; // opened from the pause menu: still paused
         }
+        if (Mode is IntelligentCalibrationMode calibration) calibration.Interrupt();
         SetRawInputCaptureEnabled(false);
         ResetTransientInput(); // releases can be missed while paused / unfocused
         SetWorldRunning(false);

@@ -22,6 +22,10 @@ internal sealed class RawAccelTrial
     sealed record Backup(byte[] Original, string AppliedHash, string Profile);
     static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
     internal bool Pending => pending;
+    internal string OriginalHash => Hash(original);
+    internal string CurrentHash => Hash(current);
+    internal bool Unchanged() => Read(FilePath).SequenceEqual(current);
+    internal byte[] Snapshot() => current.ToArray();
     static byte[] Read(string path)
     {
         var file = new FileInfo(path);
@@ -88,10 +92,24 @@ internal sealed class RawAccelTrial
         Add("Speed cap", "", "Input Speed Cap");
         Add("Rotation", "", "Degrees of rotation");
         Add("Angle snapping", "", "Degrees of angle snapping");
+        Add("Input half-life (ms)", "Input speed calculation parameters", "Time in ms after which an input is weighted at half its original value.");
+        Add("Scale half-life (ms)", "Input speed calculation parameters", "Time in ms after which scale is weighted at half its original value.");
+        Add("Output half-life (ms)", "Input speed calculation parameters", "Time in ms after which an output is weighted at half its original value.");
         if (whole) Add("Lp norm", "Input speed calculation parameters", "lpNorm");
     }
 
     internal byte[] Preview(Field field, double value)
+        => PreviewMany(new[] { (field, value) });
+
+    internal byte[] PreviewMany(IEnumerable<(Field Field, double Value)> changes)
+    {
+        var root = Parse(current);
+        var profile = Profile(root);
+        foreach (var (field, value) in changes) SetValue(profile, field, value);
+        return JsonSerializer.SerializeToUtf8Bytes(root, new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    void SetValue(JsonObject profile, Field field, double value)
     {
         if (!Fields.Contains(field) || !double.IsFinite(value) || value == field.Value ||
             !(field.Key switch
@@ -104,14 +122,11 @@ internal sealed class RawAccelTrial
                 "Degrees of rotation" => Math.Abs(value) <= 360,
                 "lpNorm" => value is >= 1 and <= 16,
                 "Input Speed Cap" => value >= 0,
-                _ => field.Label.StartsWith("Range ", StringComparison.Ordinal) ? value >= 0 : value > 0
+                _ => field.Label.Contains("half-life") || field.Label.StartsWith("Range ", StringComparison.Ordinal) ? value >= 0 : value > 0
             })) throw new ArgumentException("Enter a different valid value for " + field.Label);
-        var root = Parse(current);
-        var profile = Profile(root);
         var parent = field.Section == "" ? profile : profile[field.Section]!.AsObject();
         if (field.Key == "Gain / Velocity") parent[field.Key] = value == 1;
         else parent[field.Key] = field.Key == "Output DPI" ? value * 1000.0 : value;
-        return JsonSerializer.SerializeToUtf8Bytes(root, new JsonSerializerOptions { WriteIndented = true });
     }
 
     static void Replace(string path, byte[] contents, bool overwrite)

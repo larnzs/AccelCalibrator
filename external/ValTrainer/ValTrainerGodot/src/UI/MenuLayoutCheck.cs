@@ -24,6 +24,10 @@ internal static class MenuLayoutCheck
         yield return ("standard", new SensFinderHubScreen());
         foreach (var study in Enum.GetValues<SensFinderHubScreen.Study>())
             yield return (study.ToString(), new SensFinderHubScreen { RawAccel = true, ActiveStudy = study });
+        yield return ("V4-setup",new SensFinderHubScreen{RawAccel=true,ActiveStudy=SensFinderHubScreen.Study.Intelligent,
+            ConfigurationFixture=CalibrationChecks.MenuTrial()});
+        yield return ("V4-rating",SensFinderHubScreen.RatingFixture());
+        yield return ("V4-dashboard",SensFinderHubScreen.DashboardFixture());
         foreach (var page in Enum.GetValues<SettingsScreen.Page>())
         {
             SettingsScreen.StartPage = page;
@@ -58,6 +62,9 @@ internal static class MenuLayoutCheck
                     await app.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
             }
             await Settle();
+            bool played=CalibrationChecks.Play(app);
+            Console.WriteLine($"[rawaccel-sync-check] {(played?"PASS":"FAIL")} V4 simulated click and tracking session");
+            if (!played) failures++;
             var viewport = new SubViewport { Disable3D = true };
             app.AddChild(viewport);
             foreach (var size in new[] { new Vector2I(800, 600), new Vector2I(1024, 768), new Vector2I(1280, 720), new Vector2I(1920, 1080), new Vector2I(2560, 1080) })
@@ -75,6 +82,13 @@ internal static class MenuLayoutCheck
                     }
                     viewport.AddChild(screen);
                     await Settle();
+                    if (name=="V4-setup")
+                    {
+                        var nodes=VisibleChildren(screen).ToArray();
+                        Check(nodes.OfType<CheckBox>().Count(b=>b.ButtonPressed)==2, "wrong initial search fields");
+                        Check(nodes.OfType<VButton>().Any(b=>b.Label=="SET UP QUICK") &&
+                            nodes.OfType<VButton>().Any(b=>b.Label=="SET UP ADVANCED"), "missing V4 setup controls");
+                    }
                     if (name == "settings-Aim")
                     {
                         var aim = VisibleChildren(screen).ToArray();
@@ -107,7 +121,7 @@ internal static class MenuLayoutCheck
                     {
                         Check(VisibleChildren(screen).OfType<Button>().Any(b => b.Text.Contains("EDIT / TEST")),
                             "missing Raw Accel trial editor");
-                        Check(VisibleChildren(screen).OfType<VPanel>().Any(p => p.Caption?.Contains("SYNC V3") == true),
+                        Check(VisibleChildren(screen).OfType<VPanel>().Any(p => p.Caption?.Contains("SYNC V4") == true),
                             "wrong Finder build");
                     }
                     if (screen is RawAccelSyncSettingsHistoryScreen)

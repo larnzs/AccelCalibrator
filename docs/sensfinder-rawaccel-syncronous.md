@@ -2090,7 +2090,7 @@ The optional later-day policy requires at least 24 hours after the last valid sc
 
 ### 15.11 — Windows playtest checklist
 
-1. Close older instances. Run `Run-Synchronous.cmd` from the repository root with the .NET 8 SDK and Godot 4.7.2 .NET. Verify the **SYNC V3** build row. Confirm Mouse Sensor DPI, check both game unit presets and the FOV sliders, then select your actual settings.json and mouse profile. Try an Output DPI such as 800.
+1. Close older instances. Run `Run-Synchronous.cmd` from the repository root with the .NET 8 SDK and Godot 4.7.2 .NET. Verify the **SYNC V4** build row. Confirm Mouse Sensor DPI, check both game unit presets and the FOV sliders, then select your actual settings.json and mouse profile. Try an Output DPI such as 800.
 2. Start Synchronous Settings Finder. Select B, then P. Complete 72 Flick, 72 Micro and 54 Tracking segments (27 per axis). Enter the five ratings with 1–7 after each task. Use I for an interruption, R to rest and P to continue.
 3. Check the capture status and counts in History. For a separate consent test use F9 to opt in and again to revoke. Confirm that revocation clears the original pairs and that post-driver movement remains available. Check device identity, timing, missing counts and replay agreement on the real machine.
 4. Change one parameter through the editor or externally and launch the same Finder entry point. Confirm with P without selecting B. Review the candidate preview, register primary and interaction plans, task priority and acquisition criteria, then launch the next ordered session from History. Verify a wrong profile leaves the slot unchanged. No pilot assumptions are needed for the first exploratory baseline.

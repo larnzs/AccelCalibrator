@@ -372,7 +372,7 @@ public partial class Main : Node
         if (make != null) StartMode(make, freePlay: Dev && CmdLine.Has("--free-play"));
         else if (updating) SetScreen(new UpdatingScreen());
         else if (args.Contains("--synchronous")) SetScreen(new SensFinderHubScreen
-            { RawAccel = true, ActiveStudy = SensFinderHubScreen.Study.Synchronous });
+            { RawAccel = true, ActiveStudy = SensFinderHubScreen.Study.Intelligent });
         else ShowMenu();
         long msScreen = startupClock.ElapsedMilliseconds;
         if (loading != null)
