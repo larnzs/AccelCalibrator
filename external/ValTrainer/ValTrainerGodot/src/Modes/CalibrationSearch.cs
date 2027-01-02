@@ -1,6 +1,6 @@
 namespace ValTrainer.Modes;
 
-/// <summary>Offline search in up to six normalized coordinates. Losses are minimized.</summary>
+/// <summary>Offline search in normalized coordinates. Losses are minimized.</summary>
 internal static class CalibrationSearch
 {
     // Primitive polynomial coefficients and initial direction numbers for dimensions 2..6.
@@ -76,8 +76,33 @@ internal static class CalibrationSearch
 
     internal sealed record Prediction(double[] Point, double[] Mean, double Sigma, double Improvement);
 
+    // Use a Halton sequence for wider searches. Each active control has an
+    // independent prime base, including coordinates beyond the Sobol table.
+    static double[] Explore(int n, int dimensions)
+    {
+        if (dimensions <= 6) return Sobol(n, dimensions);
+        var point = new double[dimensions];
+        int prime = 1;
+        for (int i = 0; i < dimensions; i++)
+        {
+            do { prime++; } while (!Prime(prime));
+            double weight = 1d / prime;
+            for (int j = n; j > 0; j /= prime, weight /= prime) point[i] += (j % prime) * weight;
+        }
+        return point;
+        static bool Prime(int value)
+        {
+            for (int k = 2; k * k <= value; k++) if (value % k == 0) return false;
+            return true;
+        }
+    }
+
     internal static Prediction Propose(double[][] x, double[][] y, int count, double[] best,
-        Func<double[], double[]> snap)
+        Func<double[], double[]> snap) => TryPropose(x, y, count, best, snap, null)
+            ?? throw new InvalidOperationException("No distinct value remains. Validate the observed choices.");
+
+    internal static Prediction? TryPropose(double[][] x, double[][] y, int count, double[] best,
+        Func<double[], double[]> snap, double[]? weights)
     {
         int n = x.Length, dims = best.Length;
         var l = new double[n, n];
@@ -107,10 +132,12 @@ internal static class CalibrationSearch
         Prediction? choice = null;
         for (int j = 0; j < 96; j++)
         {
-            var p = Sobol(2 + count + j, dims);
-            if (j >= 48)
+            var p = Explore(2 + count + j, dims);
+            if (weights != null && count == 0 && j == 0)
+                for (int k = 0; k < dims; k++) p[k] = k % 2 == 0 ? .12 : .88;
+            if (j >= 48 || weights != null && count >= 2 && j >= 12)
             {
-                double radius = count >= 7 ? .16 : .32;
+                double radius = weights == null ? (count >= 7 ? .16 : .32) : Math.Max(.04, .42 / (1 + count / 3));
                 for (int k = 0; k < dims; k++)
                     p[k] = Math.Clamp(best[k] + (2 * p[k] - 1) * radius, 0, 1);
             }
@@ -124,9 +151,20 @@ internal static class CalibrationSearch
                 var sample = mean.Select((v, t) => Math.Clamp(v + sigma * draw[t], 0, 1)).ToArray();
                 return Math.Max(0, Volume(front.Append(sample)) - covered);
             });
+            if (weights != null)
+            {
+                double Score(double[] loss) => loss.Zip(weights).Sum(p => p.First * p.Second);
+                double bestScore = y.Where(v => CalibrationStudy.Safe(v, y[0])).Min(Score);
+                double improvement = draws.Average(draw =>
+                    Math.Max(0, bestScore - Score(mean) - sigma * Score(draw)));
+                // Prefer the player's weighted task mix. Break near ties in favour
+                // of a local refinement once the coarse comparisons are done.
+                gain = .35 * gain + .65 * improvement;
+                if (count >= 2) gain *= .25 + .75 * Kernel(p, best);
+            }
             if (choice == null || gain > choice.Improvement) choice = new(p, mean, sigma, gain);
-            if (count < 2) break;
+            if (count == 0 || weights == null && count < 2) break;
         }
-        return choice ?? throw new InvalidOperationException("No distinct value remains. Validate the observed choices.");
+        return choice;
     }
 }

@@ -37,7 +37,7 @@ internal static class CalibrationChecks
         finally { temp.Delete(true); }
     }
 
-    internal static bool Play(Main app, bool jump = false)
+    internal static bool Play(Main app, bool jump = false, int axes = 0, bool advanced = false)
     {
         var temp = Directory.CreateTempSubdirectory("v4-game-");
         var game = System.Reflection.DispatchProxy.Create<Game.IGame, CalibrationRig>();
@@ -51,7 +51,7 @@ internal static class CalibrationChecks
             var file = new RawAccelTrial(path, jump ? "default" : "p");
             var study = new CalibrationStudy
             {
-                Jump = jump, Context = CalibrationStudy.SetupKey(path),
+                Jump = jump, Progressive = axes != 0, Horizontal = axes != 2, Vertical = axes != 1, Advanced = advanced, Context = CalibrationStudy.SetupKey(path),
                 Fields = new[] { SearchField.Range(SearchField.GameY, .4, 10) }
             };
             var mode = new IntelligentCalibrationMode(study, study.Next()!, file);
@@ -67,6 +67,10 @@ internal static class CalibrationChecks
                     mode.OnBullet(rig.View.Eye, rig.View.Forward, true);
             }
             if (mode.Error != null) Console.WriteLine(mode.Error);
+            if (axes != 0)
+                return mode.Done && mode.Report != null && mode.Hits == (advanced ? 40 : 20) &&
+                    mode.Report.Samples.Select(s => s.RangeIndex).Distinct().Count() == 5 &&
+                    mode.Report.Samples.All(s => axes == 3 || (axes == 1 ? s.TargetY == 0 : s.TargetX == 0));
             return mode.Done && mode.Hits == 18 && mode.Report?.Samples.Count(r => r.Task == "Tracking") > 800 &&
                 mode.Report.Samples.Count(r => r.Task == "Flick") == 8 && mode.Report.Curve?.IsJump == jump;
         }
@@ -154,6 +158,81 @@ internal static class CalibrationChecks
                         b.Step.Values.Select((v, i) => v >= fields[i].Low && v <= fields[i].High).All(x => x)));
             }
         }
+        var empty = report with { Samples = Array.Empty<MotorSample>() };
+        var speed = SearchField.Range("X · syncSpeed", 4, 35);
+        var motivity = SearchField.Range("X · motivity", 1.5, 35);
+        Test("coarse ticks halve during refinement",
+            CalibrationStudy.Grid(speed, 3.1, 0) == 3 &&
+            CalibrationStudy.Grid(motivity, 1.47, 0) == 1.5 &&
+            CalibrationStudy.Grid(motivity, 1.26, 2) == 1.25 &&
+            CalibrationStudy.Grid(motivity, 1.37, 4) == 1.375 &&
+            CalibrationStudy.Grid(motivity, 1.44, 6) == 1.4375);
+        var writer = Path.Combine(Path.GetDirectoryName(file.FilePath)!, "writer.exe");
+        Test("missing writer offers manual selection", file.NearbyWriter() == null);
+        File.WriteAllText(writer, "inert test fixture");
+        Test("find sibling writer without executing it", file.NearbyWriter() == writer);
+        File.Delete(writer);
+
+        foreach (bool advanced in new[] { false, true })
+        {
+            var active = Study(advanced);
+            active.Progressive = true;
+            active.Budget = advanced ? 4 : 2;
+            active.Fields = advanced ? file.Fields.Select(f => SearchField.Range(f.Label, f.Value, 35)).ToArray()
+                : new[] { speed, motivity };
+            var observed = new List<double[]>();
+            bool valid = true;
+            int initialBudget = active.Budget;
+            for (int round = 0; round <= initialBudget + 2; round++)
+            {
+                if (round == initialBudget + 1)
+                {
+                    valid &= active.Next() == null;
+                    active.Budget += 2;
+                }
+                var step = active.Next()!;
+                valid &= step.Stage == (round == 0 ? "Baseline" : "Search") &&
+                    observed.All(v => !v.SequenceEqual(step.Values)) &&
+                    active.Fields.Select((field,j) => step.Values[j] >= field.Low && step.Values[j] <= field.High).All(ok => ok);
+                if (round == 1)
+                {
+                    var preview = active.Preview(file, step.Values);
+                    valid &= preview != null && file.Unchanged() && (!advanced || active.Fields.Length > 6);
+                }
+                observed.Add(step.Values);
+                double loss = round == 1 ? .19 : .33;
+                active.Record(step, empty with { Loss = new[] { loss, loss, loss } }, 4, 2);
+                active = JsonSerializer.Deserialize<CalibrationStudy>(JsonSerializer.Serialize(active))!;
+            }
+            Test($"five-range restart, unique search, extension and best fit · advanced={advanced}",
+                valid && observed.Count == (advanced ? 7 : 5) && active.Next() == null &&
+                active.Pick()!.Trial.Step.Values.SequenceEqual(observed[1]));
+        }
+
+        var grouped = Study();
+        void Add(string stage, double[] values, double loss, int fatigue = 1) =>
+            grouped.Record(new(stage, values, 17), empty with { Loss = new[] { loss, loss, loss } }, 5, fatigue);
+        Add("Baseline", grouped.Initial(), .3);
+        Add("Search", new[] { 4.5, 5.5 }, .1);
+        Add("Check A", grouped.Initial(), .3);
+        Add("Check B", new[] { 4.5, 5.5 }, .6);
+        Add("Search", new[] { 3.5, 5.5 }, .05, 7);
+        Test("pool repeat measurements and omit fatigue exclusions",
+            grouped.Standings().Length == 2 && grouped.Standings().All(x => x.Count == 2)
+            && grouped.Pick()?.Trial.Step.Stage == "Baseline");
+        Test("fit five ranges to the narrow FOV without shrinking horizontal-only trials",
+            IntelligentCalibrationMode.FieldScale(60, 21f/9, true) * 22.6f + 4 < 14 &&
+            IntelligentCalibrationMode.FieldScale(60, 21f/9, false) == 1 &&
+            IntelligentCalibrationMode.FieldScale(103, 16f/9, true) == 1);
+        var ranges = IntelligentCalibrationMode.RangePlan(false, 17, true, true);
+        var tracking = ranges.Where(x => x.Task == "Tracking").ToArray();
+        Test("all five depths, increasing amplitude and eight click directions",
+            tracking.Length == 5 && tracking.Zip(tracking.Skip(1)).All(pair =>
+                pair.First.Depth > pair.Second.Depth && pair.First.Distance < pair.Second.Distance) &&
+            new[] { "Flick", "Micro" }.All(task => ranges.Where(x => x.Task == task).Select(x => x.Direction).Distinct().Count() == 8));
+        Test("diagonal and curved pursuit", tracking.Any(t => t.Direction % 2 != 0) &&
+            tracking.Any(t => IntelligentCalibrationMode.RangePosition(t, Godot.Vector2.Right, .45f, true).Y != 0));
+
         var probe = Study();
         var over = report with { Samples = report.Samples.Select(s => s with { Along = s.Direction is 2 or 6 ? 1.4 : 0 }).ToArray() };
         probe.Record(probe.Next()!, over, 5, 1);

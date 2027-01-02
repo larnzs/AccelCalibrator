@@ -7,7 +7,6 @@ namespace ValTrainer.UI;
 
 internal static class RawAccelEditor
 {
-    static string? writer;
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
     internal static Control Create(Control owner, Action refresh, RawAccelSyncProfile? target = null)
@@ -139,6 +138,7 @@ internal static class RawAccelEditor
             hints.Text = $"Current {saved.Value.Item1.Value:G} · saved {edit.Text}";
         }
         else if (trial.Fields.Count > 0) Select(0);
+        string? writer = trial.NearbyWriter();
         var status = Info(writer ?? "Choose writer.exe from your trusted Raw Accel installation.");
         ActionButton("Choose Raw Accel writer.exe", () =>
         {

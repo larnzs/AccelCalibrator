@@ -28,6 +28,7 @@ internal static class MenuLayoutCheck
             ConfigurationFixture=CalibrationChecks.MenuTrial()});
         yield return ("Jump-setup", new SensFinderHubScreen { RawAccel=true,ActiveStudy=SensFinderHubScreen.Study.Jump, ConfigurationFixture=JumpCalibrationChecks.MenuTrial() });
         yield return ("Jump-history",new RawAccelSyncSettingsHistoryScreen { Jump = true, ReviewRecords = RawAccelSynchronousSettingsFinderCheck.MenuRecords(true) });
+        yield return ("five-range-results", SensFinderHubScreen.ResultsFixture());
         yield return ("V4-rating",SensFinderHubScreen.RatingFixture());
         yield return ("V4-dashboard",SensFinderHubScreen.DashboardFixture());
         foreach (var page in Enum.GetValues<SettingsScreen.Page>())
@@ -70,6 +71,12 @@ internal static class MenuLayoutCheck
             bool jumpPlayed = CalibrationChecks.Play(app, true);
             Console.WriteLine($"[rawaccel-sync-check] {(jumpPlayed ? "PASS" : "FAIL")} Jump simulated click and tracking session");
             if (!jumpPlayed) failures++;
+            foreach (int axes in new[] { 1, 2, 3 })
+            {
+                bool ok = CalibrationChecks.Play(app, axes == 2, axes, axes == 3);
+                Console.WriteLine($"[rawaccel-sync-check] {(ok ? "PASS" : "FAIL")} five ranges with axes {axes}");
+                if (!ok) failures++;
+            }
             var viewport = new SubViewport { Disable3D = true };
             app.AddChild(viewport);
             foreach (var size in new[] { new Vector2I(800, 600), new Vector2I(1024, 768), new Vector2I(1280, 720), new Vector2I(1920, 1080), new Vector2I(2560, 1080) })
@@ -87,6 +94,20 @@ internal static class MenuLayoutCheck
                     }
                     viewport.AddChild(screen);
                     await Settle();
+                    if (name is "V4-setup" or "Jump-setup" or "V4-rating" or "V4-dashboard")
+                    {
+                        var toggles = VisibleChildren(screen).OfType<VButton>().Where(b => b.Label.StartsWith("+   ")).ToArray();
+                        Check(toggles.Length > 0, "missing details");
+                        foreach (var button in toggles) { button.Silent = true; button.Click(); }
+                        await Settle();
+                    }
+                    if (name == "five-range-results")
+                    {
+                        var actions = VisibleChildren(screen).OfType<VButton>().ToArray();
+                        Check(actions.Any(b => b.Label.StartsWith("EXTEND TESTING")) &&
+                            actions.Any(b => b.Label == "APPLY BEST SETTINGS") &&
+                            actions.All(b => b.Label != "START ROUND"), "finished test missing a decision");
+                    }
                     if (name == "Jump-setup")
                     {
                         var fields = VisibleChildren(screen).OfType<CheckBox>().ToArray();
@@ -94,7 +115,13 @@ internal static class MenuLayoutCheck
                         Check(selected.Length == 6 && new[] { "Jump Input", "Jump Output", "smooth" }.All(
                             key => selected.Count(f => f.Text.Contains(key)) == 2), "missing Jump X/Y fields");
                         Check(fields.Any(f => f.Text.Contains(JumpCalibration.Minimum)) &&
-                            !fields.Any(f => f.Text.Contains("motivity") || f.Text.Contains("gamma")), "wrong Jump options");
+                            !fields.Any(f => f.Text.Contains("Motivity") || f.Text.Contains("gamma")), "wrong Jump options");
+                        var vertical = VisibleChildren(screen).OfType<CheckButton>().Single(b => b.Name == "Vertical");
+                        vertical.ButtonPressed = false;
+                        Check(fields.Count(f => f.ButtonPressed) == 3 && fields.Where(f => f.Text.StartsWith("Y ·")).All(f => f.Disabled), "X test still edits Y");
+                        vertical.ButtonPressed = true;
+                        Check(fields.Count(f => f.ButtonPressed) == 6, "lost Y fields");
+                        Check(selected[0].GlobalPosition.X < selected[3].GlobalPosition.X, "axis panels not separated");
                     }
                     if (name=="V4-setup")
                     {

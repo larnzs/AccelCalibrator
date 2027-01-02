@@ -13,7 +13,7 @@ internal sealed record SearchField(string Name, double Start, double Low, double
     public double Normalize(double v) => (v - Low) / (High - Low);
     public static SearchField Range(string name, double v, int width)
     {
-        if (width is < 1 or > 30 || !double.IsFinite(v)) throw new ArgumentOutOfRangeException();
+        if (width is < 1 or > 50 || !double.IsFinite(v)) throw new ArgumentOutOfRangeException();
         if (name.EndsWith("Gain (0/1)")) return new(name, v, 0, 1, true);
         double span = Math.Abs(v) * width / 100, min = 0, max = double.MaxValue;
         if (name.EndsWith("· Jump Output") && v>=1) min=1;
@@ -46,6 +46,10 @@ internal sealed class CalibrationStudy
     public string Profile { get; set; } = "";
     public string Original { get; set; } = "";
     public string Current { get; set; } = "";
+    // Missing on V4 saves. Never pool the old long-range drill with a five-range trial.
+    public bool Progressive { get; set; }
+    public bool Horizontal { get; set; } = true;
+    public bool Vertical { get; set; } = true;
     public bool Advanced { get; set; }
     public int Budget { get; set; }
     public SearchField[] Fields { get; set; } = Array.Empty<SearchField>();
@@ -96,6 +100,7 @@ internal sealed class CalibrationStudy
     {
         var rows = Search();
         if (rows.Length == 0) return null;
+        if (Progressive) return Pick()?.Trial;
         return rows.Where(b => b.Step.Stage != "Reference" && Safe(b.Report.Loss, rows[0].Report.Loss)
             && b.Comfort >= rows[0].Comfort - 1)
             .OrderBy(b => b.Score(Weights)).FirstOrDefault();
@@ -135,11 +140,77 @@ internal sealed class CalibrationStudy
         return result;
     }
 
+    internal sealed record Standing(CalibrationBlock Trial, int Count, double[] Loss, double Score, double Comfort, bool Eligible);
+
+    // Pool all accepted repeats of each actual setting, including older Reference and
+    // Check trials. Never treat a tracking frame as an independent observation.
+    internal Standing[] Standings()
+    {
+        var groups = Blocks.Where(b => b.Accepted)
+            .GroupBy(b => string.Join("|", b.Step.Values.Select(v => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture))))
+            .Select(g => new Standing(g.First(), g.Count(),
+                Enumerable.Range(0, 3).Select(t => g.Average(b => b.Report.Loss[t])).ToArray(),
+                g.Average(b => b.Score(Weights)), g.Average(b => b.Comfort), true)).ToArray();
+        if (groups.Length == 0) return groups;
+        var baseline = groups[0];
+        return groups.Select(g => g with {
+            Eligible = Safe(g.Loss, baseline.Loss) && g.Comfort >= baseline.Comfort - 1
+        }).OrderByDescending(g => g.Eligible).ThenBy(g => g.Score).ToArray();
+    }
+
+    internal Standing? Pick()
+    {
+        var ranked = Standings();
+        if (ranked.Length == 0) return null;
+        var baseline = ranked.First(x => x.Trial.Step.Stage == "Baseline");
+        return ranked[0].Score + .005 < baseline.Score ? ranked[0] : baseline;
+    }
+
+    // Start on readable ticks and halve the spacing as evidence accumulates.
+    // Work in actual parameter units and never expand beyond the approved interval.
+    internal static double Grid(SearchField f, double v, int round)
+    {
+        if (f.Switch) return v >= .5 ? 1 : 0;
+        double width = f.High - f.Low;
+        double unit = f.Name.EndsWith("syncSpeed") || f.Name.EndsWith("Jump Input") ? 1 : .5;
+        while (unit * 2 > width && unit > 1e-12) unit /= 2;
+        unit /= 1 << Math.Min(10, round / 2);
+        double low = Math.Ceiling(f.Low / unit), high = Math.Floor(f.High / unit);
+        if (low > high) return Math.Clamp(v, f.Low, f.High);
+        return Math.Clamp(Math.Clamp(Math.Round(v / unit, MidpointRounding.AwayFromZero), low, high) * unit, f.Low, f.High);
+    }
+
+    CalibrationStep? ProgressiveStep(CalibrationBlock[] rows, int n)
+    {
+        if (n >= Budget) return null;
+        var best = Pick()!.Trial.Step.Values;
+        double[] Scale(double[] values) => Fields.Select((f, i) => f.Normalize(values[i])).ToArray();
+        var x = rows.Select(b => Scale(b.Step.Values)).ToArray();
+        var y = rows.Select(b => b.Report.Loss).ToArray();
+        if (n == 0 && Probe(rows[0].Report) is { } probe)
+        {
+            var trial = Fields.Select((f,i) => probe[i] == f.Start ? f.Start : Grid(f, probe[i], 0)).ToArray();
+            if (trial.Where((v,i) => Math.Abs(v - Fields[i].Start) > 1e-7).Any())
+                return new("Search", trial, 17);
+        }
+        for (int level = n; level <= n + 8; level += 2)
+        {
+            double[] Snap(double[] p) => Fields.Select((f,i) =>
+                f.Normalize(Grid(f, f.Value(p[i]), level))).ToArray();
+            var proposal = CalibrationSearch.TryPropose(x, y, n, Scale(best), Snap, Weights);
+            if (proposal == null) continue;
+            var values = Fields.Select((f,i) => Grid(f, f.Value(proposal.Point[i]), level)).ToArray();
+            return new("Search", values, 17, proposal.Sigma, proposal.Improvement);
+        }
+        return null;
+    }
+
     public CalibrationStep? Next()
     {
         var rows = Search();
         int n = rows.Count(b => b.Step.Stage == "Search");
         if (rows.Length == 0) return new("Baseline", Initial(), 17);
+        if (Progressive) return ProgressiveStep(rows, n);
         if (n == 0 && Probe(rows[0].Report) is { } probe)
             return new("Search", probe, 17);
         var leader = Leader()!;
@@ -197,7 +268,8 @@ internal sealed class CalibrationStudy
 
     public byte[]? Preview(RawAccelTrial trial, double[] values)
     {
-        if (Fields.Length is < 1 or > 6 || values.Length != Fields.Length || trial.ProfileName != Profile
+        if (Fields.Length < 1 || (!Advanced && Fields.Length > 6) || Fields.Length > trial.Fields.Count + 2 ||
+            Fields.Select(f => f.Name).Distinct().Count() != Fields.Length || values.Length != Fields.Length || trial.ProfileName != Profile
             || trial.OriginalHash != Original || trial.CurrentHash != Current || !trial.Unchanged())
             throw new IOException("Profile or settings changed. Restore or archive before restarting.");
         var edits = new List<(RawAccelTrial.Field, double)>();

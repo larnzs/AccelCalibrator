@@ -21,6 +21,13 @@ internal sealed class RawAccelTrial
     static readonly SemaphoreSlim Gate = new(1);
     sealed record Backup(byte[] Original, string AppliedHash, string Profile);
     static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+    internal string? NearbyWriter()
+    {
+        string path = Path.Combine(Path.GetDirectoryName(FilePath)!, "writer.exe");
+        var candidate = new FileInfo(path);
+        return candidate.Exists && candidate.LinkTarget == null ? path : null;
+    }
+
     internal bool Pending => pending;
     internal string OriginalHash => Hash(original);
     internal string CurrentHash => Hash(current);

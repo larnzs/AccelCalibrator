@@ -7,7 +7,7 @@ AccelCalibrator is the Godot-based aim-training and analysis game. The Python Ra
 The playable project is under `external/ValTrainer/ValTrainerGodot`. It includes:
 
 - [Jump Sens Finder](docs/jump-sens-finder.md) for Raw Accel Jump profiles. Run `Run-Jump.cmd` to open it directly.
-- [V4 Quick and Advanced calibration](docs/intelligent-calibration-v4.md) with directional diagnostics, bounded offline search, independent checks and driver restore.
+- [Five-range Quick and Advanced calibration](docs/intelligent-calibration-v4.md) with directional diagnostics, bounded offline search, optional extension and driver restore.
 - Standard Sens Finder and Raw Accel Base Sens Finder.
 - [Synchronous Settings Finder with integrated X/Y calibration](docs/sensfinder-rawaccel-syncronous.md) for controlled profile comparisons. See Section 15.11 for the Windows playtest checklist.
 - VALORANT and Source controls, per-run snapshots and an optional Raw Accel trial editor with restore.
@@ -17,15 +17,16 @@ The playable project is under `external/ValTrainer/ValTrainerGodot`. It includes
 
 Build and run the game using the Godot project and workflow documented under `external/ValTrainer`.
 
-### Test Synchronous on Windows
+### Run calibration on Windows
 
-Close any running ValTrainer, then run [Run-Synchronous.cmd](Run-Synchronous.cmd) from this checkout. It builds with the .NET 8 SDK, imports assets and opens V4 using Godot 4.7.2 .NET. Set `GODOT` to the engine executable or select it when prompted. Check the **SYNC V4** build row. An older installed executable stays unchanged.
+Close ValTrainer, then run [Run-Synchronous.cmd](Run-Synchronous.cmd) or [Run-Jump.cmd](Run-Jump.cmd) with .NET 8 SDK and Godot 4.7.2 .NET. Each launcher rebuilds the checkout. Look for **FIVE RANGES** and the build revision. An older installed executable stays unchanged.
 
-In **Aim Settings**, choose VALORANT or CS2 / SOURCE, set horizontal and vertical sensitivity and adjust the FOV slider. Confirm the mouse sensor DPI and select the live Raw Accel profile in Settings. Open **V4 · Quick / Advanced**, select 1–6 parameters, review the ranges and choose **Set up Quick**. Click **Review and start round**. Verify the active profile and press **P**. Return to the centre between clicks and follow moving targets without firing in Tracking. Rate comfort and fatigue after every round.
+1. In **Aim and FOV**, choose VALORANT or CS2 / SOURCE, adjust X and Y sensitivity, FOV and mouse DPI. In **Raw Accel Profile**, select the live settings file and the matching mouse profile.
+2. Choose X, Y or both. **Set up Quick** takes three rounds including your starting settings. **Set up Advanced** takes five and allows more than six controls. Each round moves from long to very close range.
+3. Verify the active profile. Press **Enter** or **P**. Hold centre between shots and track moving targets without firing. Rate comfort and fatigue to save each round. Original mouse input is optional.
+4. Review your best measured settings or choose **Extend Testing** for two more candidates. The estimate is specific to these trials. **Sync Research** is a separate controlled experiment.
 
-For the longer registered protocol choose **Synchronous · Research**, start a fresh baseline with **B** and confirm with **P**. The two histories are independent.
-
-Research and Profile have a one-field editor. V4 can apply a set of bounded changes in one write between rounds. Select the installed Raw Accel `writer.exe` and review the file and profile before applying. Changes affect Windows and persist after exit. Use **Restore original settings** to reapply the backup.
+The game looks for `writer.exe` beside `settings.json`. Confirm the path belongs to your trusted Raw Accel installation and close the Raw Accel GUI before changing the profile. Changes are applied between rounds, affect Windows and persist after exit. **Restore Original Settings** reapplies the backup. If you have a previous long-range test, restore any pending trial and use **Archive and Start Over** for the new protocol.
 
 ## Retained Raw Accel math reference
 

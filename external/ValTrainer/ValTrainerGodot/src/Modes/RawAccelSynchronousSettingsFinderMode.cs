@@ -268,7 +268,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         Phase.AwaitConfirmation when requestedOrderScheduleId.Length > 0 =>
             L.N("The saved profile-order schedule could not be loaded. Return to Research History."),
         Phase.AwaitConfirmation =>
-            L.N("Check the profile in Raw Accel. Press B for a new baseline group, run one exploratory baseline, then run each candidate once. Create its persisted counterbalanced schedule in Research History before collecting comparison sessions. R/H remain available for unscheduled legacy groups only."),
+            L.N("Check the active profile. Press Enter or P to start. B selects a new baseline."),
         Phase.Warmup => L.F($"Unscored familiarization. Practice freely with the scheduled profile for {orderSchedule?.WarmupSeconds:0.##} seconds; the timer must finish before scoring."),
         Phase.ReadyToStart => L.N("Familiarization is complete. Press P to begin the scored Flick / Micro / Tracking run."),
         Phase.Flick => L.N("Flick to the head and click once. Prioritize controlled stops, not speed alone."),
@@ -385,7 +385,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             if (profileChanged) return;
         }
 
-        bool confirm = Input.IsKeyPressed(Godot.Key.P);
+        bool confirm = Input.IsKeyPressed(Godot.Key.P) || Input.IsKeyPressed(Godot.Key.Enter);
         bool holdout = Input.IsKeyPressed(Godot.Key.H);
         bool baseline = Input.IsKeyPressed(Godot.Key.B);
         bool repeatBaseline = Input.IsKeyPressed(Godot.Key.R);

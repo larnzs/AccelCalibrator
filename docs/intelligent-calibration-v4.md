@@ -1,4 +1,41 @@
-# Intelligent calibration V4
+# Five-range calibration
+
+## Playing Quick and Advanced
+
+Open **Sync Sens Finder** or **Jump Sens Finder**. Choose the profile assigned to your mouse and confirm your game controls. Whole uses one shared curve. By Component uses separate curves and can leave one component on NoAccel.
+
+- Select X for left/right, Y for up/down, or both for eight directions and curved tracking. Axis-specific controls on an unused axis are excluded. Shared driver controls still affect both axes.
+- **Adjust Controls** shows separate horizontal, vertical and shared groups. Quick accepts 1–6 settings. Advanced accepts all applicable numeric controls and switches with at least one numeric setting. Game and driver sensitivity multiply together, so changing both makes individual effects hard to interpret.
+- **Priorities and Search Range** sets the relative task weights and approved limits. Smooth uses percentage points. Verify the bounds and the writer location before accepting. The app checks for a regular `writer.exe` next to the live `settings.json`. You can pick the installed writer manually.
+- Close the Raw Accel GUI before writing. The writer only runs between rounds with approval. Auto-apply lasts for this session and only proceeds after your rating. **Driver changes affect Windows and persist after exit.** Use **Restore Original Settings** to recover the original file. Confirm the driver's live assignment yourself. Never delete the backup journal while a trial is active.
+- Press Enter or P after checking the profile. Hold centre between targets. Click once for Flick or Micro. Track without shooting. I discards the round. F9 is optional when original mouse input is available. Camera observations are sufficient for scoring.
+- Rate comfort and fatigue. A fatigue rating of six or seven excludes the round. The latest saved round survives restart. Use **Compare Settings** for grouped results or **Full History and Charts** for individual measurements.
+
+## Timing and geometry
+
+Quick runs a baseline plus two distinct candidates. Advanced runs a baseline plus four. **Extend Testing** adds two more candidates. Each round uses the same five stages for comparable scores. Quick includes two flicks, two small corrections and one tracking path at each stage. Advanced runs twice that number. Tracking lasts 1.85 seconds per path, with the first 0.35 seconds excluded. Stage results are descriptive because the order is fixed.
+
+| Stage | Depth in game units | Flick angle | Micro angle | Tracking amplitude |
+| --- | ---: | ---: | ---: | ---: |
+| Long | 18 | 6° | 1.65° | 3° |
+| Mid / long | 14 | 8° | 2° | 4.4° |
+| Mid | 10 | 11° | 2.6° | 6.2° |
+| Close | 7 | 15° | 3.4° | 8.5° |
+| Very close | 4.5 | 20° | 4.8° | 11° |
+
+The table shows nominal angles. A narrow field of view scales all excursions together to keep targets in view. Target radius stays at 0.14 game units, so angular size increases with proximity. Errors use the current angular radius. Tracking frequency and amplitude increase with proximity. Paths include changes of direction, acceleration and lateral movement.
+
+## Interpreting a result
+
+Lower weighted loss is better. Click loss includes misses, distance from centre, time and correction count. Pursuit combines time-weighted target-relative RMS error with velocity residual. The search uses a directional probe when flick bias is large, coarse values first, then halves tick spacing every two candidates. Wider searches use Halton samples beyond the six-dimensional Sobol table. Gaussian-process estimates guide new proposals. The results table only ranks measured settings.
+
+Repeat runs of a setting count as one entry with averaged losses and comfort. The pick must improve weighted loss by more than 0.005, avoid increasing any task loss by more than 0.045 and remain within one comfort point of baseline or better. Otherwise keep the starting settings. These are practical screening rules. With only a few rounds, learning, noise and fatigue can affect the result. No fixed percentage improvement is guaranteed. Use [Research](sensfinder-rawaccel-syncronous.md) for a separately controlled comparison.
+
+Older long-range studies keep their original data. Review their grouped results, restore any pending trial and choose **Archive and Start Over** to collect five-range data separately.
+
+## Historical V4 design
+
+The following notes describe the previous long-range protocol and its original release criteria. They remain here to interpret archived studies.
 
 ## Contract and release gates
 

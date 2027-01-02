@@ -28,9 +28,9 @@ public partial class SensFinderHubScreen : ScreenBase
 
         var header = HBox(14 * k);
         var heading = Heading(
-            Jump ? "JUMP SENS FINDER" : RawAccel ? "SENS FINDER WITH RAW ACCEL" : "STANDARD SENS FINDER",
+            Jump ? "JUMP SENS FINDER" : ActiveStudy == Study.Intelligent ? "SYNCHRONOUS FINDER" : RawAccel ? "SENS FINDER WITH RAW ACCEL" : "STANDARD SENS FINDER",
             RawAccel
-                ? "EXTERNAL DRIVER · PROFILE EDITOR · SEPARATE EXPERIMENTS"
+                ? "RAW ACCEL   /   MOUSE CALIBRATION"
                 : "OPTIMIZE GAME SENSITIVITY · STANDARD INPUT PATH · INDEPENDENT FROM RAW ACCEL");
         heading.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         header.AddChild(heading);
@@ -43,10 +43,10 @@ public partial class SensFinderHubScreen : ScreenBase
             var tabs = HBox(10 * k);
             foreach (var (study, label) in new[]
             {
+                (Study.Intelligent, "SYNCHRONOUS"),
+                (Study.Jump, "JUMP SENS FINDER"),
                 (Study.BaseSens, "BASE SENS"),
                 (Study.Synchronous, "SYNC RESEARCH"),
-                (Study.Intelligent, "SYNC V4"),
-                (Study.Jump, "JUMP SENS FINDER"),
             })
             {
                 var tab = Btn(label, VButton.Look.Select, () =>

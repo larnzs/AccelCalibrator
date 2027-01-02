@@ -731,10 +731,10 @@ public partial class MenuScreen : ScreenBase
         standardFinder.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         standardFinder.TooltipText = L.T("Open the independent Standard Sens Finder hub, configuration and standard-only test history.");
         finderLinks.AddChild(standardFinder);
-        var rawAccelFinder = Btn("RAW ACCEL FINDER", VButton.Look.Primary,
-            Main.I.ShowRawAccelSensFinder, 0, 52, 17);
+        var rawAccelFinder = Btn("SYNC SENS FINDER", VButton.Look.Primary,
+            () => Main.I.ShowScreen(new SensFinderHubScreen { RawAccel = true, ActiveStudy = SensFinderHubScreen.Study.Intelligent }), 0, 52, 16);
         rawAccelFinder.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        rawAccelFinder.TooltipText = L.T("Open the separate Raw Accel Base Sens experiment, driver profile analysis and dedicated history.");
+        rawAccelFinder.TooltipText = L.T("Find a Synchronous profile across five ranges. Base Sens and Research are also available here.");
         finderLinks.AddChild(rawAccelFinder);
         var jumpFinder = Btn("JUMP SENS FINDER", VButton.Look.Secondary,Main.I.ShowJumpFinder,0,52,16);
         jumpFinder.SizeFlagsHorizontal=SizeFlags.ExpandFill;

@@ -524,25 +524,12 @@ public partial class GameSession : Node3D, IGame
         originalInputConsentPrompt.Visible = visible;
         if (!visible) return;
 
-        bool canEnable = rawAccelSettingsSnapshot?.HasAnySetExtraInfoEnabled == true;
-        if (sessionAnalysis?.OriginalInputConsentGranted == true)
-        {
-            originalInputConsentPrompt.Text =
-                "RAW ACCEL ORIGINAL INPUT: ON  ·  F9 REVOKES AND SCRUBS THIS SESSION'S ORIGINAL COUNTS";
-            originalInputConsentPrompt.AddThemeColorOverride("font_color", Colors.LightGreen);
-        }
-        else if (canEnable)
-        {
-            originalInputConsentPrompt.Text =
-                "OPTIONAL DATA: PRESS F9 TO INCLUDE RAW ACCEL ORIGINAL INPUT COUNTS IN THIS RECORDING  ·  OFF BY DEFAULT";
-            originalInputConsentPrompt.AddThemeColorOverride("font_color", Colors.White);
-        }
-        else
-        {
-            originalInputConsentPrompt.Text =
-                "ORIGINAL INPUT UNAVAILABLE  ·  ENABLE setExtraInfo FOR THIS DEVICE IN RAW ACCEL SETTINGS";
-            originalInputConsentPrompt.AddThemeColorOverride("font_color", Colors.Orange);
-        }
+        bool enabled = sessionAnalysis?.OriginalInputConsentGranted == true;
+        originalInputConsentPrompt.Visible = enabled || rawAccelSettingsSnapshot?.HasAnySetExtraInfoEnabled == true;
+        originalInputConsentPrompt.Text = enabled
+            ? "Original input on · F9 to stop and clear"
+            : "F9 · optionally record original mouse movement";
+        originalInputConsentPrompt.AddThemeColorOverride("font_color", enabled ? Colors.LightGreen : Colors.White);
     }
 
     void SetRawInputCaptureEnabled(bool enabled, bool final = false)
