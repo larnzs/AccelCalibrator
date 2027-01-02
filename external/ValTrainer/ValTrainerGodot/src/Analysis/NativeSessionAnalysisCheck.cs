@@ -340,6 +340,25 @@ public static class NativeSessionAnalysisCheck
                     && Math.Abs(normalizedSummary.Devices.Single().Speed.P50.GetValueOrDefault() - 12.5) < 0.001
                     && normalizedSummary.Devices.Single().CurveExposure.Available);
 
+                // Normalized speed is 12.5 IPS with components 7.5 and 10 IPS.
+                var sourceProfile = normalizedSnapshot.Profiles.Single();
+                var jumpAxis = sourceProfile.Horizontal with { Mode = "jump", JumpInput = 9, JumpOutput = 2, Smooth = 0, GainEnabled = true };
+                var jumpExposureProfile = sourceProfile with { Horizontal = jumpAxis, Vertical = jumpAxis, YxOutputDpiRatio = 1.2 };
+                RawAccelOriginalInputCurveExposure Exposure(bool whole)
+                {
+                    normalizedSession.SetRawAccelSettingsSnapshot(normalizedSnapshot with
+                        { Profiles = new[] { jumpExposureProfile with { CombinedInput = whole } } });
+                    return RawAccelOriginalInputAnalyzer.Analyze(normalizedSession).Devices.Single().CurveExposure;
+                }
+                var wholeExposure = Exposure(true);
+                var separateExposure = Exposure(false);
+                Check("Jump distinguishes threshold time from integrated gain response",
+                    wholeExposure.AtOrAboveJumpInputPercent == 100 && wholeExposure.TransitionPercent == 100);
+                Check("Jump measures each component after Device DPI normalization",
+                    separateExposure.Horizontal?.AtOrAboveJumpInputPercent == 0 &&
+                    separateExposure.Vertical?.AtOrAboveJumpInputPercent == 100);
+                normalizedSession.SetRawAccelSettingsSnapshot(normalizedSnapshot);
+
                 var unresolvedDpiSnapshot = settingsSnapshot with
                 {
                     Devices = new[]

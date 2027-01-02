@@ -47,6 +47,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
         Check("Changing units preserves physical sensitivity", Math.Abs(Game.PlayerView.DisplaySens(
             Game.PlayerView.CanonicalSens(1.85f, true), true) - 1.85) < 1e-6);
 
+        JumpCalibrationChecks.Run(Check, baseState);
         var temp = Directory.CreateTempSubdirectory("vt-raw-");
         try
         {
@@ -1440,8 +1441,20 @@ public static class RawAccelSynchronousSettingsFinderCheck
         foreach (var pairOption in Enum.GetValues<RawAccelSyncFactorPair>())
         {
             var (factorA, factorB) = RawAccelSyncFactorialInteraction.Factors(pairOption);
+            var pairBaseline=factorialBaseline;
+            if(RawAccelSyncFactorialInteraction.ForJump(pairOption))
+            {
+                var jumpAxis=JumpCalibrationChecks.Axis;
+                var jumpProfile=factorialProfile with {X=jumpAxis,Y=jumpAxis};
+                string sig=RawAccelSynchronousSettingsFinderMode.BuildProfileSignature(factorialBaseline,jumpProfile);
+                string id=RawAccelSynchronousSettingsFinderMode.BuildCandidateId(sig);
+                pairBaseline=factorialBaseline with { Profile=jumpProfile,ProfileSignature=sig,CandidateId=id,
+                    ExperimentContextId="directional-v3-jump-test",Metrics=factorialBaseline.Metrics with {CandidateId=id}};
+            }
             double Alternative(RawAccelSyncFactor factor) => factor switch
             {
+                RawAccelSyncFactor.JumpInput => 12,
+                RawAccelSyncFactor.JumpOutput => 2.5,
                 RawAccelSyncFactor.SyncSpeed => factorialProfile.X.SyncSpeed + 1,
                 RawAccelSyncFactor.Motivity => factorialProfile.X.Motivity + 0.2,
                 RawAccelSyncFactor.Gamma => factorialProfile.X.Gamma + 0.1,
@@ -1449,7 +1462,7 @@ public static class RawAccelSynchronousSettingsFinderCheck
             };
             Check($"15.6 all four cells preserve the registered factors for {pairOption}",
                 RawAccelSyncFactorialInteraction.TryCreate(
-                    factorialBaseline, pairOption, RawAccelSyncTuningAxis.X,
+                    pairBaseline, pairOption, RawAccelSyncTuningAxis.X,
                     Alternative(factorA), Alternative(factorB), 0.05, 0.8,
                     factorialInputs, "synthetic pilot", "synthetic effects", 1, 1,
                     out var pairPlan, out _)
@@ -2114,13 +2127,18 @@ public static class RawAccelSynchronousSettingsFinderCheck
             Clicked: clicked, ColliderHit: colliderHit);
 
     // A small, in-memory archive for the headless menu check. Never write it to player history.
-    internal static RawAccelSyncSettingsRunRecord[] MenuRecords()
+    internal static RawAccelSyncSettingsRunRecord[] MenuRecords(bool jump = false)
     {
         var dpi = RawAccelSynchronousSettingsFinder.BuildPreflight(800,
             0.41, CreateState(1000, 0), "default").Dpi;
         RawAccelSyncSettingsRunRecord Preview(string name, int speed, int day, bool baseline)
         {
             var profile = RawAccelSyncProfile.FromSettingsProfile(CreateProfile(1000, 0, syncSpeed: speed));
+            if (jump)
+            {
+                var axis = JumpCalibrationChecks.Axis with { JumpInput = speed };
+                profile = profile with { X = axis, Y = axis };
+            }
             return CreateRunRecord(name, profile, new RawAccelSyncTaskMetrics(name, ValidBlocks: 1), dpi,
                 DateTimeOffset.UnixEpoch.AddDays(day), $"layout-{day}", false, baseline) with
             {

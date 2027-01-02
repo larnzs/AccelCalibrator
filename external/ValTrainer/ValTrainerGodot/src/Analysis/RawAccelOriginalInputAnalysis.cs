@@ -452,9 +452,9 @@ public static class RawAccelOriginalInputAnalyzer
 
         if (Math.Abs(profile.RotationDegrees ?? 0) > 1e-9
             || Math.Abs(profile.AngleSnappingDegrees ?? 0) > 1e-9
-            || Math.Abs((profile.YxOutputDpiRatio ?? 1) - 1) > 1e-9
+            || (!JumpCalibration.IsJump(profile) && (Math.Abs((profile.YxOutputDpiRatio ?? 1) - 1) > 1e-9
             || Math.Abs((profile.LrOutputDpiRatio ?? 1) - 1) > 1e-9
-            || Math.Abs((profile.UdOutputDpiRatio ?? 1) - 1) > 1e-9)
+            || Math.Abs((profile.UdOutputDpiRatio ?? 1) - 1) > 1e-9)))
             return EmptyCurveExposure("Rotation, angle snapping or directional output ratios are non-neutral; exposure is withheld rather than approximated.");
 
         RawAccelSyncProfile syncProfile;
@@ -462,14 +462,15 @@ public static class RawAccelOriginalInputAnalyzer
         catch (Exception ex) { return EmptyCurveExposure($"Profile could not be modelled: {ex.Message}"); }
 
         bool combined = profile.CombinedInput ?? true;
-        if (combined && !syncProfile.X.Mode.Equals("synchronous", StringComparison.OrdinalIgnoreCase))
-            return EmptyCurveExposure("The active combined curve is not Synchronous.");
-        if (!combined && !syncProfile.X.Mode.Equals("synchronous", StringComparison.OrdinalIgnoreCase)
-            && !syncProfile.Y.Mode.Equals("synchronous", StringComparison.OrdinalIgnoreCase))
-            return EmptyCurveExposure("Neither By Component axis is Synchronous.");
+        static bool Supported(RawAccelSyncAxis axis) => axis.Mode is "synchronous" or "jump";
+        if (combined && !Supported(syncProfile.X))
+            return EmptyCurveExposure("The active combined curve is not Jump or Synchronous.");
+        if (!combined && !Supported(syncProfile.X) && !Supported(syncProfile.Y))
+            return EmptyCurveExposure("Neither By Component axis is Jump or Synchronous.");
 
         double lowMs = 0, transitionMs = 0, highMs = 0;
         int evaluated = 0;
+        double aboveMs = 0, xAboveMs = 0, yAboveMs = 0;
         double horizontalLowMs = 0, horizontalTransitionMs = 0, horizontalHighMs = 0;
         int horizontalEvaluated = 0;
         double verticalLowMs = 0, verticalTransitionMs = 0, verticalHighMs = 0;
@@ -506,13 +507,14 @@ public static class RawAccelOriginalInputAnalyzer
                         syncProfile.X, speed, rangeWeight);
                     AddBand(result.TransitionProgress, timed.DeltaMilliseconds,
                         ref lowMs, ref transitionMs, ref highMs);
+                    if (speed >= syncProfile.X.JumpInput) aboveMs += timed.DeltaMilliseconds;
                     evaluated++;
                 }
                 catch (Exception) { }
             }
             else
             {
-                if (syncProfile.X.Mode.Equals("synchronous", StringComparison.OrdinalIgnoreCase))
+                if (Supported(syncProfile.X))
                 {
                     double speed = AxisCurveSpeed(syncProfile, rawX, vertical: false);
                     try
@@ -521,12 +523,13 @@ public static class RawAccelOriginalInputAnalyzer
                             syncProfile.X, speed, syncProfile.RangeX);
                         AddBand(result.TransitionProgress, timed.DeltaMilliseconds,
                             ref horizontalLowMs, ref horizontalTransitionMs, ref horizontalHighMs);
+                        if (speed >= syncProfile.X.JumpInput) xAboveMs += timed.DeltaMilliseconds;
                         horizontalEvaluated++;
                         evaluated++;
                     }
                     catch (Exception) { }
                 }
-                if (syncProfile.Y.Mode.Equals("synchronous", StringComparison.OrdinalIgnoreCase))
+                if (Supported(syncProfile.Y))
                 {
                     double speed = AxisCurveSpeed(syncProfile, rawY, vertical: true);
                     try
@@ -535,6 +538,7 @@ public static class RawAccelOriginalInputAnalyzer
                             syncProfile.Y, speed, syncProfile.RangeY);
                         AddBand(result.TransitionProgress, timed.DeltaMilliseconds,
                             ref verticalLowMs, ref verticalTransitionMs, ref verticalHighMs);
+                        if (speed >= syncProfile.Y.JumpInput) yAboveMs += timed.DeltaMilliseconds;
                         verticalEvaluated++;
                         evaluated++;
                     }
@@ -544,13 +548,14 @@ public static class RawAccelOriginalInputAnalyzer
         }
 
         if (evaluated == 0)
-            return EmptyCurveExposure("No samples could be evaluated against the configured Synchronous axis.");
+            return EmptyCurveExposure("No samples could be evaluated against the configured curve.");
 
         if (combined)
             return ExposureFromMilliseconds("Whole/Combined", evaluated,
                 lowMs, transitionMs, highMs,
                 "Driver-faithful static curve input speed after cap/Domain/Lp and directional Range interpolation.",
-                "Time-weighted by valid per-sample dt; Auto mode remains an inter-arrival estimate.");
+                "Time-weighted by valid per-sample dt; Auto mode remains an inter-arrival estimate.",
+                syncProfile.X.Mode == "jump" ? aboveMs : null);
 
         int axisEvaluated = horizontalEvaluated + verticalEvaluated;
         double totalExposureMs = horizontalLowMs + horizontalTransitionMs + horizontalHighMs
@@ -567,17 +572,17 @@ public static class RawAccelOriginalInputAnalyzer
             LowPlateauPercent = Percent(horizontalLowMs + verticalLowMs, totalExposureMs),
             TransitionPercent = Percent(horizontalTransitionMs + verticalTransitionMs, totalExposureMs),
             HighPlateauPercent = Percent(horizontalHighMs + verticalHighMs, totalExposureMs),
-            ExposureWeighting = "Time-weighted per evaluated Synchronous axis; Auto mode remains an inter-arrival estimate.",
+            ExposureWeighting = "Time-weighted per evaluated axis; Auto mode remains an inter-arrival estimate.",
             Horizontal = ExposureFromMilliseconds("X", horizontalEvaluated,
                 horizontalLowMs, horizontalTransitionMs, horizontalHighMs,
                 "X component speed; X Domain and X Range.",
-                "Time-weighted by valid per-sample dt."),
+                "Time-weighted by valid per-sample dt.", syncProfile.X.Mode == "jump" ? xAboveMs : null),
             Vertical = ExposureFromMilliseconds("Y", verticalEvaluated,
                 verticalLowMs, verticalTransitionMs, verticalHighMs,
                 "Y component speed; Y Domain and Y Range.",
-                "Time-weighted by valid per-sample dt."),
+                "Time-weighted by valid per-sample dt.", syncProfile.Y.Mode == "jump" ? yAboveMs : null),
             ThresholdDefinition = "Low: effective sensitivity transition progress < 10%; Transition: 10–90%; High: > 90%.",
-            Status = "Computed independently for the Synchronous components that are configured."
+            Status = "Computed independently for the supported components that are configured."
         };
     }
 
@@ -624,7 +629,7 @@ public static class RawAccelOriginalInputAnalyzer
         double transitionMilliseconds,
         double highMilliseconds,
         string status,
-        string weighting) => new()
+        string weighting, double? jumpMs) => new()
     {
         Available = evaluatedSamples > 0 && lowMilliseconds + transitionMilliseconds + highMilliseconds > 0,
         Mode = mode,
@@ -637,6 +642,7 @@ public static class RawAccelOriginalInputAnalyzer
         TransitionPercent = Percent(transitionMilliseconds, lowMilliseconds + transitionMilliseconds + highMilliseconds),
         HighPlateauPercent = Percent(highMilliseconds, lowMilliseconds + transitionMilliseconds + highMilliseconds),
         ExposureWeighting = weighting,
+        AtOrAboveJumpInputPercent = jumpMs.HasValue ? Percent(jumpMs.Value, lowMilliseconds + transitionMilliseconds + highMilliseconds) : null,
         ThresholdDefinition = "Low: effective sensitivity transition progress < 10%; Transition: 10–90%; High: > 90%.",
         Status = status
     };
@@ -762,6 +768,7 @@ public sealed class RawAccelOriginalInputCurveExposure
     public double? LowPlateauPercent { get; init; }
     public double? TransitionPercent { get; init; }
     public double? HighPlateauPercent { get; init; }
+    public double? AtOrAboveJumpInputPercent { get; init; }
     public string ThresholdDefinition { get; init; } = "";
     public string Status { get; init; } = "unavailable";
     public RawAccelOriginalInputCurveExposure? Horizontal { get; init; }

@@ -530,8 +530,9 @@ public static class RawAccelSynchronousSettingsFinder
         double currentGameSensitivity,
         RawAccelSettingsService.State? state,
         string? preferredProfileName = null,
-        bool mouseSensorDpiConfirmed = true)
+        bool mouseSensorDpiConfirmed = true, bool jump = false)
     {
+        string family=jump?"Jump":"Synchronous";
         var warnings = new List<string>();
         var blockers = new List<string>();
 
@@ -563,7 +564,7 @@ public static class RawAccelSynchronousSettingsFinder
 
             if (selected == null)
             {
-                blockers.Add("The Raw Accel profile assignment is ambiguous or no Synchronous profile was resolved. Select the profile assigned to the mouse, or fix the device assignment in Raw Accel.");
+                blockers.Add("The Raw Accel profile assignment is ambiguous or no profile was resolved. Select the profile assigned to the mouse, or fix the device assignment in Raw Accel.");
             }
             else
             {
@@ -577,17 +578,18 @@ public static class RawAccelSynchronousSettingsFinder
                 var axes = combined
                     ? new[] { selected.Horizontal }
                     : new[] { selected.Horizontal, selected.Vertical };
-                if (!axes.Any(a => string.Equals(a.Mode, "synchronous", StringComparison.OrdinalIgnoreCase)))
-                    blockers.Add("Select a profile with a Synchronous curve on at least one active axis.");
+                if (!axes.Any(a => string.Equals(a.Mode, family, StringComparison.OrdinalIgnoreCase)))
+                    blockers.Add($"Select a profile with a {family} curve on at least one active axis.");
                 foreach (var axis in axes)
                 {
                     if (!combined && string.Equals(axis.Mode, "noaccel", StringComparison.OrdinalIgnoreCase))
                         continue;
-                    if (!string.Equals(axis.Mode, "synchronous", StringComparison.OrdinalIgnoreCase))
+                    if (!string.Equals(axis.Mode, family, StringComparison.OrdinalIgnoreCase))
                     {
-                        blockers.Add("Use Synchronous or NoAccel on each component. Other curves need a different calibration model.");
+                        blockers.Add($"Use {family} or NoAccel on each component. Other curves need a different calibration model.");
                         continue;
                     }
+                    if(jump){JumpCalibration.Validate(axis,blockers,warnings);continue;}
                     if (axis.Motivity is not { } m || !double.IsFinite(m) || m <= 1)
                         blockers.Add("Synchronous Motivity is missing or invalid (must be greater than 1).");
                     if (axis.Gamma is not { } g || !double.IsFinite(g) || g <= 0)
@@ -616,7 +618,7 @@ public static class RawAccelSynchronousSettingsFinder
                         state.DefaultMinimumTimeMs, state.DefaultMaximumTimeMs);
 
                 double domainScale = selected.DomainX ?? 1.0;
-                if (dpi.IsKnown && IsFinitePositive(domainScale))
+                if (!jump && dpi.IsKnown && IsFinitePositive(domainScale))
                 {
                     dpi = dpi with
                     {
@@ -652,7 +654,7 @@ public static class RawAccelSynchronousSettingsFinder
             {
                 if (selected.CombinedInput != false && ((selected.LpNorm ?? 2) is < 1 or > 16 || !double.IsFinite(selected.LpNorm ?? 2)))
                     blockers.Add("Whole mode supports Lp from 1 to 16 (maximum norm at 16).");
-                if (dpi.Bracket is { } xBracket && VerticalBracket(xBracket, selected.DomainX ?? 1, selected.DomainY ?? 1) == null)
+                if (!jump && dpi.Bracket is { } xBracket && VerticalBracket(xBracket, selected.DomainX ?? 1, selected.DomainY ?? 1) == null)
                     blockers.Add("The Y-axis reference bracket is invalid.");
                 if (blockers.Count == 0)
                 {
@@ -666,7 +668,7 @@ public static class RawAccelSynchronousSettingsFinder
 
         return new RawAccelSynchronousPreflight(
             blockers.Count == 0,
-            blockers.Count == 0 ? "Ready for a controlled Synchronous experiment." : "Preflight blocked. Resolve the listed requirements before testing.",
+            blockers.Count == 0 ? $"Ready for a controlled {family} experiment." : "Preflight blocked. Resolve the listed requirements before testing.",
             selected,
             matchedDevice,
             resolutionText,
@@ -792,8 +794,9 @@ public static class RawAccelSynchronousSettingsFinder
             throw new ArgumentOutOfRangeException(nameof(curveInputSpeed));
         if (!double.IsFinite(rangeWeight) || rangeWeight < 0)
             throw new ArgumentOutOfRangeException(nameof(rangeWeight));
+        if (axis.Mode=="jump") return JumpCalibration.Response(axis,curveInputSpeed,rangeWeight);
         if (!axis.Mode.Equals("synchronous", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("The response evaluator accepts Synchronous axes only.");
+            throw new InvalidOperationException("The evaluator requires a Jump or Synchronous curve.");
 
         double speed = curveInputSpeed;
         double effectiveSensitivity;
@@ -909,13 +912,12 @@ public static class RawAccelSynchronousSettingsFinder
         bool combined = profile.CombinedInput ?? true;
         var sourceAxis = vertical && !combined ? profile.Vertical : profile.Horizontal;
         var axis = RawAccelSyncAxis.FromSettingsAxis(sourceAxis);
-        if (!string.Equals(axis.Mode, "synchronous", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("The selected profile axis is not Synchronous.");
+        if (axis.Mode is not ("synchronous" or "jump")) throw new InvalidOperationException("Unsupported profile axis.");
 
         // Whole/Combined shares one activation curve, but Domain and Range are still applied per output axis.
         double domain = vertical ? profile.DomainY ?? 1 : profile.DomainX ?? 1;
         double range = vertical ? profile.RangeY ?? 1 : profile.RangeX ?? 1;
-        double syncSpeed = axis.SyncSpeed;
+        double syncSpeed = axis.ReferenceSpeed;
         if (!IsFinitePositive(domain) || !IsFinitePositive(syncSpeed))
             throw new InvalidOperationException("The selected axis has invalid Domain or Sync Speed.");
         if (points < 3 || points > 2049)
@@ -946,8 +948,8 @@ public static class RawAccelSynchronousSettingsFinder
         if (samples.Count == 0)
             return new(1, 1, null, null, null, null, null, null, 0, 0, 0);
 
-        double low = 1.0 / axis.Motivity;
-        double high = axis.Motivity;
+        double low = axis.Mode=="jump" ? 1 : 1.0 / axis.Motivity;
+        double high = axis.Mode=="jump" ? axis.JumpOutput : axis.Motivity;
         double? start = null, end = null;
         double? steepestSpeed = null, maxElasticity = null, maxElasticitySpeed = null;
         double maxSlope = double.NegativeInfinity;
@@ -990,8 +992,8 @@ public static class RawAccelSynchronousSettingsFinder
         double? widthRatio = start is { } lo && end is { } hi && hi >= lo && lo > 0
             ? hi / lo : null;
         return new(
-            ApplyRange(1.0 / axis.Motivity, rangeWeight),
-            ApplyRange(axis.Motivity, rangeWeight),
+            ApplyRange(low, rangeWeight),
+            ApplyRange(high, rangeWeight),
             start,
             end,
             widthRatio,
@@ -1081,10 +1083,11 @@ public static class RawAccelSynchronousSettingsFinder
         RawAccelSynchronousPreflight? preflight,
         RawAccelSyncCurveSummary? curveSummary)
     {
-        var baseDiagnoses = Diagnose(metrics);
+        var baseDiagnoses = profile?.IsJump==true ? JumpCalibration.Diagnose(metrics) : Diagnose(metrics);
         var axis = profile is { X.Enabled: true } ? profile.X : profile?.Y;
         string theoretical = profile == null || axis == null
             ? "Theoretical curve unavailable because no immutable Synchronous profile snapshot was supplied."
+            : profile.IsJump ? string.Join(" · ", JumpCalibration.Explain(profile))
             : $"Static {(profile.X.Enabled ? "X" : "Y")} curve model: Gain {(axis.Gain ? "ON" : "OFF")}; Motivity={axis.Motivity:0.###}; Gamma={axis.Gamma:0.###}; Sync Speed={axis.SyncSpeed:0.###}; Smooth={axis.Smooth:0.###}; Domain X/Y={profile.DomainX:0.###}/{profile.DomainY:0.###}; Range X/Y={profile.RangeX:0.###}/{profile.RangeY:0.###}; Output DPI={profile.OutputDpi:0.###}. "
               + (curveSummary == null ? "Transition summary unavailable."
                   : $"10–90% transition={curveSummary.TransitionStartSpeed?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}–{curveSummary.TransitionEndSpeed?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}; steepest change={curveSummary.SteepestTransitionSpeed?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}; peak elasticity={curveSummary.MaximumResponseElasticity?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) ?? "—"}.")
@@ -1170,6 +1173,8 @@ public static class RawAccelSynchronousSettingsFinder
         var axis = parameter.StartsWith("Y ", StringComparison.Ordinal) ? p.Y : p.X;
         return parameter switch
         {
+            "X Jump Input" or "Y Jump Input" => axis.JumpInput,
+            "X Jump Output" or "Y Jump Output" => axis.JumpOutput,
             "X Sync Speed" or "Y Sync Speed" => axis.SyncSpeed,
             "X Motivity" or "Y Motivity" => axis.Motivity,
             "X Gamma" or "Y Gamma" => axis.Gamma,
@@ -1205,6 +1210,8 @@ public static class RawAccelSynchronousSettingsFinder
         if (a.Gain != b.Gain) changes.Add(prefix + " Gain");
         if (!Same(a.Motivity, b.Motivity)) changes.Add(prefix + " Motivity");
         if (!Same(a.Gamma, b.Gamma)) changes.Add(prefix + " Gamma");
+        if (!Same(a.JumpInput,b.JumpInput)) changes.Add(prefix+" Jump Input");
+        if (!Same(a.JumpOutput,b.JumpOutput)) changes.Add(prefix+" Jump Output");
         if (!Same(a.SyncSpeed, b.SyncSpeed)) changes.Add(prefix + " Sync Speed");
         if (!Same(a.Smooth, b.Smooth)) changes.Add(prefix + " Smooth");
     }

@@ -37,6 +37,10 @@ public partial class SensFinderHubScreen
         if (accepted[0].Report.Curve is not { } a || leader.Report.Curve is not { } best) return;
         var current = m.Blocks[^1].Report.Curve ?? a;
         double max = 3 * a.ReferenceInputSpeed();
+        if (a.IsJump)
+            max = 3 * new[] { a, best, current }.Max(p => Math.Max(
+                p.X.Enabled ? p.X.JumpInput / p.DomainX : 0,
+                p.Y.Enabled ? p.Y.JumpInput / p.DomainY : 0));
         if (!double.IsFinite(max) || max <= 0) return;
         var speeds = Enumerable.Range(1, 128).Select(i => max * i / 128).ToArray();
         foreach (int heading in new[] { 0, 90 })

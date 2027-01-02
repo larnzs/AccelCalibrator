@@ -9,6 +9,7 @@ namespace ValTrainer.UI;
 /// <summary>Separate history and recommendation view for Synchronous Settings Finder experiment groups.</summary>
 public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
 {
+    internal bool Jump { get; init; }
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
     static string FormatInterval(RawAccelSyncConfidenceInterval? value) =>
@@ -106,23 +107,24 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         var col = (VBoxContainer)root.GetChild(0);
 
         var header = HBox(14 * k);
-        var heading = Heading("SYNCHRONOUS SETTINGS HISTORY",
+        var heading = Heading(Jump?"JUMP RESEARCH HISTORY":"SYNCHRONOUS SETTINGS HISTORY",
             "BASELINE GROUPS · TASK METRICS · PARETO · INDEPENDENT HOLDOUT");
         heading.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         header.AddChild(heading);
         header.AddChild(Btn("BACK TO RAW ACCEL", VButton.Look.Secondary,
-            Main.I.ShowRawAccelSensFinder, 210, 46, 15));
+            Jump?Main.I.ShowJumpFinder:Main.I.ShowRawAccelSensFinder, 210, 46, 15));
         header.AddChild(Btn("BACK", VButton.Look.Primary, Main.I.ShowMenu, 110, 46, 16));
         col.AddChild(header);
 
-        var factorialPlans = RawAccelSyncFactorialInteraction.LoadAll();
+        var factorialPlans = RawAccelSyncFactorialInteraction.LoadAll().Where(p=>p.ExperimentContextId.StartsWith("directional-v3-jump-")==Jump).ToList();
         var allRecords = (ReviewRecords ?? RawAccelSyncSettingsHistory.LoadForReview())
+            .Where(run=>(run.Profile?.IsJump==true)==Jump)
             .GroupBy(x => x.RunId, StringComparer.Ordinal)
             .Select(x => x.First()).ToList();
         var records = allRecords.Where(x => string.IsNullOrWhiteSpace(x.InteractionStudyId)).ToList();
         if (records.Count == 0 && factorialPlans.Count == 0)
         {
-            col.AddChild(Paragraph(L.T("No Synchronous experiments have been saved. Start by activating the intended Raw Accel profile externally, then press B in the Finder to create the baseline for a calibration stage."),
+            col.AddChild(Paragraph(L.T("No research experiments have been saved. Start by activating the intended Raw Accel profile externally, then press B in the Finder to create the baseline for a calibration stage."),
                 UiTheme.Body, 15, UiTheme.Dim));
             return;
         }
@@ -307,12 +309,12 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     AddRow(rows, "Domain X/Y · Range X/Y", $"{snapshot.DomainX:0.###}/{snapshot.DomainY:0.###} · {snapshot.RangeX:0.###}/{snapshot.RangeY:0.###}", UiTheme.Text);
                     AddRow(rows, "Cap · Rotation · Snap", $"{snapshot.InputSpeedCap:0.###} · {snapshot.RotationDegrees:0.###}° · {snapshot.SnapDegrees:0.###}°", UiTheme.Text);
                     AddRow(rows, "Output ratios Y/X · L/R · U/D", $"{snapshot.YxOutputDpiRatio:0.###} · {snapshot.LrOutputDpiRatio:0.###} · {snapshot.UdOutputDpiRatio:0.###}", UiTheme.Text);
-                    if (!snapshot.Combined)
+                    if (!Jump && !snapshot.Combined)
                     {
                         var y = snapshot.Y;
                         AddRow(rows, "Y speed · Motivity · Gamma · Smooth", $"{y.SyncSpeed:0.###} · {y.Motivity:0.###} · {y.Gamma:0.###} · {y.Smooth:0.###} · Gain {(y.Gain ? "ON" : "OFF")}", UiTheme.Text);
                     }
-                    if (latest.DpiResolution.Bracket is { } xRange && RawAccelSynchronousSettingsFinder.VerticalBracket(
+                    if (!Jump && latest.DpiResolution.Bracket is { } xRange && RawAccelSynchronousSettingsFinder.VerticalBracket(
                             xRange, snapshot.DomainX, snapshot.DomainY) is { } yRange)
                         AddRow(rows, "Y reference before cap", $"{yRange.Minimum:0.###} – {yRange.Maximum:0.###}", UiTheme.Teal);
                     double reference = (baseline?.Profile ?? snapshot).ReferenceInputSpeed();
@@ -321,14 +323,22 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     AddRow(rows, "Right / down / left / up", string.Join(" / ", new[] { 0, 90, 180, 270 }.Select(Probe)), UiTheme.Text);
                     AddRow(rows, "Down-right / down-left / up-left / up-right", string.Join(" / ", new[] { 45, 135, 225, 315 }.Select(Probe)), UiTheme.Text);
                 }
+                if(Jump)
+                {
+                    foreach(var description in JumpCalibration.Explain(snapshot))
+                        rows.AddChild(Paragraph(description,UiTheme.Body,14,UiTheme.Teal));
+                }
+                else
+                {
                 AddRow(rows, snapshot.Combined ? "Gain" : "X Gain", axis.Gain ? "ON" : "OFF", axis.Gain ? UiTheme.Good : UiTheme.Text);
                 AddRow(rows, "Motivity / Gamma", $"{axis.Motivity:0.###} / {axis.Gamma:0.###}", UiTheme.Text);
                 AddRow(rows, "Sync Speed", axis.SyncSpeed.ToString("0.###", Inv), UiTheme.Teal);
                 AddRow(rows, "Smooth", axis.Smooth.ToString("0.###", Inv), UiTheme.Text);
+                }
                 AddRow(rows, "Mouse Sensor DPI", latest.MouseSensorDpi.ToString(Inv), UiTheme.Text);
                 AddRow(rows, "DPI normalization / Device DPI",
                     $"{latest.DpiResolution.Normalization} / {latest.DpiResolution.RawAccelDeviceDpi?.ToString("0.###", Inv) ?? "Unknown"}", UiTheme.Text);
-                AddRow(rows, "X reference bracket before cap", latest.DpiResolution.Bracket is { } bracket
+                if(!Jump) AddRow(rows, "X reference bracket before cap", latest.DpiResolution.Bracket is { } bracket
                     ? $"{bracket.Minimum:0.###} – {bracket.Maximum:0.###} · Domain ×{latest.DpiResolution.DomainScale:0.###}" : "Unknown", UiTheme.Text);
                 double displayX = Game.PlayerView.DisplaySens((float)latest.GameSensitivity, latest.SourceControls);
                 AddRow(rows, latest.SourceControls ? "Source X / Y · HFOV" : "VALORANT X / Y · HFOV",
@@ -376,7 +386,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 else
                 {
                 if (validScreeningRecords.Length > 0)
-                    foreach (var finding in RawAccelSynchronousSettingsFinder.Diagnose(candidate))
+                    foreach (var finding in Jump?JumpCalibration.Diagnose(candidate):RawAccelSynchronousSettingsFinder.Diagnose(candidate))
                     {
                         AddRow(rows, "Screening hypothesis", finding.Pattern, UiTheme.Teal);
                         rows.AddChild(Paragraph(L.T(string.Join(" ", finding.PlausibleCauses)), UiTheme.Body, 12, UiTheme.Dim));
@@ -587,8 +597,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                         AddRow(rows, label + " curve", "No acceleration", UiTheme.Dim);
                         return;
                     }
-                    var curveAxis = RawAccelSyncAxis.Create(active.Gain, active.Motivity, active.Gamma, active.SyncSpeed, active.Smooth);
-                    var curve = RawAccelSynchronousSettingsFinder.SummarizeCurve(curveAxis, active.SyncSpeed, range);
+                    var curve = RawAccelSynchronousSettingsFinder.SummarizeCurve(active, active.ReferenceSpeed, range);
                     AddRow(rows, label + " static 10–90% transition speed",
                         curve.TransitionStartSpeed is { } lo && curve.TransitionEndSpeed is { } hi
                             ? $"{lo:0.###} – {hi:0.###}" : "Not resolved", UiTheme.Text);
@@ -786,7 +795,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
         var panel = new VPanel
         {
             Title = "15.6 · LOCAL 2×2 FACTORIAL INTERACTION",
-            Caption = "SYNC SPEED × MOTIVITY OR GAMMA × SMOOTH · FIXED-N · 18 ADJUSTED CONTRASTS",
+            Caption = Jump?"INPUT × OUTPUT × SMOOTH · FIXED-N · 18 ADJUSTED CONTRASTS":"SYNC SPEED × MOTIVITY OR GAMMA × SMOOTH · FIXED-N · 18 ADJUSTED CONTRASTS",
             K = k,
         };
         var body = VBox(7 * k);
@@ -816,7 +825,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                 var cellAxis = plan.Axis == RawAccelSyncTuningAxis.X ? cell.Profile.X : cell.Profile.Y;
                 AddRow(body, "Next cell", $"{cell.Code} · {slot + 1}/{total}", UiTheme.Teal);
                 AddRow(body, "Load this profile",
-                    $"Sync Speed {cellAxis.SyncSpeed:0.####} · Motivity {cellAxis.Motivity:0.####} · Gamma {cellAxis.Gamma:0.####} · Smooth {cellAxis.Smooth:0.####}",
+                    Jump?JumpCalibration.Describe(cellAxis):$"Sync Speed {cellAxis.SyncSpeed:0.####} · Motivity {cellAxis.Motivity:0.####} · Gamma {cellAxis.Gamma:0.####} · Smooth {cellAxis.Smooth:0.####}",
                     UiTheme.Text);
                 AddRow(body, "Warm-up / rest", $"{plan.WarmupSeconds:0.##} s / {plan.MinimumRestSeconds:0.##} s", UiTheme.Text);
                 var start = new Button
@@ -826,7 +835,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                     SizeFlagsHorizontal = SizeFlags.ExpandFill,
                 };
                 start.Pressed += () =>
-                    Main.I.StartMode(() => new RawAccelSynchronousSettingsFinderMode(interactionStudyId: plan.StudyId));
+                    Main.I.StartMode(() => new RawAccelSynchronousSettingsFinderMode(interactionStudyId: plan.StudyId,jump:Jump));
                 body.AddChild(start);
             }
             else
@@ -876,7 +885,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
             UiTheme.Body, 13, UiTheme.Dim));
 
         var pair = new OptionButton { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        foreach (var option in Enum.GetValues<RawAccelSyncFactorPair>())
+        foreach (var option in Enum.GetValues<RawAccelSyncFactorPair>().Where(p=>RawAccelSyncFactorialInteraction.ForJump(p)==Jump))
             pair.AddItem(RawAccelSyncFactorialInteraction.PairLabel(option), (int)option);
         pair.Selected = 0;
         body.AddChild(Paragraph(L.T("Factor pair"), UiTheme.Body, 12, UiTheme.Dim));
@@ -1574,7 +1583,7 @@ public partial class RawAccelSyncSettingsHistoryScreen : ScreenBase
                         SizeFlagsHorizontal = SizeFlags.ExpandFill,
                     };
                     start.Pressed += () =>
-                        Main.I.StartMode(() => new RawAccelSynchronousSettingsFinderMode(schedule.ScheduleId));
+                        Main.I.StartMode(() => new RawAccelSynchronousSettingsFinderMode(schedule.ScheduleId,jump:Jump));
                     rows.AddChild(start);
                 }
             }

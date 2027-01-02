@@ -11,7 +11,7 @@ public enum RawAccelSyncFactor
     SyncSpeed,
     Motivity,
     Gamma,
-    Smooth
+    Smooth, JumpInput, JumpOutput
 }
 
 public enum RawAccelSyncFactorPair
@@ -21,7 +21,7 @@ public enum RawAccelSyncFactorPair
     MotivityGamma,
     SyncSpeedGamma,
     SyncSpeedSmooth,
-    MotivitySmooth
+    MotivitySmooth, JumpInputOutput, JumpInputSmooth, JumpOutputSmooth
 }
 
 public sealed record RawAccelSyncFactorialCell(
@@ -111,6 +111,9 @@ public static class RawAccelSyncFactorialInteraction
     // UI and validation so a saved pair can never be interpreted as another pair.
     public static (RawAccelSyncFactor A, RawAccelSyncFactor B) Factors(RawAccelSyncFactorPair pair) => pair switch
     {
+        RawAccelSyncFactorPair.JumpInputOutput => (RawAccelSyncFactor.JumpInput,RawAccelSyncFactor.JumpOutput),
+        RawAccelSyncFactorPair.JumpInputSmooth => (RawAccelSyncFactor.JumpInput,RawAccelSyncFactor.Smooth),
+        RawAccelSyncFactorPair.JumpOutputSmooth => (RawAccelSyncFactor.JumpOutput,RawAccelSyncFactor.Smooth),
         RawAccelSyncFactorPair.SyncSpeedMotivity => (RawAccelSyncFactor.SyncSpeed, RawAccelSyncFactor.Motivity),
         RawAccelSyncFactorPair.GammaSmooth => (RawAccelSyncFactor.Gamma, RawAccelSyncFactor.Smooth),
         RawAccelSyncFactorPair.MotivityGamma => (RawAccelSyncFactor.Motivity, RawAccelSyncFactor.Gamma),
@@ -120,10 +123,12 @@ public static class RawAccelSyncFactorialInteraction
         _ => throw new ArgumentOutOfRangeException(nameof(pair))
     };
 
+    internal static bool ForJump(RawAccelSyncFactorPair pair) => pair is RawAccelSyncFactorPair.JumpInputOutput
+        or RawAccelSyncFactorPair.JumpInputSmooth or RawAccelSyncFactorPair.JumpOutputSmooth;
     public static string PairLabel(RawAccelSyncFactorPair pair)
     {
         var (a, b) = Factors(pair);
-        return $"{a} × {b}".Replace("SyncSpeed", "Sync Speed");
+        return $"{a} × {b}".Replace("SyncSpeed", "Sync Speed").Replace("JumpInput","Jump Input").Replace("JumpOutput","Jump Output");
     }
 
     public static bool TryCreate(
@@ -181,9 +186,9 @@ public static class RawAccelSyncFactorialInteraction
             return false;
         }
         RawAccelSyncAxis sourceAxis = axis == RawAccelSyncTuningAxis.X ? baseline.X : baseline.Y;
-        if (!sourceAxis.Enabled || !sourceAxis.Mode.Equals("synchronous", StringComparison.OrdinalIgnoreCase))
+        if (!sourceAxis.Enabled || !sourceAxis.Mode.Equals(ForJump(pair)?"jump":"synchronous", StringComparison.OrdinalIgnoreCase))
         {
-            reason = "The selected axis must be enabled and use Synchronous mode.";
+            reason = "The selected curve must be enabled and match the factor pair.";
             return false;
         }
         if (factorA == RawAccelSyncFactor.SyncSpeed)
@@ -266,14 +271,7 @@ public static class RawAccelSyncFactorialInteraction
         RawAccelSyncProfile Set(RawAccelSyncProfile p, RawAccelSyncFactor f, double value)
         {
             RawAccelSyncAxis old = axis == RawAccelSyncTuningAxis.X ? p.X : p.Y;
-            RawAccelSyncAxis changed = f switch
-            {
-                RawAccelSyncFactor.SyncSpeed => old with { SyncSpeed = value },
-                RawAccelSyncFactor.Motivity => old with { Motivity = value },
-                RawAccelSyncFactor.Gamma => old with { Gamma = value },
-                RawAccelSyncFactor.Smooth => old with { Smooth = value },
-                _ => old
-            };
+            RawAccelSyncAxis changed = SetFactor(old,f,value);
             if (p.Combined) return p with { X = changed, Y = changed };
             return axis == RawAccelSyncTuningAxis.X ? p with { X = changed } : p with { Y = changed };
         }
@@ -405,6 +403,7 @@ public static class RawAccelSyncFactorialInteraction
             || p.SimultaneousHypotheses != SimultaneousHypotheses
             || p.Cells == null || p.Cells.Count != 4
             || !p.Cells.Select((cell, index) => cell != null && cell.Index == index).All(x => x)
+            || p.Cells[0].Profile==null || p.Cells[0].Profile.IsJump!=ForJump(p.FactorPair)
             || p.Cells.Select(x => x.CandidateId).Distinct(StringComparer.Ordinal).Count() != 4
             || p.Cells.Select(x => x.ProfileSignature).Distinct(StringComparer.Ordinal).Count() != 4
             || p.Endpoints == null || p.Endpoints.Count != Endpoints.Count
@@ -573,7 +572,7 @@ public static class RawAccelSyncFactorialInteraction
 
     static bool Valid(RawAccelSyncFactor f, double x) => double.IsFinite(x) && (f switch
     {
-        RawAccelSyncFactor.SyncSpeed => x > 0,
+        RawAccelSyncFactor.SyncSpeed or RawAccelSyncFactor.JumpInput or RawAccelSyncFactor.JumpOutput => x > 0,
         RawAccelSyncFactor.Motivity => x > 1.000000001,
         RawAccelSyncFactor.Gamma => x > 0,
         RawAccelSyncFactor.Smooth => x >= 0 && x <= 1,
@@ -582,6 +581,8 @@ public static class RawAccelSyncFactorialInteraction
     static RawAccelSyncAxis SetFactor(RawAccelSyncAxis axis, RawAccelSyncFactor factor, double value) =>
         factor switch
         {
+            RawAccelSyncFactor.JumpInput => axis with {JumpInput=value},
+            RawAccelSyncFactor.JumpOutput => axis with {JumpOutput=value},
             RawAccelSyncFactor.SyncSpeed => axis with { SyncSpeed = value },
             RawAccelSyncFactor.Motivity => axis with { Motivity = value },
             RawAccelSyncFactor.Gamma => axis with { Gamma = value },
@@ -591,6 +592,8 @@ public static class RawAccelSyncFactorialInteraction
 
     static double Get(RawAccelSyncAxis a, RawAccelSyncFactor f) => f switch
     {
+        RawAccelSyncFactor.JumpInput => a.JumpInput,
+        RawAccelSyncFactor.JumpOutput => a.JumpOutput,
         RawAccelSyncFactor.SyncSpeed => a.SyncSpeed,
         RawAccelSyncFactor.Motivity => a.Motivity,
         RawAccelSyncFactor.Gamma => a.Gamma,

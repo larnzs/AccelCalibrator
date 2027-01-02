@@ -26,6 +26,8 @@ internal static class MenuLayoutCheck
             yield return (study.ToString(), new SensFinderHubScreen { RawAccel = true, ActiveStudy = study });
         yield return ("V4-setup",new SensFinderHubScreen{RawAccel=true,ActiveStudy=SensFinderHubScreen.Study.Intelligent,
             ConfigurationFixture=CalibrationChecks.MenuTrial()});
+        yield return ("Jump-setup", new SensFinderHubScreen { RawAccel=true,ActiveStudy=SensFinderHubScreen.Study.Jump, ConfigurationFixture=JumpCalibrationChecks.MenuTrial() });
+        yield return ("Jump-history",new RawAccelSyncSettingsHistoryScreen { Jump = true, ReviewRecords = RawAccelSynchronousSettingsFinderCheck.MenuRecords(true) });
         yield return ("V4-rating",SensFinderHubScreen.RatingFixture());
         yield return ("V4-dashboard",SensFinderHubScreen.DashboardFixture());
         foreach (var page in Enum.GetValues<SettingsScreen.Page>())
@@ -65,6 +67,9 @@ internal static class MenuLayoutCheck
             bool played=CalibrationChecks.Play(app);
             Console.WriteLine($"[rawaccel-sync-check] {(played?"PASS":"FAIL")} V4 simulated click and tracking session");
             if (!played) failures++;
+            bool jumpPlayed = CalibrationChecks.Play(app, true);
+            Console.WriteLine($"[rawaccel-sync-check] {(jumpPlayed ? "PASS" : "FAIL")} Jump simulated click and tracking session");
+            if (!jumpPlayed) failures++;
             var viewport = new SubViewport { Disable3D = true };
             app.AddChild(viewport);
             foreach (var size in new[] { new Vector2I(800, 600), new Vector2I(1024, 768), new Vector2I(1280, 720), new Vector2I(1920, 1080), new Vector2I(2560, 1080) })
@@ -82,6 +87,15 @@ internal static class MenuLayoutCheck
                     }
                     viewport.AddChild(screen);
                     await Settle();
+                    if (name == "Jump-setup")
+                    {
+                        var fields = VisibleChildren(screen).OfType<CheckBox>().ToArray();
+                        var selected = fields.Where(f => f.ButtonPressed).ToArray();
+                        Check(selected.Length == 6 && new[] { "Jump Input", "Jump Output", "smooth" }.All(
+                            key => selected.Count(f => f.Text.Contains(key)) == 2), "missing Jump X/Y fields");
+                        Check(fields.Any(f => f.Text.Contains(JumpCalibration.Minimum)) &&
+                            !fields.Any(f => f.Text.Contains("motivity") || f.Text.Contains("gamma")), "wrong Jump options");
+                    }
                     if (name=="V4-setup")
                     {
                         var nodes=VisibleChildren(screen).ToArray();

@@ -37,7 +37,7 @@ internal static class CalibrationChecks
         finally { temp.Delete(true); }
     }
 
-    internal static bool Play(Main app)
+    internal static bool Play(Main app, bool jump = false)
     {
         var temp = Directory.CreateTempSubdirectory("v4-game-");
         var game = System.Reflection.DispatchProxy.Create<Game.IGame, CalibrationRig>();
@@ -47,11 +47,11 @@ internal static class CalibrationChecks
         try
         {
             string path = Path.Combine(temp.FullName, "settings.json");
-            File.WriteAllText(path, """{"profiles":[{"name":"p","Output DPI":730,"Whole or horizontal accel parameters":{"mode":"synchronous","syncSpeed":4,"gamma":1,"motivity":1.5,"smooth":0.5}}]}""");
-            var file = new RawAccelTrial(path, "p");
+            File.WriteAllText(path, jump ? JumpCalibrationChecks.Fixture : """{"profiles":[{"name":"p","Output DPI":730,"Whole or horizontal accel parameters":{"mode":"synchronous","syncSpeed":4,"gamma":1,"motivity":1.5,"smooth":0.5}}]}""");
+            var file = new RawAccelTrial(path, jump ? "default" : "p");
             var study = new CalibrationStudy
             {
-                Context = CalibrationStudy.SetupKey(path),
+                Jump = jump, Context = CalibrationStudy.SetupKey(path),
                 Fields = new[] { SearchField.Range(SearchField.GameY, .4, 10) }
             };
             var mode = new IntelligentCalibrationMode(study, study.Next()!, file);
@@ -68,7 +68,7 @@ internal static class CalibrationChecks
             }
             if (mode.Error != null) Console.WriteLine(mode.Error);
             return mode.Done && mode.Hits == 18 && mode.Report?.Samples.Count(r => r.Task == "Tracking") > 800 &&
-                mode.Report.Samples.Count(r => r.Task == "Flick") == 8;
+                mode.Report.Samples.Count(r => r.Task == "Flick") == 8 && mode.Report.Curve?.IsJump == jump;
         }
         finally { rig.Target.Free(); temp.Delete(true); }
     }

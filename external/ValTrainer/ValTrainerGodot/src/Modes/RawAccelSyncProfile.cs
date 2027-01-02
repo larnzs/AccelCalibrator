@@ -4,7 +4,7 @@ using ValTrainer.Core;
 namespace ValTrainer.Modes;
 
 /// <summary>
-/// Read-only representation of one official Raw Accel Synchronous profile. This is profile metadata and an
+/// Read-only representation of one official Raw Accel profile. This is profile metadata and an
 /// analytical evaluator only: it never writes to, activates, or emulates the Raw Accel driver.
 /// </summary>
 public sealed record RawAccelSyncProfile
@@ -33,7 +33,9 @@ public sealed record RawAccelSyncProfile
         InputSmoothHalfLife > 0 || ScaleSmoothHalfLife > 0 || OutputSmoothHalfLife > 0;
 
     public bool IsCombined => Combined;
-    public double ReferenceInputSpeed() => X.Enabled ? X.SyncSpeed / DomainX : Y.SyncSpeed / DomainY;
+    public double ReferenceInputSpeed() => X.Enabled ? X.ReferenceSpeed / DomainX : Y.ReferenceSpeed / DomainY;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsJump => X?.Mode == "jump" || !Combined && Y?.Mode == "jump";
 
     /// <summary>
     /// Raw Accel's instantaneous curve multiplier for one axis. Input speed uses the device's configured Raw Accel

@@ -16,6 +16,7 @@ internal sealed record SearchField(string Name, double Start, double Low, double
         if (width is < 1 or > 30 || !double.IsFinite(v)) throw new ArgumentOutOfRangeException();
         if (name.EndsWith("Gain (0/1)")) return new(name, v, 0, 1, true);
         double span = Math.Abs(v) * width / 100, min = 0, max = double.MaxValue;
+        if (name.EndsWith("· Jump Output") && v>=1) min=1;
         if (name.EndsWith("· motivity")) min = Math.Min(v, 1.00001);
         if (name.EndsWith("· smooth")) { span = width / 100d; max = 1; }
         if (name.Contains("half-life")) span = Math.Max(span, width / 10d);
@@ -56,21 +57,26 @@ internal sealed class CalibrationStudy
     public int ValidationFrom { get; set; }
     public string Focus { get; set; } = "Balanced";
     public string? Note { get; set; }
-    public static string Folder => Paths.DataSubDir("rawaccel/intelligent-v4");
-    static string Active => Path.Combine(Folder, "active.json");
-    public static CalibrationStudy? Load() => !File.Exists(Active) ? null :
-        JsonSerializer.Deserialize<CalibrationStudy>(File.ReadAllBytes(Active))
-            ?? throw new InvalidDataException("Empty V4 history.");
+    public bool Jump { get; set; }
+    public static string Folder(bool jump) => Paths.DataSubDir(jump ? "rawaccel/jump-v4" : "rawaccel/intelligent-v4");
+    static string Active(bool jump) => Path.Combine(Folder(jump),"active.json");
+    public static CalibrationStudy? Load(bool jump)
+    {
+        if(!File.Exists(Active(jump))) return null;
+        var model=JsonSerializer.Deserialize<CalibrationStudy>(File.ReadAllBytes(Active(jump)));
+        if(model==null || model.Jump!=jump) throw new InvalidDataException("Mismatched V4 calibration family.");
+        return model;
+    }
     public void Save()
     {
         if (!Main.I.SavesData) return;
-        string tmp = Active + "." + Guid.NewGuid().ToString("N");
+        string tmp = Active(Jump) + "." + Guid.NewGuid().ToString("N");
         File.WriteAllBytes(tmp, JsonSerializer.SerializeToUtf8Bytes(this));
-        File.Move(tmp, Active, true);
+        File.Move(tmp, Active(Jump), true);
     }
-    public static void Archive()
+    public static void Archive(bool jump)
     {
-        if (File.Exists(Active)) File.Move(Active, Path.Combine(Folder, Guid.NewGuid().ToString("N") + ".json"));
+        if (File.Exists(Active(jump))) File.Move(Active(jump), Path.Combine(Folder(jump), Guid.NewGuid().ToString("N") + ".json"));
     }
 
     public static string SetupKey(string path)
@@ -102,7 +108,8 @@ internal sealed class CalibrationStudy
         var endpoints = report.Samples.Where(s => !s.Probe && s.Task == "Flick").ToArray();
         if (endpoints.Length < 8) return null;
         var options = Fields.Select((f, i) => (f, i)).Where(x => x.f.Name.EndsWith("· syncSpeed")
-            || x.f.Game || x.f.Name.StartsWith("Sensitivity multiplier")).ToList();
+            || x.f.Game || x.f.Name.StartsWith("Sensitivity multiplier")
+            || Jump && (x.f.Name.EndsWith("· Jump Input") || x.f.Name.EndsWith("· Jump Output") || x.f.Name==JumpCalibration.Minimum)).ToList();
         double strength = .20;
         double[]? result = null;
         foreach (var (field, i) in options)
@@ -115,6 +122,12 @@ internal sealed class CalibrationStudy
             double bias = rows.Average(s => Math.Clamp(s.Along, -1, 1));
             if (Math.Abs(bias) <= strength) continue;
             bool increase = field.Name.EndsWith("· syncSpeed") ? bias > 0 : bias < 0;
+            if (Jump && field.Name.EndsWith("· Jump Input"))
+            {
+                var axis = vertical ? report.Curve?.Y : report.Curve?.X;
+                if(axis==null || axis.JumpOutput==1) continue;
+                increase = (bias>0)==(axis.JumpOutput>1);
+            }
             double trial = (field.Start + (increase ? field.High : field.Low)) / 2;
             if (trial == field.Start) continue;
             strength = Math.Abs(bias); result = Initial(); result[i] = trial;

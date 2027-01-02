@@ -57,7 +57,7 @@ internal sealed record MotorReport(double[] Loss, MotorSample[] Samples, string 
             int over = group.Count(s => s.Along > 1), under = group.Count(s => s.Along < -1);
             yield return $"{group.Key} · {group.Count(s => s.Hit)}/{n} hits · long {over} · short {under} · corrections {group.Average(s => s.Corrections):0.0} · onset {group.Where(s => s.Reaction >= 0).Select(s => (double?)s.Reaction * 1000).Average():0} ms";
             if (Math.Max(over, under) >= n * .2 && over != under)
-                yield return $"{group.Key} · {(over > under ? "Overshoot" : "Underreach")} hypothesis. Compare {(group.Key == "Micro" ? "low-speed response and sensitivity" : "Sync Speed and stopping control")} on matched targets.";
+                yield return $"{group.Key} · {(over > under ? "Overshoot" : "Underreach")} hypothesis. Compare {(group.Key == "Micro" ? "low-speed response and sensitivity" : Curve?.IsJump==true ? "Jump Input and Output, one at a time" : "Sync Speed and stopping control")} on matched targets.";
             if (group.Average(s => s.Corrections) > 2) yield return "Frequent corrections. Inspect stopping and low-speed stability.";
         }
         var tr = Samples.Where(s => s.Task == "Tracking" && !s.Probe).ToArray();
@@ -82,8 +82,8 @@ internal sealed class IntelligentCalibrationMode : TrainingMode
     {
         this.study = study; this.step = step; this.file = file;
     }
-    public override string Key => "intelligent_calibration";
-    public override string Name => "Intelligent Calibration V4";
+    public override string Key => study.Jump ? "jump_sens_finder" : "intelligent_calibration";
+    public override string Name => study.Jump ? "Jump Sens Finder" : "Intelligent Calibration V4";
     public override string Description => "Confirm the active profile with P. Return to the centre between clicks. Follow moving targets without firing.";
     public override bool Timed => false;
     public override bool ShowScore => false;
@@ -110,7 +110,7 @@ internal sealed class IntelligentCalibrationMode : TrainingMode
         tracking ? "TRACK · no shooting" : current.Pattern == -1 ? "WARM UP · click" : "CLICK";
     public override IEnumerable<string> HudLines()
     {
-        yield return $"V4 · {step.Stage} · {index}/{total} · {InputTask}";
+        yield return $"{(study.Jump?"JUMP":"V4")} · {step.Stage} · {index}/{total} · {InputTask}";
         yield return "F9 · optional original input   /   I · discard block";
     }
 

@@ -82,7 +82,7 @@ public partial class SensFinderHubScreen
         void ButtonRow(string label, Action action) => body.AddChild(Btn(label, VButton.Look.Secondary, () => RunAction(action), 0, 44, 15));
         var stamp = typeof(SensFinderHubScreen).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
             .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion.Split('+').Last() ?? "source";
-        Text($"SYNC V4 · {stamp[..Math.Min(8, stamp.Length)]}    /    INTELLIGENT CALIBRATION    ·    LOCAL SEARCH", UiTheme.Teal);
+        Text($"{(Jump?"JUMP V4":"SYNC V4")} · {stamp[..Math.Min(8, stamp.Length)]}    /    INTELLIGENT CALIBRATION    ·    LOCAL SEARCH", UiTheme.Teal);
         if (ConfigurationFixture != null) { Configure(body, ConfigurationFixture); return; }
         if (readOnlyStudy != null)
         {
@@ -109,7 +109,7 @@ public partial class SensFinderHubScreen
             Rating("Fatigue · 1 fresh — 7 exhausted", fatigue, v => fatigue = v);
             ButtonRow(automaticFor == study.Id ? "SAVE RATING + AUTOMATIC NEXT ROUND" : "SAVE RATING + REVIEW", () =>
             {
-                var old = CalibrationStudy.Load();
+                var old = CalibrationStudy.Load(Jump);
                 if (old == null || !JsonSerializer.SerializeToUtf8Bytes(old).SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(study))) throw new IOException("Study changed. Reopen V4.");
                 old.Record(pendingStep, pending, comfort, fatigue);
                 old.Save(); study = old; pending = null; pendingStep = null;
@@ -125,10 +125,14 @@ public partial class SensFinderHubScreen
         }
         try
         {
-            study ??= CalibrationStudy.Load();
-            if (study == null && Directory.EnumerateFiles(CalibrationStudy.Folder, "*.json").Any())
+            if(Jump)
             {
-                var files = Directory.EnumerateFiles(CalibrationStudy.Folder, "*.json")
+                ButtonRow("JUMP RESEARCH HISTORY",()=>app.ShowScreen(new RawAccelSyncSettingsHistoryScreen{Jump=true}));
+            }
+            study ??= CalibrationStudy.Load(Jump);
+            if (study == null && Directory.EnumerateFiles(CalibrationStudy.Folder(Jump), "*.json").Any())
+            {
+                var files = Directory.EnumerateFiles(CalibrationStudy.Folder(Jump), "*.json")
                     .Where(p => Guid.TryParseExact(Path.GetFileNameWithoutExtension(p), "N", out _))
                     .OrderByDescending(File.GetLastWriteTimeUtc).ToArray();
                 var history = new OptionButton();
@@ -140,7 +144,7 @@ public partial class SensFinderHubScreen
                     {
                         var archived = JsonSerializer.Deserialize<CalibrationStudy>(File.ReadAllBytes(files[history.Selected]));
                         if (archived != null)
-                            Main.I.ShowScreen(new SensFinderHubScreen { RawAccel = true, ActiveStudy = Study.Intelligent, readOnlyStudy = archived });
+                            Main.I.ShowScreen(new SensFinderHubScreen { RawAccel = true, ActiveStudy = archived.Jump?Study.Jump:Study.Intelligent, readOnlyStudy = archived });
                     });
                 }
             }
@@ -150,12 +154,18 @@ public partial class SensFinderHubScreen
             ButtonRow("RAW ACCEL SETTINGS · SELECT FILE AND PROFILE", () => { SettingsScreen.StartPage = SettingsScreen.Page.RawAccel; app.ShowSettings(); });
             if (selected == null || state.Discovery.SettingsPath == null)
             {
-                Text("Choose the live Raw Accel settings.json and a Synchronous profile. No edits are made during setup.", UiTheme.Warn);
+                Text($"Choose the live Raw Accel settings.json and a {(Jump?"Jump":"Synchronous")} profile. No edits are made during setup.", UiTheme.Warn);
                 if (study != null) Review(body, study);
                 return;
             }
             var file = new RawAccelTrial(state.Discovery.SettingsPath, selected.Name);
             Text($"{(selected.CombinedInput == false ? "By Component" : "Whole")}   ·   {file.FilePath}");
+            if(Jump && JumpCalibration.IsJump(selected))
+            {
+                Text("Research · B selects a new baseline, P confirms the live profile. Keep one variable per comparison. Research uses separate trials and history.");
+                ButtonRow("START JUMP RESEARCH · 72 FLICK / 72 MICRO / 54 TRACKING",()=>app.StartMode(()=>new RawAccelSynchronousSettingsFinderMode(jump:true)));
+                body.AddChild(RawAccelEditor.Create(this,Rebuild));
+            }
             if (file.Pending)
             {
                 Text("A system-wide trial is active. It persists on exit. Restore before opening another study.", UiTheme.Warn);
@@ -169,7 +179,7 @@ public partial class SensFinderHubScreen
                 var model = study;
                 ButtonRow("ARCHIVE STUDY", () => Ask("Keep the full run in V4 history. Driver changes remain until restored.", () =>
                 {
-                    CalibrationStudy.Archive(); study = null; automaticFor = null; notice = "Archived in " + CalibrationStudy.Folder; Rebuild();
+                    CalibrationStudy.Archive(Jump); study = null; automaticFor = null; notice = "Archived in " + CalibrationStudy.Folder(Jump); Rebuild();
                 }));
                 if (model.Context != CalibrationStudy.SetupKey(file.FilePath) || file.CurrentHash != model.Current || model.Adopted)
                     Text(model.Adopted ? "Recommendation applied. Archive to start again." : "Study paused. File or controls differ. Restore the matching setup or archive.", UiTheme.Warn);
@@ -178,14 +188,19 @@ public partial class SensFinderHubScreen
                 return;
             }
             if (file.Pending) return;
-            var pre = RawAccelSynchronousSettingsFinder.BuildPreflight(s.Dpi, app.Sens, state, selected.Name, s.MouseSensorDpiConfirmed);
+            var pre = RawAccelSynchronousSettingsFinder.BuildPreflight(s.Dpi, app.Sens, state, selected.Name, s.MouseSensorDpiConfirmed, Jump);
             if (!pre.CanRun) { foreach (string reason in pre.BlockingReasons) Text(reason, UiTheme.Warn); return; }
+            if(Jump)
+            {
+                Text($"Jump Input units · {pre.Dpi.Unit}");
+                foreach(var warning in pre.Warnings) Text(warning,UiTheme.Warn);
+            }
             Configure(body, file);
         }
         catch (Exception ex)
         {
             Text(ex.Message, UiTheme.Warn);
-            if (ex is JsonException) ButtonRow("ARCHIVE UNREADABLE STUDY", () => Ask("Move the active file to history and allow a fresh start?", () => { CalibrationStudy.Archive(); study = null; Rebuild(); }));
+            if (ex is JsonException) ButtonRow("ARCHIVE UNREADABLE STUDY", () => Ask("Move the active file to history and allow a fresh start?", () => { CalibrationStudy.Archive(Jump); study = null; Rebuild(); }));
             if (study != null) Review(body, study);
         }
     }
@@ -199,7 +214,16 @@ public partial class SensFinderHubScreen
     {
         var app = Main.I;
         void Text(string s) => body.AddChild(Paragraph(s, UiTheme.Body, 15, UiTheme.Text));
-        Text("Quick · 4 proposals, reference and paired check. Advanced · 12 proposals, repeated references and ABBA check. Research uses the separate Synchronous tab.");
+        Text("Quick · 4 proposals, reference and paired check. Advanced · 12 proposals, repeated references and ABBA check.");
+        if(Jump)
+        {
+            Text("Min is global Output DPI / 1000. Output multiplies the base. Input sets the trigger speed after Domain. Smooth × Input below 1 gives a sharp step. Gain ON approaches the upper multiplier gradually.");
+            var curve=RawAccelSyncProfile.ParseCatalog(Encoding.UTF8.GetString(file.Snapshot()).TrimStart((char)0xfeff)).Single(p=>p.Name==file.ProfileName);
+            foreach(var line in JumpCalibration.Explain(curve)) Text(line);
+            double max=3*Math.Max(curve.X.Enabled?curve.X.ReferenceSpeed/curve.DomainX:0,curve.Y.Enabled?curve.Y.ReferenceSpeed/curve.DomainY:0);
+            Text($"Static output multiplier · right / down · speed 0–{max:0.##} driver units. Excludes timing filters.");
+            body.AddChild(new CalibrationPlot(new[]{0,90}.Select(angle=>Enumerable.Range(1,151).Select(j=>curve.StaticDirectionalResponse(max*j/151,angle)).ToArray()).ToArray()));
+        }
         var preset = new OptionButton();
         foreach (var name in new[] { "Balanced", "CS2", "VALORANT", "Tracking", "Sniper", "Custom" }) preset.AddItem(name);
         body.AddChild(preset);
@@ -233,16 +257,16 @@ public partial class SensFinderHubScreen
         Choice(SearchField.GameX, app.Sens, false);
         Choice(SearchField.GameY, app.Sens * app.VerticalRatio, false);
         foreach (var f in file.Fields.Where(f => f.Label is not ("Rotation" or "Angle snapping") && (f.Key != "Input Speed Cap" || f.Value > 0)))
-            Choice(f.Label, f.Value, f.Key is "syncSpeed" or "motivity");
+            Choice(f.Label, f.Value, Jump ? f.JumpPoint || f.Key=="smooth" : f.Key is "syncSpeed" or "motivity");
         void Create(bool advanced)
         {
             var fields = choices.Where(c => c.Key.ButtonPressed).Select(c => SearchField.Range(c.Value.Name, c.Value.Start, (int)width.Value)).ToArray();
-            if (fields.Length is < 1 or > 6 || fields.All(f => f.Switch) || fields.Any(f => f.Game) && fields.Any(f => f.Name.StartsWith("Sensitivity multiplier") || f.Name.StartsWith("Y/X")))
+            if (fields.Length is < 1 or > 6 || fields.All(f => f.Switch) || fields.Any(f => f.Game) && fields.Any(f => f.Name.StartsWith("Sensitivity multiplier") || f.Name==JumpCalibration.Minimum || f.Name.StartsWith("Y/X")))
                 throw new InvalidOperationException("Choose 1–6 controls with at least one continuous value and no overlapping sensitivity scales.");
             if (!app.SavesData) throw new IOException("V4 needs writable run history.");
             var model = new CalibrationStudy
             {
-                Profile = file.ProfileName,
+                Jump=Jump, Profile = file.ProfileName,
                 Original = file.OriginalHash,
                 Current = file.CurrentHash,
                 Advanced = advanced,
@@ -253,7 +277,7 @@ public partial class SensFinderHubScreen
             };
             Ask("Lock this search? No driver edits yet.\n" + Bounds(model), () =>
             {
-                if (CalibrationStudy.Load() != null || !file.Unchanged()) throw new IOException("Reload the live profile.");
+                if (CalibrationStudy.Load(Jump) != null || !file.Unchanged()) throw new IOException("Reload the live profile.");
                 study = model; model.Save(); Rebuild();
             });
         }
@@ -318,7 +342,7 @@ public partial class SensFinderHubScreen
         var candidate = RawAccelSettingsService.ParseProfiles(Encoding.UTF8.GetString(bytes ?? file.Snapshot()).TrimStart('\uFEFF'))
             .Single(p => p.Name == model.Profile);
         var check = RawAccelSynchronousSettingsFinder.BuildPreflight(s.Dpi, Main.I.Sens, state with
-        { Profiles = state.Profiles.Select(p => p == selected ? candidate : p).ToArray() }, selected.Name, s.MouseSensorDpiConfirmed);
+        { Profiles = state.Profiles.Select(p => p == selected ? candidate : p).ToArray() }, selected.Name, s.MouseSensorDpiConfirmed, model.Jump);
         if (!check.CanRun) throw new InvalidDataException(string.Join(" ", check.BlockingReasons));
         return (file, bytes);
     }
@@ -375,7 +399,7 @@ public partial class SensFinderHubScreen
                 var next = new SensFinderHubScreen
                 {
                     RawAccel = true,
-                    ActiveStudy = Study.Intelligent,
+                    ActiveStudy = model.Jump?Study.Jump:Study.Intelligent,
                     study = model,
                     pending = mode.Report,
                     pendingStep = step,
@@ -415,7 +439,7 @@ public partial class SensFinderHubScreen
     void Export(CalibrationStudy m, CalibrationStep step)
     {
         var (file, bytes) = Resolve(m, step);
-        string folder = Path.Combine(CalibrationStudy.Folder, "export-" + Guid.NewGuid().ToString("N"));
+        string folder = Path.Combine(CalibrationStudy.Folder(Jump), "export-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         File.WriteAllBytes(Path.Combine(folder, "settings.json"), bytes ?? file.Snapshot());
         File.WriteAllText(Path.Combine(folder, "report.json"), JsonSerializer.Serialize(m));
@@ -457,6 +481,8 @@ public partial class SensFinderHubScreen
     {
         void Text(string s) => body.AddChild(Paragraph(s, UiTheme.Body, 15, UiTheme.Text));
         Text("MOTOR PROFILE   /   hypothesis only · R = target radius");
+        if(report.Curve is {IsJump:true} curve)
+            foreach(var line in JumpCalibration.Explain(curve)) Text(line);
         foreach (var line in report.Findings()) Text(line);
         Text("Original input · " + report.Source);
         if (report.Original is { } o)
@@ -467,6 +493,14 @@ public partial class SensFinderHubScreen
                 if (task.Motion is { } q)
                     Text($"{task.Task} · {q.Pairs} pairs · original mean X/Y {q.InputMeanX:0.##}/{q.InputMeanY:0.##}, peak {q.InputPeakX:0.##}/{q.InputPeakY:0.##} {task.Speed.Unit} · output {q.OutputCountsPerMsX:0.##}/{q.OutputCountsPerMsY:0.##} counts/ms · travel ratio {q.TravelRatioX?.ToString("0.##") ?? "—"}/{q.TravelRatioY?.ToString("0.##") ?? "—"}");
                 var e = task.CurveExposure;
+                if (report.Curve?.IsJump == true)
+                {
+                    if (!e.Available) Text($"{task.Task} · {e.Status}");
+                    foreach (var side in new[] { e, e.Horizontal, e.Vertical })
+                        if (side?.AtOrAboveJumpInputPercent is double percent)
+                            Text($"{task.Task} · {side.Mode} · time ≥ Input {percent:0.#}% · effective low / transition / high {side.LowPlateauPercent:0.#}% / {side.TransitionPercent:0.#}% / {side.HighPlateauPercent:0.#}%");
+                    continue;
+                }
                 Text($"{task.Task} · {task.Speed.P50:0.00} {task.Speed.Unit} median" +
                     (e.Available ? $" · low / transition / high  {e.LowPlateauPercent:0.#}% / {e.TransitionPercent:0.#}% / {e.HighPlateauPercent:0.#}%" : ""));
             }

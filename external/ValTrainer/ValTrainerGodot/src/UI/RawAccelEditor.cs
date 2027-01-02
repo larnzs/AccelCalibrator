@@ -68,9 +68,10 @@ internal static class RawAccelEditor
         var selected = state.ResolveSelectedProfile(settings.RawAccelSelectedProfile).Profile;
         if (selected == null || state.Discovery.SettingsPath == null)
             throw new InvalidOperationException("Select your mouse profile and live settings.json in Settings → Raw Accel.");
+        bool jump=JumpCalibration.IsJump(selected);
         var trial = new RawAccelTrial(state.Discovery.SettingsPath, selected.Name);
         (RawAccelTrial.Field, double)? saved = target == null ? null : SavedChange(trial, selected, target);
-        var dialog = new AcceptDialog { Title = "Raw Accel · Synchronous", OkButtonText = "Close" };
+        var dialog = new AcceptDialog { Title = jump ? "Raw Accel · Jump" : "Raw Accel · Synchronous", OkButtonText = "Close" };
         owner.AddChild(dialog);
         dialog.Confirmed += dialog.QueueFree;
         dialog.CloseRequested += dialog.QueueFree;
@@ -104,7 +105,7 @@ internal static class RawAccelEditor
         col.AddChild(edit);
         var hints = Info("");
         var pre = RawAccelSynchronousSettingsFinder.BuildPreflight(settings.Dpi, Main.I.Sens, state,
-            selected.Name, settings.MouseSensorDpiConfirmed);
+            selected.Name, settings.MouseSensorDpiConfirmed, jump);
         var candidates = new HBoxContainer();
         col.AddChild(candidates);
         void Select(int index)
@@ -165,7 +166,7 @@ internal static class RawAccelEditor
                     .Single(p => p.Name == selected.Name);
                 var check = RawAccelSynchronousSettingsFinder.BuildPreflight(settings.Dpi, Main.I.Sens,
                     state with { Profiles = state.Profiles.Select(p => p == selected ? candidate : p).ToArray() },
-                    selected.Name, settings.MouseSensorDpiConfirmed);
+                    selected.Name, settings.MouseSensorDpiConfirmed, jump);
                 if (!check.CanRun) throw new InvalidOperationException(string.Join("\n", check.BlockingReasons));
                 if (!RawAccelSynchronousSettingsFinder.OnlyOneControlledParameterChanged(
                     RawAccelSyncProfile.FromSettingsProfile(selected), RawAccelSyncProfile.FromSettingsProfile(candidate), out var reason))
@@ -196,7 +197,7 @@ internal static class RawAccelEditor
                     settings.Save();
                     if (!GodotObject.IsInstanceValid(owner) || !owner.IsInsideTree()) return;
                     if (GodotObject.IsInstanceValid(dialog)) dialog.QueueFree();
-                    if (launch) Main.I.StartMode(() => new RawAccelSynchronousSettingsFinderMode());
+                    if (launch) Main.I.StartMode(() => new RawAccelSynchronousSettingsFinderMode(jump:jump));
                     else
                     {
                         refresh();
@@ -211,7 +212,7 @@ internal static class RawAccelEditor
             };
             confirm.PopupCentered(new Vector2I(510, 300));
         }
-        if (target == null) ActionButton("Apply and start Synchronous test", () => Confirm(false, true)).Disabled = trial.Fields.Count == 0;
+        if (target == null) ActionButton(jump?"Apply and start Jump research":"Apply and start Synchronous test", () => Confirm(false, true)).Disabled = trial.Fields.Count == 0;
         ActionButton("Apply for a scheduled test in History", () => Confirm(false, false)).Disabled = trial.Fields.Count == 0;
         ActionButton("Restore original settings", () => Confirm(true, false)).Disabled = !trial.Pending;
         dialog.PopupCentered(new Vector2I(550, 480));

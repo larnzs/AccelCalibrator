@@ -10,7 +10,7 @@ namespace ValTrainer.Core;
 /// <summary>One approved edit at a time. Keep the original bytes across restarts and repeated candidates.</summary>
 internal sealed class RawAccelTrial
 {
-    internal sealed record Field(string Label, string Section, string Key, double Value);
+    internal sealed record Field(string Label, string Section, string Key, double Value, bool JumpPoint=false);
     internal string FilePath { get; }
     internal string ProfileName { get; }
     internal List<Field> Fields { get; } = new();
@@ -69,9 +69,18 @@ internal sealed class RawAccelTrial
         }
         void Curve(string axis, string section, RawAccelSettingsService.Axis a)
         {
-            if (!string.Equals(a.Mode, "synchronous", StringComparison.OrdinalIgnoreCase)) return;
-            foreach (var key in new[] { "syncSpeed", "motivity", "gamma", "smooth" })
-                Add(axis + " · " + key, section, key);
+            if (string.Equals(a.Mode,"jump",StringComparison.OrdinalIgnoreCase))
+            {
+                if(a.JumpInput is double x) Fields.Add(new(axis+" · Jump Input",section,"x",x,true));
+                if(a.JumpOutput is double y) Fields.Add(new(axis+" · Jump Output",section,"y",y,true));
+                Add(axis+" · smooth",section,"smooth");
+            }
+            else if (string.Equals(a.Mode, "synchronous", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var key in new[] { "syncSpeed", "motivity", "gamma", "smooth" })
+                    Add(axis + " · " + key, section, key);
+            }
+            else return;
             if (a.GainEnabled is bool gain)
                 Fields.Add(new(axis + " · Gain (0/1)", section, "Gain / Velocity", gain ? 1 : 0));
         }
@@ -80,7 +89,7 @@ internal sealed class RawAccelTrial
         if (!whole) Curve("Y", "Vertical accel parameters", selected.Vertical);
         // The 1.7 JSON stores the driver's global sensitivity as Output DPI.
         if (selected.OutputDpi is double dpi && double.IsFinite(dpi))
-            Fields.Add(new("Sensitivity multiplier (×)", "", "Output DPI", dpi / 1000.0));
+            Fields.Add(new(ValTrainer.Modes.JumpCalibration.IsJump(selected) ? ValTrainer.Modes.JumpCalibration.Minimum : "Sensitivity multiplier (×)", "", "Output DPI", dpi / 1000.0));
         foreach (string axis in new[] { "x", "y" })
         {
             Add("Domain " + axis, "Stretches domain for horizontal vs vertical inputs", axis);
@@ -125,6 +134,7 @@ internal sealed class RawAccelTrial
                 _ => field.Label.Contains("half-life") || field.Label.StartsWith("Range ", StringComparison.Ordinal) ? value >= 0 : value > 0
             })) throw new ArgumentException("Enter a different valid value for " + field.Label);
         var parent = field.Section == "" ? profile : profile[field.Section]!.AsObject();
+        if(field.JumpPoint) parent=parent["Cap / Jump"]!.AsObject();
         if (field.Key == "Gain / Velocity") parent[field.Key] = value == 1;
         else parent[field.Key] = field.Key == "Output DPI" ? value * 1000.0 : value;
     }

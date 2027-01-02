@@ -13,7 +13,8 @@ namespace ValTrainer.UI;
 public partial class SensFinderHubScreen : ScreenBase
 {
     public bool RawAccel { get; init; }
-    internal enum Study { BaseSens, Synchronous, Intelligent }
+    internal enum Study { BaseSens, Synchronous, Intelligent, Jump }
+    bool Jump => ActiveStudy==Study.Jump;
     internal Study ActiveStudy { get; set; }
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -27,7 +28,7 @@ public partial class SensFinderHubScreen : ScreenBase
 
         var header = HBox(14 * k);
         var heading = Heading(
-            RawAccel ? "SENS FINDER WITH RAW ACCEL" : "STANDARD SENS FINDER",
+            Jump ? "JUMP SENS FINDER" : RawAccel ? "SENS FINDER WITH RAW ACCEL" : "STANDARD SENS FINDER",
             RawAccel
                 ? "EXTERNAL DRIVER · PROFILE EDITOR · SEPARATE EXPERIMENTS"
                 : "OPTIMIZE GAME SENSITIVITY · STANDARD INPUT PATH · INDEPENDENT FROM RAW ACCEL");
@@ -43,15 +44,16 @@ public partial class SensFinderHubScreen : ScreenBase
             foreach (var (study, label) in new[]
             {
                 (Study.BaseSens, "BASE SENS"),
-                (Study.Synchronous, "SYNCHRONOUS · RESEARCH"),
-                (Study.Intelligent, "V4 · QUICK / ADVANCED"),
+                (Study.Synchronous, "SYNC RESEARCH"),
+                (Study.Intelligent, "SYNC V4"),
+                (Study.Jump, "JUMP SENS FINDER"),
             })
             {
                 var tab = Btn(label, VButton.Look.Select, () =>
                 {
                     if (ActiveStudy == study) return;
-                    ActiveStudy = study;
-                    Rebuild();
+                    if (busy || pending!=null) return;
+                    Main.I.ShowScreen(new SensFinderHubScreen{RawAccel=true,ActiveStudy=study});
                 }, 0, 48, 17);
                 tab.SizeFlagsHorizontal = SizeFlags.ExpandFill;
                 tab.Selected = ActiveStudy == study;
@@ -118,7 +120,7 @@ public partial class SensFinderHubScreen : ScreenBase
         float k = K;
         var settings = Main.I.Settings;
         var state = RawAccelSettingsService.Load(settings.RawAccelSettingsPath);
-        if (ActiveStudy == Study.Intelligent) { BuildIntelligent(body,state); return; }
+        if (ActiveStudy is Study.Intelligent or Study.Jump) { BuildIntelligent(body,state); return; }
         if (ActiveStudy != Study.BaseSens)
         {
             BuildSynchronous(body, actions, state);
@@ -176,7 +178,7 @@ public partial class SensFinderHubScreen : ScreenBase
         var syncPreflight = RawAccelSynchronousSettingsFinder.BuildPreflight(
             settings.Dpi, Main.I.Sens, state, settings.RawAccelSelectedProfile,
             settings.MouseSensorDpiConfirmed);
-        var syncHistory = RawAccelSyncSettingsHistory.LoadForReview();
+        var syncHistory = RawAccelSyncSettingsHistory.LoadForReview().Where(r=>r.Profile?.IsJump!=true).ToList();
         var syncRecommendation = RawAccelSyncSettingsHistory.Recommendation(syncHistory);
         var syncPanel = new VPanel
         {

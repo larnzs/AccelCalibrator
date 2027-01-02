@@ -736,6 +736,9 @@ public partial class MenuScreen : ScreenBase
         rawAccelFinder.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         rawAccelFinder.TooltipText = L.T("Open the separate Raw Accel Base Sens experiment, driver profile analysis and dedicated history.");
         finderLinks.AddChild(rawAccelFinder);
+        var jumpFinder = Btn("JUMP SENS FINDER", VButton.Look.Secondary,Main.I.ShowJumpFinder,0,52,16);
+        jumpFinder.SizeFlagsHorizontal=SizeFlags.ExpandFill;
+        finderLinks.AddChild(jumpFinder);
         if (!TrainingLobby)
         {
             var sync = Btn("SYNCHRONOUS HISTORY", VButton.Look.Secondary, Main.I.ShowRawAccelSyncSettingsHistory, 0, 52, 17);

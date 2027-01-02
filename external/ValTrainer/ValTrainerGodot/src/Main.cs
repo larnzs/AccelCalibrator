@@ -371,6 +371,7 @@ public partial class Main : Node
         // dev "--gun Name" plays that gun instead of the drill's (GameSession.DevGun); dev "--free-play" starts it in free play
         if (make != null) StartMode(make, freePlay: Dev && CmdLine.Has("--free-play"));
         else if (updating) SetScreen(new UpdatingScreen());
+        else if (args.Contains("--jump")) ShowJumpFinder();
         else if (args.Contains("--synchronous")) SetScreen(new SensFinderHubScreen
             { RawAccel = true, ActiveStudy = SensFinderHubScreen.Study.Intelligent });
         else ShowMenu();
@@ -492,6 +493,7 @@ public partial class Main : Node
         SetScreen(new ProfileScreen { StandaloneSensitivity = true, SensFinderHistoryScopeFilter = scope });
     public void ShowStandardSensFinderHistory() => ProfileScreen.OpenStandardSensFinderHistory();
     public void ShowStandardSensFinder() => SetScreen(new SensFinderHubScreen());
+    public void ShowJumpFinder()=>SetScreen(new SensFinderHubScreen { RawAccel=true, ActiveStudy=SensFinderHubScreen.Study.Jump });
     public void ShowRawAccelSensFinder() => SetScreen(new SensFinderHubScreen { RawAccel = true });
     public void ShowRawAccelHistory() => SetScreen(new RawAccelSensHistoryScreen());
     public void ShowRawAccelSyncSettingsHistory() => SetScreen(new RawAccelSyncSettingsHistoryScreen());

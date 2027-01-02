@@ -156,22 +156,24 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
     string? savedRecordPath;
     string abortReason = "";
 
+    readonly bool jump;
     public RawAccelSynchronousSettingsFinderMode(
-        string? orderScheduleId = null, string? interactionStudyId = null)
+        string? orderScheduleId = null, string? interactionStudyId = null, bool jump = false)
     {
+        this.jump=jump;
         requestedOrderScheduleId = orderScheduleId?.Trim() ?? "";
         requestedInteractionStudyId = interactionStudyId?.Trim() ?? "";
         if (requestedOrderScheduleId.Length > 0 && requestedInteractionStudyId.Length > 0)
             throw new ArgumentException("Select one persisted experiment schedule type.");
     }
 
-    public override string Key => "rawaccel_sync_settings_finder";
-    public override string Name => L.N("Synchronous Settings Finder");
-    static string DescribeAxis(string label, RawAccelSyncAxis axis) => axis.Enabled
+    public override string Key => jump ? "rawaccel_jump_research" : "rawaccel_sync_settings_finder";
+    public override string Name => jump ? "Jump Sens Finder · Research" : L.N("Synchronous Settings Finder");
+    static string DescribeAxis(string label, RawAccelSyncAxis axis) => axis.Mode=="jump" ? label+" · "+JumpCalibration.Describe(axis) : axis.Enabled
         ? L.F($"{label} · Gain {(axis.Gain ? "ON" : "OFF")} · Speed {axis.SyncSpeed:0.###} · Motivity {axis.Motivity:0.###} · Gamma {axis.Gamma:0.###} · Smooth {axis.Smooth:0.###}")
         : L.F($"{label} · NoAccel");
 
-    public override string Description => L.N("Test both axes with Raw Accel Synchronous. Use Edit / Test / Restore between runs and keep the active profile fixed while recording.");
+    public override string Description => L.N("Test both axes with Raw Accel. Use Edit / Test / Restore between runs and keep the active profile fixed while recording.");
     public override string Category => L.N("Raw Accel");
     // This is a finite, multi-stage measurement protocol; task phases and registered fixed-N
     // schedules determine completion. The generic 120 s drill timer must never truncate a run.
@@ -201,7 +203,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         {
             yield return L.F($"MOUSE SENSOR DPI  {sensorDpi}");
             yield return L.F($"GAME X/Y  {PlayerView.DisplaySens(Main.I.Sens, sourceControls):0.####} / {PlayerView.DisplaySens(Main.I.Sens * Main.I.VerticalRatio, sourceControls):0.####}");
-            if (preflight.Dpi.Bracket is { } bracket)
+            if (!jump && preflight.Dpi.Bracket is { } bracket)
             {
                 if (profile != null && RawAccelSynchronousSettingsFinder.VerticalBracket(
                         bracket, profile.DomainX, profile.DomainY) is { } vertical)
@@ -260,13 +262,13 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         Phase.AwaitConfirmation when interactionPlan != null && orderSchedule != null =>
             L.F($"Factorial interaction session {orderSlotIndex + 1}/{RawAccelSyncFactorialInteraction.TotalSessions(interactionPlan)} expects cell {orderCondition} ({RawAccelSyncFactorialInteraction.PairLabel(interactionPlan.FactorPair)}). Load that exact profile in Raw Accel, verify it yourself, then press P. The driver is not programmatically verified."),
         Phase.AwaitConfirmation when requestedInteractionStudyId.Length > 0 =>
-            L.N("The saved factorial interaction study could not be loaded or is already complete. Return to Synchronous History."),
+            L.N("The saved factorial interaction study could not be loaded or is already complete. Return to Research History."),
         Phase.AwaitConfirmation when orderSchedule != null =>
             L.F($"Scheduled {orderSchedule.Stage} session {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.TotalSessionCount(orderSchedule)}: condition {orderCondition} expects {(orderCondition == "A" ? "the exact baseline profile" : "the exact candidate profile")}. Load it in Raw Accel, verify it yourself, then press P. The driver is not programmatically verified."),
         Phase.AwaitConfirmation when requestedOrderScheduleId.Length > 0 =>
-            L.N("The saved profile-order schedule could not be loaded. Return to Synchronous History."),
+            L.N("The saved profile-order schedule could not be loaded. Return to Research History."),
         Phase.AwaitConfirmation =>
-            L.N("Check the profile in Raw Accel. Press B for a new baseline group, run one exploratory baseline, then run each candidate once. Create its persisted counterbalanced schedule in Synchronous History before collecting comparison sessions. R/H remain available for unscheduled legacy groups only."),
+            L.N("Check the profile in Raw Accel. Press B for a new baseline group, run one exploratory baseline, then run each candidate once. Create its persisted counterbalanced schedule in Research History before collecting comparison sessions. R/H remain available for unscheduled legacy groups only."),
         Phase.Warmup => L.F($"Unscored familiarization. Practice freely with the scheduled profile for {orderSchedule?.WarmupSeconds:0.##} seconds; the timer must finish before scoring."),
         Phase.ReadyToStart => L.N("Familiarization is complete. Press P to begin the scored Flick / Micro / Tracking run."),
         Phase.Flick => L.N("Flick to the head and click once. Prioritize controlled stops, not speed alone."),
@@ -274,7 +276,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         Phase.Tracking => L.N("Follow the moving target smoothly. Avoid chasing every small movement."),
         Phase.HumanFeedback => HumanFeedbackPrompt(),
         Phase.HumanRest => L.N("Rest as long as needed. Press P when you are ready; press I once to mark an interruption."),
-        Phase.Blocked => L.N("Preflight or profile-order validation failed. Return to Synchronous History and resolve the listed requirements."),
+        Phase.Blocked => L.N("Preflight or profile-order validation failed. Return to Research History and resolve the listed requirements."),
         Phase.Aborted => L.N("The Raw Accel settings changed during the run. This result is discarded."),
         Phase.Complete when savedRecordPath == null => L.N("History could not be written. The run does not count."),
         Phase.Complete when metrics?.ValidBlocks == 0 => L.N("Capture invalid. Review the validation details before repeating the session."),
@@ -301,7 +303,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         bool directionalStudy = !legacy || scheduledContext!.StartsWith(DirectionalPrefix, StringComparison.Ordinal);
         preflight = RawAccelSynchronousSettingsFinder.BuildPreflight(
             sensorDpi, Main.I.Sens, settingsState, Main.I.Settings.RawAccelSelectedProfile,
-            Main.I.Settings.MouseSensorDpiConfirmed);
+            Main.I.Settings.MouseSensorDpiConfirmed, jump);
 
         rawProfile = preflight.Profile;
         matchedDevice = preflight.MatchedDevice;
@@ -346,7 +348,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             matchedPollTimeLock, matchedMinimumTimeMs, matchedMaximumTimeMs,
             mousepadWidthCm, mousepadHeightCm, playstyle);
         if (!legacy)
-            experimentContextId = (previousVersion ? "directional-v2-" : "directional-v3-") + CandidateId(FormattableString.Invariant(
+            experimentContextId = (jump ? "directional-v3-jump-" : previousVersion ? "directional-v2-" : "directional-v3-") + CandidateId(FormattableString.Invariant(
                 $"{experimentContextId}|{startSensitivity:R}|{G.View.VerticalRatio:R}|{G.View.BaseFov:R}|{sourceControls}"));
         else if (sourceControls || G.View.VerticalRatio != 1 || !RawAccelSyncSettingsHistory.LoadForReview()
             .Any(r => r.ExperimentContextId == scheduledContext && r.IsBaseline && Math.Abs(r.GameSensitivity - startSensitivity) < 1e-6))
@@ -361,11 +363,11 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         }
         phase = Phase.AwaitConfirmation;
         message = requestedInteractionStudyId.Length > 0 && interactionPlan == null
-            ? L.N("The requested factorial interaction study is missing or invalid. Return to Synchronous History.")
+            ? L.N("The requested factorial interaction study is missing or invalid. Return to Research History.")
             : interactionPlan != null && interactionPlan.CompletedRunIds.Count >= RawAccelSyncFactorialInteraction.TotalSessions(interactionPlan)
-                ? L.N("The fixed-N factorial interaction study is complete. Review its contrasts in Synchronous History.")
+                ? L.N("The fixed-N factorial interaction study is complete. Review its contrasts in Research History.")
                 : orderSchedule == null && requestedOrderScheduleId.Length > 0
-                    ? L.N("The requested profile-order schedule is missing or invalid. Open Synchronous History.")
+                    ? L.N("The requested profile-order schedule is missing or invalid. Open Research History.")
                     : L.N("Profile loaded. Check the active Raw Accel settings before pressing P.");
         Event("rawaccel_sync_preflight_ready", sensorDpi, (float)(preflight.Dpi.SyncSpeedMinimum ?? 0));
     }
@@ -435,7 +437,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                     repeatBaselineRun = false;
                     if (baselineRun) holdoutRun = false;
                     message = baselineRun ? L.N("New baseline group selected. Press P to begin.")
-                        : L.N("Baseline selection cleared. Run each candidate once, then create its order schedule in Synchronous History.");
+                        : L.N("Baseline selection cleared. Run each candidate once, then create its order schedule in Research History.");
                     Event("rawaccel_sync_baseline_toggled", baselineRun ? 1 : 0);
                 }
                 if (repeatBaseline && !previousRepeatBaseline)
@@ -452,7 +454,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                     holdoutRun = !holdoutRun;
                     if (holdoutRun) { baselineRun = false; repeatBaselineRun = false; }
                     message = holdoutRun
-                        ? L.N("For a counterbalanced group, create and launch the holdout order schedule from Synchronous History. Press P only for a legacy unscheduled group.")
+                        ? L.N("For a counterbalanced group, create and launch the holdout order schedule from Research History. Press P only for a legacy unscheduled group.")
                         : L.N("Holdout selection cleared. Press P for candidate screening.");
                     Event("rawaccel_sync_holdout_toggled", holdoutRun ? 1 : 0);
                 }
@@ -746,7 +748,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
         var latestProfile = RawAccelSyncProfile.FromSettingsProfile(resolved.Profile);
         var latestPreflight = RawAccelSynchronousSettingsFinder.BuildPreflight(
             Main.I.Settings.Dpi, Main.I.Sens, latest, Main.I.Settings.RawAccelSelectedProfile,
-            Main.I.Settings.MouseSensorDpiConfirmed);
+            Main.I.Settings.MouseSensorDpiConfirmed, jump);
         if (!latestPreflight.CanRun || startSensitivity != G.CurrentSens || sourceControls != Main.I.Settings.SourceControls
             || Main.I.VerticalRatio != G.View.VerticalRatio)
         {
@@ -1317,7 +1319,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                     orderSchedule = RawAccelSyncFactorialInteraction.CreateSessionProxy(
                         interactionPlan, Math.Min(orderSlotIndex, total - 1));
                     message = completed >= total
-                        ? L.F($"Factorial 2×2 fixed-N complete · {completed}/{total} valid independent sessions. Review all 18 adjusted contrasts in Synchronous History.")
+                        ? L.F($"Factorial 2×2 fixed-N complete · {completed}/{total} valid independent sessions. Review all 18 adjusted contrasts in Research History.")
                         : L.F($"Factorial cell {orderCondition} saved · {completed}/{total}. Next cell: {RawAccelSyncFactorialInteraction.ConditionCode(interactionPlan, completed)}.");
                 }
                 else
@@ -1358,7 +1360,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             string runRole = repeatBaselineRun ? "Baseline repeat" : baselineRun ? "Baseline" : holdoutRun ? "Holdout" : "Candidate";
             message = metrics.ValidBlocks == 0
                 ? L.F($"{runRole} capture saved for diagnostics only. Resolve the validation issue and repeat.")
-                : L.F($"{runRole} run saved. Review your previews and study settings in Synchronous History.");
+                : L.F($"{runRole} run saved. Review your previews and study settings in Research History.");
         }
 
         Event("rawaccel_sync_run_complete", metrics.FlickTrials, metrics.MicroTrials);
@@ -1480,7 +1482,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
 
     public override IEnumerable<(string Label, string Value)> ResultLines()
     {
-        yield return (L.N("Experiment"), L.N("Raw Accel Synchronous Settings Finder"));
+        yield return (L.N("Experiment"), jump ? "Jump Sens Finder · Research" : L.N("Raw Accel Synchronous Settings Finder"));
         float xSens = PlayerView.DisplaySens(startSensitivity, sourceControls);
         yield return (L.N(sourceControls ? "CS2 / Source X · Y" : "VALORANT X · Y"),
             $"{xSens:0.######} · {xSens * G.View.VerticalRatio:0.######}");
@@ -1549,7 +1551,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             yield return (L.N("Fitts valid sequences"), metrics.FittsSequenceCount.ToString(Inv));
             var activeAxis = profile is { X.Enabled: true } ? profile.X : profile?.Y;
             RawAccelSyncCurveSummary? activeCurveSummary = profile != null && activeAxis is { Enabled: true }
-                ? RawAccelSynchronousSettingsFinder.SummarizeCurve(activeAxis, activeAxis.SyncSpeed,
+                ? RawAccelSynchronousSettingsFinder.SummarizeCurve(activeAxis, activeAxis.ReferenceSpeed,
                     profile.X.Enabled ? profile.RangeX : profile.RangeY)
                 : null;
             foreach (var diagnosis in RawAccelSynchronousSettingsFinder.Diagnose(
@@ -1601,6 +1603,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             AxisSignature(p.X), AxisSignature(p.Y));
 
     static string AxisSignature(RawAccelSyncAxis axis) =>
+        axis.Mode=="jump" ? string.Join(";",axis.Mode,axis.Gain,axis.JumpInput,axis.JumpOutput,axis.Smooth) :
         string.Join(";", axis.Mode, axis.Gain, axis.Motivity, axis.Gamma, axis.SyncSpeed, axis.Smooth);
 
     static string ContextId(RawAccelSyncProfile p, int dpi, RawAccelSyncDpiResolution resolved,
@@ -1644,7 +1647,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             if (slot >= RawAccelSyncFactorialInteraction.TotalSessions(study))
             {
                 phase = Phase.Blocked;
-                message = L.N("The factorial interaction fixed-N schedule is complete. Review it in Synchronous History.");
+                message = L.N("The factorial interaction fixed-N schedule is complete. Review it in Research History.");
                 return false;
             }
 
@@ -1859,7 +1862,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             {
                 string expectedLabel = orderCondition == "A" ? "BASELINE (A)" : "CANDIDATE (B)";
                 phase = Phase.Blocked;
-                message = L.F($"ORDER SLOT {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.TotalSessionCount(schedule)} EXPECTS {expectedLabel}. Current settings.json profile does not match. Use the Raw Accel editor, then launch this same next slot from Synchronous History. No trial was scored.");
+                message = L.F($"ORDER SLOT {orderSlotIndex + 1}/{RawAccelSyncProfileOrder.TotalSessionCount(schedule)} EXPECTS {expectedLabel}. Current settings.json profile does not match. Use the Raw Accel editor, then launch this same next slot from Research History. No trial was scored.");
                 return false;
             }
 
@@ -1892,7 +1895,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 || baselineGroupRecords.Any(x => x.SchemaVersion >= 4))
             {
                 phase = Phase.Blocked;
-                message = L.N("R is reserved for legacy unscheduled groups. New experiments use the persisted counterbalanced schedule from Synchronous History; do not add manual baseline repeats.");
+                message = L.N("R is reserved for legacy unscheduled groups. New experiments use the persisted counterbalanced schedule from Research History; do not add manual baseline repeats.");
                 return false;
             }
             baselineRun = true;
@@ -1927,7 +1930,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
             if (registeredPowerPlan != null && !holdoutRun)
             {
                 phase = Phase.Blocked;
-                message = L.N("This group has an immutable fixed-N power plan. Start the exact next profile-order slot from Synchronous History; manual candidate sessions cannot bypass the registered sequence. Use B to start a separate experiment group for another study.");
+                message = L.N("This group has an immutable fixed-N power plan. Start the exact next profile-order slot from Research History; manual candidate sessions cannot bypass the registered sequence. Use B to start a separate experiment group for another study.");
                 return false;
             }
 
@@ -1937,7 +1940,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                     || groupRecords.Any(x => x.SchemaVersion >= 4))
                 {
                     phase = Phase.Blocked;
-                    message = L.N("This experiment group uses the counterbalanced protocol. Register margins and create/launch the winner's HOLDOUT order schedule from Synchronous History; manual H is reserved for legacy groups without schema-4 sessions.");
+                    message = L.N("This experiment group uses the counterbalanced protocol. Register margins and create/launch the winner's HOLDOUT order schedule from Research History; manual H is reserved for legacy groups without schema-4 sessions.");
                     return false;
                 }
 
@@ -1947,13 +1950,13 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 if (!screened)
                 {
                     phase = Phase.Blocked;
-                    message = L.N("This profile has no valid screening run in the selected baseline group. Run it once as an exploratory candidate, then register the comparison schedule in Synchronous History.");
+                    message = L.N("This profile has no valid screening run in the selected baseline group. Run it once as an exploratory candidate, then register the comparison schedule in Research History.");
                     return false;
                 }
                 if (RawAccelSyncSettingsHistory.LoadNonInferiorityMargins(experimentGroupId) == null)
                 {
                     phase = Phase.Blocked;
-                    message = L.N("Holdout is blocked until all six non-inferiority margins are pre-registered in Synchronous History.");
+                    message = L.N("Holdout is blocked until all six non-inferiority margins are pre-registered in Research History.");
                     return false;
                 }
             }
@@ -1983,7 +1986,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                     || string.Equals(x.BaselineCandidateId, candidateId, StringComparison.Ordinal)))
                 {
                     phase = Phase.Blocked;
-                    message = L.N("This profile is already part of a persisted order schedule. Open Synchronous History and use START NEXT ORDERED SESSION.");
+                    message = L.N("This profile is already part of a persisted order schedule. Open Research History and use START NEXT ORDERED SESSION.");
                     return false;
                 }
 
@@ -1993,7 +1996,7 @@ public sealed class RawAccelSynchronousSettingsFinderMode : TrainingMode
                 if (hasPreview)
                 {
                     phase = Phase.Blocked;
-                    message = L.N("This candidate already has its one exploratory preview run. Open Synchronous History, enter the warm-up and rest durations, and create its counterbalanced schedule.");
+                    message = L.N("This candidate already has its one exploratory preview run. Open Research History, enter the warm-up and rest durations, and create its counterbalanced schedule.");
                     return false;
                 }
             }
@@ -4016,7 +4019,7 @@ public static class RawAccelSyncSettingsHistory
             ?? Array.Empty<RawAccelSyncSettingsRunRecord>();
         if (records.Count == 0)
             return new("Insufficient data", null, Array.Empty<string>(),
-                new[] { "No saved Synchronous experiment sessions are available." }, Array.Empty<string>(), "None");
+                new[] { "No saved experiment sessions are available." }, Array.Empty<string>(), "None");
 
         var latestRecord = records.Where(x => !string.IsNullOrWhiteSpace(x.ExperimentGroupId))
             .OrderByDescending(x => x.CreatedUtc).FirstOrDefault();
@@ -4101,7 +4104,7 @@ public static class RawAccelSyncSettingsHistory
 
             if (taskPriorityPolicy == null && screeningSchedules.Length == 0 && candidatePreviewRecords.Length > 0)
                 return new("Task priority policy required", null, previousPareto,
-                    new[] { "Before creating the first screening order, open Synchronous History and register Balanced, Flick-priority or Tracking-priority weights plus a rationale. Priorities cannot be added after outcomes begin." },
+                    new[] { "Before creating the first screening order, open Research History and register Balanced, Flick-priority or Tracking-priority weights plus a rationale. Priorities cannot be added after outcomes begin." },
                     Array.Empty<string>(), "Low");
 
             if (screeningSchedules.Length != powerPlan.CandidateIds.Count)
@@ -4125,7 +4128,7 @@ public static class RawAccelSyncSettingsHistory
                 .Where(x => !scheduledCandidates.Contains(x)).ToArray();
             if (unscheduledCandidates.Length > 0)
                 return new("Profile order schedule required", null, previousPareto,
-                    unscheduledCandidates.Select(x => $"Candidate {x} has only an exploratory run; create its persisted counterbalanced schedule in Synchronous History.")
+                    unscheduledCandidates.Select(x => $"Candidate {x} has only an exploratory run; create its persisted counterbalanced schedule in Research History.")
                         .ToArray(), Array.Empty<string>(), "Low");
         }
 
@@ -4162,7 +4165,7 @@ public static class RawAccelSyncSettingsHistory
         var candidateGroups = validScreening.GroupBy(x => x.CandidateId, StringComparer.Ordinal).ToArray();
         if (candidateGroups.Length < 2)
             return new("Baseline required", null, previousPareto,
-                new[] { "Run at least one valid candidate after the baseline, changing exactly one Synchronous parameter." },
+                new[] { "Run at least one valid candidate after the baseline, changing exactly one curve parameter." },
                 Array.Empty<string>(), "None");
 
         var underSampled = candidateGroups.Where(g => g.Count() < requiredScreeningSessions)
@@ -4235,7 +4238,7 @@ public static class RawAccelSyncSettingsHistory
                 {
                     holdoutAlreadyExists
                         ? marginError + " This group already has holdout data, so margins cannot be registered retroactively; start a fresh baseline group."
-                        : marginError + " Open Synchronous History and pre-register all six margins before pressing H."
+                        : marginError + " Open Research History and pre-register all six margins before pressing H."
                 }).ToArray()
             };
         }
@@ -4256,7 +4259,7 @@ public static class RawAccelSyncSettingsHistory
                 latestRecord.ExperimentGroupId, winner, RawAccelSyncProfileOrder.StageHoldout);
             if (holdoutSchedule == null)
                 return new("Holdout order schedule required", null, new[] { winner },
-                    new[] { "Create a persisted counterbalanced HOLDOUT schedule for the provisional winner in Synchronous History. H is not used to bypass the order schedule." },
+                    new[] { "Create a persisted counterbalanced HOLDOUT schedule for the provisional winner in Research History. H is not used to bypass the order schedule." },
                     Array.Empty<string>(), "Low");
             if (!IsProfileOrderScheduleComplete(holdoutSchedule))
                 return new("Holdout order schedule incomplete", null, new[] { winner },
